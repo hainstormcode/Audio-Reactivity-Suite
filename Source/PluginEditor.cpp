@@ -110,6 +110,33 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xff888888));
     statusLabel.setFont(juce::FontOptions(11.0f));
 
+    // Clear all timing button (subtle, bottom-left)
+    addAndMakeVisible(clearTimingButton);
+    clearTimingButton.setButtonText("Clear Timing");
+    clearTimingButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff262626));
+    clearTimingButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff666666));
+    clearTimingButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff262626));
+    clearTimingButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff666666));
+    clearTimingButton.setTooltip("Clear all timing assignments on the timeline");
+    clearTimingButton.onClick = [this]
+    {
+        juce::NativeMessageBox::showOkCancelBox(
+            juce::AlertWindow::WarningIcon,
+            "Clear All Timing?",
+            "This will remove the timing assignments for all words.\nThe lyrics themselves will not be deleted.",
+            this,
+            juce::ModalCallbackFunction::create([this](int result)
+            {
+                if (result == 1)
+                {
+                    processor.getLyricManager().clearAllTiming();
+                    timeline.refreshEvents();
+                    lyricEditor.rebuild();
+                    statusLabel.setText("All timing cleared", juce::dontSendNotification);
+                }
+            }));
+    };
+
     wireParameters();
     startTimerHz(15);
     setWantsKeyboardFocus(true);
@@ -509,6 +536,7 @@ void LyricVSTAudioProcessorEditor::resized()
         loadPresetButton.setVisible(false);
         deletePresetButton.setVisible(false);
         statusLabel.setVisible(false);
+        clearTimingButton.setVisible(false);
         exportButton.setVisible(false);
         exportPanel.setVisible(false);
         return;
@@ -541,6 +569,7 @@ void LyricVSTAudioProcessorEditor::resized()
     loadPresetButton.setVisible(true);
     deletePresetButton.setVisible(true);
     statusLabel.setVisible(true);
+    clearTimingButton.setVisible(true);
     exportButton.setVisible(true);
     fullscreenButton.setVisible(true);
     exportPanel.setVisible(false);
@@ -579,6 +608,8 @@ void LyricVSTAudioProcessorEditor::resized()
 
     // Status + export + fullscreen buttons at bottom
     auto statusBar = bounds.removeFromBottom(24).reduced(5, 0);
+    clearTimingButton.setBounds(statusBar.removeFromLeft(90));
+    statusBar.removeFromLeft(5);
     fullscreenButton.setBounds(statusBar.removeFromRight(100));
     statusBar.removeFromRight(5);
     exportButton.setBounds(statusBar.removeFromRight(120));

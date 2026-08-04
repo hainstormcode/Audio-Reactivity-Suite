@@ -43,6 +43,9 @@ private:
     ExportPanel exportPanel;
     bool showExportPanel = false;
 
+    // Timeline
+    juce::TextButton clearTimingButton{"Clear Timing"};
+
     // Fullscreen preview
     juce::TextButton fullscreenButton{"Fullscreen"};
     bool previewFullscreen = false;

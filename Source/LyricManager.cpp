@@ -83,6 +83,16 @@ void LyricManager::clearTiming(int index)
     }
 }
 
+void LyricManager::clearAllTiming()
+{
+    for (auto& ev : events)
+    {
+        ev.startTime = -1.0;
+        ev.duration = 0.0;
+    }
+    syncToState();
+}
+
 int LyricManager::getFirstUnassignedIndex() const
 {
     for (int i = 0; i < (int)events.size(); ++i)

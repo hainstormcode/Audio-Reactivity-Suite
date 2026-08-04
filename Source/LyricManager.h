@@ -24,6 +24,7 @@ public:
     void setLyrics(const juce::String& text);
     void updateTiming(int index, double startTime);
     void clearTiming(int index);
+    void clearAllTiming();
     int getFirstUnassignedIndex() const;
     
     const std::vector<LyricEvent>& getEvents() const { return events; }

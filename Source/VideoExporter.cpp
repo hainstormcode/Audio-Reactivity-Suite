@@ -352,9 +352,20 @@ void VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath, const juc
                                         const juce::String& outputPath, double durationSeconds,
                                         std::function<void(float)> onProgress)
 {
+    juce::String ffmpegPath = "ffmpeg";
+    static const juce::StringArray candidates = { "/opt/homebrew/bin/ffmpeg",
+                                                  "/usr/local/bin/ffmpeg",
+                                                  "/usr/bin/ffmpeg" };
+    for (auto& c : candidates)
+        if (juce::File(c).existsAsFile())
+        {
+            ffmpegPath = c;
+            break;
+        }
+
     juce::StringArray args =
     {
-        "ffmpeg",
+        ffmpegPath,
         "-y",
         "-i", videoPath,
         "-i", wavPath,

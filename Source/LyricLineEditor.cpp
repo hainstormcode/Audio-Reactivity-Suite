@@ -82,6 +82,8 @@ void LyricLineEditorComponent::rebuildRows()
 {
     rebuilding = true;
 
+    juce::String addRowText = addRowWidgets.textEditor->getText();
+
     for (auto& row : rows)
     {
         if (row.numberBtn) listContent.removeChildComponent(row.numberBtn.get());
@@ -149,7 +151,7 @@ void LyricLineEditorComponent::rebuildRows()
 
     listContent.addAndMakeVisible(addRowWidgets.numberBtn.get());
     listContent.addAndMakeVisible(addRowWidgets.textEditor.get());
-    addRowWidgets.textEditor->setText("", false);
+    addRowWidgets.textEditor->setText(addRowText, false);
 
     rebuilding = false;
     layoutRows();
@@ -157,6 +159,8 @@ void LyricLineEditorComponent::rebuildRows()
 
     if (selectedRow >= 0 && selectedRow < (int)rows.size())
         selectRow(selectedRow, false);
+    else if (selectedRow >= (int)rows.size())
+        focusAddRow();
 }
 
 void LyricLineEditorComponent::layoutRows()
@@ -262,6 +266,7 @@ void LyricLineEditorComponent::handleAddRowReturn()
 
     lyricManager->addEvent((int)lyricManager->getEvents().size() - 1, text);
     rebuildRows();
+    addRowWidgets.textEditor->setText("", false);
     focusAddRow();
 
     if (onLyricsChanged)

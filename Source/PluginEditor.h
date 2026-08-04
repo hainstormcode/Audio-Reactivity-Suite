@@ -60,6 +60,7 @@ private:
     juce::String lastLyricText;
     bool wasDownArrowDown = false;
     int lastSeenStateVersion = 0;
+    bool localLyricChange = false;
 
     // APVTS parameter listeners
     std::atomic<float> glowParam{0.5f};

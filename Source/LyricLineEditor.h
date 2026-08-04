@@ -28,6 +28,7 @@ private:
         int rowIndex = -1;
         bool isAddRow = false;
         bool keyPressed(const juce::KeyPress& key) override;
+        void focusGained(juce::Component::FocusChangeType cause) override;
     };
 
     struct RowWidgets
@@ -46,6 +47,7 @@ private:
     void handlePaste(int afterIndex, const juce::String& multilineText);
     void focusAddRow();
     void updateRowHighlights();
+    void setSelectedRowForEditor(int index);
 
     juce::Viewport viewport;
     juce::Component listContent;

@@ -18,6 +18,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     lastSeenStateVersion = processor.getLyricManager().stateVersion.load();
     lyricEditor.onLyricsChanged = [this]
     {
+        localLyricChange = true;
         timeline.refreshEvents();
     };
 
@@ -589,7 +590,9 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     if (currentVersion != lastSeenStateVersion)
     {
         lastSeenStateVersion = currentVersion;
-        lyricEditor.rebuild();
+        if (!localLyricChange)
+            lyricEditor.rebuild();
+        localLyricChange = false;
         timeline.refreshEvents();
     }
 

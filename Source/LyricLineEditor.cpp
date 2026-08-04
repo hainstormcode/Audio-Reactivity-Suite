@@ -38,6 +38,13 @@ bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& k
     return juce::TextEditor::keyPressed(key);
 }
 
+void LyricLineEditorComponent::NavTextEditor::focusGained(juce::Component::FocusChangeType cause)
+{
+    juce::TextEditor::focusGained(cause);
+    if (owner != nullptr && !isAddRow)
+        owner->setSelectedRowForEditor(rowIndex);
+}
+
 LyricLineEditorComponent::LyricLineEditorComponent()
 {
     addAndMakeVisible(viewport);
@@ -271,6 +278,14 @@ void LyricLineEditorComponent::handleAddRowReturn()
 
     if (onLyricsChanged)
         onLyricsChanged();
+}
+
+void LyricLineEditorComponent::setSelectedRowForEditor(int index)
+{
+    if (index < 0 || index >= (int)rows.size())
+        return;
+    selectedRow = index;
+    updateRowHighlights();
 }
 
 void LyricLineEditorComponent::selectRow(int row, bool focusEditor)

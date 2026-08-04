@@ -1,0 +1,135 @@
+#pragma once
+
+#include <juce_opengl/juce_opengl.h>
+#include "LyricManager.h"
+#include "AudioAnalyzer.h"
+#include "ResonanceEngine.h"
+
+struct CrtParams
+{
+    float glow = 0.5f;
+    float bloom = 0.3f;
+    float scanlines = 0.2f;
+    float warp = 0.1f;
+    float noise = 0.05f;
+    float chromatic = 0.1f;
+    float bgBrightness = 0.1f;
+    float textSize = 60.0f;
+    float opacity = 1.0f;
+    float shake = 0.0f;
+    float sensitivity = 1.0f;
+    float crtStatic = 0.0f;
+    float staticBrightness = 0.3f;
+    float textBrightness = 0.8f;
+    int fontChoice = 0;
+    float textHue = 0.0f;
+    float textSaturation = 0.0f;
+    float bgRotation = 0.0f;
+    float bgScale = 1.0f;
+    float bgBlur = 0.0f;
+    float tracking = 0.0f;
+    float cameraZoom = 1.0f;
+    float cameraRotation = 0.0f;
+    float spectrumInfluence = 0.5f;
+    float bassSens = 1.0f;
+    float midSens = 1.0f;
+    float trebleSens = 1.0f;
+    float colorTint = 0.0f;
+    float shadowOffsetX = 2.0f;
+    float shadowOffsetY = 2.0f;
+    float shadowBlur = 4.0f;
+    float shadowBrightness = 0.3f;
+    float filmGrain = 0.0f;
+    float lightLeak = 0.0f;
+    float lightLeakHue = 30.0f;
+    float lineSpacing = 1.2f;
+    float resonanceAmount = 0.0f;
+    float resonanceNodeSize = 4.0f;
+    float resonanceLineWidth = 1.5f;
+    float resonanceSpring = 0.5f;
+    float resonanceDamping = 0.3f;
+};
+
+class CrtRenderer : public juce::Component,
+                    private juce::OpenGLRenderer,
+                    private juce::Timer
+{
+public:
+    CrtRenderer();
+    ~CrtRenderer() override;
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    void newOpenGLContextCreated() override;
+    void renderOpenGL() override;
+    void openGLContextClosing() override;
+    void timerCallback() override;
+
+    void setLyricText(const juce::String& text);
+    void setParams(const CrtParams& p);
+    void setAudioData(float bass, float mid, float treble, float rms);
+    void setPlayheadTime(double timeInSeconds);
+    void setRenderScale(float scale) { renderScale = scale; textureNeedsUpdate = true; }
+    float getRenderScale() const { return renderScale; }
+    void setCustomFontFile(const juce::File& fontFile);
+    void setResonanceData(const std::vector<struct ResonanceNode>& nodes,
+                          const std::vector<std::pair<int, int>>& edges,
+                          float amount, float nodeSize, float lineWidth);
+
+    juce::OpenGLContext openGLContext;
+
+    static void renderSoftwareFrame(juce::Graphics& g, int width, int height,
+                                     double timeSeconds, const juce::String& text,
+                                     const CrtParams& params,
+                                     float bass, float mid, float treble);
+
+    static juce::Image renderTextToImage(const juce::String& text, int width, int height,
+                                          const CrtParams& params);
+
+private:
+    juce::Image textImage;
+    juce::OpenGLTexture textTexture;
+    bool textureNeedsUpdate = true;
+    bool useSoftwareRendering = false;
+
+    std::unique_ptr<juce::OpenGLShaderProgram> shaderProgram;
+    bool shaderLinked = false;
+
+    CrtParams params;
+    CrtParams previousParams;
+    std::atomic<float> bassLevel{0.0f};
+    std::atomic<float> midLevel{0.0f};
+    std::atomic<float> trebleLevel{0.0f};
+    std::atomic<float> rmsLevel{0.0f};
+    std::atomic<double> playheadTime{0.0};
+    juce::String currentLyricText;
+    juce::CriticalSection textLock;
+    float renderScale = 0.5f;
+    juce::File customFontFile;
+
+    // Resonance data
+    std::vector<ResonanceNode> resonanceNodes;
+    std::vector<std::pair<int, int>> resonanceEdges;
+    float resonanceAmount = 0.0f;
+    float resonanceNodeSize = 0.0f;
+    float resonanceLineWidth = 0.0f;
+    juce::CriticalSection resonanceLock;
+    int lastRenderWidth = 0;
+    int lastRenderHeight = 0;
+
+    void rebuildTextTexture();
+    void compileShader();
+    void setupQuad();
+    void paintSoftware(juce::Graphics& g);
+
+    struct Vertex
+    {
+        float x, y, u, v;
+    };
+
+    GLuint vbo = 0;
+    GLuint ibo = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(CrtRenderer)
+};

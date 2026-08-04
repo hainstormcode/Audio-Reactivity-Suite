@@ -1,0 +1,1056 @@
+#include "CrtRenderer.h"
+#include <thread>
+
+using namespace juce::gl;
+
+static const char* vertexShader = R"(
+#version 330 core
+layout(location = 0) in vec2 position;
+layout(location = 1) in vec2 texCoord;
+out vec2 fragTexCoord;
+void main() {
+    fragTexCoord = texCoord;
+    gl_Position = vec4(position, 0.0, 1.0);
+}
+)";
+
+static const char* fragmentShader = R"(
+#version 330 core
+in vec2 fragTexCoord;
+out vec4 fragColor;
+
+uniform sampler2D textTexture;
+uniform float uTime;
+uniform vec2 uResolution;
+uniform float uBass;
+uniform float uMid;
+uniform float uTreble;
+uniform float uRMS;
+uniform float uGlow;
+uniform float uBloom;
+uniform float uScanlines;
+uniform float uWarp;
+uniform float uNoise;
+uniform float uChromatic;
+uniform float uBgBrightness;
+uniform float uTextSize;
+uniform float uOpacity;
+uniform float uShake;
+uniform float uSensitivity;
+uniform float uCRTStatic;
+uniform float uStaticBrightness;
+uniform float uTextBrightness;
+uniform float uTextHue;
+uniform float uTextSaturation;
+
+vec3 hsv2rgb(vec3 c) {
+    float h = c.x * 6.0;
+    float s = c.y;
+    float v = c.z;
+    float C = v * s;
+    float X = C * (1.0 - abs(mod(h, 2.0) - 1.0));
+    float m = v - C;
+    vec3 rgb;
+    if (h < 1.0)      rgb = vec3(C, X, 0.0);
+    else if (h < 2.0) rgb = vec3(X, C, 0.0);
+    else if (h < 3.0) rgb = vec3(0.0, C, X);
+    else if (h < 4.0) rgb = vec3(0.0, X, C);
+    else if (h < 5.0) rgb = vec3(X, 0.0, C);
+    else               rgb = vec3(C, 0.0, X);
+    return rgb + m;
+}
+
+float random(vec2 st) {
+    return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
+}
+
+float noise2d(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = random(i);
+    float b = random(i + vec2(1.0, 0.0));
+    float c = random(i + vec2(0.0, 1.0));
+    float d = random(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec2 crtWarp(vec2 uv, float amount) {
+    vec2 centered = uv - 0.5;
+    float dist = dot(centered, centered);
+    return 0.5 + centered * (1.0 + dist * amount * 4.0);
+}
+
+void main() {
+    vec2 uv = fragTexCoord;
+    float shakeAmt = uShake * uBass * uSensitivity * 0.006;
+    uv.x += sin(uTime * 47.0) * shakeAmt;
+    uv.y += cos(uTime * 31.0) * shakeAmt;
+    vec2 warpedUV = crtWarp(uv, uWarp);
+    if (warpedUV.x < 0.0 || warpedUV.x > 1.0 || warpedUV.y < 0.0 || warpedUV.y > 1.0) {
+        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    float chromaticOffset = uChromatic * 0.008 * (1.0 + uBass * uSensitivity * 0.5);
+    float r = texture(textTexture, vec2(warpedUV.x + chromaticOffset, warpedUV.y)).r;
+    float g = texture(textTexture, warpedUV).g;
+    float b = texture(textTexture, vec2(warpedUV.x - chromaticOffset, warpedUV.y)).b;
+    vec3 color = vec3(r, g, b);
+    float scanline = sin(warpedUV.y * uResolution.y * 1.5) * 0.5 + 0.5;
+    scanline = pow(scanline, 1.8 - uScanlines * 1.5);
+    color *= mix(1.0, scanline, uScanlines);
+    float flicker = sin(uTime * 120.0 + warpedUV.y * 200.0) * 0.004 * uScanlines;
+    color += flicker;
+    vec3 glowColor = vec3(0.0);
+    float glowRadius = uGlow * 0.015 * (1.0 + uBass * uSensitivity);
+    for (float i = -3.0; i <= 3.0; i += 1.0) {
+        for (float j = -3.0; j <= 3.0; j += 1.0) {
+            vec2 offset = vec2(i, j) * glowRadius;
+            glowColor += texture(textTexture, warpedUV + offset).rgb;
+        }
+    }
+    glowColor /= 49.0;
+    color += glowColor * uGlow * 3.0 * (1.0 + uMid * uSensitivity);
+    vec3 bloomColor = vec3(0.0);
+    float bloomRadius = uBloom * 0.03;
+    // Gaussian bloom (sigma ~1.5)
+    float bsum = 0.0;
+    for (float i = -3.0; i <= 3.0; i += 1.0) {
+        float w = exp(-0.5 * i * i / 2.25);
+        vec2 offset = vec2(i, 0.0) * bloomRadius;
+        bloomColor += texture(textTexture, warpedUV + offset).rgb * w;
+        bsum += w;
+    }
+    bloomColor /= bsum;
+    vec3 bloomVertical = vec3(0.0);
+    float bvsum = 0.0;
+    for (float j = -3.0; j <= 3.0; j += 1.0) {
+        float w = exp(-0.5 * j * j / 2.25);
+        vec2 offset = vec2(0.0, j) * bloomRadius * 0.7;
+        bloomVertical += texture(textTexture, warpedUV + offset).rgb * w;
+        bvsum += w;
+    }
+    bloomVertical /= bvsum;
+    bloomColor = (bloomColor + bloomVertical) * 0.5;
+    color += bloomColor * uBloom * 3.0 * (1.0 + uTreble * uSensitivity);
+    vec3 noiseColor = vec3(noise2d(warpedUV * uResolution * 0.5 + uTime * 10.0));
+    noiseColor += vec3(noise2d(warpedUV * uResolution * 1.0 - uTime * 7.0)) * 0.5;
+    noiseColor *= 0.33;
+    color = mix(color, noiseColor, uNoise * 0.5);
+    float crtStaticNoise = noise2d(warpedUV * uResolution * 0.3 + vec2(uTime * 3.0, uTime * 5.0));
+    crtStaticNoise += noise2d(warpedUV * uResolution * 0.7 + vec2(uTime * 11.0, uTime * 13.0)) * 0.5;
+    crtStaticNoise *= 0.5;
+    vec3 staticColor = vec3(crtStaticNoise) * uStaticBrightness;
+    float textMask = max(max(color.r, color.g), color.b);
+    float staticMix = uCRTStatic * (1.0 - textMask * 0.8);
+    color = mix(color, staticColor, staticMix);
+    float vignette = 1.0 - length(warpedUV - 0.5) * 1.3;
+    vignette = clamp(vignette, 0.0, 1.0);
+    vignette = vignette * vignette;
+    color *= vignette;
+    color *= 1.0 + uBass * uSensitivity * 0.2;
+    float bgMask = 1.0 - max(max(color.r, color.g), color.b);
+    color += vec3(0.12, 0.05, 0.22) * bgMask * uBgBrightness * 3.0;
+    vec3 textColor = hsv2rgb(vec3(uTextHue / 360.0, uTextSaturation, 1.0));
+    fragColor = vec4(color * uOpacity * uTextBrightness * 1.25 * textColor, 1.0);
+}
+)";
+
+static juce::String getFontName(int fontChoice)
+{
+    const juce::String fonts[] = {
+        juce::Font::getDefaultSansSerifFontName(),
+        "Courier",
+        "American Typewriter",
+        "Monaco",
+        "Impact",
+        "Georgia"
+    };
+    int idx = std::clamp(fontChoice, 0, 5);
+    return fonts[idx];
+}
+
+static juce::Font getCustomFont(const juce::File& file, float fontSize)
+{
+    juce::FileInputStream stream(file);
+    auto size = stream.getTotalLength();
+    if (size > 0)
+    {
+        juce::HeapBlock<char> data((size_t)size);
+        stream.read(data, (int)size);
+        auto typeface = juce::Typeface::createSystemTypefaceFor(data, (int)size);
+        if (typeface != nullptr)
+            return juce::Font(juce::FontOptions(typeface).withHeight(fontSize));
+    }
+    return juce::Font(juce::FontOptions(fontSize));
+}
+
+static bool customFontExists = false;
+static juce::File customFontFileGlobal;
+
+CrtRenderer::CrtRenderer()
+{
+    openGLContext.setRenderer(this);
+    openGLContext.attachTo(*this);
+    startTimerHz(15);
+}
+
+CrtRenderer::~CrtRenderer()
+{
+    stopTimer();
+    openGLContext.detach();
+}
+
+void CrtRenderer::timerCallback()
+{
+    repaint();
+}
+
+void CrtRenderer::paint(juce::Graphics& g)
+{
+    paintSoftware(g);
+}
+
+void CrtRenderer::resized()
+{
+    textureNeedsUpdate = true;
+}
+
+void CrtRenderer::newOpenGLContextCreated()
+{
+    compileShader();
+    setupQuad();
+    if (!shaderLinked)
+        useSoftwareRendering = true;
+}
+
+void CrtRenderer::compileShader()
+{
+    shaderProgram = std::make_unique<juce::OpenGLShaderProgram>(openGLContext);
+    if (shaderProgram->addVertexShader(vertexShader) &&
+        shaderProgram->addFragmentShader(fragmentShader) &&
+        shaderProgram->link())
+    {
+        shaderLinked = true;
+        useSoftwareRendering = false;
+    }
+}
+
+void CrtRenderer::setupQuad()
+{
+    Vertex vertices[] = {
+        {-1.0f, -1.0f, 0.0f, 1.0f},
+        { 1.0f, -1.0f, 1.0f, 1.0f},
+        { 1.0f,  1.0f, 1.0f, 0.0f},
+        {-1.0f,  1.0f, 0.0f, 0.0f}
+    };
+    unsigned short indices[] = {0, 1, 2, 0, 2, 3};
+
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+
+    glGenBuffers(1, &ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+}
+
+void CrtRenderer::rebuildTextTexture()
+{
+    juce::String text;
+    {
+        juce::CriticalSection::ScopedLockType lock(textLock);
+        text = currentLyricText;
+    }
+
+    int w = std::max((int)(getWidth() * renderScale), 1);
+    int h = std::max((int)(getHeight() * renderScale), 1);
+
+    textImage = juce::Image(juce::Image::ARGB, w, h, true);
+    juce::Graphics g(textImage);
+    g.fillAll(juce::Colours::black);
+
+    if (text.isNotEmpty())
+    {
+        float fontSize = params.textSize * ((float)h / 700.0f);
+        juce::Font font;
+        if (params.fontChoice >= 7 && customFontExists && customFontFileGlobal.existsAsFile())
+        {
+            font = getCustomFont(customFontFileGlobal, fontSize);
+        }
+        else
+        {
+            font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
+        }
+        font.setHorizontalScale(1.0f + params.tracking * 0.005f);
+        g.setFont(font);
+        float tb = juce::jmax(0.1f, params.textBrightness);
+        g.setColour(juce::Colours::white.withAlpha(tb));
+        g.drawText(text, textImage.getBounds(), juce::Justification::centred, false);
+    }
+
+    textTexture.loadImage(textImage);
+    textureNeedsUpdate = false;
+}
+
+void CrtRenderer::renderOpenGL()
+{
+    juce::OpenGLHelpers::clear(juce::Colours::black);
+}
+
+void CrtRenderer::openGLContextClosing()
+{
+    textTexture.release();
+    shaderProgram.reset();
+    if (vbo) { glDeleteBuffers(1, &vbo); vbo = 0; }
+    if (ibo) { glDeleteBuffers(1, &ibo); ibo = 0; }
+}
+
+void CrtRenderer::setLyricText(const juce::String& text)
+{
+    {
+        juce::CriticalSection::ScopedLockType lock(textLock);
+        if (text == currentLyricText)
+            return;
+        currentLyricText = text;
+    }
+    textureNeedsUpdate = true;
+}
+
+void CrtRenderer::setParams(const CrtParams& p)
+{
+    previousParams = params;
+    params = p;
+
+    if (params.textSize != previousParams.textSize ||
+        params.fontChoice != previousParams.fontChoice ||
+        params.textBrightness != previousParams.textBrightness ||
+        params.textHue != previousParams.textHue ||
+        params.textSaturation != previousParams.textSaturation ||
+        params.tracking != previousParams.tracking ||
+        params.lineSpacing != previousParams.lineSpacing)
+    {
+        textureNeedsUpdate = true;
+    }
+}
+
+void CrtRenderer::setAudioData(float bass, float mid, float treble, float rms)
+{
+    bassLevel.store(bass);
+    midLevel.store(mid);
+    trebleLevel.store(treble);
+    rmsLevel.store(rms);
+}
+
+void CrtRenderer::setPlayheadTime(double timeInSeconds)
+{
+    playheadTime.store(timeInSeconds);
+}
+
+void CrtRenderer::setCustomFontFile(const juce::File& fontFile)
+{
+    if (fontFile.existsAsFile())
+    {
+        customFontFile = fontFile;
+        customFontFileGlobal = fontFile;
+        customFontExists = true;
+        textureNeedsUpdate = true;
+    }
+}
+
+void CrtRenderer::setResonanceData(const std::vector<ResonanceNode>& nodes,
+                                    const std::vector<std::pair<int, int>>& edges,
+                                    float amount, float nodeSize, float lineWidth)
+{
+    juce::CriticalSection::ScopedLockType lock(resonanceLock);
+    resonanceNodes = nodes;
+    resonanceEdges = edges;
+    resonanceAmount = amount;
+    resonanceNodeSize = nodeSize;
+    resonanceLineWidth = lineWidth;
+}
+
+// ============================================================
+// Software rendering - pixel-accurate GLSL re-implementation
+// ============================================================
+
+static float hwRandom(float x, float y)
+{
+    float val = std::sin(x * 12.9898f + y * 78.233f) * 43758.5453123f;
+    return val - std::floor(val);
+}
+
+static float hwNoise2d(float x, float y)
+{
+    float ix = std::floor(x);
+    float iy = std::floor(y);
+    float fx = x - ix;
+    float fy = y - iy;
+    fx = fx * fx * (3.0f - 2.0f * fx);
+    fy = fy * fy * (3.0f - 2.0f * fy);
+
+    float a = hwRandom(ix, iy);
+    float b = hwRandom(ix + 1.0f, iy);
+    float c = hwRandom(ix, iy + 1.0f);
+    float d = hwRandom(ix + 1.0f, iy + 1.0f);
+
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
+static void hwHsv2rgb(float h, float s, float v, float& r, float& g, float& b)
+{
+    float c = v * s;
+    float x = c * (1.0f - std::fabs(std::fmod(h * 6.0f, 2.0f) - 1.0f));
+    float m = v - c;
+
+    if (h < 1.0f / 6.0f)       { r = c; g = x; b = 0; }
+    else if (h < 2.0f / 6.0f)  { r = x; g = c; b = 0; }
+    else if (h < 3.0f / 6.0f)  { r = 0; g = c; b = x; }
+    else if (h < 4.0f / 6.0f)  { r = 0; g = x; b = c; }
+    else if (h < 5.0f / 6.0f)  { r = x; g = 0; b = c; }
+    else                         { r = c; g = 0; b = x; }
+
+    r += m; g += m; b += m;
+}
+
+static void hwCrtWarp(float u, float v, float amount, float& outU, float& outV)
+{
+    float cx = u - 0.5f;
+    float cy = v - 0.5f;
+    float dist = cx * cx + cy * cy;
+    outU = 0.5f + cx * (1.0f + dist * amount * 4.0f);
+    outV = 0.5f + cy * (1.0f + dist * amount * 4.0f);
+}
+
+struct FloatRgb {
+    std::vector<float> r, g, b;
+    int w = 0, h = 0;
+
+    void resize(int width, int height) { w = width; h = height; r.resize(w * h, 0.0f); g.resize(w * h, 0.0f); b.resize(w * h, 0.0f); }
+
+    void sampleBilinear(float u, float v, float& outR, float& outG, float& outB) const
+    {
+        if (w <= 0 || h <= 0 || r.empty()) { outR = outG = outB = 0.0f; return; }
+        u = std::clamp(u, 0.0f, 1.0f);
+        v = std::clamp(v, 0.0f, 1.0f);
+        float px = u * (float)(w - 1);
+        float py = v * (float)(h - 1);
+        int x0 = (int)px, y0 = (int)py;
+        int x1 = std::min(x0 + 1, w - 1);
+        int y1 = std::min(y0 + 1, h - 1);
+        float fx = px - (float)x0, fy = py - (float)y0;
+        int i00 = y0 * w + x0, i10 = y0 * w + x1;
+        int i01 = y1 * w + x0, i11 = y1 * w + x1;
+        float rx0 = r[i00] + (r[i10] - r[i00]) * fx;
+        float rx1 = r[i01] + (r[i11] - r[i01]) * fx;
+        outR = rx0 + (rx1 - rx0) * fy;
+        float gx0 = g[i00] + (g[i10] - g[i00]) * fx;
+        float gx1 = g[i01] + (g[i11] - g[i01]) * fx;
+        outG = gx0 + (gx1 - gx0) * fy;
+        float bx0 = b[i00] + (b[i10] - b[i00]) * fx;
+        float bx1 = b[i01] + (b[i11] - b[i01]) * fx;
+        outB = bx0 + (bx1 - bx0) * fy;
+    }
+
+    void sampleBilinearR(float u, float v, float& outR) const
+    {
+        if (w <= 0 || h <= 0 || r.empty()) { outR = 0.0f; return; }
+        u = std::clamp(u, 0.0f, 1.0f);
+        v = std::clamp(v, 0.0f, 1.0f);
+        float px = u * (float)(w - 1);
+        float py = v * (float)(h - 1);
+        int x0 = (int)px, y0 = (int)py;
+        int x1 = std::min(x0 + 1, w - 1);
+        int y1 = std::min(y0 + 1, h - 1);
+        float fx = px - (float)x0, fy = py - (float)y0;
+        int i00 = y0 * w + x0, i10 = y0 * w + x1;
+        int i01 = y1 * w + x0, i11 = y1 * w + x1;
+        float rx0 = r[i00] + (r[i10] - r[i00]) * fx;
+        float rx1 = r[i01] + (r[i11] - r[i01]) * fx;
+        outR = rx0 + (rx1 - rx0) * fy;
+    }
+
+    void sampleBilinearG(float u, float v, float& outG) const
+    {
+        if (w <= 0 || h <= 0 || g.empty()) { outG = 0.0f; return; }
+        u = std::clamp(u, 0.0f, 1.0f);
+        v = std::clamp(v, 0.0f, 1.0f);
+        float px = u * (float)(w - 1);
+        float py = v * (float)(h - 1);
+        int x0 = (int)px, y0 = (int)py;
+        int x1 = std::min(x0 + 1, w - 1);
+        int y1 = std::min(y0 + 1, h - 1);
+        float fx = px - (float)x0, fy = py - (float)y0;
+        int i00 = y0 * w + x0, i10 = y0 * w + x1;
+        int i01 = y1 * w + x0, i11 = y1 * w + x1;
+        float gx0 = g[i00] + (g[i10] - g[i00]) * fx;
+        float gx1 = g[i01] + (g[i11] - g[i01]) * fx;
+        outG = gx0 + (gx1 - gx0) * fy;
+    }
+
+    void sampleBilinearB(float u, float v, float& outB) const
+    {
+        if (w <= 0 || h <= 0 || b.empty()) { outB = 0.0f; return; }
+        u = std::clamp(u, 0.0f, 1.0f);
+        v = std::clamp(v, 0.0f, 1.0f);
+        float px = u * (float)(w - 1);
+        float py = v * (float)(h - 1);
+        int x0 = (int)px, y0 = (int)py;
+        int x1 = std::min(x0 + 1, w - 1);
+        int y1 = std::min(y0 + 1, h - 1);
+        float fx = px - (float)x0, fy = py - (float)y0;
+        int i00 = y0 * w + x0, i10 = y0 * w + x1;
+        int i01 = y1 * w + x0, i11 = y1 * w + x1;
+        float bx0 = b[i00] + (b[i10] - b[i00]) * fx;
+        float bx1 = b[i01] + (b[i11] - b[i01]) * fx;
+        outB = bx0 + (bx1 - bx0) * fy;
+    }
+};
+
+static void textImageToFloatRgb(const juce::Image& img, FloatRgb& out)
+{
+    int w = img.getWidth(), h = img.getHeight();
+    out.resize(w, h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            juce::Colour c = img.getPixelAt(x, y);
+            int i = y * w + x;
+            out.r[i] = c.getFloatRed();
+            out.g[i] = c.getFloatGreen();
+            out.b[i] = c.getFloatBlue();
+        }
+}
+
+static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadius)
+{
+    int sw = src.w, sh = src.h;
+    dst.resize(sw, sh);
+    for (int py = 0; py < sh; ++py)
+    {
+        float v = (float)py / (float)sh;
+        int off = py * sw;
+        for (int px = 0; px < sw; ++px)
+        {
+            float u = (float)px / (float)sw;
+            float sr = 0, sg = 0, sb = 0;
+            for (int i = -3; i <= 3; ++i)
+                for (int j = -3; j <= 3; ++j)
+                {
+                    float cr, cg, cb;
+                    src.sampleBilinear(u + (float)i * glowRadius, v + (float)j * glowRadius, cr, cg, cb);
+                    sr += cr; sg += cg; sb += cb;
+                }
+            dst.r[off + px] = sr / 49.0f;
+            dst.g[off + px] = sg / 49.0f;
+            dst.b[off + px] = sb / 49.0f;
+        }
+    }
+}
+
+static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRadius)
+{
+    int sw = src.w, sh = src.h;
+    float bw[7], bsum = 0;
+    for (int i = -3; i <= 3; ++i) { bw[i + 3] = std::exp(-0.5f * (float)i * (float)i / 2.25f); bsum += bw[i + 3]; }
+
+    FloatRgb tmp;
+    tmp.resize(sw, sh);
+
+    for (int py = 0; py < sh; ++py)
+    {
+        float v = (float)py / (float)sh;
+        int off = py * sw;
+        for (int px = 0; px < sw; ++px)
+        {
+            float u = (float)px / (float)sw;
+            float sr = 0, sg = 0, sb = 0;
+            for (int i = -3; i <= 3; ++i)
+            {
+                float cr, cg, cb;
+                src.sampleBilinear(u + (float)i * bloomRadius, v, cr, cg, cb);
+                float w = bw[i + 3];
+                sr += cr * w; sg += cg * w; sb += cb * w;
+            }
+            tmp.r[off + px] = sr / bsum;
+            tmp.g[off + px] = sg / bsum;
+            tmp.b[off + px] = sb / bsum;
+        }
+    }
+
+    dst.resize(sw, sh);
+    for (int py = 0; py < sh; ++py)
+    {
+        float v = (float)py / (float)sh;
+        int off = py * sw;
+        for (int px = 0; px < sw; ++px)
+        {
+            float u = (float)px / (float)sw;
+            float sr = 0, sg = 0, sb = 0;
+            for (int j = -3; j <= 3; ++j)
+            {
+                float cr, cg, cb;
+                tmp.sampleBilinear(u, v + (float)j * bloomRadius * 0.7f, cr, cg, cb);
+                float w = bw[j + 3];
+                sr += cr * w; sg += cg * w; sb += cb * w;
+            }
+            dst.r[off + px] = sr / bsum;
+            dst.g[off + px] = sg / bsum;
+            dst.b[off + px] = sb / bsum;
+        }
+    }
+}
+
+juce::Image CrtRenderer::renderTextToImage(const juce::String& text, int width, int height,
+                                             const CrtParams& params)
+{
+    juce::Image img(juce::Image::ARGB, width, height, true);
+    juce::Graphics g(img);
+    g.fillAll(juce::Colours::black);
+
+    if (text.isNotEmpty())
+    {
+        float fontSize = params.textSize * ((float)height / 700.0f);
+        juce::Font font;
+        if (params.fontChoice >= 7 && customFontExists && customFontFileGlobal.existsAsFile())
+            font = getCustomFont(customFontFileGlobal, fontSize);
+        else
+            font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
+
+        font.setHorizontalScale(1.0f + params.tracking * 0.005f);
+
+        g.setFont(font);
+        float tb = juce::jmax(0.1f, params.textBrightness);
+        g.setColour(juce::Colours::white.withAlpha(tb));
+
+        // Handle line spacing for multiline text
+        auto lines = juce::StringArray::fromLines(text);
+        if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
+        {
+            float totalHeight = fontSize * params.lineSpacing * (float)lines.size();
+            float startY = (float)height * 0.5f - totalHeight * 0.5f;
+            float lineH = fontSize * params.lineSpacing;
+            for (int i = 0; i < lines.size(); ++i)
+            {
+                float y = startY + (float)i * lineH;
+                g.drawText(lines[i], 0, (int)y, width, (int)lineH,
+                           juce::Justification::centred, false);
+            }
+        }
+        else
+        {
+            g.drawText(text, img.getBounds(), juce::Justification::centred, false);
+        }
+    }
+
+    return img;
+}
+
+void CrtRenderer::paintSoftware(juce::Graphics& g)
+{
+    auto bounds = getLocalBounds();
+    if (bounds.isEmpty()) return;
+
+    juce::String text;
+    {
+        juce::CriticalSection::ScopedLockType lock(textLock);
+        text = currentLyricText;
+    }
+
+    float t = (float)(juce::Time::getMillisecondCounterHiRes() * 0.001);
+
+    int sw = std::max((int)(bounds.getWidth() * renderScale), 1);
+    int sh = std::max((int)(bounds.getHeight() * renderScale), 1);
+    lastRenderWidth = sw;
+    lastRenderHeight = sh;
+
+    juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
+    {
+        juce::Graphics smallG(smallImg);
+        renderSoftwareFrame(smallG, sw, sh, t, text, params,
+                            bassLevel.load(), midLevel.load(), trebleLevel.load());
+    }
+    g.setOpacity(1.0f);
+    g.drawImage(smallImg, bounds.toFloat());
+
+    // Draw resonance overlay
+    {
+        juce::CriticalSection::ScopedLockType lock(resonanceLock);
+        if (resonanceAmount > 0.01f && !resonanceNodes.empty())
+        {
+            float textColorR, textColorG, textColorB;
+            hwHsv2rgb(params.textHue / 360.0f, params.textSaturation, 1.0f,
+                      textColorR, textColorG, textColorB);
+
+            // Draw edges as lines
+            g.setColour(juce::Colour::fromFloatRGBA(textColorR * 0.6f, textColorG * 0.6f, textColorB * 0.6f,
+                                                     0.4f * resonanceAmount));
+            for (auto& [a, b] : resonanceEdges)
+            {
+                if (a < (int)resonanceNodes.size() && b < (int)resonanceNodes.size())
+                {
+                    float x1 = resonanceNodes[a].x * bounds.getWidth() / (float)(lastRenderWidth > 0 ? lastRenderWidth : 1);
+                    float y1 = resonanceNodes[a].y * bounds.getHeight() / (float)(lastRenderHeight > 0 ? lastRenderHeight : 1);
+                    float x2 = resonanceNodes[b].x * bounds.getWidth() / (float)(lastRenderWidth > 0 ? lastRenderWidth : 1);
+                    float y2 = resonanceNodes[b].y * bounds.getHeight() / (float)(lastRenderHeight > 0 ? lastRenderHeight : 1);
+                    g.drawLine(x1, y1, x2, y2, resonanceLineWidth * 0.5f);
+                }
+            }
+
+            // Draw nodes as circles
+            float nodeRadius = resonanceNodeSize * 0.5f;
+            g.setColour(juce::Colour::fromFloatRGBA(textColorR, textColorG, textColorB,
+                                                     0.7f * resonanceAmount));
+            for (auto& node : resonanceNodes)
+            {
+                float nx = node.x * bounds.getWidth() / (float)(lastRenderWidth > 0 ? lastRenderWidth : 1);
+                float ny = node.y * bounds.getHeight() / (float)(lastRenderHeight > 0 ? lastRenderHeight : 1);
+                g.fillEllipse(nx - nodeRadius, ny - nodeRadius, nodeRadius * 2.0f, nodeRadius * 2.0f);
+            }
+        }
+    }
+}
+
+void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
+                                       double timeSeconds, const juce::String& text,
+                                       const CrtParams& params,
+                                       float bass, float mid, float treble)
+{
+    juce::Rectangle<int> bounds(0, 0, width, height);
+    if (bounds.isEmpty()) return;
+
+    float t = (float)timeSeconds;
+
+    // Apply per-band sensitivity and spectrum influence
+    float adjBass = bass * params.bassSens;
+    float adjMid = mid * params.midSens;
+    float adjTreble = treble * params.trebleSens;
+    float specBass = adjBass + (1.0f - adjBass) * (1.0f - params.spectrumInfluence);
+    float specMid = adjMid + (1.0f - adjMid) * (1.0f - params.spectrumInfluence);
+    float specTreble = adjTreble + (1.0f - adjTreble) * (1.0f - params.spectrumInfluence);
+
+    // Render shadow text if needed
+    bool needShadow = params.shadowBrightness > 0.01f;
+    FloatRgb shadowRgb;
+    if (needShadow)
+    {
+        juce::Image shadowImg(juce::Image::ARGB, width, height, true);
+        {
+            juce::Graphics sg(shadowImg);
+            sg.fillAll(juce::Colours::black);
+            if (text.isNotEmpty())
+            {
+                float fontSize = params.textSize * ((float)height / 700.0f);
+                juce::Font font;
+                if (params.fontChoice >= 7 && customFontExists && customFontFileGlobal.existsAsFile())
+                    font = getCustomFont(customFontFileGlobal, fontSize);
+                else
+                    font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
+                font.setHorizontalScale(1.0f + params.tracking * 0.005f);
+                sg.setFont(font);
+                sg.setColour(juce::Colours::white.withAlpha(params.shadowBrightness));
+                auto lines = juce::StringArray::fromLines(text);
+                if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
+                {
+                    float totalHeight = fontSize * params.lineSpacing * (float)lines.size();
+                    float startY = (float)height * 0.5f - totalHeight * 0.5f;
+                    float lineH = fontSize * params.lineSpacing;
+                    for (int i = 0; i < lines.size(); ++i)
+                    {
+                        float ly = startY + (float)i * lineH + params.shadowOffsetY;
+                        float lx = (float)width * 0.5f + params.shadowOffsetX - (float)width * 0.5f;
+                        sg.drawText(lines[i], (int)lx, (int)ly, width, (int)lineH,
+                                    juce::Justification::centred, false);
+                    }
+                }
+                else
+                {
+                    sg.drawText(text, juce::Rectangle<int>((int)params.shadowOffsetX, (int)params.shadowOffsetY, width, height),
+                                juce::Justification::centred, false);
+                }
+            }
+        }
+        textImageToFloatRgb(shadowImg, shadowRgb);
+        // Blur the shadow
+        if (params.shadowBlur > 0.5f)
+        {
+            FloatRgb blurred;
+            float blurRad = params.shadowBlur * 0.01f;
+            computeGlowFloat(shadowRgb, blurred, blurRad);
+            shadowRgb = blurred;
+        }
+    }
+
+    juce::Image textImg = renderTextToImage(text, width, height, params);
+    FloatRgb textRgb;
+    textImageToFloatRgb(textImg, textRgb);
+
+    float glowRadius = params.glow * 0.015f * (1.0f + specBass * params.sensitivity);
+    float bloomRadius = params.bloom * 0.03f;
+    float glowMul = params.glow * 3.0f * (1.0f + specMid * params.sensitivity);
+    float bloomMul = params.bloom * 3.0f * (1.0f + specTreble * params.sensitivity);
+    bool needGlow = params.glow > 0.01f;
+    bool needBloom = params.bloom > 0.01f;
+
+    FloatRgb glowRgb, bloomRgb;
+    if (needGlow)   computeGlowFloat(textRgb, glowRgb, glowRadius);
+    if (needBloom) computeBloomFloat(textRgb, bloomRgb, bloomRadius);
+
+    // Camera transform precomputes
+    float camAngle = params.cameraRotation * 3.14159265f / 180.0f;
+    float camCos = std::cos(camAngle);
+    float camSin = std::sin(camAngle);
+    bool needCamRot = std::abs(params.cameraRotation) > 0.1f;
+    bool needCamZoom = std::abs(params.cameraZoom - 1.0f) > 0.01f;
+
+    juce::Image outputImg(juce::Image::ARGB, width, height, true);
+    {
+        juce::Image::BitmapData outBitmap(outputImg, juce::Image::BitmapData::writeOnly);
+
+        float textColorR, textColorG, textColorB;
+        hwHsv2rgb(params.textHue / 360.0f, params.textSaturation, 1.0f,
+                  textColorR, textColorG, textColorB);
+
+        float shakeAmt = params.shake * specBass * params.sensitivity * 0.006f;
+        float sinShake = std::sin(t * 47.0f) * shakeAmt;
+        float cosShake = std::cos(t * 31.0f) * shakeAmt;
+        float chromaticOffset = params.chromatic * 0.008f * (1.0f + specBass * params.sensitivity * 0.5f);
+        float scanPow = 1.8f - params.scanlines * 1.5f;
+        float noiseMix = params.noise * 0.5f;
+        float bassMul = 1.0f + specBass * params.sensitivity * 0.2f;
+        float finalMul = params.opacity * params.textBrightness * 1.25f;
+        bool needChromatic = params.chromatic > 0.005f;
+        bool needScanlines = params.scanlines > 0.005f;
+        bool needNoise = params.noise > 0.005f;
+        bool needStatic = params.crtStatic > 0.01f;
+
+        int numThreads = (int)std::thread::hardware_concurrency();
+        if (numThreads < 1) numThreads = 4;
+
+        auto processRow = [&](int py)
+        {
+            float v = (float)py / (float)height + cosShake;
+            for (int px = 0; px < width; ++px)
+            {
+                float u = (float)px / (float)width + sinShake;
+
+                // Camera zoom
+                if (needCamZoom)
+                {
+                    u = 0.5f + (u - 0.5f) / params.cameraZoom;
+                    v = 0.5f + (v - 0.5f) / params.cameraZoom;
+                }
+
+                // Camera rotation
+                if (needCamRot)
+                {
+                    float cu = u - 0.5f;
+                    float cv = v - 0.5f;
+                    u = 0.5f + cu * camCos - cv * camSin;
+                    v = 0.5f + cu * camSin + cv * camCos;
+                }
+
+                float warpedU, warpedV;
+                hwCrtWarp(u, v, params.warp, warpedU, warpedV);
+
+                if (warpedU < 0.0f || warpedU > 1.0f || warpedV < 0.0f || warpedV > 1.0f)
+                {
+                    outBitmap.setPixelColour(px, py, juce::Colours::black);
+                    continue;
+                }
+
+                float colorR, colorG, colorB;
+
+                // Sample shadow first (behind text)
+                if (needShadow)
+                {
+                    float sr, sg, sb;
+                    shadowRgb.sampleBilinear(warpedU, warpedV, sr, sg, sb);
+                    colorR = sr;
+                    colorG = sg;
+                    colorB = sb;
+                }
+                else
+                {
+                    colorR = colorG = colorB = 0.0f;
+                }
+
+                // Add main text on top
+                float tr, tg, tb;
+                if (needChromatic)
+                {
+                    textRgb.sampleBilinearR(warpedU + chromaticOffset, warpedV, tr);
+                    textRgb.sampleBilinearG(warpedU, warpedV, tg);
+                    textRgb.sampleBilinearB(warpedU - chromaticOffset, warpedV, tb);
+                }
+                else
+                {
+                    textRgb.sampleBilinear(warpedU, warpedV, tr, tg, tb);
+                }
+                // Additive blend text on top of shadow
+                colorR += tr;
+                colorG += tg;
+                colorB += tb;
+
+                if (needScanlines)
+                {
+                    float scanline = std::sin(warpedV * (float)height * 1.5f) * 0.5f + 0.5f;
+                    scanline = std::pow(scanline, scanPow);
+                    float scanMix = 1.0f - params.scanlines + params.scanlines * scanline;
+                    colorR *= scanMix;
+                    colorG *= scanMix;
+                    colorB *= scanMix;
+                    float fl = std::sin(t * 120.0f + warpedV * 200.0f) * 0.004f * params.scanlines;
+                    colorR += fl;
+                    colorG += fl;
+                    colorB += fl;
+                }
+
+                if (needGlow)
+                {
+                    float gr, gg, gb;
+                    glowRgb.sampleBilinear(warpedU, warpedV, gr, gg, gb);
+                    colorR += gr * glowMul;
+                    colorG += gg * glowMul;
+                    colorB += gb * glowMul;
+                }
+
+                if (needBloom)
+                {
+                    float br, bg, bb;
+                    bloomRgb.sampleBilinear(warpedU, warpedV, br, bg, bb);
+                    colorR += br * bloomMul;
+                    colorG += bg * bloomMul;
+                    colorB += bb * bloomMul;
+                }
+
+                if (needNoise)
+                {
+                    float n1 = hwNoise2d(warpedU * (float)width * 0.5f + t * 10.0f,
+                                         warpedV * (float)height * 0.5f + t * 10.0f);
+                    float n2 = hwNoise2d(warpedU * (float)width - t * 7.0f,
+                                         warpedV * (float)height - t * 7.0f);
+                    float noiseVal = (n1 + n2 * 0.5f) * 0.33f;
+                    colorR = colorR * (1.0f - noiseMix) + noiseVal * noiseMix;
+                    colorG = colorG * (1.0f - noiseMix) + noiseVal * noiseMix;
+                    colorB = colorB * (1.0f - noiseMix) + noiseVal * noiseMix;
+                }
+
+                if (needStatic)
+                {
+                    float csn1 = hwNoise2d(warpedU * (float)width * 0.3f + t * 3.0f,
+                                           warpedV * (float)height * 0.3f + t * 5.0f);
+                    float csn2 = hwNoise2d(warpedU * (float)width * 0.7f + t * 11.0f,
+                                           warpedV * (float)height * 0.7f + t * 13.0f);
+                    float staticColor = (csn1 + csn2 * 0.5f) * 0.5f * params.staticBrightness;
+                    float textMask = colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB);
+                    float staticMix = params.crtStatic * (1.0f - textMask * 0.8f);
+                    colorR = colorR * (1.0f - staticMix) + staticColor * staticMix;
+                    colorG = colorG * (1.0f - staticMix) + staticColor * staticMix;
+                    colorB = colorB * (1.0f - staticMix) + staticColor * staticMix;
+                }
+
+                float vigU = warpedU - 0.5f;
+                float vigV = warpedV - 0.5f;
+                float vignette = 1.0f - std::sqrt(vigU * vigU + vigV * vigV) * 1.3f;
+                vignette = std::clamp(vignette, 0.0f, 1.0f);
+                vignette *= vignette;
+                colorR *= vignette;
+                colorG *= vignette;
+                colorB *= vignette;
+
+                colorR *= bassMul;
+                colorG *= bassMul;
+                colorB *= bassMul;
+
+                float bgMask = 1.0f - (colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB));
+                if (bgMask > 0.01f)
+                {
+                    colorR += bgMask * params.bgBrightness * 3.0f;
+                    colorG += bgMask * params.bgBrightness * 3.0f;
+                    colorB += bgMask * params.bgBrightness * 3.0f;
+                }
+
+                colorR *= finalMul * textColorR;
+                colorG *= finalMul * textColorG;
+                colorB *= finalMul * textColorB;
+
+                // Color tint: blend toward sepia/cool tint
+                if (params.colorTint > 0.001f)
+                {
+                    float warmR = 1.0f, warmG = 0.87f, warmB = 0.68f;
+                    float coolR = 0.68f, coolG = 0.85f, coolB = 1.0f;
+                    float tR = warmR + (coolR - warmR) * params.colorTint;
+                    float tG = warmG + (coolG - warmG) * params.colorTint;
+                    float tB = warmB + (coolB - warmB) * params.colorTint;
+                    float luma = colorR * 0.299f + colorG * 0.587f + colorB * 0.114f;
+                    float tintAmt = params.colorTint * 0.3f;
+                    colorR = colorR * (1.0f - tintAmt) + luma * tR * tintAmt;
+                    colorG = colorG * (1.0f - tintAmt) + luma * tG * tintAmt;
+                    colorB = colorB * (1.0f - tintAmt) + luma * tB * tintAmt;
+                }
+
+                // Light leak
+                if (params.lightLeak > 0.001f)
+                {
+                    float leakR, leakG, leakB;
+                    hwHsv2rgb(params.lightLeakHue / 360.0f, 0.8f, 1.0f, leakR, leakG, leakB);
+                    // Radial gradient from top-right corner
+                    float dx = warpedU - 1.0f;
+                    float dy = warpedV - 0.0f;
+                    float dist = std::sqrt(dx * dx + dy * dy);
+                    float leakMask = 1.0f - std::clamp(dist * 1.5f, 0.0f, 1.0f);
+                    leakMask *= leakMask;
+                    // Also add a smaller leak from bottom-left
+                    float dx2 = warpedU - 0.0f;
+                    float dy2 = warpedV - 1.0f;
+                    float dist2 = std::sqrt(dx2 * dx2 + dy2 * dy2);
+                    float leakMask2 = 1.0f - std::clamp(dist2 * 2.0f, 0.0f, 1.0f);
+                    leakMask2 *= leakMask2 * 0.5f;
+                    float totalLeak = (leakMask + leakMask2) * params.lightLeak;
+                    colorR += leakR * totalLeak;
+                    colorG += leakG * totalLeak;
+                    colorB += leakB * totalLeak;
+                }
+
+                // Film grain
+                if (params.filmGrain > 0.001f)
+                {
+                    float grain = (hwNoise2d((float)px * 0.5f + t * 100.0f, (float)py * 0.5f + t * 73.0f) - 0.5f) * params.filmGrain * 0.4f;
+                    colorR += grain;
+                    colorG += grain;
+                    colorB += grain;
+                }
+
+                uint8_t or_ = (uint8_t)(std::clamp(colorR, 0.0f, 1.0f) * 255.0f);
+                uint8_t og   = (uint8_t)(std::clamp(colorG, 0.0f, 1.0f) * 255.0f);
+                uint8_t ob   = (uint8_t)(std::clamp(colorB, 0.0f, 1.0f) * 255.0f);
+                outBitmap.setPixelColour(px, py, juce::Colour(or_, og, ob));
+            }
+        };
+
+        {
+            std::vector<std::thread> threads;
+            int rowsPerThread = (height + numThreads - 1) / numThreads;
+            for (int t = 0; t < numThreads; ++t)
+            {
+                int startRow = t * rowsPerThread;
+                int endRow = std::min(startRow + rowsPerThread, height);
+                if (startRow >= height) break;
+                threads.emplace_back([&, startRow, endRow]
+                {
+                    for (int py = startRow; py < endRow; ++py)
+                        processRow(py);
+                });
+            }
+            for (auto& th : threads)
+                th.join();
+        }
+    }
+
+    g.setOpacity(1.0f);
+    g.drawImage(outputImg, bounds.toFloat());
+}

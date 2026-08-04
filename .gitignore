@@ -1,0 +1,6 @@
+build/
+LyricVST_artefacts/
+.DS_Store
+*.user
+*.component/
+*.vst3/

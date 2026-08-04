@@ -1,0 +1,67 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "LyricManager.h"
+
+class LyricLineEditorComponent : public juce::Component
+{
+public:
+    LyricLineEditorComponent();
+    ~LyricLineEditorComponent() override;
+
+    void setLyricManager(LyricManager* mgr);
+    void rebuild();
+    void resized() override;
+
+    int getSelectedRow() const { return selectedRow; }
+    int getNumEventRows() const { return (int)rows.size(); }
+    void selectRow(int row, bool focusEditor = true);
+
+    std::function<void()> onLyricsChanged;
+    std::function<void()> onDownArrowPressed;
+
+private:
+    class NavTextEditor : public juce::TextEditor
+    {
+    public:
+        LyricLineEditorComponent* owner = nullptr;
+        int rowIndex = -1;
+        bool isAddRow = false;
+        bool keyPressed(const juce::KeyPress& key) override;
+    };
+
+    struct RowWidgets
+    {
+        std::unique_ptr<juce::TextButton> numberBtn;
+        std::unique_ptr<NavTextEditor> textEditor;
+        std::unique_ptr<juce::TextButton> deleteBtn;
+        int eventIndex = -1;
+    };
+
+    void rebuildRows();
+    void layoutRows();
+    void handleTextChange(int eventIndex);
+    void handleDelete(int eventIndex);
+    void handleAddRowReturn();
+    void handlePaste(int afterIndex, const juce::String& multilineText);
+    void focusAddRow();
+    void updateRowHighlights();
+
+    juce::Viewport viewport;
+    juce::Component listContent;
+
+    std::vector<RowWidgets> rows;
+    RowWidgets addRowWidgets;
+
+    LyricManager* lyricManager = nullptr;
+    int selectedRow = 0;
+    bool rebuilding = false;
+
+    static constexpr int rowHeight = 26;
+    static constexpr int rowGap = 2;
+    static constexpr int labelWidth = 32;
+    static constexpr int deleteBtnWidth = 24;
+    static constexpr int pad = 4;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricLineEditorComponent)
+};

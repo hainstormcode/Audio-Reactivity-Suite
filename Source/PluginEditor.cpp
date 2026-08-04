@@ -1,0 +1,899 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcessor& p)
+    : AudioProcessorEditor(&p), processor(p),
+      timeline(processor.getLyricManager())
+{
+    setSize(940, 780);
+    setResizable(true, true);
+    setResizeLimits(700, 580, 3280, 2340);
+
+    // CRT preview - added directly, no viewport wrapper
+    addAndMakeVisible(crtRenderer);
+
+    // Lyric line editor
+    addAndMakeVisible(lyricEditor);
+    lyricEditor.setLyricManager(&processor.getLyricManager());
+    lastSeenStateVersion = processor.getLyricManager().stateVersion.load();
+    lyricEditor.onLyricsChanged = [this]
+    {
+        timeline.refreshEvents();
+    };
+
+    // Timeline
+    addAndMakeVisible(timeline);
+    timeline.onEventTimingChanged = [this](int idx, double time) {
+        processor.getLyricManager().updateTiming(idx, time);
+    };
+
+    // Inspector inside viewport for scrollable settings
+    settingsViewport.setViewedComponent(&inspector, false);
+    settingsViewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+    settingsViewport.setScrollBarThickness(8);
+    addAndMakeVisible(settingsViewport);
+    inspector.attachToParameters(processor.getAPVTS());
+    inspector.onCustomFontSelected = [this](const juce::File& fontFile)
+    {
+        crtRenderer.setCustomFontFile(fontFile);
+    };
+
+    // Export button
+    addAndMakeVisible(exportButton);
+    exportButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a5a2a));
+    exportButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffaaffaa));
+    exportButton.onClick = [this]
+    {
+        showExportPanel = true;
+        exportPanel.setExportData(getCurrentCrtParams(), &processor.getLyricManager(), processor.getAudioSampleRate());
+        resized();
+        repaint();
+    };
+
+    // Export panel
+    addAndMakeVisible(exportPanel);
+    exportPanel.setVisible(false);
+    exportPanel.onBack = [this]
+    {
+        showExportPanel = false;
+        resized();
+        repaint();
+    };
+
+    // Fullscreen button
+    addAndMakeVisible(fullscreenButton);
+    fullscreenButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff4a3a6a));
+    fullscreenButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffccaaff));
+    fullscreenButton.onClick = [this]
+    {
+        previewFullscreen = !previewFullscreen;
+        fullscreenButton.setButtonText(previewFullscreen ? "Exit Fullscreen" : "Fullscreen");
+        resized();
+        repaint();
+    };
+
+    // Preset controls
+    addAndMakeVisible(presetSelector);
+    presetSelector.addListener(this);
+    refreshPresetList();
+
+    addAndMakeVisible(savePresetButton);
+    savePresetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a4a6a));
+    savePresetButton.onClick = [this] { openPresetDialog(true); };
+
+    addAndMakeVisible(loadPresetButton);
+    loadPresetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff4a3a2a));
+    loadPresetButton.onClick = [this] { openPresetDialog(false); };
+
+    addAndMakeVisible(deletePresetButton);
+    deletePresetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff6a2a2a));
+    deletePresetButton.onClick = [this]
+    {
+        auto name = presetSelector.getText();
+        presetManager.deletePreset(name);
+        refreshPresetList();
+    };
+
+    // Status
+    addAndMakeVisible(statusLabel);
+    statusLabel.setText("Type lyrics in boxes | Down Arrow = record timing | X = delete line",
+                       juce::dontSendNotification);
+    statusLabel.setJustificationType(juce::Justification::centred);
+    statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xff888888));
+    statusLabel.setFont(juce::FontOptions(11.0f));
+
+    wireParameters();
+    startTimerHz(15);
+    setWantsKeyboardFocus(true);
+}
+
+LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
+{
+    auto& apvts = processor.getAPVTS();
+    const juce::StringArray paramIds = {"glow","bloom","scanlines","warp","noise","chromatic",
+                                        "bg_brightness","text_size","text_brightness","opacity","shake","sensitivity",
+                                        "crt_static","static_brightness","font_choice","text_hue","text_saturation",
+                                        "render_scale",
+                                         "bg_rotation","bg_scale","bg_blur","tracking",
+                                        "camera_zoom","camera_rotation","spectrum_influence",
+                                        "bass_sens","mid_sens","treble_sens","color_tint",
+                                        "shadow_offset_x","shadow_offset_y","shadow_blur","shadow_brightness",
+                                        "film_grain","light_leak","light_leak_hue",
+                                        "line_spacing",
+                                        "resonance_amount","resonance_node_size","resonance_line_width","resonance_spring","resonance_damping"};
+    for (auto& id : paramIds)
+        apvts.removeParameterListener(id, this);
+
+    inspector.detachFromParameters();
+}
+
+void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
+{
+    class PresetNameDialog : public juce::Component, public juce::ListBoxModel
+    {
+    public:
+        PresetNameDialog(LyricVSTAudioProcessorEditor* ed, bool isSaveMode)
+            : editor(ed), saveMode(isSaveMode)
+        {
+            auto& presets = editor->presetManager.getPresets();
+            for (const auto& p : presets)
+            {
+                if (p.isFactory)
+                    factoryNames.add(p.name);
+                else
+                    userNames.add(p.name);
+            }
+            buildFlatList();
+
+            if (saveMode)
+            {
+                addAndMakeVisible(nameEditor);
+                nameEditor.setText("My Preset");
+                nameEditor.selectAll();
+                nameEditor.onReturnKey = [this] { dismiss(true); };
+
+                addAndMakeVisible(okBtn);
+                okBtn.setButtonText("Save");
+                okBtn.onClick = [this] { dismiss(true); };
+
+                addAndMakeVisible(cancelBtn);
+                cancelBtn.setButtonText("Cancel");
+                cancelBtn.onClick = [this] { dismiss(false); };
+            }
+            else
+            {
+                addAndMakeVisible(presetNameLabel);
+                presetNameLabel.setColour(juce::Label::textColourId, juce::Colours::white);
+
+                addAndMakeVisible(createdLabel);
+                createdLabel.setColour(juce::Label::textColourId, juce::Colour(0xffaaaaaa));
+
+                addAndMakeVisible(openInFinderBtn);
+                openInFinderBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff3a3a5a));
+                openInFinderBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+                openInFinderBtn.onClick = [this]
+                {
+                    int row = listBox.getSelectedRow();
+                    if (row < 0 || row >= flatItems.size() || flatItems.getReference(row).isHeader) return;
+                    auto name = flatItems.getReference(row).text;
+                    auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                        .getChildFile("Hainstorm").getChildFile("LyricVST").getChildFile("Presets");
+                    auto file = dir.getChildFile(name + ".xml");
+                    if (file.existsAsFile()) file.revealToUser();
+                };
+
+                addAndMakeVisible(loadPresetBtn);
+                loadPresetBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a5a2a));
+                loadPresetBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffaaffaa));
+                loadPresetBtn.onClick = [this] { loadSelectedPreset(); };
+
+                addAndMakeVisible(placeholderLabel);
+                placeholderLabel.setText("Select a preset", juce::dontSendNotification);
+                placeholderLabel.setColour(juce::Label::textColourId, juce::Colour(0xff666688));
+                placeholderLabel.setJustificationType(juce::Justification::centred);
+                presetNameLabel.setVisible(false);
+                createdLabel.setVisible(false);
+                openInFinderBtn.setVisible(false);
+                loadPresetBtn.setVisible(false);
+            }
+
+            addAndMakeVisible(listBox);
+            listBox.setModel(this);
+            listBox.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff12122a));
+            listBox.setColour(juce::ListBox::textColourId, juce::Colours::white);
+            listBox.setMultipleSelectionEnabled(false);
+        }
+
+        int getNumRows() override { return flatItems.size(); }
+
+        void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool rowIsSelected) override
+        {
+            if (row < 0 || row >= flatItems.size()) return;
+            const auto& item = flatItems.getReference(row);
+            if (rowIsSelected && !item.isHeader)
+            {
+                g.setColour(juce::Colour(0xff3355aa).withAlpha(0.35f));
+                g.fillRect(0, 0, width, height);
+            }
+            g.setColour(item.isHeader ? juce::Colour(0xffaaaaff) : juce::Colours::white.withAlpha(0.9f));
+            g.setFont(item.isHeader ? juce::Font(14.0f, juce::Font::bold) : juce::Font(13.0f));
+            int indent = item.isHeader ? 10 : 25;
+            g.drawText(item.text, indent, 0, width - indent - 10, height, juce::Justification::centredLeft);
+        }
+
+        void selectedRowsChanged(int) override
+        {
+            if (saveMode)
+            {
+                int row = listBox.getSelectedRow();
+                if (row >= 0 && row < flatItems.size() && !flatItems.getReference(row).isHeader)
+                    nameEditor.setText(flatItems.getReference(row).text, juce::dontSendNotification);
+                return;
+            }
+            int row = listBox.getSelectedRow();
+            if (row < 0 || row >= flatItems.size() || flatItems.getReference(row).isHeader)
+            {
+                presetNameLabel.setVisible(false);
+                createdLabel.setVisible(false);
+                openInFinderBtn.setVisible(false);
+                loadPresetBtn.setVisible(false);
+                placeholderLabel.setVisible(true);
+                return;
+            }
+
+            auto name = flatItems.getReference(row).text;
+            presetNameLabel.setText(name, juce::dontSendNotification);
+            presetNameLabel.setVisible(true);
+            loadPresetBtn.setVisible(true);
+            placeholderLabel.setVisible(false);
+
+            auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                .getChildFile("Hainstorm").getChildFile("LyricVST").getChildFile("Presets");
+            auto file = dir.getChildFile(name + ".xml");
+
+            if (file.existsAsFile())
+            {
+                auto modTime = file.getLastModificationTime();
+                createdLabel.setText("Modified: " + modTime.formatted("%b %d, %Y"), juce::dontSendNotification);
+                createdLabel.setVisible(true);
+                openInFinderBtn.setVisible(true);
+            }
+            else
+            {
+                createdLabel.setText("Built-in preset", juce::dontSendNotification);
+                createdLabel.setVisible(true);
+                openInFinderBtn.setVisible(false);
+            }
+        }
+
+        void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override
+        {
+            if (!saveMode && row >= 0 && row < flatItems.size() && !flatItems.getReference(row).isHeader)
+                loadSelectedPreset();
+        }
+
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(juce::Colour(0xCC000000));
+            auto panel = getLocalBounds().reduced(40).withSizeKeepingCentre(550, 520);
+            g.setColour(juce::Colour(0xff1a1a2e));
+            g.fillRoundedRectangle(panel.toFloat(), 12.0f);
+            g.setColour(juce::Colour(0xff3a3a5e));
+            g.drawRoundedRectangle(panel.toFloat(), 12.0f, 1.5f);
+
+            g.setColour(juce::Colours::white);
+            g.setFont(18.0f);
+            g.drawText(saveMode ? "Save Preset" : "Load Preset",
+                       panel.getX(), panel.getY() + 12, panel.getWidth(), 28, juce::Justification::centred);
+
+            if (saveMode)
+            {
+                g.setFont(14.0f);
+                g.drawText("Name:", panel.getX() + 20, panel.getY() + 52, 50, 24, juce::Justification::centredRight);
+            }
+            else
+            {
+                g.setColour(juce::Colour(0xff3a3a5e));
+                int dividerX = panel.getX() + 280;
+                g.drawLine((float)dividerX, (float)(panel.getY() + 50),
+                           (float)dividerX, (float)(panel.getBottom() - 15), 1.0f);
+            }
+        }
+
+        void resized() override
+        {
+            auto panel = getLocalBounds().reduced(40).withSizeKeepingCentre(550, 520);
+            if (saveMode)
+            {
+                nameEditor.setBounds(panel.getX() + 75, panel.getY() + 52, 230, 24);
+                okBtn.setBounds(panel.getX() + 100, panel.getY() + 84, 160, 26);
+                cancelBtn.setBounds(panel.getX() + 290, panel.getY() + 84, 160, 26);
+                listBox.setBounds(panel.getX() + 15, panel.getY() + 120, panel.getWidth() - 30, panel.getHeight() - 140);
+            }
+            else
+            {
+                auto listArea = juce::Rectangle<int>(panel.getX() + 15, panel.getY() + 50, 260, panel.getHeight() - 65);
+                auto detailArea = juce::Rectangle<int>(panel.getX() + 295, panel.getY() + 50, 240, panel.getHeight() - 65);
+
+                listBox.setBounds(listArea);
+
+                presetNameLabel.setBounds(detailArea.getX(), detailArea.getY() + 10, detailArea.getWidth(), 24);
+                createdLabel.setBounds(detailArea.getX(), detailArea.getY() + 40, detailArea.getWidth(), 18);
+                openInFinderBtn.setBounds(detailArea.getX() + 10, detailArea.getY() + 75, detailArea.getWidth() - 20, 28);
+                loadPresetBtn.setBounds(detailArea.getX() + 10, detailArea.getY() + 115, detailArea.getWidth() - 20, 32);
+                placeholderLabel.setBounds(detailArea.getX(), detailArea.getY() + 70, detailArea.getWidth(), 30);
+            }
+        }
+
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            auto panel = getLocalBounds().reduced(40).withSizeKeepingCentre(550, 520);
+            if (!panel.toFloat().contains(e.getPosition().toFloat()))
+                dismiss(false);
+        }
+
+        void dismiss(bool confirmed)
+        {
+            if (confirmed && saveMode)
+            {
+                auto name = nameEditor.getText();
+                if (name.isNotEmpty())
+                {
+                    bool exists = false;
+                    for (const auto& p : editor->presetManager.getPresets())
+                    {
+                        if (p.name == name) { exists = true; break; }
+                    }
+
+                    if (exists)
+                    {
+                        juce::NativeMessageBox::showOkCancelBox(
+                            juce::AlertWindow::WarningIcon,
+                            "Overwrite Preset?",
+                            "A preset named \"" + name + "\" already exists.\nDo you want to overwrite it?",
+                            editor,
+                            juce::ModalCallbackFunction::create([this, name](int result)
+                            {
+                                if (result == 1)
+                                {
+                                    performSave(name);
+                                    editor->showCrt();
+                                }
+                                delete this;
+                            }));
+                        return;
+                    }
+
+                    performSave(name);
+                }
+            }
+            editor->showCrt();
+            delete this;
+        }
+
+        void performSave(const juce::String& name)
+        {
+            VisualPreset p;
+            p.name = name;
+            p.glow = editor->glowParam.load(); p.bloom = editor->bloomParam.load();
+            p.scanlines = editor->scanlinesParam.load(); p.warp = editor->warpParam.load();
+            p.noise = editor->noiseParam.load(); p.chromatic = editor->chromaticParam.load();
+            p.bgBrightness = editor->bgBrightnessParam.load(); p.textSize = editor->textSizeParam.load();
+            p.opacity = editor->opacityParam.load(); p.shake = editor->shakeParam.load();
+            p.sensitivity = editor->sensitivityParam.load();
+            p.textHue = editor->textHueParam.load(); p.textSaturation = editor->textSaturationParam.load();
+            p.textBrightness = editor->textBrightnessParam.load();
+            p.tracking = editor->trackingParam.load();
+            p.crtStatic = editor->crtStaticParam.load(); p.staticBrightness = editor->staticBrightnessParam.load();
+            p.cameraZoom = editor->cameraZoomParam.load(); p.cameraRotation = editor->cameraRotationParam.load();
+            p.bassSens = editor->bassSensParam.load(); p.midSens = editor->midSensParam.load();
+            p.trebleSens = editor->trebleSensParam.load(); p.spectrumInfluence = editor->spectrumInfluenceParam.load();
+            p.bgRotation = editor->bgRotationParam.load(); p.bgScale = editor->bgScaleParam.load();
+            p.bgBlur = editor->bgBlurParam.load();
+            p.shadowOffsetX = editor->shadowOffsetXParam.load(); p.shadowOffsetY = editor->shadowOffsetYParam.load();
+            p.shadowBlur = editor->shadowBlurParam.load(); p.shadowBrightness = editor->shadowBrightnessParam.load();
+            p.filmGrain = editor->filmGrainParam.load();
+            p.lightLeak = editor->lightLeakParam.load(); p.lightLeakHue = editor->lightLeakHueParam.load();
+            p.colorTint = editor->colorTintParam.load(); p.lineSpacing = editor->lineSpacingParam.load();
+            p.resonanceAmount = editor->resonanceAmountParam.load();
+            p.resonanceNodeSize = editor->resonanceNodeSizeParam.load();
+            p.resonanceLineWidth = editor->resonanceLineWidthParam.load();
+            p.resonanceSpring = editor->resonanceSpringParam.load();
+            p.resonanceDamping = editor->resonanceDampingParam.load();
+            editor->presetManager.savePreset(p);
+            editor->refreshPresetList();
+            int id = 1;
+            for (const auto& preset : editor->presetManager.getPresets())
+            {
+                if (preset.name == name) { editor->presetSelector.setSelectedId(id, juce::dontSendNotification); break; }
+                ++id;
+            }
+        }
+
+    private:
+        struct FlatItem { juce::String text; bool isHeader = false; };
+        juce::Array<FlatItem> flatItems;
+        juce::StringArray factoryNames, userNames;
+        bool saveMode;
+
+        void buildFlatList()
+        {
+            flatItems.clear();
+            if (factoryNames.size() > 0)
+            {
+                flatItems.add({ "Factory Presets", true });
+                for (const auto& n : factoryNames)
+                    flatItems.add({ n, false });
+            }
+            if (userNames.size() > 0)
+            {
+                flatItems.add({ "User Presets", true });
+                for (const auto& n : userNames)
+                    flatItems.add({ n, false });
+            }
+        }
+
+        void loadSelectedPreset()
+        {
+            int row = listBox.getSelectedRow();
+            if (row < 0 || row >= flatItems.size() || flatItems.getReference(row).isHeader) return;
+            auto name = flatItems.getReference(row).text;
+            auto preset = editor->presetManager.getPresetByName(name);
+            editor->loadPreset(preset);
+            int id = 1;
+            for (const auto& p : editor->presetManager.getPresets())
+            {
+                if (p.name == name) { editor->presetSelector.setSelectedId(id, juce::dontSendNotification); break; }
+                ++id;
+            }
+            editor->showCrt();
+            delete this;
+        }
+
+        juce::TextEditor nameEditor;
+        juce::TextButton okBtn, cancelBtn;
+        juce::ListBox listBox;
+        juce::Label presetNameLabel, createdLabel, placeholderLabel;
+        juce::TextButton openInFinderBtn{"Open in Finder"};
+        juce::TextButton loadPresetBtn{"Load Preset"};
+        LyricVSTAudioProcessorEditor* editor;
+    };
+
+    auto* dialog = new PresetNameDialog(this, saveMode);
+    dialog->setBounds(getLocalBounds());
+    crtRenderer.setVisible(false);
+    addAndMakeVisible(dialog);
+    dialog->toFront(true);
+}
+
+void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    g.fillAll(juce::Colour(0xff1a1a1a));
+
+    auto bounds = getLocalBounds();
+    int dividerY = (int)(bounds.getHeight() * 0.55f);
+    g.setColour(juce::Colour(0xff333333));
+    g.drawLine(0.0f, (float)dividerY, (float)bounds.getWidth(), (float)dividerY, 1.0f);
+
+    g.setColour(juce::Colour(0xff888888));
+    g.setFont(juce::FontOptions(10.0f));
+    g.drawText("PRESET", 5, 5, 40, 16, juce::Justification::centredLeft, false);
+
+    // Draw a border around the preview area so it's obvious
+    auto previewBounds = crtRenderer.getBounds();
+    g.setColour(juce::Colour(0xff444444));
+    g.drawRect(previewBounds.toFloat(), 1.0f);
+}
+
+void LyricVSTAudioProcessorEditor::resized()
+{
+    auto bounds = getLocalBounds();
+
+    if (previewFullscreen)
+    {
+        crtRenderer.setBounds(bounds);
+        fullscreenButton.setBounds(bounds.getWidth() - 130, 5, 120, 24);
+        lyricEditor.setVisible(false);
+        timeline.setVisible(false);
+        settingsViewport.setVisible(false);
+        presetSelector.setVisible(false);
+        savePresetButton.setVisible(false);
+        loadPresetButton.setVisible(false);
+        deletePresetButton.setVisible(false);
+        statusLabel.setVisible(false);
+        exportButton.setVisible(false);
+        exportPanel.setVisible(false);
+        return;
+    }
+
+    if (showExportPanel)
+    {
+        crtRenderer.setVisible(false);
+        lyricEditor.setVisible(false);
+        timeline.setVisible(false);
+        settingsViewport.setVisible(false);
+        presetSelector.setVisible(false);
+        savePresetButton.setVisible(false);
+        loadPresetButton.setVisible(false);
+        deletePresetButton.setVisible(false);
+        statusLabel.setVisible(false);
+        exportButton.setVisible(false);
+        fullscreenButton.setVisible(false);
+        exportPanel.setVisible(true);
+        exportPanel.setBounds(bounds.reduced(10));
+        return;
+    }
+
+    crtRenderer.setVisible(true);
+    lyricEditor.setVisible(true);
+    timeline.setVisible(true);
+    settingsViewport.setVisible(true);
+    presetSelector.setVisible(true);
+    savePresetButton.setVisible(true);
+    loadPresetButton.setVisible(true);
+    deletePresetButton.setVisible(true);
+    statusLabel.setVisible(true);
+    exportButton.setVisible(true);
+    fullscreenButton.setVisible(true);
+    exportPanel.setVisible(false);
+
+    int dividerY = (int)(bounds.getHeight() * 0.55f);
+
+    // Top panel
+    auto topArea = bounds.withHeight(dividerY).reduced(5);
+    int inspectorWidth = 220;
+
+    // Preset bar at top
+    auto presetBar = topArea.removeFromTop(24);
+    presetBar.removeFromLeft(45);
+    deletePresetButton.setBounds(presetBar.removeFromRight(30));
+    savePresetButton.setBounds(presetBar.removeFromRight(40).removeFromRight(45));
+    loadPresetButton.setBounds(presetBar.removeFromRight(40).removeFromRight(45));
+    presetSelector.setBounds(presetBar);
+
+    // Preview on the right, lyrics on the left
+    int previewWidth = (int)(topArea.getWidth() * 0.65f);
+    auto previewArea = topArea.removeFromRight(previewWidth);
+    crtRenderer.setBounds(previewArea);
+    lyricEditor.setBounds(topArea);
+
+    // Bottom panel
+    auto bottomArea = bounds.withTop(dividerY + 1).reduced(5);
+    bottomArea.removeFromBottom(24);
+
+    auto timelineArea = bottomArea.removeFromLeft(bottomArea.getWidth() - inspectorWidth);
+    timeline.setBounds(timelineArea);
+
+    settingsViewport.setBounds(bottomArea);
+    // Account for vertical scrollbar (8px) so inspector never triggers horizontal scroll
+    int vpContentWidth = settingsViewport.getWidth() - 8;
+    inspector.setSize(vpContentWidth, inspector.getContentHeight());
+
+    // Status + export + fullscreen buttons at bottom
+    auto statusBar = bounds.removeFromBottom(24).reduced(5, 0);
+    fullscreenButton.setBounds(statusBar.removeFromRight(100));
+    statusBar.removeFromRight(5);
+    exportButton.setBounds(statusBar.removeFromRight(120));
+    statusBar.removeFromRight(5);
+    statusLabel.setBounds(statusBar);
+}
+
+void LyricVSTAudioProcessorEditor::timerCallback()
+{
+    // Check if LyricManager state changed (e.g. from setStateInformation)
+    int currentVersion = processor.getLyricManager().stateVersion.load();
+    if (currentVersion != lastSeenStateVersion)
+    {
+        lastSeenStateVersion = currentVersion;
+        lyricEditor.rebuild();
+        timeline.refreshEvents();
+    }
+
+    auto& analyzer = processor.getAnalyzer();
+    float bass = analyzer.getBassLevel();
+    float mid = analyzer.getMidLevel();
+    float treble = analyzer.getTrebleLevel();
+    float rms = analyzer.getRMS();
+
+    crtRenderer.setAudioData(bass, mid, treble, rms);
+
+    const auto& events = processor.getLyricManager().getEvents();
+    bool isPlaying = false;
+    double currentTime = 0.0;
+
+    if (auto* playHead = processor.getPlayHead())
+    {
+        if (auto position = playHead->getPosition())
+        {
+            isPlaying = position->getIsPlaying();
+            auto timeInSeconds = position->getTimeInSeconds();
+            if (timeInSeconds.hasValue())
+            {
+                currentTime = *timeInSeconds;
+                timeline.setPlayheadPosition(currentTime);
+            }
+        }
+    }
+
+    if (showExportPanel && exportPanel.isCaching() && isPlaying)
+    {
+        exportPanel.feedAudioData(currentTime, bass, mid, treble, rms);
+        exportPanel.feedRawAudio(processor.getAndClearRawAudio());
+    }
+
+    // Poll for down arrow - works regardless of which component has focus
+    bool isDownNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
+    if (isDownNow && !wasDownArrowDown && isPlaying && !events.empty())
+    {
+        processor.getLyricManager().updateTiming(recordingIndex, currentTime);
+        recordingIndex++;
+        if (recordingIndex >= (int)events.size())
+            recordingIndex = 0;
+        timeline.refreshEvents();
+        lyricEditor.selectRow(recordingIndex, false);
+        statusLabel.setText("Recorded " + juce::String(recordingIndex) + "/" +
+                           juce::String((int)events.size()),
+                           juce::dontSendNotification);
+    }
+    wasDownArrowDown = isDownNow;
+
+    if (isPlaying && !events.empty())
+    {
+        int idx = processor.getLyricManager().getActiveLyricIndex(currentTime);
+        if (idx >= 0 && idx < (int)events.size())
+        {
+            lastLyricText = events[idx].text;
+            crtRenderer.setLyricText(events[idx].text);
+        }
+        else
+        {
+            lastLyricText.clear();
+            crtRenderer.setLyricText("");
+        }
+    }
+    else
+    {
+        // Frozen on last lyric, or placeholder if no lyrics yet
+        if (lastLyricText.isNotEmpty())
+            crtRenderer.setLyricText(lastLyricText);
+        else if (!events.empty())
+            crtRenderer.setLyricText(events[0].text);
+        else
+            crtRenderer.setLyricText("LYRIC VST");
+    }
+
+    if (exportPanel.isExportActive())
+    {
+        statusLabel.setText("Exporting... DO NOT CLOSE PLUGIN WINDOW",
+                           juce::dontSendNotification);
+        exportButton.setEnabled(false);
+    }
+    else
+    {
+        exportButton.setEnabled(true);
+    }
+
+    updateCrtParams();
+
+    // Resonance animation: extract nodes when text changes, update physics
+    float resAmount = resonanceAmountParam.load();
+    if (resAmount > 0.01f && lastLyricText.isNotEmpty())
+    {
+        if (lastLyricText != lastResonanceText)
+        {
+            lastResonanceText = lastLyricText;
+            int rw = std::max((int)(crtRenderer.getBounds().getWidth() * crtRenderer.getRenderScale()), 32);
+            int rh = std::max((int)(crtRenderer.getBounds().getHeight() * crtRenderer.getRenderScale()), 32);
+            auto textImg = CrtRenderer::renderTextToImage(lastLyricText, rw, rh, getCurrentCrtParams());
+            resonanceEngine.extractNodesFromText(textImg, rw, rh);
+        }
+        resonanceEngine.update(bass, mid, treble, 1.0f / 15.0f,
+                               resonanceSpringParam.load(), resonanceDampingParam.load(),
+                               resonanceNodeSizeParam.load());
+        crtRenderer.setResonanceData(resonanceEngine.getNodes(), resonanceEngine.getEdges(),
+                                     resAmount, resonanceNodeSizeParam.load(), resonanceLineWidthParam.load());
+    }
+    else
+    {
+        crtRenderer.setResonanceData({}, {}, 0.0f, 0.0f, 0.0f);
+        lastResonanceText.clear();
+    }
+}
+
+void LyricVSTAudioProcessorEditor::parameterChanged(const juce::String& parameterID, float newValue)
+{
+    if (parameterID == "glow") glowParam.store(newValue);
+    else if (parameterID == "bloom") bloomParam.store(newValue);
+    else if (parameterID == "scanlines") scanlinesParam.store(newValue);
+    else if (parameterID == "warp") warpParam.store(newValue);
+    else if (parameterID == "noise") noiseParam.store(newValue);
+    else if (parameterID == "chromatic") chromaticParam.store(newValue);
+    else if (parameterID == "bg_brightness") bgBrightnessParam.store(newValue);
+    else if (parameterID == "text_size") textSizeParam.store(newValue);
+    else if (parameterID == "opacity") opacityParam.store(newValue);
+    else if (parameterID == "shake") shakeParam.store(newValue);
+    else if (parameterID == "sensitivity") sensitivityParam.store(newValue);
+    else if (parameterID == "crt_static") crtStaticParam.store(newValue);
+    else if (parameterID == "static_brightness") staticBrightnessParam.store(newValue);
+    else if (parameterID == "text_brightness") textBrightnessParam.store(newValue);
+    else if (parameterID == "font_choice") fontChoiceParam.store(newValue);
+    else if (parameterID == "text_hue") textHueParam.store(newValue);
+    else if (parameterID == "text_saturation") textSaturationParam.store(newValue);
+    else if (parameterID == "render_scale")
+    {
+        renderScaleParam.store(newValue);
+        crtRenderer.setRenderScale(newValue);
+    }
+    else if (parameterID == "bg_rotation") bgRotationParam.store(newValue);
+    else if (parameterID == "bg_scale") bgScaleParam.store(newValue);
+    else if (parameterID == "bg_blur") bgBlurParam.store(newValue);
+    else if (parameterID == "tracking") trackingParam.store(newValue);
+    else if (parameterID == "camera_zoom") cameraZoomParam.store(newValue);
+    else if (parameterID == "camera_rotation") cameraRotationParam.store(newValue);
+    else if (parameterID == "spectrum_influence") spectrumInfluenceParam.store(newValue);
+    else if (parameterID == "bass_sens") bassSensParam.store(newValue);
+    else if (parameterID == "mid_sens") midSensParam.store(newValue);
+    else if (parameterID == "treble_sens") trebleSensParam.store(newValue);
+    else if (parameterID == "color_tint") colorTintParam.store(newValue);
+    else if (parameterID == "shadow_offset_x") shadowOffsetXParam.store(newValue);
+    else if (parameterID == "shadow_offset_y") shadowOffsetYParam.store(newValue);
+    else if (parameterID == "shadow_blur") shadowBlurParam.store(newValue);
+    else if (parameterID == "shadow_brightness") shadowBrightnessParam.store(newValue);
+    else if (parameterID == "film_grain") filmGrainParam.store(newValue);
+    else if (parameterID == "light_leak") lightLeakParam.store(newValue);
+    else if (parameterID == "light_leak_hue") lightLeakHueParam.store(newValue);
+    else if (parameterID == "line_spacing") lineSpacingParam.store(newValue);
+    else if (parameterID == "resonance_amount") resonanceAmountParam.store(newValue);
+    else if (parameterID == "resonance_node_size") resonanceNodeSizeParam.store(newValue);
+    else if (parameterID == "resonance_line_width") resonanceLineWidthParam.store(newValue);
+    else if (parameterID == "resonance_spring") resonanceSpringParam.store(newValue);
+    else if (parameterID == "resonance_damping") resonanceDampingParam.store(newValue);
+}
+
+void LyricVSTAudioProcessorEditor::comboBoxChanged(juce::ComboBox* combo)
+{
+    auto name = combo->getText();
+    if (name.isNotEmpty())
+    {
+        auto preset = presetManager.getPresetByName(name);
+        loadPreset(preset);
+    }
+}
+
+void LyricVSTAudioProcessorEditor::wireParameters()
+{
+    auto& apvts = processor.getAPVTS();
+    const juce::StringArray paramIds = {"glow","bloom","scanlines","warp","noise","chromatic",
+                                        "bg_brightness","text_size","text_brightness","opacity","shake","sensitivity",
+                                        "crt_static","static_brightness","font_choice","text_hue","text_saturation",
+                                        "render_scale",
+                                         "bg_rotation","bg_scale","bg_blur","tracking",
+                                        "camera_zoom","camera_rotation","spectrum_influence",
+                                        "bass_sens","mid_sens","treble_sens","color_tint",
+                                        "shadow_offset_x","shadow_offset_y","shadow_blur","shadow_brightness",
+                                        "film_grain","light_leak","light_leak_hue",
+                                        "line_spacing",
+                                        "resonance_amount","resonance_node_size","resonance_line_width","resonance_spring","resonance_damping"};
+    for (auto& id : paramIds)
+    {
+        apvts.addParameterListener(id, this);
+        if (auto* rangedParam = dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter(id)))
+            parameterChanged(id, rangedParam->convertFrom0to1(rangedParam->getValue()));
+    }
+}
+
+CrtParams LyricVSTAudioProcessorEditor::getCurrentCrtParams()
+{
+    CrtParams p;
+    p.glow = glowParam.load();
+    p.bloom = bloomParam.load();
+    p.scanlines = scanlinesParam.load();
+    p.warp = warpParam.load();
+    p.noise = noiseParam.load();
+    p.chromatic = chromaticParam.load();
+    p.bgBrightness = bgBrightnessParam.load();
+    p.textSize = textSizeParam.load();
+    p.textBrightness = textBrightnessParam.load();
+    p.opacity = opacityParam.load();
+    p.shake = shakeParam.load();
+    p.sensitivity = sensitivityParam.load();
+    p.crtStatic = crtStaticParam.load();
+    p.staticBrightness = staticBrightnessParam.load();
+    p.fontChoice = (int)fontChoiceParam.load();
+    p.textHue = textHueParam.load();
+    p.textSaturation = textSaturationParam.load();
+    p.bgRotation = bgRotationParam.load();
+    p.bgScale = bgScaleParam.load();
+    p.bgBlur = bgBlurParam.load();
+    p.tracking = trackingParam.load();
+    p.cameraZoom = cameraZoomParam.load();
+    p.cameraRotation = cameraRotationParam.load();
+    p.spectrumInfluence = spectrumInfluenceParam.load();
+    p.bassSens = bassSensParam.load();
+    p.midSens = midSensParam.load();
+    p.trebleSens = trebleSensParam.load();
+    p.colorTint = colorTintParam.load();
+    p.shadowOffsetX = shadowOffsetXParam.load();
+    p.shadowOffsetY = shadowOffsetYParam.load();
+    p.shadowBlur = shadowBlurParam.load();
+    p.shadowBrightness = shadowBrightnessParam.load();
+    p.filmGrain = filmGrainParam.load();
+    p.lightLeak = lightLeakParam.load();
+    p.lightLeakHue = lightLeakHueParam.load();
+    p.lineSpacing = lineSpacingParam.load();
+    p.resonanceAmount = resonanceAmountParam.load();
+    p.resonanceNodeSize = resonanceNodeSizeParam.load();
+    p.resonanceLineWidth = resonanceLineWidthParam.load();
+    p.resonanceSpring = resonanceSpringParam.load();
+    p.resonanceDamping = resonanceDampingParam.load();
+    return p;
+}
+
+void LyricVSTAudioProcessorEditor::updateCrtParams()
+{
+    crtRenderer.setParams(getCurrentCrtParams());
+}
+
+void LyricVSTAudioProcessorEditor::refreshPresetList()
+{
+    presetSelector.clear();
+    int id = 1;
+    for (auto& p : presetManager.getPresets())
+    {
+        presetSelector.addItem(p.name, id++);
+    }
+    if (presetSelector.getNumItems() > 0)
+        presetSelector.setSelectedId(1, juce::dontSendNotification);
+}
+
+void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
+{
+    auto& apvts = processor.getAPVTS();
+
+    auto setParam = [&](const juce::String& id, float val)
+    {
+        if (auto* param = apvts.getParameter(id))
+            param->setValueNotifyingHost(param->convertTo0to1(val));
+    };
+
+    setParam("glow", preset.glow);
+    setParam("bloom", preset.bloom);
+    setParam("scanlines", preset.scanlines);
+    setParam("warp", preset.warp);
+    setParam("noise", preset.noise);
+    setParam("chromatic", preset.chromatic);
+    setParam("bg_brightness", preset.bgBrightness);
+    setParam("text_size", preset.textSize);
+    setParam("opacity", preset.opacity);
+    setParam("shake", preset.shake);
+    setParam("sensitivity", preset.sensitivity);
+    setParam("text_hue", preset.textHue);
+    setParam("text_saturation", preset.textSaturation);
+    setParam("text_brightness", preset.textBrightness);
+    setParam("tracking", preset.tracking);
+    setParam("crt_static", preset.crtStatic);
+    setParam("static_brightness", preset.staticBrightness);
+    setParam("camera_zoom", preset.cameraZoom);
+    setParam("camera_rotation", preset.cameraRotation);
+    setParam("bass_sens", preset.bassSens);
+    setParam("mid_sens", preset.midSens);
+    setParam("treble_sens", preset.trebleSens);
+    setParam("spectrum_influence", preset.spectrumInfluence);
+    setParam("bg_rotation", preset.bgRotation);
+    setParam("bg_scale", preset.bgScale);
+    setParam("bg_blur", preset.bgBlur);
+    setParam("shadow_offset_x", preset.shadowOffsetX);
+    setParam("shadow_offset_y", preset.shadowOffsetY);
+    setParam("shadow_blur", preset.shadowBlur);
+    setParam("shadow_brightness", preset.shadowBrightness);
+    setParam("film_grain", preset.filmGrain);
+    setParam("light_leak", preset.lightLeak);
+    setParam("light_leak_hue", preset.lightLeakHue);
+    setParam("color_tint", preset.colorTint);
+    setParam("line_spacing", preset.lineSpacing);
+    setParam("resonance_amount", preset.resonanceAmount);
+    setParam("resonance_node_size", preset.resonanceNodeSize);
+    setParam("resonance_line_width", preset.resonanceLineWidth);
+    setParam("resonance_spring", preset.resonanceSpring);
+    setParam("resonance_damping", preset.resonanceDamping);
+}

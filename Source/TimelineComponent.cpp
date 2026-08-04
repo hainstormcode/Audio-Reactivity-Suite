@@ -78,9 +78,10 @@ void TimelineComponent::paint(juce::Graphics& g)
         juce::Colour bgColour = isHighlighted
             ? juce::Colour(0xff4488cc)
             : juce::Colour(0xff333333);
-        juce::Colour borderColour = isHighlighted
-            ? juce::Colour(0xff66aaff)
-            : juce::Colour(0xff555555);
+        juce::Colour borderColour = (i == selectedEventIndex)
+            ? juce::Colour(0xffaaffff)
+            : isHighlighted ? juce::Colour(0xff66aaff)
+                            : juce::Colour(0xff555555);
 
         g.setColour(bgColour);
         g.fillRoundedRectangle(eventBounds.toFloat(), 3.0f);
@@ -168,6 +169,11 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
     int eventIdx = getEventAtPosition(e.getPosition());
     if (eventIdx >= 0)
     {
+        selectedEventIndex = eventIdx;
+        if (onEventSelected)
+            onEventSelected(eventIdx);
+        repaint();
+
         dragMode = getDragModeAtPosition(e.getPosition(), eventIdx);
         dragEventIndex = eventIdx;
         dragStartTime = getTimeAtX(e.getPosition().getX());
@@ -232,12 +238,10 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
     int eventIdx = getEventAtPosition(e.getPosition());
     if (eventIdx >= 0)
     {
-        // Double-click to reset timing
-        auto& events = lyricManager.getEditableEvents();
-        events[eventIdx].startTime = 0.0;
-        events[eventIdx].duration = 0.0;
-        if (onEventTimingChanged)
-            onEventTimingChanged(eventIdx, 0.0);
+        // Double-click to clear the timing assignment
+        lyricManager.clearTiming(eventIdx);
+        selectedEventIndex = eventIdx;
+        repaint();
     }
 }
 
@@ -288,6 +292,15 @@ void TimelineComponent::setTotalDuration(double duration)
 void TimelineComponent::refreshEvents()
 {
     repaint();
+}
+
+void TimelineComponent::selectEvent(int index)
+{
+    if (index >= 0 && index < (int)lyricManager.getEvents().size())
+    {
+        selectedEventIndex = index;
+        repaint();
+    }
 }
 
 double TimelineComponent::getTimeAtX(int x) const

@@ -56,9 +56,9 @@ private:
 
     juce::Label statusLabel;
     
-    int recordingIndex = 0;
     juce::String lastLyricText;
     bool wasDownArrowDown = false;
+    bool wasDeleteDown = false;
     int lastSeenStateVersion = 0;
     bool localLyricChange = false;
 

@@ -44,9 +44,51 @@ void LyricManager::updateTiming(int index, double startTime)
         {
             events[index - 1].duration = startTime - events[index - 1].startTime;
         }
-        
+
+        // Update own duration from the next assigned event, if any
+        if (index + 1 < (int)events.size() && events[index + 1].startTime >= 0.0)
+        {
+            events[index].duration = events[index + 1].startTime - startTime;
+        }
+
         syncToState();
     }
+}
+
+void LyricManager::clearTiming(int index)
+{
+    if (index >= 0 && index < (int)events.size())
+    {
+        events[index].startTime = -1.0;
+        events[index].duration = 0.0;
+
+        // Bridge the previous event's duration to the next assigned event, if any
+        if (index > 0 && events[index - 1].startTime >= 0.0)
+        {
+            double nextStart = -1.0;
+            for (int j = index; j < (int)events.size(); ++j)
+            {
+                if (events[j].startTime >= 0.0)
+                {
+                    nextStart = events[j].startTime;
+                    break;
+                }
+            }
+            events[index - 1].duration = (nextStart >= 0.0)
+                ? nextStart - events[index - 1].startTime
+                : 0.0;
+        }
+
+        syncToState();
+    }
+}
+
+int LyricManager::getFirstUnassignedIndex() const
+{
+    for (int i = 0; i < (int)events.size(); ++i)
+        if (events[i].startTime < 0.0)
+            return i;
+    return -1;
 }
 
 int LyricManager::getActiveLyricIndex(double currentTime) const

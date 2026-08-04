@@ -26,11 +26,14 @@ public:
     void setPlayheadPosition(double timeInSeconds);
     void setTotalDuration(double duration);
     void refreshEvents();
+    void selectEvent(int index);
 
     double getTimeAtX(int x) const;
     int getXAtTime(double time) const;
+    int getSelectedEventIndex() const { return selectedEventIndex; }
 
     std::function<void(int eventIndex, double newStartTime)> onEventTimingChanged;
+    std::function<void(int eventIndex)> onEventSelected;
 
 private:
     LyricManager& lyricManager;
@@ -42,6 +45,7 @@ private:
     double pixelsPerSecond = 10.0;
     double viewOffset = 0.0;
     bool userIsZooming = false;
+    int selectedEventIndex = -1;
 
     enum class DragMode { None, MoveEvent, ResizeStart, ResizeEnd };
     DragMode dragMode = DragMode::None;

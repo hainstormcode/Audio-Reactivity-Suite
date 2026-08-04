@@ -27,6 +27,9 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     timeline.onEventTimingChanged = [this](int idx, double time) {
         processor.getLyricManager().updateTiming(idx, time);
     };
+    timeline.onEventSelected = [this](int idx) {
+        lyricEditor.selectRow(idx, false);
+    };
 
     // Inspector inside viewport for scrollable settings
     settingsViewport.setViewedComponent(&inspector, false);
@@ -632,17 +635,42 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     bool isDownNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
     if (isDownNow && !wasDownArrowDown && isPlaying && !events.empty())
     {
-        processor.getLyricManager().updateTiming(recordingIndex, currentTime);
-        recordingIndex++;
-        if (recordingIndex >= (int)events.size())
-            recordingIndex = 0;
-        timeline.refreshEvents();
-        lyricEditor.selectRow(recordingIndex, false);
-        statusLabel.setText("Recorded " + juce::String(recordingIndex) + "/" +
-                           juce::String((int)events.size()),
-                           juce::dontSendNotification);
+        int idx = processor.getLyricManager().getFirstUnassignedIndex();
+        if (idx >= 0)
+        {
+            processor.getLyricManager().updateTiming(idx, currentTime);
+            timeline.refreshEvents();
+            timeline.selectEvent(idx);
+            lyricEditor.selectRow(idx, false);
+            statusLabel.setText("Recorded word " + juce::String(idx + 1) + "/" +
+                               juce::String((int)events.size()),
+                               juce::dontSendNotification);
+        }
     }
     wasDownArrowDown = isDownNow;
+
+    // Poll for backspace/delete - clears the time assignment of the selected word.
+    // Ignored while typing in a text editor.
+    bool isDeleteNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::backspaceKey)
+                    || juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::deleteKey);
+    if (isDeleteNow && !wasDeleteDown)
+    {
+        auto* focused = juce::Component::getCurrentlyFocusedComponent();
+        bool typingInTextEditor = (dynamic_cast<juce::TextEditor*>(focused) != nullptr);
+        if (!typingInTextEditor)
+        {
+            int idx = lyricEditor.getSelectedRow();
+            if (idx >= 0 && idx < (int)events.size() && events[idx].startTime >= 0.0)
+            {
+                processor.getLyricManager().clearTiming(idx);
+                timeline.refreshEvents();
+                statusLabel.setText("Cleared timing for word " + juce::String(idx + 1) + "/" +
+                                   juce::String((int)events.size()),
+                                   juce::dontSendNotification);
+            }
+        }
+    }
+    wasDeleteDown = isDeleteNow;
 
     if (isPlaying && !events.empty())
     {

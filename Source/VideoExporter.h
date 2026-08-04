@@ -12,7 +12,6 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswscale/swscale.h>
-#include <libswresample/swresample.h>
 }
 
 struct CachedAudioSample
@@ -78,20 +77,18 @@ private:
     AVPacket* packet = nullptr;
     int64_t frameCount = 0;
 
-    // Audio encoding
-    AVCodecContext* audioCodecContext = nullptr;
-    AVStream* audioStream = nullptr;
-    AVFrame* audioFrame = nullptr;
-    AVPacket* audioPacket = nullptr;
+    // Audio data captured during caching, bound in after video export via ffmpeg
     std::vector<float> rawAudioData;
     double audioSampleRate = 44100.0;
-    int64_t audioSampleCount = 0;
 
     bool openEncoder(const ExportSettings& settings);
     bool writeHeader();
     bool encodeAndWriteFrame(const uint8_t* pixels, int width, int height);
-    bool encodeAndWriteAudioSamples();
     void closeEncoder();
+    bool writeAudioWav(const juce::String& path, double durationSeconds);
+    void bindAudioWithFfmpeg(const juce::String& videoPath, const juce::String& wavPath,
+                             const juce::String& outputPath, double durationSeconds,
+                             std::function<void(float)> onProgress);
 
     void renderFrameToBuffer(uint8_t* buffer, int width, int height,
                              double timeSeconds,

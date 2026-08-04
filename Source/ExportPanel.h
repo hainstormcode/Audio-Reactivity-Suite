@@ -26,6 +26,7 @@ public:
 
     std::function<void()> onBack;
     std::function<void(float)> onProgress;
+    std::function<void()> onCacheStart;
 
 private:
     enum class CacheState { Idle, Caching, Ready, Exporting };

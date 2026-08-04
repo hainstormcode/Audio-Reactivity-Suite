@@ -36,6 +36,7 @@ public:
     AudioAnalyzer& getAnalyzer() { return analyzer; }
     juce::AudioProcessorValueTreeState& getAPVTS() { return parameters; }
     std::vector<float> getAndClearRawAudio();
+    void clearRawAudio();
     double getAudioSampleRate() const { return getSampleRate(); }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

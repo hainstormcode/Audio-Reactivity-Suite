@@ -59,6 +59,10 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         resized();
         repaint();
     };
+    exportPanel.onCacheStart = [this]
+    {
+        processor.clearRawAudio();
+    };
 
     // Fullscreen button
     addAndMakeVisible(fullscreenButton);

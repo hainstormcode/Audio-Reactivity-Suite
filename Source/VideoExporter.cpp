@@ -5,8 +5,6 @@
 
 extern "C" {
 #include <libavutil/opt.h>
-#include <libavutil/channel_layout.h>
-#include <libavutil/samplefmt.h>
 }
 
 VideoExporter::VideoExporter()
@@ -42,11 +40,6 @@ void VideoExporter::startExport(const ExportSettings& settings,
         frame = nullptr;
         packet = nullptr;
         frameCount = 0;
-        audioCodecContext = nullptr;
-        audioStream = nullptr;
-        audioFrame = nullptr;
-        audioPacket = nullptr;
-        audioSampleCount = 0;
     }
 
     exporting.store(true);
@@ -60,11 +53,24 @@ void VideoExporter::startExport(const ExportSettings& settings,
     cachedStartTime = cacheStartTimeIn;
     cachedEndTime = cacheEndTimeIn;
 
-    exportThread = std::thread([this, settings, eventsCopy = std::move(eventsCopy), crtParams, onProgress]() mutable
+    ExportSettings exportSettings = settings;
+
+    exportThread = std::thread([this, exportSettings, eventsCopy = std::move(eventsCopy), crtParams, onProgress]() mutable
     {
+        double totalDuration = 30.0;
+        if (!eventsCopy.empty())
+        {
+            totalDuration = eventsCopy.back().startTime + eventsCopy.back().duration + 2.0;
+        }
+
+        juce::File finalFile(exportSettings.outputPath);
+        juce::File tempVideo = finalFile.getSiblingFile("lyricvst_tmp_video.mp4");
+        juce::File tempWav = finalFile.getSiblingFile("lyricvst_tmp_audio.wav");
+        exportSettings.outputPath = tempVideo.getFullPathName();
+
         {
             std::lock_guard<std::mutex> lock(encoderMutex);
-            if (!openEncoder(settings))
+            if (!openEncoder(exportSettings))
             {
                 closeEncoder();
                 exporting.store(false);
@@ -79,15 +85,9 @@ void VideoExporter::startExport(const ExportSettings& settings,
             }
         }
 
-        double totalDuration = 30.0;
-        if (!eventsCopy.empty())
-        {
-            totalDuration = eventsCopy.back().startTime + eventsCopy.back().duration + 2.0;
-        }
-
-        int totalFrames = (int)(totalDuration * settings.fps);
-        int stride = settings.width * 4;
-        int bufSize = stride * settings.height;
+        int totalFrames = (int)(totalDuration * exportSettings.fps);
+        int stride = exportSettings.width * 4;
+        int bufSize = stride * exportSettings.height;
 
         std::vector<uint8_t> bufA(bufSize);
         std::vector<uint8_t> bufB(bufSize);
@@ -96,7 +96,7 @@ void VideoExporter::startExport(const ExportSettings& settings,
 
         for (int frameIdx = 0; frameIdx < totalFrames && !cancelRequested.load(); ++frameIdx)
         {
-            double timeSeconds = (double)frameIdx / settings.fps;
+            double timeSeconds = (double)frameIdx / exportSettings.fps;
 
             int idx = -1;
             for (int i = 0; i < (int)eventsCopy.size(); ++i)
@@ -109,7 +109,7 @@ void VideoExporter::startExport(const ExportSettings& settings,
             if (idx >= 0 && idx < (int)eventsCopy.size())
                 text = eventsCopy[idx].text;
 
-            renderFrameToBuffer(renderTarget->data(), settings.width, settings.height,
+            renderFrameToBuffer(renderTarget->data(), exportSettings.width, exportSettings.height,
                                 timeSeconds, eventsCopy, crtParams);
 
             if (encodeThread.joinable())
@@ -118,15 +118,15 @@ void VideoExporter::startExport(const ExportSettings& settings,
             std::vector<uint8_t>* encodeSource = renderTarget;
             renderTarget = (renderTarget == &bufA) ? &bufB : &bufA;
 
-            int w = settings.width;
-            int h = settings.height;
+            int w = exportSettings.width;
+            int h = exportSettings.height;
             encodeThread = std::thread([this, encodeSource, w, h]
             {
                 std::lock_guard<std::mutex> lock(encoderMutex);
                 encodeAndWriteFrame(encodeSource->data(), w, h);
             });
 
-            float prog = (float)(frameIdx + 1) / (float)totalFrames;
+            float prog = 0.85f * (float)(frameIdx + 1) / (float)totalFrames;
             progressValue.store(prog);
             if (onProgress) onProgress(prog);
         }
@@ -137,9 +137,33 @@ void VideoExporter::startExport(const ExportSettings& settings,
         {
             std::lock_guard<std::mutex> lock(encoderMutex);
             encodeAndWriteFrame(nullptr, 0, 0);
-            encodeAndWriteAudioSamples();
             closeEncoder();
         }
+
+        if (cancelRequested.load())
+        {
+            tempVideo.deleteFile();
+            tempWav.deleteFile();
+            exporting.store(false);
+            return;
+        }
+
+        // Render cached audio to a WAV, then bind it into the video with ffmpeg.
+        if (writeAudioWav(tempWav.getFullPathName(), totalDuration))
+        {
+            progressValue.store(0.88f);
+            if (onProgress) onProgress(0.88f);
+
+            bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
+                                finalFile.getFullPathName(), totalDuration, onProgress);
+        }
+        else
+        {
+            tempVideo.moveFileTo(finalFile);
+        }
+
+        tempWav.deleteFile();
+        tempVideo.deleteFile();
 
         progressValue.store(1.0f);
         if (onProgress) onProgress(1.0f);
@@ -219,48 +243,6 @@ bool VideoExporter::openEncoder(const ExportSettings& settings)
 
     packet = av_packet_alloc();
 
-    // Audio encoder setup
-    const AVCodec* audioCodec = avcodec_find_encoder(AV_CODEC_ID_AAC);
-    if (audioCodec)
-    {
-        audioStream = avformat_new_stream(formatContext, audioCodec);
-        if (audioStream)
-        {
-            audioCodecContext = avcodec_alloc_context3(audioCodec);
-            if (audioCodecContext)
-            {
-                audioCodecContext->codec_id = AV_CODEC_ID_AAC;
-                audioCodecContext->codec_type = AVMEDIA_TYPE_AUDIO;
-                audioCodecContext->sample_fmt = AV_SAMPLE_FMT_FLTP;
-                audioCodecContext->sample_rate = (int)audioSampleRate;
-                av_channel_layout_default(&audioCodecContext->ch_layout, 1);
-                audioCodecContext->time_base = {1, (int)audioSampleRate};
-
-                if (formatContext->oformat->flags & AVFMT_GLOBALHEADER)
-                    audioCodecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-
-                if (avcodec_open2(audioCodecContext, audioCodec, nullptr) >= 0)
-                {
-                    avcodec_parameters_from_context(audioStream->codecpar, audioCodecContext);
-                    audioStream->time_base = audioCodecContext->time_base;
-
-                    audioFrame = av_frame_alloc();
-                    audioFrame->format = audioCodecContext->sample_fmt;
-                    av_channel_layout_copy(&audioFrame->ch_layout, &audioCodecContext->ch_layout);
-                    audioFrame->nb_samples = 1024;
-                    av_frame_get_buffer(audioFrame, 0);
-
-                    audioPacket = av_packet_alloc();
-                }
-                else
-                {
-                    avcodec_free_context(&audioCodecContext);
-                    audioCodecContext = nullptr;
-                }
-            }
-        }
-    }
-
     return true;
 }
 
@@ -312,44 +294,123 @@ bool VideoExporter::encodeAndWriteFrame(const uint8_t* pixels, int width, int he
     return true;
 }
 
-bool VideoExporter::encodeAndWriteAudioSamples()
+bool VideoExporter::writeAudioWav(const juce::String& path, double durationSeconds)
 {
-    if (!audioCodecContext || !audioFrame || rawAudioData.empty())
-        return true;
+    juce::File outFile(path);
+    outFile.deleteFile();
+    juce::FileOutputStream out(outFile);
+    if (out.failedToOpen()) return false;
 
-    int totalSamples = (int)rawAudioData.size();
-    int samplesPerFrame = audioFrame->nb_samples;
-    int offset = 0;
+    int sampleRate = (int)audioSampleRate;
+    if (sampleRate <= 0) sampleRate = 44100;
+    int targetSamples = (int)std::ceil(durationSeconds * sampleRate);
+    if (targetSamples < 0) targetSamples = 0;
+    int dataSize = targetSamples * 2;
 
-    while (offset < totalSamples)
+    auto writeLE16 = [&out](int v)
     {
-        int remaining = totalSamples - offset;
-        int toEncode = std::min(samplesPerFrame, remaining);
+        out.writeByte((char)(v & 0xff));
+        out.writeByte((char)((v >> 8) & 0xff));
+    };
+    auto writeLE32 = [&out](int v)
+    {
+        out.writeByte((char)(v & 0xff));
+        out.writeByte((char)((v >> 8) & 0xff));
+        out.writeByte((char)((v >> 16) & 0xff));
+        out.writeByte((char)((v >> 24) & 0xff));
+    };
 
-        av_frame_make_writable(audioFrame);
-        audioFrame->nb_samples = toEncode;
+    out.write("RIFF", 4);
+    writeLE32(36 + dataSize);
+    out.write("WAVE", 4);
+    out.write("fmt ", 4);
+    writeLE32(16);
+    writeLE16(1);
+    writeLE16(1);
+    writeLE32(sampleRate);
+    writeLE32(sampleRate * 2);
+    writeLE16(2);
+    writeLE16(16);
+    out.write("data", 4);
+    writeLE32(dataSize);
 
-        float** chData = (float**)audioFrame->extended_data;
-        std::memcpy(chData[0], rawAudioData.data() + offset, toEncode * sizeof(float));
-
-        audioFrame->pts = audioSampleCount;
-        audioSampleCount += toEncode;
-        offset += toEncode;
-
-        if (avcodec_send_frame(audioCodecContext, audioFrame) < 0)
-            return false;
-
-        while (avcodec_receive_packet(audioCodecContext, audioPacket) >= 0)
-        {
-            av_packet_rescale_ts(audioPacket, audioCodecContext->time_base, audioStream->time_base);
-            audioPacket->stream_index = audioStream->index;
-            if (av_interleaved_write_frame(formatContext, audioPacket) < 0)
-                return false;
-            av_packet_unref(audioPacket);
-        }
+    int rawSamples = (int)rawAudioData.size();
+    std::vector<int16_t> pcm(targetSamples);
+    for (int i = 0; i < targetSamples; ++i)
+    {
+        float s = (i < rawSamples) ? rawAudioData[i] : 0.0f;
+        if (s > 1.0f) s = 1.0f;
+        else if (s < -1.0f) s = -1.0f;
+        pcm[i] = (int16_t)(s * 32767.0f);
     }
+    out.write(pcm.data(), (size_t)targetSamples * 2);
 
     return true;
+}
+
+void VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath, const juce::String& wavPath,
+                                        const juce::String& outputPath, double durationSeconds,
+                                        std::function<void(float)> onProgress)
+{
+    juce::StringArray args =
+    {
+        "ffmpeg",
+        "-y",
+        "-i", videoPath,
+        "-i", wavPath,
+        "-map", "0:v:0",
+        "-map", "1:a:0",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-shortest",
+        "-progress", "pipe:1",
+        "-nostats",
+        outputPath
+    };
+
+    juce::ChildProcess process;
+    if (!process.start(args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+        return;
+
+    double totalUs = durationSeconds * 1000000.0;
+    double startFrac = 0.88;
+    double endFrac = 1.0;
+
+    auto parseOutput = [&](juce::String& accumulated)
+    {
+        char buffer[2048];
+        while (true)
+        {
+            int n = process.readProcessOutput(buffer, (int)sizeof(buffer) - 1);
+            if (n <= 0) break;
+            buffer[n] = 0;
+            accumulated += juce::String(buffer);
+        }
+        while (true)
+        {
+            int newline = accumulated.indexOf("\n");
+            if (newline < 0) break;
+            juce::String line = accumulated.substring(0, newline);
+            accumulated = accumulated.substring(newline + 1);
+            if (line.startsWith("out_time_us="))
+            {
+                double us = line.substring(12).getDoubleValue();
+                if (totalUs > 0.0)
+                {
+                    float frac = (float)(startFrac + (endFrac - startFrac) * (us / totalUs));
+                    if (frac > (float)endFrac) frac = (float)endFrac;
+                    progressValue.store(frac);
+                    if (onProgress) onProgress(frac);
+                }
+            }
+        }
+    };
+
+    juce::String accumulated;
+    while (!process.waitForProcessToFinish(50))
+        parseOutput(accumulated);
+    parseOutput(accumulated);
 }
 
 void VideoExporter::closeEncoder()
@@ -389,26 +450,6 @@ void VideoExporter::closeEncoder()
         av_packet_free(&packet);
         packet = nullptr;
     }
-
-    if (audioCodecContext)
-    {
-        avcodec_free_context(&audioCodecContext);
-        audioCodecContext = nullptr;
-    }
-
-    if (audioFrame)
-    {
-        av_frame_free(&audioFrame);
-        audioFrame = nullptr;
-    }
-
-    if (audioPacket)
-    {
-        av_packet_free(&audioPacket);
-        audioPacket = nullptr;
-    }
-
-    audioSampleCount = 0;
 }
 
 void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,

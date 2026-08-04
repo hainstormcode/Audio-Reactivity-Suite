@@ -208,6 +208,12 @@ std::vector<float> LyricVSTAudioProcessor::getAndClearRawAudio()
     return result;
 }
 
+void LyricVSTAudioProcessor::clearRawAudio()
+{
+    std::lock_guard<std::mutex> lock(rawAudioMutex);
+    rawAudioBuffer.clear();
+}
+
 // Static instantiation for JUCE
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {

@@ -12,6 +12,8 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         {
             state = CacheState::Caching;
             audioCache.clear();
+            rawAudioSamples.clear();
+            if (onCacheStart) onCacheStart();
             cacheStartTime = 0.0;
             cacheEndTime = 0.0;
             cacheButton.setButtonText("Stop Caching");

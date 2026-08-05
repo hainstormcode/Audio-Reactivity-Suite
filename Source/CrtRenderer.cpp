@@ -567,11 +567,40 @@ static void downsampleBox(const FloatRgb& src, FloatRgb& dst, int factor)
         }
 }
 
-static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadius)
+template <typename RowFn>
+static void runRowsParallel(const RowFn& fn, int height, int numThreads)
+{
+    if (numThreads < 2)
+    {
+        for (int py = 0; py < height; ++py)
+            fn(py);
+        return;
+    }
+
+    std::vector<std::thread> threads;
+    threads.reserve((size_t)numThreads);
+    int rowsPerThread = (height + numThreads - 1) / numThreads;
+    for (int t = 0; t < numThreads; ++t)
+    {
+        int startRow = t * rowsPerThread;
+        int endRow = std::min(startRow + rowsPerThread, height);
+        if (startRow >= height) break;
+        threads.emplace_back([&, startRow, endRow]
+        {
+            for (int py = startRow; py < endRow; ++py)
+                fn(py);
+        });
+    }
+    for (auto& th : threads)
+        th.join();
+}
+
+static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadius, int numThreads)
 {
     int sw = src.w, sh = src.h;
     dst.resize(sw, sh);
-    for (int py = 0; py < sh; ++py)
+
+    runRowsParallel([&](int py)
     {
         float v = (float)py / (float)sh;
         int off = py * sw;
@@ -590,10 +619,10 @@ static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadiu
             dst.g[off + px] = sg / 49.0f;
             dst.b[off + px] = sb / 49.0f;
         }
-    }
+    }, sh, numThreads);
 }
 
-static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRadius)
+static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRadius, int numThreads)
 {
     int sw = src.w, sh = src.h;
     float bw[7], bsum = 0;
@@ -602,7 +631,7 @@ static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRad
     FloatRgb tmp;
     tmp.resize(sw, sh);
 
-    for (int py = 0; py < sh; ++py)
+    runRowsParallel([&](int py)
     {
         float v = (float)py / (float)sh;
         int off = py * sw;
@@ -621,10 +650,11 @@ static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRad
             tmp.g[off + px] = sg / bsum;
             tmp.b[off + px] = sb / bsum;
         }
-    }
+    }, sh, numThreads);
 
     dst.resize(sw, sh);
-    for (int py = 0; py < sh; ++py)
+
+    runRowsParallel([&](int py)
     {
         float v = (float)py / (float)sh;
         int off = py * sw;
@@ -643,7 +673,7 @@ static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRad
             dst.g[off + px] = sg / bsum;
             dst.b[off + px] = sb / bsum;
         }
-    }
+    }, sh, numThreads);
 }
 
 juce::Image CrtRenderer::renderTextToImage(const juce::String& text, int width, int height,
@@ -788,6 +818,10 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     float specMid = adjMid + (1.0f - adjMid) * (1.0f - params.spectrumInfluence);
     float specTreble = adjTreble + (1.0f - adjTreble) * (1.0f - params.spectrumInfluence);
 
+    int numThreads = (int)std::thread::hardware_concurrency();
+    if (numThreads < 1) numThreads = 4;
+    if (maxThreads > 0) numThreads = juce::jmin(numThreads, maxThreads);
+
     // Text layer cache (used by export): the shadow + text rasterization only
     // depends on text, params and size - not on time or audio. Reuse it while
     // nothing changed so consecutive frames skip font rendering + shadow blur.
@@ -862,7 +896,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             {
                 FloatRgb blurred;
                 float blurRad = params.shadowBlur * 0.01f;
-                computeGlowFloat(shadowRgb, blurred, blurRad);
+                computeGlowFloat(shadowRgb, blurred, blurRad, numThreads);
                 shadowRgb = blurred;
             }
         }
@@ -901,13 +935,13 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             FloatRgb smallTextRgb;
             downsampleBox(textRgb, smallTextRgb, blurDown);
             float radiusScale = 1.0f / (float)blurDown;
-            if (needGlow)   computeGlowFloat(smallTextRgb, glowRgb, glowRadius * radiusScale);
-            if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius * radiusScale);
+            if (needGlow)   computeGlowFloat(smallTextRgb, glowRgb, glowRadius * radiusScale, numThreads);
+            if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius * radiusScale, numThreads);
         }
         else
         {
-            if (needGlow)   computeGlowFloat(textRgb, glowRgb, glowRadius);
-            if (needBloom) computeBloomFloat(textRgb, bloomRgb, bloomRadius);
+            if (needGlow)   computeGlowFloat(textRgb, glowRgb, glowRadius, numThreads);
+            if (needBloom) computeBloomFloat(textRgb, bloomRgb, bloomRadius, numThreads);
         }
     }
 
@@ -939,10 +973,6 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         bool needScanlines = params.scanlines > 0.005f;
         bool needNoise = params.noise > 0.005f;
         bool needStatic = params.crtStatic > 0.01f;
-
-        int numThreads = (int)std::thread::hardware_concurrency();
-        if (numThreads < 1) numThreads = 4;
-        if (maxThreads > 0) numThreads = juce::jmin(numThreads, maxThreads);
 
         auto processRow = [&](int py)
         {
@@ -1146,23 +1176,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             }
         };
 
-        {
-            std::vector<std::thread> threads;
-            int rowsPerThread = (height + numThreads - 1) / numThreads;
-            for (int t = 0; t < numThreads; ++t)
-            {
-                int startRow = t * rowsPerThread;
-                int endRow = std::min(startRow + rowsPerThread, height);
-                if (startRow >= height) break;
-                threads.emplace_back([&, startRow, endRow]
-                {
-                    for (int py = startRow; py < endRow; ++py)
-                        processRow(py);
-                });
-            }
-            for (auto& th : threads)
-                th.join();
-        }
+        runRowsParallel(processRow, height, numThreads);
     }
 
     g.setOpacity(1.0f);

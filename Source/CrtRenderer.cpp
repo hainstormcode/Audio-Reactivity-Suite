@@ -400,6 +400,18 @@ static float hwNoise2d(float x, float y)
     return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
 
+// Block-quantized noise: sample once per `cell`-sized block, much cheaper for
+// preview. cell <= 1.0f passes through with no overhead.
+static float hwNoise2dQ(float x, float y, float cell)
+{
+    if (cell > 1.0f)
+    {
+        x = std::floor(x / cell) * cell;
+        y = std::floor(y / cell) * cell;
+    }
+    return hwNoise2d(x, y);
+}
+
 static void hwHsv2rgb(float h, float s, float v, float& r, float& g, float& b)
 {
     float c = v * s;
@@ -522,6 +534,27 @@ static void textImageToFloatRgb(const juce::Image& img, FloatRgb& out)
             out.r[i] = c.getFloatRed();
             out.g[i] = c.getFloatGreen();
             out.b[i] = c.getFloatBlue();
+        }
+}
+
+// Box-filter 2x downsample used to compute preview glow/bloom cheaply.
+static void downsample2x(const FloatRgb& src, FloatRgb& dst)
+{
+    if (src.w <= 0 || src.h <= 0) { dst.resize(0, 0); return; }
+    int dw = (src.w + 1) / 2;
+    int dh = (src.h + 1) / 2;
+    dst.resize(dw, dh);
+    for (int y = 0; y < dh; ++y)
+        for (int x = 0; x < dw; ++x)
+        {
+            int s0 = (y * 2) * src.w + (x * 2);
+            int s1 = std::min(y * 2 + 1, src.h - 1) * src.w + (x * 2);
+            int s2 = (y * 2) * src.w + std::min(x * 2 + 1, src.w - 1);
+            int s3 = std::min(y * 2 + 1, src.h - 1) * src.w + std::min(x * 2 + 1, src.w - 1);
+            int i = y * dw + x;
+            dst.r[i] = (src.r[s0] + src.r[s1] + src.r[s2] + src.r[s3]) * 0.25f;
+            dst.g[i] = (src.g[s0] + src.g[s1] + src.g[s2] + src.g[s3]) * 0.25f;
+            dst.b[i] = (src.b[s0] + src.b[s1] + src.b[s2] + src.b[s3]) * 0.25f;
         }
 }
 
@@ -671,7 +704,8 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
     {
         juce::Graphics smallG(smallImg);
         renderSoftwareFrame(smallG, sw, sh, t, text, params,
-                            bassLevel.load(), midLevel.load(), trebleLevel.load());
+                            bassLevel.load(), midLevel.load(), trebleLevel.load(),
+                            true);
     }
     g.setOpacity(1.0f);
     g.drawImage(smallImg, bounds.toFloat());
@@ -717,7 +751,8 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
 void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                                        double timeSeconds, const juce::String& text,
                                        const CrtParams& params,
-                                       float bass, float mid, float treble)
+                                       float bass, float mid, float treble,
+                                       bool previewMode)
 {
     juce::Rectangle<int> bounds(0, 0, width, height);
     if (bounds.isEmpty()) return;
@@ -774,8 +809,8 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             }
         }
         textImageToFloatRgb(shadowImg, shadowRgb);
-        // Blur the shadow
-        if (params.shadowBlur > 0.5f)
+        // Blur the shadow (skipped in preview mode to save CPU)
+        if (params.shadowBlur > 0.5f && !previewMode)
         {
             FloatRgb blurred;
             float blurRad = params.shadowBlur * 0.01f;
@@ -796,8 +831,23 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     bool needBloom = params.bloom > 0.01f;
 
     FloatRgb glowRgb, bloomRgb;
-    if (needGlow)   computeGlowFloat(textRgb, glowRgb, glowRadius);
-    if (needBloom) computeBloomFloat(textRgb, bloomRgb, bloomRadius);
+    if (needGlow || needBloom)
+    {
+        if (previewMode)
+        {
+            // Cheap preview: blur a half-res copy, then bilinear-upsample when
+            // sampled in the main loop. Radii are halved to keep the same footprint.
+            FloatRgb smallTextRgb;
+            downsample2x(textRgb, smallTextRgb);
+            if (needGlow)   computeGlowFloat(smallTextRgb, glowRgb, glowRadius * 0.5f);
+            if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius * 0.5f);
+        }
+        else
+        {
+            if (needGlow)   computeGlowFloat(textRgb, glowRgb, glowRadius);
+            if (needBloom) computeBloomFloat(textRgb, bloomRgb, bloomRadius);
+        }
+    }
 
     // Camera transform precomputes
     float camAngle = params.cameraRotation * 3.14159265f / 180.0f;
@@ -820,6 +870,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         float chromaticOffset = params.chromatic * 0.008f * (1.0f + specBass * params.sensitivity * 0.5f);
         float scanPow = 1.8f - params.scanlines * 1.5f;
         float noiseMix = params.noise * 0.5f;
+        float noiseCell = previewMode ? 2.0f : 1.0f;
         float bassMul = 1.0f + specBass * params.sensitivity * 0.2f;
         float finalMul = params.opacity * params.textBrightness * 1.25f;
         bool needChromatic = params.chromatic > 0.005f;
@@ -929,10 +980,10 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 
                 if (needNoise)
                 {
-                    float n1 = hwNoise2d(warpedU * (float)width * 0.5f + t * 10.0f,
-                                         warpedV * (float)height * 0.5f + t * 10.0f);
-                    float n2 = hwNoise2d(warpedU * (float)width - t * 7.0f,
-                                         warpedV * (float)height - t * 7.0f);
+                    float n1 = hwNoise2dQ(warpedU * (float)width * 0.5f + t * 10.0f,
+                                          warpedV * (float)height * 0.5f + t * 10.0f, noiseCell);
+                    float n2 = hwNoise2dQ(warpedU * (float)width - t * 7.0f,
+                                          warpedV * (float)height - t * 7.0f, noiseCell);
                     float noiseVal = (n1 + n2 * 0.5f) * 0.33f;
                     colorR = colorR * (1.0f - noiseMix) + noiseVal * noiseMix;
                     colorG = colorG * (1.0f - noiseMix) + noiseVal * noiseMix;
@@ -941,10 +992,10 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 
                 if (needStatic)
                 {
-                    float csn1 = hwNoise2d(warpedU * (float)width * 0.3f + t * 3.0f,
-                                           warpedV * (float)height * 0.3f + t * 5.0f);
-                    float csn2 = hwNoise2d(warpedU * (float)width * 0.7f + t * 11.0f,
-                                           warpedV * (float)height * 0.7f + t * 13.0f);
+                    float csn1 = hwNoise2dQ(warpedU * (float)width * 0.3f + t * 3.0f,
+                                            warpedV * (float)height * 0.3f + t * 5.0f, noiseCell);
+                    float csn2 = hwNoise2dQ(warpedU * (float)width * 0.7f + t * 11.0f,
+                                            warpedV * (float)height * 0.7f + t * 13.0f, noiseCell);
                     float staticColor = (csn1 + csn2 * 0.5f) * 0.5f * params.staticBrightness;
                     float textMask = colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB);
                     float staticMix = params.crtStatic * (1.0f - textMask * 0.8f);
@@ -1019,7 +1070,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 // Film grain
                 if (params.filmGrain > 0.001f)
                 {
-                    float grain = (hwNoise2d((float)px * 0.5f + t * 100.0f, (float)py * 0.5f + t * 73.0f) - 0.5f) * params.filmGrain * 0.4f;
+                    float grain = (hwNoise2dQ((float)px * 0.5f + t * 100.0f, (float)py * 0.5f + t * 73.0f, noiseCell) - 0.5f) * params.filmGrain * 0.4f;
                     colorR += grain;
                     colorG += grain;
                     colorB += grain;

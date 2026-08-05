@@ -83,7 +83,7 @@ private:
     std::atomic<float> fontChoiceParam{0.0f};
     std::atomic<float> textHueParam{0.0f};
     std::atomic<float> textSaturationParam{0.0f};
-    std::atomic<float> renderScaleParam{0.5f};
+    std::atomic<float> renderScaleParam{0.4f};
 
     // Stub parameters (previously unused)
     std::atomic<float> bgRotationParam{0.0f};

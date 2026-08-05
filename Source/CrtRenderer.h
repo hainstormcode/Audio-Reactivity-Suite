@@ -82,7 +82,8 @@ public:
     static void renderSoftwareFrame(juce::Graphics& g, int width, int height,
                                      double timeSeconds, const juce::String& text,
                                      const CrtParams& params,
-                                     float bass, float mid, float treble);
+                                     float bass, float mid, float treble,
+                                     bool previewMode = false);
 
     static juce::Image renderTextToImage(const juce::String& text, int width, int height,
                                           const CrtParams& params);
@@ -105,7 +106,7 @@ private:
     std::atomic<double> playheadTime{0.0};
     juce::String currentLyricText;
     juce::CriticalSection textLock;
-    float renderScale = 0.5f;
+    float renderScale = 0.4f;
     juce::File customFontFile;
 
     // Resonance data

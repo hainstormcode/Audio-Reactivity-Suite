@@ -86,6 +86,7 @@ private:
     double audioSampleRate = 44100.0;
 
     void startExport();
+    void startCaching();
     void showCacheControls(bool show);
     void showExportControls(bool show);
     juce::String getOutputPath();

@@ -581,6 +581,7 @@ void LyricVSTAudioProcessorEditor::resized()
         statusLabel.setVisible(false);
         exportButton.setVisible(false);
         fullscreenButton.setVisible(false);
+        clearTimingButton.setVisible(false);
         previewQualitySlider.setVisible(false);
         previewQualityLabel.setVisible(false);
         exportPanel.setVisible(true);

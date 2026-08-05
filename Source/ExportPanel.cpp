@@ -8,21 +8,9 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     cacheButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffaaffaa));
     cacheButton.onClick = [this]
     {
-        if (state == CacheState::Idle)
+        if (state == CacheState::Idle || state == CacheState::Ready)
         {
-            state = CacheState::Caching;
-            audioCache.clear();
-            rawAudioSamples.clear();
-            if (onCacheStart) onCacheStart();
-            cacheStartTime = 0.0;
-            cacheEndTime = 0.0;
-            cacheButton.setButtonText("Stop Caching");
-            cacheButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff6a3a2a));
-            cacheButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffffaa88));
-            cacheStatusLabel.setText("Playing... cache audio as you go", juce::dontSendNotification);
-            showCacheControls(true);
-            showExportControls(false);
-            startTimerHz(15);
+            startCaching();
         }
         else if (state == CacheState::Caching)
         {
@@ -535,6 +523,26 @@ void ExportPanel::resized()
     int btnW = (bounds.getWidth() - 10) / 2;
     backButton.setBounds(bounds.getX(), y, btnW, 30);
     exportButton.setBounds(bounds.getX() + btnW + 10, y, btnW, 30);
+}
+
+void ExportPanel::startCaching()
+{
+    if (state == CacheState::Caching) return;
+
+    state = CacheState::Caching;
+    audioCache.clear();
+    rawAudioSamples.clear();
+    if (onCacheStart) onCacheStart();
+    cacheStartTime = 0.0;
+    cacheEndTime = 0.0;
+    cacheButton.setButtonText("Stop Caching");
+    cacheButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff6a3a2a));
+    cacheButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffffaa88));
+    cacheStatusLabel.setText("Playing... cache audio as you go", juce::dontSendNotification);
+    cacheTimeLabel.setText("", juce::dontSendNotification);
+    showCacheControls(true);
+    showExportControls(false);
+    startTimerHz(15);
 }
 
 void ExportPanel::startExport()

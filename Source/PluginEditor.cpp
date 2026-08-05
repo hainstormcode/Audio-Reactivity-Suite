@@ -690,6 +690,8 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         }
     }
 
+    crtRenderer.setAnimationActive(isPlaying);
+
     if (showExportPanel && exportPanel.isCaching() && isPlaying)
     {
         exportPanel.feedAudioData(currentTime, bass, mid, treble, rms);

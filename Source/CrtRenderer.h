@@ -115,6 +115,7 @@ public:
     void setParams(const CrtParams& p);
     void setAudioData(float bass, float mid, float treble, float rms);
     void setPlayheadTime(double timeInSeconds);
+    void setAnimationActive(bool active);
     void setRenderScale(float scale) { renderScale = scale; textureNeedsUpdate = true; }
     float getRenderScale() const { return renderScale; }
     void setCustomFontFile(const juce::File& fontFile);
@@ -152,6 +153,15 @@ private:
     std::atomic<float> rmsLevel{0.0f};
     std::atomic<double> playheadTime{0.0};
     juce::String currentLyricText;
+    bool animationActive = false;
+
+    // Cached last rendered preview frame: when idle (transport stopped and
+    // nothing changed) the preview just redraws this instead of re-rendering.
+    juce::Image cachedFrame;
+    int cachedW = 0, cachedH = 0;
+    juce::String cachedText;
+    CrtParams cachedParams;
+    bool cachedFrameValid = false;
     juce::CriticalSection textLock;
     float renderScale = 0.5f;
     juce::File customFontFile;

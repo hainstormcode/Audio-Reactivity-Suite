@@ -345,6 +345,15 @@ void CrtRenderer::setAudioData(float bass, float mid, float treble, float rms)
     rmsLevel.store(rms);
 }
 
+void CrtRenderer::setAnimationActive(bool active)
+{
+    if (animationActive == active)
+        return;
+    animationActive = active;
+    if (!active)
+        textureNeedsUpdate = true;
+}
+
 void CrtRenderer::setPlayheadTime(double timeInSeconds)
 {
     playheadTime.store(timeInSeconds);
@@ -732,22 +741,40 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
         text = currentLyricText;
     }
 
-    float t = (float)(juce::Time::getMillisecondCounterHiRes() * 0.001);
-
     int sw = std::max((int)(bounds.getWidth() * renderScale), 1);
     int sh = std::max((int)(bounds.getHeight() * renderScale), 1);
     lastRenderWidth = sw;
     lastRenderHeight = sh;
 
-    juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
+    // Re-render only when something changed or the transport is animating.
+    // When idle the cached frame is just redrawn, so the 15Hz repaint timer
+    // costs almost nothing instead of a full multi-core render every tick.
+    bool needsRender = !cachedFrameValid || cachedW != sw || cachedH != sh
+                       || cachedText != text || !(cachedParams == params)
+                       || textureNeedsUpdate || animationActive;
+
+    if (needsRender)
     {
-        juce::Graphics smallG(smallImg);
-        renderSoftwareFrame(smallG, sw, sh, t, text, params,
-                            bassLevel.load(), midLevel.load(), trebleLevel.load(),
-                            renderScale);
+        float t = (float)(juce::Time::getMillisecondCounterHiRes() * 0.001);
+
+        juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
+        {
+            juce::Graphics smallG(smallImg);
+            renderSoftwareFrame(smallG, sw, sh, t, text, params,
+                                bassLevel.load(), midLevel.load(), trebleLevel.load(),
+                                renderScale);
+        }
+        cachedFrame = smallImg;
+        cachedW = sw;
+        cachedH = sh;
+        cachedText = text;
+        cachedParams = params;
+        cachedFrameValid = true;
+        textureNeedsUpdate = false;
     }
+
     g.setOpacity(1.0f);
-    g.drawImage(smallImg, bounds.toFloat());
+    g.drawImage(cachedFrame, bounds.toFloat());
 
     // Draw resonance overlay
     {

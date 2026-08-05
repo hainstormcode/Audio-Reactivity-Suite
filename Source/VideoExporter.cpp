@@ -110,7 +110,7 @@ void VideoExporter::startExport(const ExportSettings& settings,
                 text = eventsCopy[idx].text;
 
             renderFrameToBuffer(renderTarget->data(), exportSettings.width, exportSettings.height,
-                                timeSeconds, eventsCopy, crtParams);
+                                timeSeconds, eventsCopy, crtParams, exportSettings.renderThreads);
 
             if (encodeThread.joinable())
                 encodeThread.join();
@@ -466,7 +466,8 @@ void VideoExporter::closeEncoder()
 void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
                                          double timeSeconds,
                                          const std::vector<LyricEvent>& events,
-                                         const CrtParams& crtParams)
+                                         const CrtParams& crtParams,
+                                         int maxThreads)
 {
     juce::Image img(juce::Image::ARGB, width, height, true);
     {
@@ -501,7 +502,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
         }
 
         CrtRenderer::renderSoftwareFrame(g, width, height, t, text, crtParams,
-                                          bass, mid, treble);
+                                          bass, mid, treble, 1.0f, maxThreads, true);
     }
 
     juce::Image::BitmapData bitmap(img, juce::Image::BitmapData::readOnly);

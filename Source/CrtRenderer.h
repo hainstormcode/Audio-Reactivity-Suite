@@ -48,6 +48,51 @@ struct CrtParams
     float resonanceLineWidth = 1.5f;
     float resonanceSpring = 0.5f;
     float resonanceDamping = 0.3f;
+
+    bool operator==(const CrtParams& o) const
+    {
+        return glow == o.glow
+            && bloom == o.bloom
+            && scanlines == o.scanlines
+            && warp == o.warp
+            && noise == o.noise
+            && chromatic == o.chromatic
+            && bgBrightness == o.bgBrightness
+            && textSize == o.textSize
+            && opacity == o.opacity
+            && shake == o.shake
+            && sensitivity == o.sensitivity
+            && crtStatic == o.crtStatic
+            && staticBrightness == o.staticBrightness
+            && textBrightness == o.textBrightness
+            && fontChoice == o.fontChoice
+            && textHue == o.textHue
+            && textSaturation == o.textSaturation
+            && bgRotation == o.bgRotation
+            && bgScale == o.bgScale
+            && bgBlur == o.bgBlur
+            && tracking == o.tracking
+            && cameraZoom == o.cameraZoom
+            && cameraRotation == o.cameraRotation
+            && spectrumInfluence == o.spectrumInfluence
+            && bassSens == o.bassSens
+            && midSens == o.midSens
+            && trebleSens == o.trebleSens
+            && colorTint == o.colorTint
+            && shadowOffsetX == o.shadowOffsetX
+            && shadowOffsetY == o.shadowOffsetY
+            && shadowBlur == o.shadowBlur
+            && shadowBrightness == o.shadowBrightness
+            && filmGrain == o.filmGrain
+            && lightLeak == o.lightLeak
+            && lightLeakHue == o.lightLeakHue
+            && lineSpacing == o.lineSpacing
+            && resonanceAmount == o.resonanceAmount
+            && resonanceNodeSize == o.resonanceNodeSize
+            && resonanceLineWidth == o.resonanceLineWidth
+            && resonanceSpring == o.resonanceSpring
+            && resonanceDamping == o.resonanceDamping;
+    }
 };
 
 class CrtRenderer : public juce::Component,
@@ -83,7 +128,9 @@ public:
                                      double timeSeconds, const juce::String& text,
                                      const CrtParams& params,
                                      float bass, float mid, float treble,
-                                     float previewQuality = 1.0f);
+                                     float previewQuality = 1.0f,
+                                     int maxThreads = 0,
+                                     bool useTextCache = false);
 
     static juce::Image renderTextToImage(const juce::String& text, int width, int height,
                                           const CrtParams& params);

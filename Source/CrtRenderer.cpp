@@ -761,7 +761,9 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                                        double timeSeconds, const juce::String& text,
                                        const CrtParams& params,
                                        float bass, float mid, float treble,
-                                       float previewQuality)
+                                       float previewQuality,
+                                       int maxThreads,
+                                       bool useTextCache)
 {
     juce::Rectangle<int> bounds(0, 0, width, height);
     if (bounds.isEmpty()) return;
@@ -786,61 +788,101 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     float specMid = adjMid + (1.0f - adjMid) * (1.0f - params.spectrumInfluence);
     float specTreble = adjTreble + (1.0f - adjTreble) * (1.0f - params.spectrumInfluence);
 
-    // Render shadow text if needed
+    // Text layer cache (used by export): the shadow + text rasterization only
+    // depends on text, params and size - not on time or audio. Reuse it while
+    // nothing changed so consecutive frames skip font rendering + shadow blur.
+    static juce::String cacheText;
+    static CrtParams cacheParams;
+    static int cacheW = 0, cacheH = 0;
+    static FloatRgb cacheShadowRgb;
+    static FloatRgb cacheTextRgb;
+    static bool cacheNeedShadow = false;
+    static bool cacheValid = false;
+
+    bool cacheHit = useTextCache && cacheValid
+                    && cacheW == width && cacheH == height
+                    && cacheText == text
+                    && cacheParams == params;
+
     bool needShadow = params.shadowBrightness > 0.01f;
     FloatRgb shadowRgb;
-    if (needShadow)
+    FloatRgb textRgb;
+
+    if (cacheHit)
     {
-        juce::Image shadowImg(juce::Image::ARGB, width, height, true);
+        textRgb = cacheTextRgb;
+        needShadow = cacheNeedShadow;
+        if (needShadow)
+            shadowRgb = cacheShadowRgb;
+    }
+    else
+    {
+        // Render shadow text if needed
+        if (needShadow)
         {
-            juce::Graphics sg(shadowImg);
-            sg.fillAll(juce::Colours::black);
-            if (text.isNotEmpty())
+            juce::Image shadowImg(juce::Image::ARGB, width, height, true);
             {
-                float fontSize = params.textSize * ((float)height / 700.0f);
-                juce::Font font;
-                if (params.fontChoice >= 7 && customFontExists && customFontFileGlobal.existsAsFile())
-                    font = getCustomFont(customFontFileGlobal, fontSize);
-                else
-                    font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
-                font.setHorizontalScale(1.0f + params.tracking * 0.005f);
-                sg.setFont(font);
-                sg.setColour(juce::Colours::white.withAlpha(params.shadowBrightness));
-                auto lines = juce::StringArray::fromLines(text);
-                if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
+                juce::Graphics sg(shadowImg);
+                sg.fillAll(juce::Colours::black);
+                if (text.isNotEmpty())
                 {
-                    float totalHeight = fontSize * params.lineSpacing * (float)lines.size();
-                    float startY = (float)height * 0.5f - totalHeight * 0.5f;
-                    float lineH = fontSize * params.lineSpacing;
-                    for (int i = 0; i < lines.size(); ++i)
+                    float fontSize = params.textSize * ((float)height / 700.0f);
+                    juce::Font font;
+                    if (params.fontChoice >= 7 && customFontExists && customFontFileGlobal.existsAsFile())
+                        font = getCustomFont(customFontFileGlobal, fontSize);
+                    else
+                        font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
+                    font.setHorizontalScale(1.0f + params.tracking * 0.005f);
+                    sg.setFont(font);
+                    sg.setColour(juce::Colours::white.withAlpha(params.shadowBrightness));
+                    auto lines = juce::StringArray::fromLines(text);
+                    if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
                     {
-                        float ly = startY + (float)i * lineH + params.shadowOffsetY;
-                        float lx = (float)width * 0.5f + params.shadowOffsetX - (float)width * 0.5f;
-                        sg.drawText(lines[i], (int)lx, (int)ly, width, (int)lineH,
+                        float totalHeight = fontSize * params.lineSpacing * (float)lines.size();
+                        float startY = (float)height * 0.5f - totalHeight * 0.5f;
+                        float lineH = fontSize * params.lineSpacing;
+                        for (int i = 0; i < lines.size(); ++i)
+                        {
+                            float ly = startY + (float)i * lineH + params.shadowOffsetY;
+                            float lx = (float)width * 0.5f + params.shadowOffsetX - (float)width * 0.5f;
+                            sg.drawText(lines[i], (int)lx, (int)ly, width, (int)lineH,
+                                        juce::Justification::centred, false);
+                        }
+                    }
+                    else
+                    {
+                        sg.drawText(text, juce::Rectangle<int>((int)params.shadowOffsetX, (int)params.shadowOffsetY, width, height),
                                     juce::Justification::centred, false);
                     }
                 }
-                else
-                {
-                    sg.drawText(text, juce::Rectangle<int>((int)params.shadowOffsetX, (int)params.shadowOffsetY, width, height),
-                                juce::Justification::centred, false);
-                }
+            }
+            textImageToFloatRgb(shadowImg, shadowRgb);
+            // Blur the shadow (skipped in preview mode to save CPU)
+            if (params.shadowBlur > 0.5f && !preview)
+            {
+                FloatRgb blurred;
+                float blurRad = params.shadowBlur * 0.01f;
+                computeGlowFloat(shadowRgb, blurred, blurRad);
+                shadowRgb = blurred;
             }
         }
-        textImageToFloatRgb(shadowImg, shadowRgb);
-        // Blur the shadow (skipped in preview mode to save CPU)
-        if (params.shadowBlur > 0.5f && !preview)
+
+        juce::Image textImg = renderTextToImage(text, width, height, params);
+        textImageToFloatRgb(textImg, textRgb);
+
+        if (useTextCache)
         {
-            FloatRgb blurred;
-            float blurRad = params.shadowBlur * 0.01f;
-            computeGlowFloat(shadowRgb, blurred, blurRad);
-            shadowRgb = blurred;
+            cacheValid = true;
+            cacheText = text;
+            cacheParams = params;
+            cacheW = width;
+            cacheH = height;
+            cacheTextRgb = textRgb;
+            cacheNeedShadow = needShadow;
+            if (needShadow)
+                cacheShadowRgb = shadowRgb;
         }
     }
-
-    juce::Image textImg = renderTextToImage(text, width, height, params);
-    FloatRgb textRgb;
-    textImageToFloatRgb(textImg, textRgb);
 
     float glowRadius = params.glow * 0.015f * (1.0f + specBass * params.sensitivity);
     float bloomRadius = params.bloom * 0.03f;
@@ -900,6 +942,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 
         int numThreads = (int)std::thread::hardware_concurrency();
         if (numThreads < 1) numThreads = 4;
+        if (maxThreads > 0) numThreads = juce::jmin(numThreads, maxThreads);
 
         auto processRow = [&](int py)
         {

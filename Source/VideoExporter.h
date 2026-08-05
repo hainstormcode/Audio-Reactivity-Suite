@@ -32,6 +32,7 @@ public:
         int height = 1080;
         int fps = 60;
         int bitrate = 20000000;
+        int renderThreads = 0; // 0 = use all available cores
         juce::String outputPath;
     };
 
@@ -93,7 +94,8 @@ private:
     void renderFrameToBuffer(uint8_t* buffer, int width, int height,
                              double timeSeconds,
                              const std::vector<LyricEvent>& events,
-                             const CrtParams& crtParams);
+                             const CrtParams& crtParams,
+                             int maxThreads);
 
     void lookupCachedAudio(double time, float& bass, float& mid, float& treble) const;
 

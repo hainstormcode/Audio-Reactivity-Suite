@@ -129,6 +129,30 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     formatBox.setColour(juce::ComboBox::textColourId, juce::Colour(0xffcccccc));
     formatBox.setColour(juce::ComboBox::arrowColourId, juce::Colour(0xffaaaaaa));
 
+    // CPU usage
+    addAndMakeVisible(cpuLabel);
+    cpuLabel.setText("% of CPU to use", juce::dontSendNotification);
+    cpuLabel.setColour(juce::Label::textColourId, juce::Colour(0xffcccccc));
+    cpuLabel.setFont(juce::FontOptions(12.0f));
+
+    addAndMakeVisible(cpuSlider);
+    cpuSlider.setRange(10.0, 100.0, 10.0);
+    cpuSlider.setValue(100.0, juce::dontSendNotification);
+    cpuSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    cpuSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    cpuSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xffcc8844));
+    cpuSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffdddddd));
+    cpuSlider.setTooltip("Higher = faster export, but makes your computer slower while rendering.");
+
+    addAndMakeVisible(cpuValueLabel);
+    cpuValueLabel.setText("100%", juce::dontSendNotification);
+    cpuValueLabel.setColour(juce::Label::textColourId, juce::Colour(0xff888888));
+    cpuValueLabel.setFont(juce::FontOptions(10.0f));
+    cpuSlider.onValueChange = [this]
+    {
+        cpuValueLabel.setText(juce::String((int)cpuSlider.getValue()) + "%", juce::dontSendNotification);
+    };
+
     // Buttons
     addAndMakeVisible(backButton);
     backButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff444444));
@@ -308,6 +332,9 @@ void ExportPanel::showExportControls(bool show)
     bitrateValueLabel.setVisible(show);
     formatLabel.setVisible(show);
     formatBox.setVisible(show);
+    cpuLabel.setVisible(show);
+    cpuSlider.setVisible(show);
+    cpuValueLabel.setVisible(show);
     outputLabel.setVisible(show);
     browseButton.setVisible(show);
     outputPath.setVisible(show);
@@ -512,6 +539,11 @@ void ExportPanel::resized()
     formatBox.setBounds(bounds.getX() + labelW + 10, y, controlW, 20);
     y += 32;
 
+    cpuLabel.setBounds(bounds.getX(), y, labelW, 20);
+    cpuSlider.setBounds(bounds.getX() + labelW + 10, y, controlW - 90, 20);
+    cpuValueLabel.setBounds(bounds.getX() + labelW + controlW - 75, y, 80, 20);
+    y += 32;
+
     outputLabel.setBounds(bounds.getX(), y, labelW, 20);
     browseButton.setBounds(bounds.getX() + labelW + 10, y, 70, 20);
     outputPath.setBounds(bounds.getX() + labelW + 85, y, controlW - 70, 20);
@@ -566,6 +598,11 @@ void ExportPanel::startExport()
 
     settings.outputPath = getOutputPath();
     if (settings.outputPath.isEmpty()) return;
+
+    int cores = (int)std::thread::hardware_concurrency();
+    if (cores < 1) cores = 4;
+    int cpuPct = (int)cpuSlider.getValue();
+    settings.renderThreads = juce::jmax(1, (int)std::lround(cores * cpuPct / 100.0));
 
     state = CacheState::Exporting;
     showCacheControls(false);

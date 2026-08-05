@@ -67,6 +67,11 @@ private:
     juce::ComboBox formatBox;
     juce::Label formatLabel;
 
+    // CPU usage
+    juce::Label cpuLabel;
+    juce::Slider cpuSlider;
+    juce::Label cpuValueLabel;
+
     // Buttons
     juce::TextButton backButton{"Back"};
     juce::TextButton exportButton{"Start Export"};

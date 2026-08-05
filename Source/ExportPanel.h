@@ -73,8 +73,8 @@ private:
     juce::TextButton browseButton{"Browse..."};
 
     // File path
+    juce::Label outputLabel;
     juce::TextEditor outputPath;
-    bool useCustomPath = false;
 
     // Progress
     double progressValue = 0.0;

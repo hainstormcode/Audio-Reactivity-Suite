@@ -110,6 +110,30 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xff888888));
     statusLabel.setFont(juce::FontOptions(11.0f));
 
+    // Preview quality slider (top right)
+    addAndMakeVisible(previewQualityLabel);
+    previewQualityLabel.setColour(juce::Label::textColourId, juce::Colour(0xffaaaaaa));
+    previewQualityLabel.setFont(juce::FontOptions(11.0f));
+    previewQualityLabel.setJustificationType(juce::Justification::centredRight);
+
+    addAndMakeVisible(previewQualitySlider);
+    previewQualitySlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    previewQualitySlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+    previewQualitySlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff4488cc));
+    previewQualitySlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffdddddd));
+    previewQualitySlider.setTooltip("Preview quality: lower = lighter on CPU. 100% matches the exported video exactly.");
+    previewQualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        processor.getAPVTS(), "render_scale", previewQualitySlider);
+    previewQualitySlider.onValueChange = [this]
+    {
+        float v = (float)previewQualitySlider.getValue();
+        previewQualityLabel.setText("Quality " + juce::String((int)std::lround(v * 100.0f)) + "%",
+                                    juce::dontSendNotification);
+    };
+    previewQualitySlider.setValue(renderScaleParam.load(), juce::dontSendNotification);
+    previewQualityLabel.setText("Quality " + juce::String((int)std::lround(renderScaleParam.load() * 100.0f)) + "%",
+                                juce::dontSendNotification);
+
     // Clear all timing button (subtle, bottom-left)
     addAndMakeVisible(clearTimingButton);
     clearTimingButton.setButtonText("Clear Timing");
@@ -539,6 +563,8 @@ void LyricVSTAudioProcessorEditor::resized()
         clearTimingButton.setVisible(false);
         exportButton.setVisible(false);
         exportPanel.setVisible(false);
+        previewQualitySlider.setVisible(false);
+        previewQualityLabel.setVisible(false);
         return;
     }
 
@@ -555,6 +581,8 @@ void LyricVSTAudioProcessorEditor::resized()
         statusLabel.setVisible(false);
         exportButton.setVisible(false);
         fullscreenButton.setVisible(false);
+        previewQualitySlider.setVisible(false);
+        previewQualityLabel.setVisible(false);
         exportPanel.setVisible(true);
         exportPanel.setBounds(bounds.reduced(10));
         return;
@@ -573,6 +601,8 @@ void LyricVSTAudioProcessorEditor::resized()
     exportButton.setVisible(true);
     fullscreenButton.setVisible(true);
     exportPanel.setVisible(false);
+    previewQualitySlider.setVisible(true);
+    previewQualityLabel.setVisible(true);
 
     int dividerY = (int)(bounds.getHeight() * 0.55f);
 
@@ -583,6 +613,9 @@ void LyricVSTAudioProcessorEditor::resized()
     // Preset bar at top
     auto presetBar = topArea.removeFromTop(24);
     presetBar.removeFromLeft(45);
+    auto qualityArea = presetBar.removeFromRight(185);
+    previewQualitySlider.setBounds(qualityArea.removeFromRight(100));
+    previewQualityLabel.setBounds(qualityArea);
     deletePresetButton.setBounds(presetBar.removeFromRight(30));
     savePresetButton.setBounds(presetBar.removeFromRight(40).removeFromRight(45));
     loadPresetButton.setBounds(presetBar.removeFromRight(40).removeFromRight(45));

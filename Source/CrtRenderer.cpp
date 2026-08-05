@@ -537,24 +537,33 @@ static void textImageToFloatRgb(const juce::Image& img, FloatRgb& out)
         }
 }
 
-// Box-filter 2x downsample used to compute preview glow/bloom cheaply.
-static void downsample2x(const FloatRgb& src, FloatRgb& dst)
+// Box-filter downsample used to compute preview glow/bloom cheaply.
+static void downsampleBox(const FloatRgb& src, FloatRgb& dst, int factor)
 {
+    if (factor < 1) factor = 1;
     if (src.w <= 0 || src.h <= 0) { dst.resize(0, 0); return; }
-    int dw = (src.w + 1) / 2;
-    int dh = (src.h + 1) / 2;
+    if (factor <= 1) { dst = src; return; }
+    int dw = (src.w + factor - 1) / factor;
+    int dh = (src.h + factor - 1) / factor;
     dst.resize(dw, dh);
     for (int y = 0; y < dh; ++y)
         for (int x = 0; x < dw; ++x)
         {
-            int s0 = (y * 2) * src.w + (x * 2);
-            int s1 = std::min(y * 2 + 1, src.h - 1) * src.w + (x * 2);
-            int s2 = (y * 2) * src.w + std::min(x * 2 + 1, src.w - 1);
-            int s3 = std::min(y * 2 + 1, src.h - 1) * src.w + std::min(x * 2 + 1, src.w - 1);
+            int y0 = y * factor, y1 = std::min(y0 + factor, src.h);
+            int x0 = x * factor, x1 = std::min(x0 + factor, src.w);
+            float r = 0, g = 0, b = 0;
+            int count = 0;
+            for (int sy = y0; sy < y1; ++sy)
+                for (int sx = x0; sx < x1; ++sx)
+                {
+                    int i = sy * src.w + sx;
+                    r += src.r[i]; g += src.g[i]; b += src.b[i];
+                    ++count;
+                }
             int i = y * dw + x;
-            dst.r[i] = (src.r[s0] + src.r[s1] + src.r[s2] + src.r[s3]) * 0.25f;
-            dst.g[i] = (src.g[s0] + src.g[s1] + src.g[s2] + src.g[s3]) * 0.25f;
-            dst.b[i] = (src.b[s0] + src.b[s1] + src.b[s2] + src.b[s3]) * 0.25f;
+            dst.r[i] = r / (float)count;
+            dst.g[i] = g / (float)count;
+            dst.b[i] = b / (float)count;
         }
 }
 
@@ -705,7 +714,7 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
         juce::Graphics smallG(smallImg);
         renderSoftwareFrame(smallG, sw, sh, t, text, params,
                             bassLevel.load(), midLevel.load(), trebleLevel.load(),
-                            true);
+                            renderScale);
     }
     g.setOpacity(1.0f);
     g.drawImage(smallImg, bounds.toFloat());
@@ -752,12 +761,22 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                                        double timeSeconds, const juce::String& text,
                                        const CrtParams& params,
                                        float bass, float mid, float treble,
-                                       bool previewMode)
+                                       float previewQuality)
 {
     juce::Rectangle<int> bounds(0, 0, width, height);
     if (bounds.isEmpty()) return;
 
     float t = (float)timeSeconds;
+
+    // Scalable preview quality: 1.0 = full quality (matches export exactly),
+    // lower values cheapen glow/bloom resolution and noise sampling.
+    bool preview = previewQuality < 0.999f;
+    int blurDown = 1;
+    if (preview)
+    {
+        float q = juce::jmax(previewQuality, 0.05f);
+        blurDown = juce::jmax(1, (int)std::floor(1.0f / q + 0.5f));
+    }
 
     // Apply per-band sensitivity and spectrum influence
     float adjBass = bass * params.bassSens;
@@ -810,7 +829,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         }
         textImageToFloatRgb(shadowImg, shadowRgb);
         // Blur the shadow (skipped in preview mode to save CPU)
-        if (params.shadowBlur > 0.5f && !previewMode)
+        if (params.shadowBlur > 0.5f && !preview)
         {
             FloatRgb blurred;
             float blurRad = params.shadowBlur * 0.01f;
@@ -833,14 +852,15 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     FloatRgb glowRgb, bloomRgb;
     if (needGlow || needBloom)
     {
-        if (previewMode)
+        if (preview && blurDown > 1)
         {
-            // Cheap preview: blur a half-res copy, then bilinear-upsample when
-            // sampled in the main loop. Radii are halved to keep the same footprint.
+            // Cheap preview: blur a downsampled copy, then bilinear-upsample when
+            // sampled in the main loop. Radii are scaled to keep the same footprint.
             FloatRgb smallTextRgb;
-            downsample2x(textRgb, smallTextRgb);
-            if (needGlow)   computeGlowFloat(smallTextRgb, glowRgb, glowRadius * 0.5f);
-            if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius * 0.5f);
+            downsampleBox(textRgb, smallTextRgb, blurDown);
+            float radiusScale = 1.0f / (float)blurDown;
+            if (needGlow)   computeGlowFloat(smallTextRgb, glowRgb, glowRadius * radiusScale);
+            if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius * radiusScale);
         }
         else
         {
@@ -870,7 +890,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         float chromaticOffset = params.chromatic * 0.008f * (1.0f + specBass * params.sensitivity * 0.5f);
         float scanPow = 1.8f - params.scanlines * 1.5f;
         float noiseMix = params.noise * 0.5f;
-        float noiseCell = previewMode ? 2.0f : 1.0f;
+        float noiseCell = preview ? juce::jmax(1.0f, 1.0f / previewQuality) : 1.0f;
         float bassMul = 1.0f + specBass * params.sensitivity * 0.2f;
         float finalMul = params.opacity * params.textBrightness * 1.25f;
         bool needChromatic = params.chromatic > 0.005f;

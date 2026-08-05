@@ -172,7 +172,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_saturation", 1}, "Text Saturation", 0.0f, 1.0f, 0.0f));
 
     // Settings
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"render_scale", 1}, "Preview Quality", 0.2f, 1.0f, 0.4f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"render_scale", 1}, "Preview Quality", 0.2f, 1.0f, 0.5f));
 
     // Text Shadow
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_offset_x", 1}, "Shadow Offset X", -20.0f, 20.0f, 2.0f));

@@ -177,24 +177,36 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     browseButton.onClick = [this]
     {
         auto ext = formatBox.getSelectedId() == 2 ? ".mov" : ".mp4";
-        juce::FileChooser chooser("Save Video As", juce::File::getSpecialLocation(juce::File::userDesktopDirectory), juce::String("*") + ext);
-        chooser.launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& fc)
+        auto current = getOutputPath();
+        juce::FileChooser chooser("Choose Export Location", juce::File(current), juce::String("*") + ext);
+        chooser.launchAsync(juce::FileBrowserComponent::saveMode
+                            | juce::FileBrowserComponent::canSelectFiles
+                            | juce::FileBrowserComponent::warnAboutOverwriting,
+            [this, ext](const juce::FileChooser& fc)
             {
                 auto file = fc.getResult();
                 if (file != juce::File{})
                 {
-                    outputPath.setText(file.getFullPathName(), juce::dontSendNotification);
-                    useCustomPath = true;
+                    auto path = file.getFullPathName();
+                    if (!file.getFileExtension().equalsIgnoreCase(ext))
+                        path += ext;
+                    outputPath.setText(path, juce::dontSendNotification);
                 }
             });
     };
+
+    addAndMakeVisible(outputLabel);
+    outputLabel.setText("Save to", juce::dontSendNotification);
+    outputLabel.setColour(juce::Label::textColourId, juce::Colour(0xffcccccc));
+    outputLabel.setFont(juce::FontOptions(12.0f));
 
     addAndMakeVisible(outputPath);
     outputPath.setText(getOutputPath(), juce::dontSendNotification);
     outputPath.setColour(juce::TextEditor::textColourId, juce::Colour(0xffcccccc));
     outputPath.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff333333));
-    outputPath.setEnabled(false);
+    outputPath.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff4488cc));
+    outputPath.setFont(juce::FontOptions(11.0f));
+    outputPath.setTooltip("Full path where the video will be saved. You can edit the file name here.");
 
     addAndMakeVisible(progressBar);
     progressBar.setVisible(false);
@@ -208,6 +220,22 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     };
     resolutionBox.onChange = updateCustomVisibility;
     updateCustomVisibility();
+
+    formatBox.onChange = [this]
+    {
+        auto ext = formatBox.getSelectedId() == 2 ? ".mov" : ".mp4";
+        auto path = outputPath.getText().trim();
+        if (path.isNotEmpty())
+        {
+            auto f = juce::File(path);
+            auto curExt = f.getFileExtension();
+            if (curExt.equalsIgnoreCase(".mp4") || curExt.equalsIgnoreCase(".mov"))
+            {
+                auto withoutExt = path.dropLastCharacters(curExt.length());
+                outputPath.setText(withoutExt + ext, juce::dontSendNotification);
+            }
+        }
+    };
 
     showCacheControls(true);
     showExportControls(false);
@@ -292,6 +320,7 @@ void ExportPanel::showExportControls(bool show)
     bitrateValueLabel.setVisible(show);
     formatLabel.setVisible(show);
     formatBox.setVisible(show);
+    outputLabel.setVisible(show);
     browseButton.setVisible(show);
     outputPath.setVisible(show);
     exportButton.setVisible(show);
@@ -495,8 +524,9 @@ void ExportPanel::resized()
     formatBox.setBounds(bounds.getX() + labelW + 10, y, controlW, 20);
     y += 32;
 
-    browseButton.setBounds(bounds.getX(), y, 70, 20);
-    outputPath.setBounds(bounds.getX() + 80, y, bounds.getWidth() - 80, 20);
+    outputLabel.setBounds(bounds.getX(), y, labelW, 20);
+    browseButton.setBounds(bounds.getX() + labelW + 10, y, 70, 20);
+    outputPath.setBounds(bounds.getX() + labelW + 85, y, controlW - 70, 20);
     y += 30;
 
     progressBar.setBounds(bounds.getX(), y, bounds.getWidth(), 20);
@@ -549,13 +579,28 @@ void ExportPanel::startExport()
 
 juce::String ExportPanel::getOutputPath()
 {
-    if (useCustomPath && outputPath.getText().isNotEmpty())
-        return outputPath.getText();
-
     auto ext = formatBox.getSelectedId() == 2 ? ".mov" : ".mp4";
-    auto desktop = juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
-    auto timestamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
-    return desktop.getFullPathName() + "/LyricVST_" + timestamp + ext;
+
+    auto path = outputPath.getText().trim();
+    if (path.isEmpty())
+    {
+        auto desktop = juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
+        auto timestamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
+        return desktop.getFullPathName() + "/LyricVST_" + timestamp + ext;
+    }
+
+    auto f = juce::File(path);
+    auto curExt = f.getFileExtension();
+    if (curExt.equalsIgnoreCase(".mp4") || curExt.equalsIgnoreCase(".mov"))
+    {
+        if (!curExt.equalsIgnoreCase(ext))
+            path = path.dropLastCharacters(curExt.length()) + ext;
+    }
+    else
+    {
+        path += ext;
+    }
+    return path;
 }
 
 juce::String ExportPanel::formatTime(double seconds)

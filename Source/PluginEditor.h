@@ -83,7 +83,12 @@ private:
     std::atomic<float> fontChoiceParam{0.0f};
     std::atomic<float> textHueParam{0.0f};
     std::atomic<float> textSaturationParam{0.0f};
-    std::atomic<float> renderScaleParam{0.4f};
+    std::atomic<float> renderScaleParam{0.5f};
+
+    // Preview quality slider (top right)
+    juce::Slider previewQualitySlider;
+    juce::Label previewQualityLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> previewQualityAttachment;
 
     // Stub parameters (previously unused)
     std::atomic<float> bgRotationParam{0.0f};

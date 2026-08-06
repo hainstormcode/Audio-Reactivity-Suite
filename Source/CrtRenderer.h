@@ -162,6 +162,7 @@ private:
     juce::String cachedText;
     CrtParams cachedParams;
     bool cachedFrameValid = false;
+    juce::int64 lastAnimRenderMs = 0;
     juce::CriticalSection textLock;
     float renderScale = 0.5f;
     juce::File customFontFile;

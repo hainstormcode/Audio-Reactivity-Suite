@@ -753,16 +753,34 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
                        || cachedText != text || !(cachedParams == params)
                        || textureNeedsUpdate || animationActive;
 
+    // Rate-limit animation-only re-renders: if the only reason to redraw is
+    // the transport animating (nothing actually changed), cap it so a slow
+    // preview frame can't keep the message thread saturated. Real changes
+    // (dirty flag, text/size/params) still render immediately.
+    if (needsRender && animationActive && cachedFrameValid
+        && !textureNeedsUpdate && cachedText == text
+        && cachedParams == params && cachedW == sw && cachedH == sh)
+    {
+        auto now = juce::Time::getMillisecondCounterHiRes();
+        if (now - lastAnimRenderMs < 40)
+            needsRender = false;
+    }
+
     if (needsRender)
     {
         float t = (float)(juce::Time::getMillisecondCounterHiRes() * 0.001);
+
+        // Preview runs on a small slice of the cores; exports pass their own
+        // maxThreads so they can still use everything.
+        int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
+        if (previewThreads < 1) previewThreads = 1;
 
         juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
         {
             juce::Graphics smallG(smallImg);
             renderSoftwareFrame(smallG, sw, sh, t, text, params,
                                 bassLevel.load(), midLevel.load(), trebleLevel.load(),
-                                renderScale);
+                                renderScale, previewThreads);
         }
         cachedFrame = smallImg;
         cachedW = sw;
@@ -771,6 +789,7 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
         cachedParams = params;
         cachedFrameValid = true;
         textureNeedsUpdate = false;
+        lastAnimRenderMs = juce::Time::getMillisecondCounterHiRes();
     }
 
     g.setOpacity(1.0f);

@@ -172,9 +172,15 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
             showExportControls(false);
             stopTimer();
         }
-        else if (onBack)
+        else
         {
-            onBack();
+            // If an export is still running (e.g. user backed out mid-export),
+            // ask it to stop so it doesn't keep running in the background and
+            // block re-entering the panel.
+            if (exporter.isExporting())
+                exporter.requestCancel();
+            if (onBack)
+                onBack();
         }
     };
 

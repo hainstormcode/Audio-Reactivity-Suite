@@ -59,6 +59,7 @@ public:
                      std::function<void(float)> onProgress);
 
     void cancelExport();
+    void requestCancel() { cancelRequested.store(true); }
     bool isExporting() const { return exporting.load(); }
     ExportProgress getProgress() const;
 

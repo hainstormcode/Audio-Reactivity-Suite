@@ -692,6 +692,12 @@ void LyricVSTAudioProcessorEditor::timerCallback()
 
     crtRenderer.setAnimationActive(isPlaying);
 
+    // Keep the export snapshot in sync while the panel is open, so params
+    // changed after opening it (e.g. hue) are used by the cache preview and
+    // the final export instead of the stale values captured on open.
+    if (showExportPanel)
+        exportPanel.updateCrtParams(getCurrentCrtParams());
+
     if (showExportPanel && exportPanel.isCaching() && isPlaying)
     {
         exportPanel.feedAudioData(currentTime, bass, mid, treble, rms);

@@ -271,6 +271,12 @@ void ExportPanel::setExportData(const CrtParams& params, LyricManager* manager, 
     audioSampleRate = sampleRate;
 }
 
+void ExportPanel::updateCrtParams(const CrtParams& params)
+{
+    if (!(crtParams == params))
+        crtParams = params;
+}
+
 bool ExportPanel::isExportActive() const
 {
     return exporter.isExporting();

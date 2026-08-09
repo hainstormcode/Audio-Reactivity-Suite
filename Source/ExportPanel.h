@@ -16,6 +16,7 @@ public:
     void resized() override;
 
     void setExportData(const CrtParams& params, LyricManager* manager, double sampleRate = 44100.0);
+    void updateCrtParams(const CrtParams& params);
     bool isExportActive() const;
 
     void feedAudioData(double time, float bass, float mid, float treble, float rms);

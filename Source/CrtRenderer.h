@@ -181,6 +181,8 @@ private:
     bool renderThreadShouldExit = false;
     juce::CriticalSection frameLock;   // guards cachedFrame + cached* fields
     juce::CriticalSection paramLock;   // guards params / previousParams
+    std::atomic<int> previewSizeW{0};  // snapshotted on the message thread
+    std::atomic<int> previewSizeH{0};
     static constexpr juce::int64 animationRenderIntervalMs = 66;
 
     void requestRender();

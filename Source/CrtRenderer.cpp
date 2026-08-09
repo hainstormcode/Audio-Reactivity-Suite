@@ -231,7 +231,9 @@ void CrtRenderer::renderThreadEntry()
             renderRequested = false;
         }
 
-        if (getWidth() <= 0 || getHeight() <= 0 || !isVisible())
+        int compW = previewSizeW.load();
+        int compH = previewSizeH.load();
+        if (compW <= 0 || compH <= 0)
             continue;
 
         // Snapshot the current state so the render is consistent.
@@ -252,8 +254,8 @@ void CrtRenderer::renderThreadEntry()
         bool texUpdate = textureNeedsUpdate.load();
 
         float scale = renderScale.load();
-        int sw = std::max((int)(getWidth() * scale), 1);
-        int sh = std::max((int)(getHeight() * scale), 1);
+        int sw = std::max((int)(compW * scale), 1);
+        int sh = std::max((int)(compH * scale), 1);
 
         bool needsRender = false;
         {
@@ -316,11 +318,16 @@ void CrtRenderer::timerCallback()
 
 void CrtRenderer::paint(juce::Graphics& g)
 {
+    auto b = getLocalBounds();
+    previewSizeW.store(b.getWidth());
+    previewSizeH.store(b.getHeight());
     paintSoftware(g);
 }
 
 void CrtRenderer::resized()
 {
+    previewSizeW.store(getWidth());
+    previewSizeH.store(getHeight());
     textureNeedsUpdate = true;
 }
 

@@ -193,12 +193,120 @@ CrtRenderer::CrtRenderer()
     openGLContext.setRenderer(this);
     openGLContext.attachTo(*this);
     startTimerHz(15);
+    renderThread = std::thread([this] { renderThreadEntry(); });
 }
 
 CrtRenderer::~CrtRenderer()
 {
     stopTimer();
+    {
+        std::lock_guard<std::mutex> lock(renderMutex);
+        renderThreadShouldExit = true;
+        renderRequested = true;
+    }
+    renderCV.notify_all();
+    if (renderThread.joinable())
+        renderThread.join();
     openGLContext.detach();
+}
+
+void CrtRenderer::requestRender()
+{
+    {
+        std::lock_guard<std::mutex> lock(renderMutex);
+        renderRequested = true;
+    }
+    renderCV.notify_one();
+}
+
+void CrtRenderer::renderThreadEntry()
+{
+    for (;;)
+    {
+        {
+            std::unique_lock<std::mutex> lock(renderMutex);
+            renderCV.wait(lock, [this] { return renderRequested || renderThreadShouldExit; });
+            if (renderThreadShouldExit)
+                return;
+            renderRequested = false;
+        }
+
+        if (getWidth() <= 0 || getHeight() <= 0 || !isVisible())
+            continue;
+
+        // Snapshot the current state so the render is consistent.
+        juce::String text;
+        {
+            juce::CriticalSection::ScopedLockType lock(textLock);
+            text = currentLyricText;
+        }
+        CrtParams p;
+        {
+            juce::CriticalSection::ScopedLockType lock(paramLock);
+            p = params;
+        }
+        float bass = bassLevel.load();
+        float mid = midLevel.load();
+        float treble = trebleLevel.load();
+        bool anim = animationActive.load();
+        bool texUpdate = textureNeedsUpdate.load();
+
+        float scale = renderScale.load();
+        int sw = std::max((int)(getWidth() * scale), 1);
+        int sh = std::max((int)(getHeight() * scale), 1);
+
+        bool needsRender = false;
+        {
+            juce::CriticalSection::ScopedLockType lock(frameLock);
+            needsRender = !cachedFrameValid || cachedW != sw || cachedH != sh
+                          || cachedText != text || !(cachedParams == p)
+                          || texUpdate || anim;
+
+            // Rate-limit animation-only re-renders: if the only reason to
+            // redraw is the transport animating (nothing actually changed),
+            // cap it so a slow preview frame can't keep the machine saturated.
+            // Real changes (dirty flag, text/size/params) still render at once.
+            if (needsRender && anim && cachedFrameValid
+                && !texUpdate && cachedText == text
+                && cachedParams == p && cachedW == sw && cachedH == sh)
+            {
+                auto now = juce::Time::getMillisecondCounterHiRes();
+                if (now - lastAnimRenderMs < animationRenderIntervalMs)
+                    needsRender = false;
+            }
+        }
+
+        if (!needsRender)
+            continue;
+
+        auto nowMs = juce::Time::getMillisecondCounterHiRes();
+        float t = (float)(nowMs * 0.001);
+
+        int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
+        if (previewThreads < 1) previewThreads = 1;
+
+        juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
+        {
+            juce::Graphics smallG(smallImg);
+            renderSoftwareFrame(smallG, sw, sh, t, text, p,
+                                bass, mid, treble,
+                                scale, previewThreads);
+        }
+
+        {
+            juce::CriticalSection::ScopedLockType lock(frameLock);
+            cachedFrame = smallImg;
+            cachedW = sw;
+            cachedH = sh;
+            cachedText = text;
+            cachedParams = p;
+            cachedFrameValid = true;
+            textureNeedsUpdate.store(false);
+            lastAnimRenderMs = nowMs;
+        }
+
+        repaint();
+    }
 }
 
 void CrtRenderer::timerCallback()
@@ -322,6 +430,7 @@ void CrtRenderer::setLyricText(const juce::String& text)
 
 void CrtRenderer::setParams(const CrtParams& p)
 {
+    juce::CriticalSection::ScopedLockType lock(paramLock);
     previousParams = params;
     params = p;
 
@@ -333,7 +442,7 @@ void CrtRenderer::setParams(const CrtParams& p)
         params.tracking != previousParams.tracking ||
         params.lineSpacing != previousParams.lineSpacing)
     {
-        textureNeedsUpdate = true;
+        textureNeedsUpdate.store(true);
     }
 }
 
@@ -735,65 +844,29 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
     auto bounds = getLocalBounds();
     if (bounds.isEmpty()) return;
 
-    juce::String text;
+    // Hand the render to the background thread; the UI thread only blits the
+    // latest frame, so heavy software rendering can't block slider drags.
+    requestRender();
+
+    CrtParams overlayParams;
     {
-        juce::CriticalSection::ScopedLockType lock(textLock);
-        text = currentLyricText;
+        juce::CriticalSection::ScopedLockType lock(paramLock);
+        overlayParams = params;
     }
 
-    int sw = std::max((int)(bounds.getWidth() * renderScale), 1);
-    int sh = std::max((int)(bounds.getHeight() * renderScale), 1);
-    lastRenderWidth = sw;
-    lastRenderHeight = sh;
-
-    // Re-render only when something changed or the transport is animating.
-    // When idle the cached frame is just redrawn, so the 15Hz repaint timer
-    // costs almost nothing instead of a full multi-core render every tick.
-    bool needsRender = !cachedFrameValid || cachedW != sw || cachedH != sh
-                       || cachedText != text || !(cachedParams == params)
-                       || textureNeedsUpdate || animationActive;
-
-    // Rate-limit animation-only re-renders: if the only reason to redraw is
-    // the transport animating (nothing actually changed), cap it so a slow
-    // preview frame can't keep the message thread saturated. Real changes
-    // (dirty flag, text/size/params) still render immediately.
-    if (needsRender && animationActive && cachedFrameValid
-        && !textureNeedsUpdate && cachedText == text
-        && cachedParams == params && cachedW == sw && cachedH == sh)
+    juce::Image frameToDraw;
     {
-        auto now = juce::Time::getMillisecondCounterHiRes();
-        if (now - lastAnimRenderMs < 40)
-            needsRender = false;
+        juce::CriticalSection::ScopedLockType lock(frameLock);
+        frameToDraw = cachedFrame;
     }
 
-    if (needsRender)
+    if (frameToDraw.isValid())
     {
-        float t = (float)(juce::Time::getMillisecondCounterHiRes() * 0.001);
-
-        // Preview runs on a small slice of the cores; exports pass their own
-        // maxThreads so they can still use everything.
-        int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
-        if (previewThreads < 1) previewThreads = 1;
-
-        juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
-        {
-            juce::Graphics smallG(smallImg);
-            renderSoftwareFrame(smallG, sw, sh, t, text, params,
-                                bassLevel.load(), midLevel.load(), trebleLevel.load(),
-                                renderScale, previewThreads);
-        }
-        cachedFrame = smallImg;
-        cachedW = sw;
-        cachedH = sh;
-        cachedText = text;
-        cachedParams = params;
-        cachedFrameValid = true;
-        textureNeedsUpdate = false;
-        lastAnimRenderMs = juce::Time::getMillisecondCounterHiRes();
+        lastRenderWidth = frameToDraw.getWidth();
+        lastRenderHeight = frameToDraw.getHeight();
+        g.setOpacity(1.0f);
+        g.drawImage(frameToDraw, bounds.toFloat());
     }
-
-    g.setOpacity(1.0f);
-    g.drawImage(cachedFrame, bounds.toFloat());
 
     // Draw resonance overlay
     {
@@ -801,7 +874,7 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
         if (resonanceAmount > 0.01f && !resonanceNodes.empty())
         {
             float textColorR, textColorG, textColorB;
-            hwHsv2rgb(params.textHue / 360.0f, params.textSaturation, 1.0f,
+            hwHsv2rgb(overlayParams.textHue / 360.0f, overlayParams.textSaturation, 1.0f,
                       textColorR, textColorG, textColorB);
 
             // Draw edges as lines

@@ -4,6 +4,9 @@
 #include "LyricManager.h"
 #include "AudioAnalyzer.h"
 #include "ResonanceEngine.h"
+#include <thread>
+#include <mutex>
+#include <condition_variable>
 
 struct CrtParams
 {
@@ -116,8 +119,8 @@ public:
     void setAudioData(float bass, float mid, float treble, float rms);
     void setPlayheadTime(double timeInSeconds);
     void setAnimationActive(bool active);
-    void setRenderScale(float scale) { renderScale = scale; textureNeedsUpdate = true; }
-    float getRenderScale() const { return renderScale; }
+    void setRenderScale(float scale) { renderScale.store(scale); textureNeedsUpdate.store(true); }
+    float getRenderScale() const { return renderScale.load(); }
     void setCustomFontFile(const juce::File& fontFile);
     void setResonanceData(const std::vector<struct ResonanceNode>& nodes,
                           const std::vector<std::pair<int, int>>& edges,
@@ -139,7 +142,7 @@ public:
 private:
     juce::Image textImage;
     juce::OpenGLTexture textTexture;
-    bool textureNeedsUpdate = true;
+    std::atomic<bool> textureNeedsUpdate{true};
     bool useSoftwareRendering = false;
 
     std::unique_ptr<juce::OpenGLShaderProgram> shaderProgram;
@@ -153,7 +156,7 @@ private:
     std::atomic<float> rmsLevel{0.0f};
     std::atomic<double> playheadTime{0.0};
     juce::String currentLyricText;
-    bool animationActive = false;
+    std::atomic<bool> animationActive{false};
 
     // Cached last rendered preview frame: when idle (transport stopped and
     // nothing changed) the preview just redraws this instead of re-rendering.
@@ -164,8 +167,24 @@ private:
     bool cachedFrameValid = false;
     juce::int64 lastAnimRenderMs = 0;
     juce::CriticalSection textLock;
-    float renderScale = 0.5f;
+    std::atomic<float> renderScale{0.5f};
     juce::File customFontFile;
+
+    // Preview frames are rendered on a dedicated thread so the UI thread is
+    // never blocked by a full software render. The UI thread only blits the
+    // latest cached frame, which keeps slider drags (e.g. hue) responsive
+    // even while the transport is playing and the preview is animating.
+    std::thread renderThread;
+    std::mutex renderMutex;
+    std::condition_variable renderCV;
+    bool renderRequested = false;
+    bool renderThreadShouldExit = false;
+    juce::CriticalSection frameLock;   // guards cachedFrame + cached* fields
+    juce::CriticalSection paramLock;   // guards params / previousParams
+    static constexpr juce::int64 animationRenderIntervalMs = 66;
+
+    void requestRender();
+    void renderThreadEntry();
 
     // Resonance data
     std::vector<ResonanceNode> resonanceNodes;

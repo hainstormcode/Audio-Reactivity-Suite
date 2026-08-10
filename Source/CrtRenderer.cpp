@@ -1,6 +1,18 @@
 #include "CrtRenderer.h"
 #include <thread>
 
+// TEMP DIAGNOSTICS - remove after debugging
+#include <fstream>
+#include <sstream>
+static void dlog(const juce::String& msg)
+{
+    static std::mutex lm;
+    std::lock_guard<std::mutex> guard(lm);
+    std::ofstream of("/tmp/lyricvst_render.log", std::ios::app);
+    of << juce::String(juce::Time::getMillisecondCounterHiRes() * 0.001, 1)
+       << " tid=" << std::this_thread::get_id() << " " << msg << "\n";
+}
+
 using namespace juce::gl;
 
 static const char* vertexShader = R"(
@@ -190,10 +202,12 @@ static juce::File customFontFileGlobal;
 
 CrtRenderer::CrtRenderer()
 {
+    std::ofstream("/tmp/lyricvst_render.log", std::ios::trunc);
     openGLContext.setRenderer(this);
     openGLContext.attachTo(*this);
     startTimerHz(15);
     renderThread = std::thread([this] { renderThreadEntry(); });
+    dlog("ctor: render thread started");
 }
 
 CrtRenderer::~CrtRenderer()
@@ -217,6 +231,7 @@ void CrtRenderer::requestRender()
         renderRequested = true;
     }
     renderCV.notify_one();
+    dlog("requestRender");
 }
 
 void CrtRenderer::renderThreadEntry()
@@ -231,10 +246,15 @@ void CrtRenderer::renderThreadEntry()
             renderRequested = false;
         }
 
+        dlog("wake");
+
         int compW = previewSizeW.load();
         int compH = previewSizeH.load();
         if (compW <= 0 || compH <= 0)
+        {
+            dlog("wake: zero size, sleeping");
             continue;
+        }
 
         // Snapshot the current state so the render is consistent.
         juce::String text;
@@ -279,13 +299,21 @@ void CrtRenderer::renderThreadEntry()
         }
 
         if (!needsRender)
+        {
+            dlog("wake: no render needed (anim=" + juce::String(anim ? 1 : 0)
+                 + " tex=" + juce::String(texUpdate ? 1 : 0)
+                 + " valid=" + juce::String(cachedFrameValid ? 1 : 0)
+                 + " hw=" + juce::String(compW) + "x" + juce::String(compH) + ")");
             continue;
+        }
 
         auto nowMs = juce::Time::getMillisecondCounterHiRes();
         float t = (float)(nowMs * 0.001);
 
         int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
         if (previewThreads < 1) previewThreads = 1;
+
+        dlog("rendering " + juce::String(sw) + "x" + juce::String(sh) + " hue=" + juce::String(p.textHue, 1));
 
         juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
         {
@@ -307,6 +335,7 @@ void CrtRenderer::renderThreadEntry()
             lastAnimRenderMs = nowMs;
         }
 
+        dlog("frame stored, repaint");
         repaint();
     }
 }
@@ -450,6 +479,7 @@ void CrtRenderer::setParams(const CrtParams& p)
         params.lineSpacing != previousParams.lineSpacing)
     {
         textureNeedsUpdate.store(true);
+        dlog("setParams: texture dirty (hue=" + juce::String(p.textHue, 1) + ")");
     }
 }
 
@@ -866,6 +896,9 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
         juce::CriticalSection::ScopedLockType lock(frameLock);
         frameToDraw = cachedFrame;
     }
+
+    dlog("paintSoftware: blit valid=" + juce::String(frameToDraw.isValid() ? 1 : 0)
+         + " size=" + juce::String(bounds.getWidth()) + "x" + juce::String(bounds.getHeight()));
 
     if (frameToDraw.isValid())
     {

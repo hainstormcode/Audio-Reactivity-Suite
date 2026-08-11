@@ -827,13 +827,10 @@ void LyricVSTAudioProcessorEditor::parameterChanged(const juce::String& paramete
     else if (parameterID == "font_choice") fontChoiceParam.store(newValue);
     else if (parameterID == "text_hue")
     {
-        // The renderer uses textHue in degrees (textHue / 360.0f), but APVTS
-        // delivers normalized 0..1 here (and wireParameters hands over degrees
-        // only once at startup). Convert so it stays in degrees after changes.
-        float deg = newValue;
-        if (auto* p = processor.getAPVTS().getParameter(parameterID))
-            deg = p->convertFrom0to1(newValue);
-        textHueParam.store(deg);
+        // APVTS delivers the denormalised value here, which for a 0..360
+        // range is degrees. Never convertFrom0to1 that again: it clamps any
+        // degree value >= 1 to 1.0 and maps it to 360 (i.e. red).
+        textHueParam.store(newValue);
     }
     else if (parameterID == "text_saturation") textSaturationParam.store(newValue);
     else if (parameterID == "render_scale")
@@ -860,10 +857,7 @@ void LyricVSTAudioProcessorEditor::parameterChanged(const juce::String& paramete
     else if (parameterID == "light_leak") lightLeakParam.store(newValue);
     else if (parameterID == "light_leak_hue")
     {
-        float deg = newValue;
-        if (auto* p = processor.getAPVTS().getParameter(parameterID))
-            deg = p->convertFrom0to1(newValue);
-        lightLeakHueParam.store(deg);
+        lightLeakHueParam.store(newValue);
     }
     else if (parameterID == "line_spacing") lineSpacingParam.store(newValue);
     else if (parameterID == "resonance_amount") resonanceAmountParam.store(newValue);
@@ -901,12 +895,7 @@ void LyricVSTAudioProcessorEditor::wireParameters()
     {
         apvts.addParameterListener(id, this);
         if (auto* rangedParam = dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter(id)))
-        {
-            if (id == "text_hue" || id == "light_leak_hue")
-                parameterChanged(id, rangedParam->getValue());
-            else
-                parameterChanged(id, rangedParam->convertFrom0to1(rangedParam->getValue()));
-        }
+            parameterChanged(id, rangedParam->convertFrom0to1(rangedParam->getValue()));
     }
 }
 

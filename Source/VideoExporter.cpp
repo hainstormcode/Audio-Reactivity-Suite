@@ -229,8 +229,11 @@ bool VideoExporter::openEncoder(const ExportSettings& settings)
     avcodec_parameters_from_context(videoStream->codecpar, codecContext);
     videoStream->time_base = codecContext->time_base;
 
+    // Frames come from a JUCE Image::ARGB whose native byte order on
+    // little-endian macOS is B,G,R,A - so it must be declared as BGRA, not
+    // RGBA, or every export is rendered with red and blue swapped.
     swsContext = sws_getContext(
-        settings.width, settings.height, AV_PIX_FMT_RGBA,
+        settings.width, settings.height, AV_PIX_FMT_BGRA,
         settings.width, settings.height, AV_PIX_FMT_YUV420P,
         SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!swsContext) return false;

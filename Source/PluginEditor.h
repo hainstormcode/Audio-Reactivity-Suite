@@ -42,6 +42,7 @@ private:
     juce::TextButton exportButton{"Export Video"};
     ExportPanel exportPanel;
     bool showExportPanel = false;
+    bool exportPanelAutoShown = false;
 
     // Timeline
     juce::TextButton clearTimingButton{"Clear Timing"};

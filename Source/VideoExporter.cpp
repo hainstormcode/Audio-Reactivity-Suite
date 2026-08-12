@@ -56,6 +56,11 @@ void VideoExporter::startExport(const ExportSettings& settings,
 
     exportThread = std::thread([this, exportSettings, eventsCopy = std::move(eventsCopy), crtParams]() mutable
     {
+        // Keep the OS from App-Napping the process while the plugin window is
+        // closed: the host may otherwise throttle these threads hard and the
+        // export crawls. Released when the thread exits (RAII).
+        AppNapDisabler appNapDisabler;
+
         double totalDuration = 30.0;
         if (!eventsCopy.empty())
         {

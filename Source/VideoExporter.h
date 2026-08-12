@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LyricManager.h"
 #include "CrtRenderer.h"
+#include "AppNapDisabler.h"
 #include <thread>
 #include <mutex>
 #include <condition_variable>

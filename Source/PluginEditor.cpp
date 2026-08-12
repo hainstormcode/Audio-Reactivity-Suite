@@ -68,6 +68,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     {
         processor.clearRawAudio();
     };
+    exportPanel.setProcessor(&processor);
 
     // Fullscreen button
     addAndMakeVisible(fullscreenButton);
@@ -692,6 +693,19 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     }
 
     crtRenderer.setAnimationActive(isPlaying);
+
+    // If this editor was created while an export is already running (window
+    // closed and reopened mid-export), open the export panel automatically so
+    // the current progress is visible and keeps updating.
+    if (!showExportPanel && !exportPanelAutoShown && processor.isExporting())
+    {
+        exportPanelAutoShown = true;
+        showExportPanel = true;
+        exportPanel.setExportData(getCurrentCrtParams(), processor.getAudioSampleRate());
+        exportPanel.setProcessor(&processor);
+        resized();
+        repaint();
+    }
 
     // Keep the export snapshot in sync while the panel is open, so params
     // changed after opening it (e.g. hue) are used by the cache preview and

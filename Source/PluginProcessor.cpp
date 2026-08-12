@@ -214,6 +214,19 @@ void LyricVSTAudioProcessor::clearRawAudio()
     rawAudioBuffer.clear();
 }
 
+void LyricVSTAudioProcessor::startExport(const VideoExporter::ExportSettings& settings,
+                                         const CrtParams& crtParams,
+                                         const std::vector<CachedAudioSample>& cachedAudio,
+                                         const std::vector<float>& rawAudioSamples,
+                                         double cacheStartTime,
+                                         double cacheEndTime,
+                                         double audioSampleRate)
+{
+    exporter.startExport(settings, lyricManager, crtParams, cachedAudio,
+                         rawAudioSamples, cacheStartTime, cacheEndTime,
+                         audioSampleRate);
+}
+
 // Static instantiation for JUCE
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {

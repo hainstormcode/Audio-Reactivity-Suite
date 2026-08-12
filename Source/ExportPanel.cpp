@@ -177,8 +177,8 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
             // If an export is still running (e.g. user backed out mid-export),
             // ask it to stop so it doesn't keep running in the background and
             // block re-entering the panel.
-            if (exporter.isExporting())
-                exporter.requestCancel();
+            if (processorPtr && processorPtr->isExporting())
+                processorPtr->requestExportCancel();
             if (onBack)
                 onBack();
         }
@@ -264,11 +264,28 @@ ExportPanel::~ExportPanel()
     stopTimer();
 }
 
-void ExportPanel::setExportData(const CrtParams& params, LyricManager* manager, double sampleRate)
+void ExportPanel::setExportData(const CrtParams& params, double sampleRate)
 {
     crtParams = params;
-    lyricManager = manager;
     audioSampleRate = sampleRate;
+}
+
+void ExportPanel::setProcessor(LyricVSTAudioProcessor* processor)
+{
+    processorPtr = processor;
+
+    // If the window was closed and reopened while an export was still running
+    // on the processor, resume showing its progress instead of starting fresh.
+    if (processorPtr && processorPtr->isExporting() && state != CacheState::Exporting)
+    {
+        state = CacheState::Exporting;
+        showCacheControls(false);
+        showExportControls(false);
+        progressBar.setVisible(true);
+        progressValue = processorPtr->getExportProgress().progress;
+        startTimerHz(10);
+        repaint();
+    }
 }
 
 void ExportPanel::updateCrtParams(const CrtParams& params)
@@ -279,7 +296,7 @@ void ExportPanel::updateCrtParams(const CrtParams& params)
 
 bool ExportPanel::isExportActive() const
 {
-    return exporter.isExporting();
+    return processorPtr != nullptr && processorPtr->isExporting();
 }
 
 void ExportPanel::feedAudioData(double time, float bass, float mid, float treble, float rms)
@@ -383,9 +400,9 @@ void ExportPanel::paint(juce::Graphics& g)
 
     if (state == CacheState::Exporting)
     {
-        g.setColour(juce::Colour(0xffff4444));
+        g.setColour(juce::Colour(0xffffb444));
         g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-        g.drawText("DO NOT CLOSE PLUGIN WINDOW",
+        g.drawText("EXPORTING - You may close this window; the export will finish in the background",
                    10, getHeight() - 40, getWidth() - 20, 24,
                    juce::Justification::centred, false);
     }
@@ -591,7 +608,7 @@ void ExportPanel::startCaching()
 
 void ExportPanel::startExport()
 {
-    if (exporter.isExporting()) return;
+    if (processorPtr == nullptr || processorPtr->isExporting()) return;
 
     VideoExporter::ExportSettings settings;
     settings.fps = fpsBox.getSelectedId() == 1 ? 24 : (fpsBox.getSelectedId() == 3 ? 60 : 30);
@@ -623,15 +640,10 @@ void ExportPanel::startExport()
     progressValue = 0.0;
     startTimerHz(10);
 
-    exporter.startExport(settings, *lyricManager, crtParams,
-                         audioCache, rawAudioSamples,
-                         cacheStartTime, cacheEndTime,
-                         audioSampleRate,
-                         [this](float progress)
-    {
-        progressValue = progress;
-        if (onProgress) onProgress(progress);
-    });
+    processorPtr->startExport(settings, crtParams,
+                              audioCache, rawAudioSamples,
+                              cacheStartTime, cacheEndTime,
+                              audioSampleRate);
 }
 
 juce::String ExportPanel::getOutputPath()
@@ -671,7 +683,7 @@ void ExportPanel::timerCallback()
 {
     if (state == CacheState::Exporting)
     {
-        if (!exporter.isExporting())
+        if (processorPtr == nullptr || !processorPtr->isExporting())
         {
             stopTimer();
             progressBar.setVisible(false);
@@ -683,7 +695,7 @@ void ExportPanel::timerCallback()
         }
         else
         {
-            progressValue = exporter.getProgress().progress;
+            progressValue = processorPtr->getExportProgress().progress;
         }
     }
     else if (state == CacheState::Caching)

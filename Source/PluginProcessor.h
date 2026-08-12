@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LyricManager.h"
 #include "AudioAnalyzer.h"
+#include "VideoExporter.h"
 
 class LyricVSTAudioProcessor : public juce::AudioProcessor
 {
@@ -39,11 +40,27 @@ public:
     void clearRawAudio();
     double getAudioSampleRate() const { return getSampleRate(); }
 
+    // The exporter lives in the processor, not the editor, so an export keeps
+    // running even if the plugin window is closed while the plugin is still
+    // instantiated on the track. Progress is polled via getExportProgress().
+    void startExport(const VideoExporter::ExportSettings& settings,
+                     const CrtParams& crtParams,
+                     const std::vector<CachedAudioSample>& cachedAudio,
+                     const std::vector<float>& rawAudioSamples,
+                     double cacheStartTime,
+                     double cacheEndTime,
+                     double audioSampleRate);
+    bool isExporting() const { return exporter.isExporting(); }
+    void requestExportCancel() { exporter.requestCancel(); }
+    VideoExporter::ExportProgress getExportProgress() const { return exporter.getProgress(); }
+    VideoExporter& getExporter() { return exporter; }
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
 private:
     LyricManager lyricManager;
     AudioAnalyzer analyzer;
+    VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
 
     int lastLyricIndex = -1;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "PluginProcessor.h"
 #include "VideoExporter.h"
 #include "CrtRenderer.h"
 #include "LyricManager.h"
@@ -15,8 +16,9 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
 
-    void setExportData(const CrtParams& params, LyricManager* manager, double sampleRate = 44100.0);
+    void setExportData(const CrtParams& params, double sampleRate = 44100.0);
     void updateCrtParams(const CrtParams& params);
+    void setProcessor(LyricVSTAudioProcessor* processor);
     bool isExportActive() const;
 
     void feedAudioData(double time, float bass, float mid, float treble, float rms);
@@ -26,7 +28,6 @@ public:
     void resetCache();
 
     std::function<void()> onBack;
-    std::function<void(float)> onProgress;
     std::function<void()> onCacheStart;
 
 private:
@@ -86,9 +87,8 @@ private:
     double progressValue = 0.0;
     juce::ProgressBar progressBar;
 
-    VideoExporter exporter;
+    LyricVSTAudioProcessor* processorPtr = nullptr;
     CrtParams crtParams;
-    LyricManager* lyricManager = nullptr;
     double audioSampleRate = 44100.0;
 
     void startExport();

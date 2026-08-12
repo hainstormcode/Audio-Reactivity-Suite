@@ -3,7 +3,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LyricManager.h"
 #include "CrtRenderer.h"
-#include <functional>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -55,8 +54,7 @@ public:
                      const std::vector<float>& rawAudioSamples,
                      double cacheStartTime,
                      double cacheEndTime,
-                     double audioSampleRate,
-                     std::function<void(float)> onProgress);
+                     double audioSampleRate);
 
     void cancelExport();
     void requestCancel() { cancelRequested.store(true); }
@@ -89,8 +87,7 @@ private:
     void closeEncoder();
     bool writeAudioWav(const juce::String& path, double durationSeconds);
     void bindAudioWithFfmpeg(const juce::String& videoPath, const juce::String& wavPath,
-                             const juce::String& outputPath, double durationSeconds,
-                             std::function<void(float)> onProgress);
+                             const juce::String& outputPath, double durationSeconds);
 
     void renderFrameToBuffer(uint8_t* buffer, int width, int height,
                              double timeSeconds,

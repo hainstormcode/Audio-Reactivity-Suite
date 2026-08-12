@@ -49,7 +49,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     exportButton.onClick = [this]
     {
         showExportPanel = true;
-        exportPanel.setExportData(getCurrentCrtParams(), &processor.getLyricManager(), processor.getAudioSampleRate());
+        exportPanel.setExportData(getCurrentCrtParams(), processor.getAudioSampleRate());
+        exportPanel.setProcessor(&processor);
         resized();
         repaint();
     };
@@ -772,7 +773,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
 
     if (exportPanel.isExportActive())
     {
-        statusLabel.setText("Exporting... DO NOT CLOSE PLUGIN WINDOW",
+        statusLabel.setText("Exporting in background - safe to close window",
                            juce::dontSendNotification);
         exportButton.setEnabled(false);
     }

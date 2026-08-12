@@ -23,8 +23,7 @@ void VideoExporter::startExport(const ExportSettings& settings,
                                  const std::vector<float>& rawAudioIn,
                                  double cacheStartTimeIn,
                                  double cacheEndTimeIn,
-                                 double sampleRate,
-                                 std::function<void(float)> onProgress)
+                                 double sampleRate)
 {
     if (exporting.load()) return;
 
@@ -55,7 +54,7 @@ void VideoExporter::startExport(const ExportSettings& settings,
 
     ExportSettings exportSettings = settings;
 
-    exportThread = std::thread([this, exportSettings, eventsCopy = std::move(eventsCopy), crtParams, onProgress]() mutable
+    exportThread = std::thread([this, exportSettings, eventsCopy = std::move(eventsCopy), crtParams]() mutable
     {
         double totalDuration = 30.0;
         if (!eventsCopy.empty())
@@ -128,7 +127,6 @@ void VideoExporter::startExport(const ExportSettings& settings,
 
             float prog = 0.85f * (float)(frameIdx + 1) / (float)totalFrames;
             progressValue.store(prog);
-            if (onProgress) onProgress(prog);
         }
 
         if (encodeThread.joinable())
@@ -152,10 +150,9 @@ void VideoExporter::startExport(const ExportSettings& settings,
         if (writeAudioWav(tempWav.getFullPathName(), totalDuration))
         {
             progressValue.store(0.88f);
-            if (onProgress) onProgress(0.88f);
 
             bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
-                                finalFile.getFullPathName(), totalDuration, onProgress);
+                                finalFile.getFullPathName(), totalDuration);
         }
         else
         {
@@ -166,7 +163,6 @@ void VideoExporter::startExport(const ExportSettings& settings,
         tempVideo.deleteFile();
 
         progressValue.store(1.0f);
-        if (onProgress) onProgress(1.0f);
         exporting.store(false);
     });
 }
@@ -352,8 +348,7 @@ bool VideoExporter::writeAudioWav(const juce::String& path, double durationSecon
 }
 
 void VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath, const juce::String& wavPath,
-                                        const juce::String& outputPath, double durationSeconds,
-                                        std::function<void(float)> onProgress)
+                                        const juce::String& outputPath, double durationSeconds)
 {
     juce::String ffmpegPath = "ffmpeg";
     static const juce::StringArray candidates = { "/opt/homebrew/bin/ffmpeg",
@@ -415,7 +410,6 @@ void VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath, const juc
                     float frac = (float)(startFrac + (endFrac - startFrac) * (us / totalUs));
                     if (frac > (float)endFrac) frac = (float)endFrac;
                     progressValue.store(frac);
-                    if (onProgress) onProgress(frac);
                 }
             }
         }

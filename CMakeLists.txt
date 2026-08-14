@@ -46,8 +46,6 @@ target_sources(LyricVST PRIVATE
     Source/PropertyInspector.h
     Source/VideoExporter.cpp
     Source/VideoExporter.h
-    Source/AppNapDisabler.mm
-    Source/AppNapDisabler.h
     Source/ExportPanel.cpp
     Source/ExportPanel.h
     Source/PresetManager.cpp

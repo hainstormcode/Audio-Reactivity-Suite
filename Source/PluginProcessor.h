@@ -40,15 +40,21 @@ public:
     void clearRawAudio();
     double getAudioSampleRate() const { return getSampleRate(); }
 
-    // The exporter lives in the processor, not the editor, so an export keeps
-    // running even if the plugin window is closed while the plugin is still
-    // instantiated on the track. Progress is polled via getExportProgress().
+    // The exporter and audio cache live in the processor, not the editor, so an
+    // export keeps running and keeps its cached audio even if the plugin window
+    // is closed while the plugin is still instantiated on the track. Progress
+    // is polled via getExportProgress().
+    void startAudioCache();
+    void feedAudioCache(double time, float bass, float mid, float treble, float rms);
+    void feedRawAudioSamples(const std::vector<float>& samples);
+    void clearAudioCache();
+    bool hasAudioCache() const;
+    double getCacheStartTime() const;
+    double getCacheEndTime() const;
+    const std::vector<CachedAudioSample>& getAudioCache() const;
+
     void startExport(const VideoExporter::ExportSettings& settings,
                      const CrtParams& crtParams,
-                     const std::vector<CachedAudioSample>& cachedAudio,
-                     const std::vector<float>& rawAudioSamples,
-                     double cacheStartTime,
-                     double cacheEndTime,
                      double audioSampleRate);
     bool isExporting() const { return exporter.isExporting(); }
     void requestExportCancel() { exporter.requestCancel(); }
@@ -62,6 +68,12 @@ private:
     AudioAnalyzer analyzer;
     VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
+
+    // Audio captured while caching, owned here so it survives window close.
+    std::vector<CachedAudioSample> audioCache;
+    std::vector<float> audioRawSamples;
+    double audioCacheStartTime = 0.0;
+    double audioCacheEndTime = 0.0;
 
     int lastLyricIndex = -1;
     bool isRecording = false;

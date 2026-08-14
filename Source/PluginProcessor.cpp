@@ -214,16 +214,61 @@ void LyricVSTAudioProcessor::clearRawAudio()
     rawAudioBuffer.clear();
 }
 
+void LyricVSTAudioProcessor::startAudioCache()
+{
+    audioCache.clear();
+    audioRawSamples.clear();
+    audioCacheStartTime = 0.0;
+    audioCacheEndTime = 0.0;
+}
+
+void LyricVSTAudioProcessor::feedAudioCache(double time, float bass, float mid, float treble, float rms)
+{
+    audioCache.push_back({ time, bass, mid, treble, rms });
+    if (audioCache.size() == 1)
+        audioCacheStartTime = time;
+    audioCacheEndTime = time;
+}
+
+void LyricVSTAudioProcessor::feedRawAudioSamples(const std::vector<float>& samples)
+{
+    audioRawSamples.insert(audioRawSamples.end(), samples.begin(), samples.end());
+}
+
+void LyricVSTAudioProcessor::clearAudioCache()
+{
+    audioCache.clear();
+    audioRawSamples.clear();
+    audioCacheStartTime = 0.0;
+    audioCacheEndTime = 0.0;
+}
+
+bool LyricVSTAudioProcessor::hasAudioCache() const
+{
+    return !audioCache.empty() || !audioRawSamples.empty();
+}
+
+double LyricVSTAudioProcessor::getCacheStartTime() const
+{
+    return audioCacheStartTime;
+}
+
+double LyricVSTAudioProcessor::getCacheEndTime() const
+{
+    return audioCacheEndTime;
+}
+
+const std::vector<CachedAudioSample>& LyricVSTAudioProcessor::getAudioCache() const
+{
+    return audioCache;
+}
+
 void LyricVSTAudioProcessor::startExport(const VideoExporter::ExportSettings& settings,
                                          const CrtParams& crtParams,
-                                         const std::vector<CachedAudioSample>& cachedAudio,
-                                         const std::vector<float>& rawAudioSamples,
-                                         double cacheStartTime,
-                                         double cacheEndTime,
                                          double audioSampleRate)
 {
-    exporter.startExport(settings, lyricManager, crtParams, cachedAudio,
-                         rawAudioSamples, cacheStartTime, cacheEndTime,
+    exporter.startExport(settings, lyricManager, crtParams, audioCache,
+                         audioRawSamples, audioCacheStartTime, audioCacheEndTime,
                          audioSampleRate);
 }
 

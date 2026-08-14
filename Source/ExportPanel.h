@@ -38,11 +38,8 @@ private:
 
     CacheState state = CacheState::Idle;
 
-    // Cache data
-    std::vector<CachedAudioSample> audioCache;
-    std::vector<float> rawAudioSamples;
-    double cacheStartTime = 0.0;
-    double cacheEndTime = 0.0;
+    // The cached audio itself lives in the processor so it survives window
+    // close/reopen; the panel only mirrors the current state and shows it.
 
     // Cache UI
     juce::TextButton cacheButton{"Start Caching"};

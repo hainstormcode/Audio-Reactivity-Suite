@@ -18,8 +18,9 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
             cacheButton.setButtonText("Re-Cache");
             cacheButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff444444));
             cacheButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffcccccc));
-            cacheStatusLabel.setText("Cached " + juce::String((int)audioCache.size()) + " samples (" +
-                                    formatTime(cacheStartTime) + " - " + formatTime(cacheEndTime) + ")",
+            cacheStatusLabel.setText("Cached " + juce::String(processorPtr ? (int)processorPtr->getAudioCache().size() : 0) + " samples (" +
+                                    formatTime(processorPtr ? processorPtr->getCacheStartTime() : 0.0) + " - " +
+                                    formatTime(processorPtr ? processorPtr->getCacheEndTime() : 0.0) + ")",
                                     juce::dontSendNotification);
             showCacheControls(true);
             showExportControls(true);
@@ -162,7 +163,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         if (state == CacheState::Caching)
         {
             state = CacheState::Idle;
-            audioCache.clear();
+            if (processorPtr) processorPtr->clearAudioCache();
             cacheButton.setButtonText("Start Caching");
             cacheButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a5a2a));
             cacheButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffaaffaa));
@@ -301,38 +302,24 @@ bool ExportPanel::isExportActive() const
 
 void ExportPanel::feedAudioData(double time, float bass, float mid, float treble, float rms)
 {
-    if (state != CacheState::Caching) return;
+    if (state != CacheState::Caching || processorPtr == nullptr) return;
 
-    CachedAudioSample sample;
-    sample.time = time;
-    sample.bass = bass;
-    sample.mid = mid;
-    sample.treble = treble;
-    sample.rms = rms;
+    processorPtr->feedAudioCache(time, bass, mid, treble, rms);
 
-    audioCache.push_back(sample);
-
-    if (audioCache.size() == 1)
-        cacheStartTime = time;
-    cacheEndTime = time;
-
-    cacheTimeLabel.setText(formatTime(cacheStartTime) + " -> " + formatTime(cacheEndTime) +
-                           "  (" + juce::String((int)audioCache.size()) + " samples)",
+    cacheTimeLabel.setText(formatTime(processorPtr->getCacheStartTime()) + " -> " + formatTime(processorPtr->getCacheEndTime()) +
+                           "  (" + juce::String((int)processorPtr->getAudioCache().size()) + " samples)",
                            juce::dontSendNotification);
 }
 
 void ExportPanel::feedRawAudio(const std::vector<float>& samples)
 {
     if (state != CacheState::Caching) return;
-    rawAudioSamples.insert(rawAudioSamples.end(), samples.begin(), samples.end());
+    if (processorPtr) processorPtr->feedRawAudioSamples(samples);
 }
 
 void ExportPanel::resetCache()
 {
-    audioCache.clear();
-    rawAudioSamples.clear();
-    cacheStartTime = 0.0;
-    cacheEndTime = 0.0;
+    if (processorPtr) processorPtr->clearAudioCache();
     state = CacheState::Idle;
     cacheButton.setButtonText("Start Caching");
     cacheButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a5a2a));
@@ -416,7 +403,7 @@ void ExportPanel::drawWaveform(juce::Graphics& g, juce::Rectangle<int> bounds)
     g.setColour(juce::Colour(0xff333333));
     g.drawRect(bounds.toFloat(), 1.0f);
 
-    if (audioCache.empty())
+    if (processorPtr == nullptr || !processorPtr->hasAudioCache())
     {
         g.setColour(juce::Colour(0xff555555));
         g.setFont(juce::FontOptions(11.0f));
@@ -424,6 +411,10 @@ void ExportPanel::drawWaveform(juce::Graphics& g, juce::Rectangle<int> bounds)
                    bounds, juce::Justification::centred, true);
         return;
     }
+
+    const auto& audioCache = processorPtr->getAudioCache();
+    double cacheStartTime = processorPtr->getCacheStartTime();
+    double cacheEndTime = processorPtr->getCacheEndTime();
 
     float w = (float)bounds.getWidth();
     float h = (float)bounds.getHeight();
@@ -591,11 +582,8 @@ void ExportPanel::startCaching()
     if (state == CacheState::Caching) return;
 
     state = CacheState::Caching;
-    audioCache.clear();
-    rawAudioSamples.clear();
+    if (processorPtr) processorPtr->startAudioCache();
     if (onCacheStart) onCacheStart();
-    cacheStartTime = 0.0;
-    cacheEndTime = 0.0;
     cacheButton.setButtonText("Stop Caching");
     cacheButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff6a3a2a));
     cacheButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffffaa88));
@@ -640,10 +628,7 @@ void ExportPanel::startExport()
     progressValue = 0.0;
     startTimerHz(10);
 
-    processorPtr->startExport(settings, crtParams,
-                              audioCache, rawAudioSamples,
-                              cacheStartTime, cacheEndTime,
-                              audioSampleRate);
+    processorPtr->startExport(settings, crtParams, audioSampleRate);
 }
 
 juce::String ExportPanel::getOutputPath()

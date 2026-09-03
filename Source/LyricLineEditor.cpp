@@ -1,4 +1,5 @@
 #include "LyricLineEditor.h"
+#include "LyricLookAndFeel.h"
 
 bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& key)
 {
@@ -54,17 +55,20 @@ LyricLineEditorComponent::LyricLineEditorComponent()
 
     addRowWidgets.numberBtn = std::make_unique<juce::TextButton>();
     addRowWidgets.numberBtn->setButtonText("+");
-    addRowWidgets.numberBtn->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff222222));
-    addRowWidgets.numberBtn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xff666666));
+    addRowWidgets.numberBtn->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    addRowWidgets.numberBtn->setColour(juce::TextButton::textColourOffId, LyricTheme::accent);
+    addRowWidgets.numberBtn->onClick = [this] { focusAddRow(); };
     listContent.addAndMakeVisible(addRowWidgets.numberBtn.get());
 
     addRowWidgets.textEditor = std::make_unique<NavTextEditor>();
     addRowWidgets.textEditor->owner = this;
     addRowWidgets.textEditor->isAddRow = true;
-    addRowWidgets.textEditor->setColour(juce::TextEditor::textColourId, juce::Colour(0xff777777));
-    addRowWidgets.textEditor->setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff222222));
-    addRowWidgets.textEditor->setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff333333));
-    addRowWidgets.textEditor->setFont(juce::FontOptions(12.0f));
+    addRowWidgets.textEditor->setColour(juce::TextEditor::textColourId, LyricTheme::text);
+    addRowWidgets.textEditor->setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+    addRowWidgets.textEditor->setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
+    addRowWidgets.textEditor->setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accentBlue);
+    addRowWidgets.textEditor->setFont(juce::FontOptions(12.5f));
+    addRowWidgets.textEditor->setTextToShowWhenEmpty("Add lyric line and press Return", LyricTheme::muted);
     addRowWidgets.textEditor->setText("", false);
     listContent.addAndMakeVisible(addRowWidgets.textEditor.get());
 }
@@ -117,8 +121,8 @@ void LyricLineEditorComponent::rebuildRows()
 
         row.numberBtn = std::make_unique<juce::TextButton>();
         row.numberBtn->setButtonText(juce::String(i + 1));
-        row.numberBtn->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a2a2a));
-        row.numberBtn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xff888888));
+        row.numberBtn->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        row.numberBtn->setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
 
         int capturedIndex = i;
         row.numberBtn->onClick = [this, capturedIndex]
@@ -131,11 +135,12 @@ void LyricLineEditorComponent::rebuildRows()
         row.textEditor = std::make_unique<NavTextEditor>();
         row.textEditor->owner = this;
         row.textEditor->rowIndex = i;
-        row.textEditor->setColour(juce::TextEditor::textColourId, juce::Colour(0xffcccccc));
-        row.textEditor->setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff1a1a1a));
-        row.textEditor->setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff333333));
-        row.textEditor->setColour(juce::TextEditor::highlightColourId, juce::Colour(0xff4488cc));
-        row.textEditor->setFont(juce::FontOptions(12.0f));
+        row.textEditor->setColour(juce::TextEditor::textColourId, LyricTheme::text);
+        row.textEditor->setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff0d131d));
+        row.textEditor->setColour(juce::TextEditor::outlineColourId, LyricTheme::border.withAlpha(0.7f));
+        row.textEditor->setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accentBlue);
+        row.textEditor->setColour(juce::TextEditor::highlightColourId, LyricTheme::accentBlue.withAlpha(0.45f));
+        row.textEditor->setFont(juce::FontOptions(12.5f));
         row.textEditor->setText(events[i].text, false);
 
         row.textEditor->onTextChange = [this, capturedIndex]
@@ -147,9 +152,10 @@ void LyricLineEditorComponent::rebuildRows()
         listContent.addAndMakeVisible(row.textEditor.get());
 
         row.deleteBtn = std::make_unique<juce::TextButton>();
-        row.deleteBtn->setButtonText("X");
-        row.deleteBtn->setColour(juce::TextButton::buttonColourId, juce::Colour(0xff4a2a2a));
-        row.deleteBtn->setColour(juce::TextButton::textColourOffId, juce::Colour(0xffcc6666));
+        row.deleteBtn->setButtonText(juce::String::charToString(0x00d7));
+        row.deleteBtn->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        row.deleteBtn->setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
+        row.deleteBtn->setTooltip("Delete this lyric line");
         row.deleteBtn->onClick = [this, capturedIndex] { handleDelete(capturedIndex); };
         listContent.addAndMakeVisible(row.deleteBtn.get());
 
@@ -201,6 +207,19 @@ void LyricLineEditorComponent::resized()
 {
     viewport.setBounds(getLocalBounds());
     layoutRows();
+}
+
+void LyricLineEditorComponent::paint(juce::Graphics& g)
+{
+    g.fillAll(juce::Colour(0xff0d131d));
+    if (rows.empty())
+    {
+        auto area = getLocalBounds().reduced(20);
+        g.setColour(LyricTheme::muted);
+        g.setFont(juce::FontOptions(12.0f));
+        g.drawFittedText("Start with one lyric line below, or paste multiple lines at once.",
+                         area.removeFromTop(56), juce::Justification::centred, 3);
+    }
 }
 
 void LyricLineEditorComponent::handleTextChange(int eventIndex)
@@ -334,10 +353,10 @@ void LyricLineEditorComponent::updateRowHighlights()
     {
         bool isSelected = (i == selectedRow);
         rows[i].numberBtn->setColour(juce::TextButton::buttonColourId,
-                                     isSelected ? juce::Colour(0xff4488cc)
-                                                : juce::Colour(0xff2a2a2a));
+                                     isSelected ? LyricTheme::accentBlue
+                                                : LyricTheme::raised);
         rows[i].numberBtn->setColour(juce::TextButton::textColourOffId,
-                                     isSelected ? juce::Colour(0xffffffff)
-                                                : juce::Colour(0xff888888));
+                                     isSelected ? LyricTheme::text
+                                                : LyricTheme::muted);
     }
 }

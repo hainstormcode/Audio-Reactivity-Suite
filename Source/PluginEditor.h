@@ -8,6 +8,7 @@
 #include "PresetManager.h"
 #include "LyricLineEditor.h"
 #include "ResonanceEngine.h"
+#include "LyricLookAndFeel.h"
 
 class LyricVSTAudioProcessorEditor : public juce::AudioProcessorEditor,
                                      private juce::Timer,
@@ -28,6 +29,8 @@ public:
 
 private:
     LyricVSTAudioProcessor& processor;
+    LyricLookAndFeel lookAndFeel;
+    juce::TooltipWindow tooltipWindow{this, 700};
 
     // Top panel: CRT preview + lyrics input
     LyricLineEditorComponent lyricEditor;

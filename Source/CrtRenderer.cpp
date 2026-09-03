@@ -391,8 +391,8 @@ void CrtRenderer::rebuildTextTexture()
     if (text.isNotEmpty())
     {
         float fontSize = params.textSize * ((float)h / 700.0f);
-        juce::Font font;
-        if (params.fontChoice >= 7 && customFontExists && customFontFileGlobal.existsAsFile())
+        juce::Font font{juce::FontOptions(fontSize)};
+        if (params.fontChoice >= 6 && customFontExists && customFontFileGlobal.existsAsFile())
         {
             font = getCustomFont(customFontFileGlobal, fontSize);
         }
@@ -811,8 +811,8 @@ juce::Image CrtRenderer::renderTextToImage(const juce::String& text, int width, 
     if (text.isNotEmpty())
     {
         float fontSize = params.textSize * ((float)height / 700.0f);
-        juce::Font font;
-        if (params.fontChoice >= 7 && customFontExists && customFontFileGlobal.existsAsFile())
+        juce::Font font{juce::FontOptions(fontSize)};
+        if (params.fontChoice >= 6 && customFontExists && customFontFileGlobal.existsAsFile())
             font = getCustomFont(customFontFileGlobal, fontSize);
         else
             font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
@@ -850,6 +850,8 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
 {
     auto bounds = getLocalBounds();
     if (bounds.isEmpty()) return;
+
+    g.fillAll(juce::Colours::black);
 
     // Hand the render to the background thread; the UI thread only blits the
     // latest frame, so heavy software rendering can't block slider drags.
@@ -951,13 +953,16 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     // Text layer cache (used by export): the shadow + text rasterization only
     // depends on text, params and size - not on time or audio. Reuse it while
     // nothing changed so consecutive frames skip font rendering + shadow blur.
-    static juce::String cacheText;
-    static CrtParams cacheParams;
-    static int cacheW = 0, cacheH = 0;
-    static FloatRgb cacheShadowRgb;
-    static FloatRgb cacheTextRgb;
-    static bool cacheNeedShadow = false;
-    static bool cacheValid = false;
+    // Each exporter/preview worker gets an independent cache. Plugin instances
+    // can render concurrently in one DAW process without racing over a single
+    // global text buffer.
+    static thread_local juce::String cacheText;
+    static thread_local CrtParams cacheParams;
+    static thread_local int cacheW = 0, cacheH = 0;
+    static thread_local FloatRgb cacheShadowRgb;
+    static thread_local FloatRgb cacheTextRgb;
+    static thread_local bool cacheNeedShadow = false;
+    static thread_local bool cacheValid = false;
 
     bool cacheHit = useTextCache && cacheValid
                     && cacheW == width && cacheH == height
@@ -987,8 +992,8 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 if (text.isNotEmpty())
                 {
                     float fontSize = params.textSize * ((float)height / 700.0f);
-                    juce::Font font;
-                    if (params.fontChoice >= 7 && customFontExists && customFontFileGlobal.existsAsFile())
+                    juce::Font font{juce::FontOptions(fontSize)};
+                    if (params.fontChoice >= 6 && customFontExists && customFontFileGlobal.existsAsFile())
                         font = getCustomFont(customFontFileGlobal, fontSize);
                     else
                         font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
@@ -1102,10 +1107,11 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 
         auto processRow = [&](int py)
         {
-            float v = (float)py / (float)height + cosShake;
+            const float baseV = (float)py / (float)height + cosShake;
             for (int px = 0; px < width; ++px)
             {
                 float u = (float)px / (float)width + sinShake;
+                float v = baseV;
 
                 // Camera zoom
                 if (needCamZoom)

@@ -1,10 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 cmake_policy(SET CMP0177 NEW)
 
-project(LyricVST VERSION 1.0.0 LANGUAGES C CXX)
+project(LyricVST VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(LYRICVST_COPY_PLUGIN_AFTER_BUILD "Copy the built plugin into the user's plug-in folders" ON)
+option(LYRICVST_BUILD_TESTS "Build LyricVST integration smoke tests" OFF)
 
 # JUCE Setup
 include(FetchContent)
@@ -17,16 +19,17 @@ FetchContent_MakeAvailable(juce)
 
 juce_add_plugin(LyricVST
     COMPANY_NAME "Hainstorm"
+    BUNDLE_ID "com.hainstorm.LyricVSTv2"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    COPY_PLUGIN_AFTER_BUILD ${LYRICVST_COPY_PLUGIN_AFTER_BUILD}
     PLUGIN_MANUFACTURER_CODE "HAIN"
-    PLUGIN_CODE "LYRC"
+    PLUGIN_CODE "LYV2"
     FORMATS VST3 AU
-    PRODUCT_NAME "LyricVST"
+    PRODUCT_NAME "LyricVSTv2"
 )
 
 target_sources(LyricVST PRIVATE
@@ -54,6 +57,7 @@ target_sources(LyricVST PRIVATE
     Source/LyricLineEditor.h
     Source/ResonanceEngine.cpp
     Source/ResonanceEngine.h
+    Source/LyricLookAndFeel.h
 )
 
 # FFmpeg
@@ -115,3 +119,20 @@ target_link_libraries(LyricVST PRIVATE
 )
 
 juce_generate_juce_header(LyricVST)
+
+if(LYRICVST_BUILD_TESTS)
+    add_executable(LyricVSTExporterSmoke Tests/ExporterSmoke.cpp)
+    target_include_directories(LyricVSTExporterSmoke PRIVATE
+        ${AVCODEC_INCLUDE_DIRS}
+        ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS}
+        ${AVUTIL_INCLUDE_DIRS}
+    )
+    target_link_libraries(LyricVSTExporterSmoke PRIVATE
+        LyricVST
+        juce::juce_audio_processors
+        juce::juce_audio_utils
+        ${FFMPEG_LIBS}
+    )
+    target_compile_features(LyricVSTExporterSmoke PRIVATE cxx_std_20)
+endif()

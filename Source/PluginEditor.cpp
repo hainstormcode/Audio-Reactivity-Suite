@@ -5,9 +5,10 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     : AudioProcessorEditor(&p), processor(p),
       timeline(processor.getLyricManager())
 {
-    setSize(940, 780);
+    setLookAndFeel(&lookAndFeel);
+    setSize(1080, 780);
     setResizable(true, true);
-    setResizeLimits(700, 580, 3280, 2340);
+    setResizeLimits(760, 620, 3280, 2340);
 
     // CRT preview - added directly, no viewport wrapper
     addAndMakeVisible(crtRenderer);
@@ -44,8 +45,9 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // Export button
     addAndMakeVisible(exportButton);
-    exportButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a5a2a));
-    exportButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffaaffaa));
+    exportButton.setButtonText("Export Video");
+    exportButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+    exportButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
     exportButton.onClick = [this]
     {
         showExportPanel = true;
@@ -64,39 +66,46 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         resized();
         repaint();
     };
-    exportPanel.onCacheStart = [this]
-    {
-        processor.clearRawAudio();
-    };
     exportPanel.setProcessor(&processor);
 
     // Fullscreen button
     addAndMakeVisible(fullscreenButton);
-    fullscreenButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff4a3a6a));
-    fullscreenButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffccaaff));
+    fullscreenButton.setButtonText("Focus Preview");
+    fullscreenButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    fullscreenButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
     fullscreenButton.onClick = [this]
     {
         previewFullscreen = !previewFullscreen;
-        fullscreenButton.setButtonText(previewFullscreen ? "Exit Fullscreen" : "Fullscreen");
+        fullscreenButton.setButtonText(previewFullscreen ? "Exit Preview" : "Focus Preview");
         resized();
         repaint();
     };
 
     // Preset controls
     addAndMakeVisible(presetSelector);
+    presetSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
+    presetSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
+    presetSelector.setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
+    presetSelector.setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
     presetSelector.addListener(this);
     refreshPresetList();
 
     addAndMakeVisible(savePresetButton);
-    savePresetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a4a6a));
+    savePresetButton.setButtonText("Save");
+    savePresetButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    savePresetButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
     savePresetButton.onClick = [this] { openPresetDialog(true); };
 
     addAndMakeVisible(loadPresetButton);
-    loadPresetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff4a3a2a));
+    loadPresetButton.setButtonText("Browse");
+    loadPresetButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    loadPresetButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
     loadPresetButton.onClick = [this] { openPresetDialog(false); };
 
     addAndMakeVisible(deletePresetButton);
-    deletePresetButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff6a2a2a));
+    deletePresetButton.setButtonText("Remove");
+    deletePresetButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    deletePresetButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
     deletePresetButton.onClick = [this]
     {
         auto name = presetSelector.getText();
@@ -106,23 +115,23 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // Status
     addAndMakeVisible(statusLabel);
-    statusLabel.setText("Type lyrics in boxes | Down Arrow = record timing | X = delete line",
+    statusLabel.setText("Paste lyrics  ·  Play the DAW  ·  Tap ↓ to place each line",
                        juce::dontSendNotification);
-    statusLabel.setJustificationType(juce::Justification::centred);
-    statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xff888888));
-    statusLabel.setFont(juce::FontOptions(11.0f));
+    statusLabel.setJustificationType(juce::Justification::centredLeft);
+    statusLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
+    statusLabel.setFont(juce::FontOptions(11.5f));
 
     // Preview quality slider (top right)
     addAndMakeVisible(previewQualityLabel);
-    previewQualityLabel.setColour(juce::Label::textColourId, juce::Colour(0xffaaaaaa));
+    previewQualityLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
     previewQualityLabel.setFont(juce::FontOptions(11.0f));
     previewQualityLabel.setJustificationType(juce::Justification::centredRight);
 
     addAndMakeVisible(previewQualitySlider);
     previewQualitySlider.setSliderStyle(juce::Slider::LinearHorizontal);
     previewQualitySlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-    previewQualitySlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff4488cc));
-    previewQualitySlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffdddddd));
+    previewQualitySlider.setColour(juce::Slider::trackColourId, LyricTheme::accentBlue);
+    previewQualitySlider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
     previewQualitySlider.setTooltip("Preview quality: lower = lighter on CPU. 100% matches the exported video exactly.");
     previewQualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor.getAPVTS(), "render_scale", previewQualitySlider);
@@ -139,10 +148,10 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     // Clear all timing button (subtle, bottom-left)
     addAndMakeVisible(clearTimingButton);
     clearTimingButton.setButtonText("Clear Timing");
-    clearTimingButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff262626));
-    clearTimingButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff666666));
-    clearTimingButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff262626));
-    clearTimingButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff666666));
+    clearTimingButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    clearTimingButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
+    clearTimingButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::raised);
+    clearTimingButton.setColour(juce::TextButton::textColourOnId, LyricTheme::muted);
     clearTimingButton.setTooltip("Clear all timing assignments on the timeline");
     clearTimingButton.onClick = [this]
     {
@@ -186,6 +195,7 @@ LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
         apvts.removeParameterListener(id, this);
 
     inspector.detachFromParameters();
+    setLookAndFeel(nullptr);
 }
 
 void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
@@ -224,14 +234,14 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             else
             {
                 addAndMakeVisible(presetNameLabel);
-                presetNameLabel.setColour(juce::Label::textColourId, juce::Colours::white);
+                presetNameLabel.setColour(juce::Label::textColourId, LyricTheme::text);
 
                 addAndMakeVisible(createdLabel);
-                createdLabel.setColour(juce::Label::textColourId, juce::Colour(0xffaaaaaa));
+                createdLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
 
                 addAndMakeVisible(openInFinderBtn);
-                openInFinderBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff3a3a5a));
-                openInFinderBtn.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+                openInFinderBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+                openInFinderBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
                 openInFinderBtn.onClick = [this]
                 {
                     int row = listBox.getSelectedRow();
@@ -244,13 +254,13 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
                 };
 
                 addAndMakeVisible(loadPresetBtn);
-                loadPresetBtn.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2a5a2a));
-                loadPresetBtn.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffaaffaa));
+                loadPresetBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+                loadPresetBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
                 loadPresetBtn.onClick = [this] { loadSelectedPreset(); };
 
                 addAndMakeVisible(placeholderLabel);
                 placeholderLabel.setText("Select a preset", juce::dontSendNotification);
-                placeholderLabel.setColour(juce::Label::textColourId, juce::Colour(0xff666688));
+                placeholderLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
                 placeholderLabel.setJustificationType(juce::Justification::centred);
                 presetNameLabel.setVisible(false);
                 createdLabel.setVisible(false);
@@ -260,8 +270,8 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
 
             addAndMakeVisible(listBox);
             listBox.setModel(this);
-            listBox.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff12122a));
-            listBox.setColour(juce::ListBox::textColourId, juce::Colours::white);
+            listBox.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff0d131d));
+            listBox.setColour(juce::ListBox::textColourId, LyricTheme::text);
             listBox.setMultipleSelectionEnabled(false);
         }
 
@@ -273,11 +283,12 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             const auto& item = flatItems.getReference(row);
             if (rowIsSelected && !item.isHeader)
             {
-                g.setColour(juce::Colour(0xff3355aa).withAlpha(0.35f));
+                g.setColour(LyricTheme::accentBlue.withAlpha(0.35f));
                 g.fillRect(0, 0, width, height);
             }
-            g.setColour(item.isHeader ? juce::Colour(0xffaaaaff) : juce::Colours::white.withAlpha(0.9f));
-            g.setFont(item.isHeader ? juce::Font(14.0f, juce::Font::bold) : juce::Font(13.0f));
+            g.setColour(item.isHeader ? LyricTheme::accent : LyricTheme::text.withAlpha(0.9f));
+            g.setFont(item.isHeader ? juce::Font(juce::FontOptions(14.0f, juce::Font::bold))
+                                    : juce::Font(juce::FontOptions(13.0f)));
             int indent = item.isHeader ? 10 : 25;
             g.drawText(item.text, indent, 0, width - indent - 10, height, juce::Justification::centredLeft);
         }
@@ -335,14 +346,14 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
 
         void paint(juce::Graphics& g) override
         {
-            g.fillAll(juce::Colour(0xCC000000));
+            g.fillAll(LyricTheme::canvas.withAlpha(0.92f));
             auto panel = getLocalBounds().reduced(40).withSizeKeepingCentre(550, 520);
-            g.setColour(juce::Colour(0xff1a1a2e));
+            g.setColour(LyricTheme::panel);
             g.fillRoundedRectangle(panel.toFloat(), 12.0f);
-            g.setColour(juce::Colour(0xff3a3a5e));
+            g.setColour(LyricTheme::border);
             g.drawRoundedRectangle(panel.toFloat(), 12.0f, 1.5f);
 
-            g.setColour(juce::Colours::white);
+            g.setColour(LyricTheme::text);
             g.setFont(18.0f);
             g.drawText(saveMode ? "Save Preset" : "Load Preset",
                        panel.getX(), panel.getY() + 12, panel.getWidth(), 28, juce::Justification::centred);
@@ -354,7 +365,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             }
             else
             {
-                g.setColour(juce::Colour(0xff3a3a5e));
+                g.setColour(LyricTheme::border);
                 int dividerX = panel.getX() + 280;
                 g.drawLine((float)dividerX, (float)(panel.getY() + 50),
                            (float)dividerX, (float)(panel.getBottom() - 15), 1.0f);
@@ -529,21 +540,78 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
 
 void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff1a1a1a));
+    g.fillAll(LyricTheme::canvas);
+
+    if (previewFullscreen || showExportPanel)
+        return;
 
     auto bounds = getLocalBounds();
-    int dividerY = (int)(bounds.getHeight() * 0.55f);
-    g.setColour(juce::Colour(0xff333333));
-    g.drawLine(0.0f, (float)dividerY, (float)bounds.getWidth(), (float)dividerY, 1.0f);
+    auto header = bounds.removeFromTop(58);
+    auto footer = bounds.removeFromBottom(46);
 
-    g.setColour(juce::Colour(0xff888888));
-    g.setFont(juce::FontOptions(10.0f));
-    g.drawText("PRESET", 5, 5, 40, 16, juce::Justification::centredLeft, false);
+    g.setColour(LyricTheme::panel);
+    g.fillRect(header);
+    g.setColour(LyricTheme::border.withAlpha(0.7f));
+    g.drawLine(0.0f, (float)header.getBottom() - 0.5f,
+               (float)getWidth(), (float)header.getBottom() - 0.5f, 1.0f);
 
-    // Draw a border around the preview area so it's obvious
-    auto previewBounds = crtRenderer.getBounds();
-    g.setColour(juce::Colour(0xff444444));
-    g.drawRect(previewBounds.toFloat(), 1.0f);
+    g.setColour(LyricTheme::accent);
+    g.setFont(juce::FontOptions(17.0f, juce::Font::bold));
+    g.drawText("LYRIC//MOTION", 18, 10, 170, 20, juce::Justification::centredLeft, false);
+    g.setColour(LyricTheme::muted);
+    g.setFont(juce::FontOptions(9.5f));
+    g.drawText("AUDIO-REACTIVE VIDEO INSTRUMENT", 18, 30, 180, 16,
+               juce::Justification::centredLeft, false);
+
+    auto body = bounds.reduced(12, 10);
+    const int gap = 10;
+    auto top = body.removeFromTop((int)(body.getHeight() * 0.56f));
+    body.removeFromTop(gap);
+    auto bottom = body;
+
+    const int lyricWidth = juce::jlimit(225, 350, (int)(top.getWidth() * 0.32f));
+    auto lyricCard = top.removeFromLeft(lyricWidth);
+    top.removeFromLeft(gap);
+    auto previewCard = top;
+
+    const int inspectorWidth = juce::jlimit(230, 285, (int)(bottom.getWidth() * 0.27f));
+    auto inspectorCard = bottom.removeFromRight(inspectorWidth);
+    bottom.removeFromRight(gap);
+    auto timelineCard = bottom;
+
+    auto drawCard = [&g](juce::Rectangle<int> card, const juce::String& title,
+                         const juce::String& hint)
+    {
+        g.setColour(LyricTheme::panel);
+        g.fillRoundedRectangle(card.toFloat(), 10.0f);
+        g.setColour(LyricTheme::border.withAlpha(0.8f));
+        g.drawRoundedRectangle(card.toFloat().reduced(0.5f), 10.0f, 1.0f);
+        g.setColour(LyricTheme::accent);
+        g.fillRoundedRectangle((float)card.getX() + 12.0f, (float)card.getY() + 11.0f,
+                               3.0f, 14.0f, 1.5f);
+        g.setColour(LyricTheme::text);
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.drawText(title, card.getX() + 22, card.getY() + 8, card.getWidth() - 32, 20,
+                   juce::Justification::centredLeft, false);
+        if (hint.isNotEmpty() && card.getWidth() > 360)
+        {
+            g.setColour(LyricTheme::muted);
+            g.setFont(juce::FontOptions(9.5f));
+            g.drawText(hint, card.getX() + 128, card.getY() + 8,
+                       card.getWidth() - 142, 20, juce::Justification::centredRight, true);
+        }
+    };
+
+    drawCard(lyricCard, "LYRIC SCRIPT", "");
+    drawCard(previewCard, "LIVE PREVIEW", "audio-reactive output");
+    drawCard(timelineCard, "TIMING", "drag to refine  ·  ⌘/ctrl + scroll to zoom");
+    drawCard(inspectorCard, "LOOK", "");
+
+    g.setColour(LyricTheme::panel);
+    g.fillRect(footer);
+    g.setColour(LyricTheme::border.withAlpha(0.65f));
+    g.drawLine(0.0f, (float)footer.getY() + 0.5f,
+               (float)getWidth(), (float)footer.getY() + 0.5f, 1.0f);
 }
 
 void LyricVSTAudioProcessorEditor::resized()
@@ -552,8 +620,10 @@ void LyricVSTAudioProcessorEditor::resized()
 
     if (previewFullscreen)
     {
+        crtRenderer.setVisible(true);
+        fullscreenButton.setVisible(true);
         crtRenderer.setBounds(bounds);
-        fullscreenButton.setBounds(bounds.getWidth() - 130, 5, 120, 24);
+        fullscreenButton.setBounds(bounds.getWidth() - 142, 12, 128, 30);
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
         settingsViewport.setVisible(false);
@@ -587,7 +657,7 @@ void LyricVSTAudioProcessorEditor::resized()
         previewQualitySlider.setVisible(false);
         previewQualityLabel.setVisible(false);
         exportPanel.setVisible(true);
-        exportPanel.setBounds(bounds.reduced(10));
+        exportPanel.setBounds(bounds);
         return;
     }
 
@@ -607,50 +677,52 @@ void LyricVSTAudioProcessorEditor::resized()
     previewQualitySlider.setVisible(true);
     previewQualityLabel.setVisible(true);
 
-    int dividerY = (int)(bounds.getHeight() * 0.55f);
-
-    // Top panel
-    auto topArea = bounds.withHeight(dividerY).reduced(5);
-    int inspectorWidth = 220;
-
-    // Preset bar at top
-    auto presetBar = topArea.removeFromTop(24);
-    presetBar.removeFromLeft(45);
-    auto qualityArea = presetBar.removeFromRight(185);
-    previewQualitySlider.setBounds(qualityArea.removeFromRight(100));
+    auto header = bounds.removeFromTop(58).reduced(12, 10);
+    header.removeFromLeft(190);
+    auto qualityArea = header.removeFromRight(188);
+    previewQualitySlider.setBounds(qualityArea.removeFromRight(104));
     previewQualityLabel.setBounds(qualityArea);
-    deletePresetButton.setBounds(presetBar.removeFromRight(30));
-    savePresetButton.setBounds(presetBar.removeFromRight(40).removeFromRight(45));
-    loadPresetButton.setBounds(presetBar.removeFromRight(40).removeFromRight(45));
-    presetSelector.setBounds(presetBar);
+    header.removeFromRight(10);
 
-    // Preview on the right, lyrics on the left
-    int previewWidth = (int)(topArea.getWidth() * 0.65f);
-    auto previewArea = topArea.removeFromRight(previewWidth);
-    crtRenderer.setBounds(previewArea);
-    lyricEditor.setBounds(topArea);
+    deletePresetButton.setBounds(header.removeFromRight(68));
+    header.removeFromRight(6);
+    loadPresetButton.setBounds(header.removeFromRight(68));
+    header.removeFromRight(6);
+    savePresetButton.setBounds(header.removeFromRight(56));
+    header.removeFromRight(8);
+    presetSelector.setBounds(header);
 
-    // Bottom panel
-    auto bottomArea = bounds.withTop(dividerY + 1).reduced(5);
-    bottomArea.removeFromBottom(24);
+    auto footer = bounds.removeFromBottom(46).reduced(12, 8);
+    clearTimingButton.setBounds(footer.removeFromLeft(104));
+    footer.removeFromLeft(10);
+    exportButton.setBounds(footer.removeFromRight(132));
+    footer.removeFromRight(8);
+    fullscreenButton.setBounds(footer.removeFromRight(126));
+    footer.removeFromRight(10);
+    statusLabel.setBounds(footer);
 
-    auto timelineArea = bottomArea.removeFromLeft(bottomArea.getWidth() - inspectorWidth);
-    timeline.setBounds(timelineArea);
+    auto body = bounds.reduced(12, 10);
+    const int gap = 10;
+    auto top = body.removeFromTop((int)(body.getHeight() * 0.56f));
+    body.removeFromTop(gap);
+    auto bottom = body;
 
-    settingsViewport.setBounds(bottomArea);
-    // Account for vertical scrollbar (8px) so inspector never triggers horizontal scroll
-    int vpContentWidth = settingsViewport.getWidth() - 8;
-    inspector.setSize(vpContentWidth, inspector.getContentHeight());
+    const int lyricWidth = juce::jlimit(225, 350, (int)(top.getWidth() * 0.32f));
+    auto lyricCard = top.removeFromLeft(lyricWidth);
+    top.removeFromLeft(gap);
+    auto previewCard = top;
 
-    // Status + export + fullscreen buttons at bottom
-    auto statusBar = bounds.removeFromBottom(24).reduced(5, 0);
-    clearTimingButton.setBounds(statusBar.removeFromLeft(90));
-    statusBar.removeFromLeft(5);
-    fullscreenButton.setBounds(statusBar.removeFromRight(100));
-    statusBar.removeFromRight(5);
-    exportButton.setBounds(statusBar.removeFromRight(120));
-    statusBar.removeFromRight(5);
-    statusLabel.setBounds(statusBar);
+    const int inspectorWidth = juce::jlimit(230, 285, (int)(bottom.getWidth() * 0.27f));
+    auto inspectorCard = bottom.removeFromRight(inspectorWidth);
+    bottom.removeFromRight(gap);
+    auto timelineCard = bottom;
+
+    lyricEditor.setBounds(lyricCard.reduced(7).withTrimmedTop(26));
+    crtRenderer.setBounds(previewCard.reduced(7).withTrimmedTop(26));
+    timeline.setBounds(timelineCard.reduced(7).withTrimmedTop(26));
+    settingsViewport.setBounds(inspectorCard.reduced(5).withTrimmedTop(28));
+    const int viewportContentWidth = juce::jmax(100, settingsViewport.getWidth() - 8);
+    inspector.setSize(viewportContentWidth, inspector.getContentHeight());
 }
 
 void LyricVSTAudioProcessorEditor::timerCallback()
@@ -707,17 +779,11 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         repaint();
     }
 
-    // Keep the export snapshot in sync while the panel is open, so params
-    // changed after opening it (e.g. hue) are used by the cache preview and
-    // the final export instead of the stale values captured on open.
+    // Keep the initial export snapshot current while the panel is open. Once
+    // the DAW bounce begins, parameter automation is sampled per audio block
+    // directly by the processor.
     if (showExportPanel)
         exportPanel.updateCrtParams(getCurrentCrtParams());
-
-    if (showExportPanel && exportPanel.isCaching() && isPlaying)
-    {
-        exportPanel.feedAudioData(currentTime, bass, mid, treble, rms);
-        exportPanel.feedRawAudio(processor.getAndClearRawAudio());
-    }
 
     // Poll for down arrow - works regardless of which component has focus
     bool isDownNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
@@ -787,13 +853,16 @@ void LyricVSTAudioProcessorEditor::timerCallback()
 
     if (exportPanel.isExportActive())
     {
-        statusLabel.setText("Exporting in background - safe to close window",
+        auto progress = processor.getExportProgress();
+        statusLabel.setText(progress.statusText,
                            juce::dontSendNotification);
         exportButton.setEnabled(false);
+        exportButton.setButtonText("Export Active");
     }
     else
     {
         exportButton.setEnabled(true);
+        exportButton.setButtonText("Export Video");
     }
 
     updateCrtParams();

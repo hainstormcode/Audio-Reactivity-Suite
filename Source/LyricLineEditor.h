@@ -11,6 +11,7 @@ public:
 
     void setLyricManager(LyricManager* mgr);
     void rebuild();
+    void paint(juce::Graphics& g) override;
     void resized() override;
 
     int getSelectedRow() const { return selectedRow; }
@@ -59,11 +60,11 @@ private:
     int selectedRow = 0;
     bool rebuilding = false;
 
-    static constexpr int rowHeight = 26;
-    static constexpr int rowGap = 2;
-    static constexpr int labelWidth = 32;
-    static constexpr int deleteBtnWidth = 24;
-    static constexpr int pad = 4;
+    static constexpr int rowHeight = 30;
+    static constexpr int rowGap = 4;
+    static constexpr int labelWidth = 34;
+    static constexpr int deleteBtnWidth = 28;
+    static constexpr int pad = 5;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricLineEditorComponent)
 };

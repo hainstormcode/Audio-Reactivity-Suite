@@ -1,203 +1,400 @@
 #include "VideoExporter.h"
-#include <thread>
-#include <vector>
 #include <cmath>
+#include <cstring>
 
 extern "C" {
 #include <libavutil/opt.h>
 }
 
-VideoExporter::VideoExporter()
-{
-}
+VideoExporter::VideoExporter() = default;
 
 VideoExporter::~VideoExporter()
 {
     cancelExport();
 }
 
-void VideoExporter::startExport(const ExportSettings& settings,
-                                 const LyricManager& lyricManager,
-                                 const CrtParams& crtParams,
-                                 const std::vector<CachedAudioSample>& cachedAudioIn,
-                                 const std::vector<float>& rawAudioIn,
-                                 double cacheStartTimeIn,
-                                 double cacheEndTimeIn,
-                                 double sampleRate)
+bool VideoExporter::armExport(const ExportSettings& settings,
+                              const LyricManager& lyricManager,
+                              const CrtParams& initialParams,
+                              double sampleRate)
 {
-    if (exporting.load()) return;
+    if (active.load() || settings.outputPath.trim().isEmpty())
+        return false;
 
     if (exportThread.joinable())
         exportThread.join();
 
+    armedSettings = settings;
+    armedEvents = lyricManager.getEvents();
+    armedInitialParams = initialParams;
+    armedSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
+
+    clearQueue();
+    cancelRequested.store(false);
+    inputEnded.store(false);
+    progressValue.store(-1.0f);
+    renderedSeconds.store(0.0);
+    renderedFrameCount.store(0);
+    encoderFrameCount = 0;
+    headerWritten = false;
+
     {
-        std::lock_guard<std::mutex> lock(encoderMutex);
-        formatContext = nullptr;
-        codecContext = nullptr;
-        videoStream = nullptr;
-        swsContext = nullptr;
-        frame = nullptr;
-        packet = nullptr;
-        frameCount = 0;
+        std::lock_guard<std::mutex> lock(statusMutex);
+        errorMessage.clear();
+        currentOutputPath = settings.outputPath;
     }
 
-    exporting.store(true);
-    cancelRequested.store(false);
-    progressValue.store(0.0f);
+    active.store(true);
+    setStatus(State::armed, "Armed - start an offline export or bounce in your DAW");
+    exportThread = std::thread([this] { exportThreadEntry(); });
+    return true;
+}
 
-    std::vector<LyricEvent> eventsCopy = lyricManager.getEvents();
-    cachedAudio = cachedAudioIn;
-    rawAudioData = rawAudioIn;
-    audioSampleRate = sampleRate;
-    cachedStartTime = cacheStartTimeIn;
-    cachedEndTime = cacheEndTimeIn;
+void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
+                                      double timelineStartSeconds,
+                                      bool isOfflineRender,
+                                      float bass, float mid, float treble,
+                                      const CrtParams& params)
+{
+    if (!active.load())
+        return;
 
-    ExportSettings exportSettings = settings;
-
-    exportThread = std::thread([this, exportSettings, eventsCopy = std::move(eventsCopy), crtParams]() mutable
+    if (!isOfflineRender)
     {
-        double totalDuration = 30.0;
-        if (!eventsCopy.empty())
+        if (state.load() == State::capturing)
         {
-            totalDuration = eventsCopy.back().startTime + eventsCopy.back().duration + 2.0;
+            inputEnded.store(true);
+            queueReady.notify_all();
         }
+        return;
+    }
 
-        juce::File finalFile(exportSettings.outputPath);
-        juce::File tempVideo = finalFile.getSiblingFile("lyricvst_tmp_video.mp4");
-        juce::File tempWav = finalFile.getSiblingFile("lyricvst_tmp_audio.wav");
-        exportSettings.outputPath = tempVideo.getFullPathName();
+    auto currentState = state.load();
+    if (currentState != State::armed && currentState != State::capturing)
+        return;
 
-        {
-            std::lock_guard<std::mutex> lock(encoderMutex);
-            if (!openEncoder(exportSettings))
-            {
-                closeEncoder();
-                exporting.store(false);
-                return;
-            }
+    AudioChunk chunk;
+    chunk.numSamples = buffer.getNumSamples();
+    chunk.sampleRate = (int)std::lround(armedSampleRate);
+    chunk.timelineStart = timelineStartSeconds;
+    chunk.bass = bass;
+    chunk.mid = mid;
+    chunk.treble = treble;
+    chunk.params = params;
+    chunk.stereoSamples.resize((size_t)chunk.numSamples * 2);
 
-            if (!writeHeader())
-            {
-                closeEncoder();
-                exporting.store(false);
-                return;
-            }
-        }
+    const int channels = buffer.getNumChannels();
+    for (int i = 0; i < chunk.numSamples; ++i)
+    {
+        const float left = channels > 0 ? buffer.getSample(0, i) : 0.0f;
+        const float right = channels > 1 ? buffer.getSample(1, i) : left;
+        chunk.stereoSamples[(size_t)i * 2] = left;
+        chunk.stereoSamples[(size_t)i * 2 + 1] = right;
+    }
 
-        int totalFrames = (int)(totalDuration * exportSettings.fps);
-        int stride = exportSettings.width * 4;
-        int bufSize = stride * exportSettings.height;
+    if (currentState == State::armed)
+        setStatus(State::capturing, "DAW bounce detected - rendering video from live audio");
 
-        std::vector<uint8_t> bufA(bufSize);
-        std::vector<uint8_t> bufB(bufSize);
-        std::vector<uint8_t>* renderTarget = &bufA;
-        std::thread encodeThread;
-
-        for (int frameIdx = 0; frameIdx < totalFrames && !cancelRequested.load(); ++frameIdx)
-        {
-            double timeSeconds = (double)frameIdx / exportSettings.fps;
-
-            int idx = -1;
-            for (int i = 0; i < (int)eventsCopy.size(); ++i)
-            {
-                if (eventsCopy[i].startTime >= 0.0 && timeSeconds >= eventsCopy[i].startTime)
-                    idx = i;
-            }
-
-            juce::String text;
-            if (idx >= 0 && idx < (int)eventsCopy.size())
-                text = eventsCopy[idx].text;
-
-            renderFrameToBuffer(renderTarget->data(), exportSettings.width, exportSettings.height,
-                                timeSeconds, eventsCopy, crtParams, exportSettings.renderThreads);
-
-            if (encodeThread.joinable())
-                encodeThread.join();
-
-            std::vector<uint8_t>* encodeSource = renderTarget;
-            renderTarget = (renderTarget == &bufA) ? &bufB : &bufA;
-
-            int w = exportSettings.width;
-            int h = exportSettings.height;
-            encodeThread = std::thread([this, encodeSource, w, h]
-            {
-                std::lock_guard<std::mutex> lock(encoderMutex);
-                encodeAndWriteFrame(encodeSource->data(), w, h);
-            });
-
-            float prog = 0.85f * (float)(frameIdx + 1) / (float)totalFrames;
-            progressValue.store(prog);
-        }
-
-        if (encodeThread.joinable())
-            encodeThread.join();
-
-        {
-            std::lock_guard<std::mutex> lock(encoderMutex);
-            encodeAndWriteFrame(nullptr, 0, 0);
-            closeEncoder();
-        }
-
-        if (cancelRequested.load())
-        {
-            tempVideo.deleteFile();
-            tempWav.deleteFile();
-            exporting.store(false);
-            return;
-        }
-
-        // Render cached audio to a WAV, then bind it into the video with ffmpeg.
-        if (writeAudioWav(tempWav.getFullPathName(), totalDuration))
-        {
-            progressValue.store(0.88f);
-
-            bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
-                                finalFile.getFullPathName(), totalDuration);
-        }
-        else
-        {
-            tempVideo.moveFileTo(finalFile);
-        }
-
-        tempWav.deleteFile();
-        tempVideo.deleteFile();
-
-        progressValue.store(1.0f);
-        exporting.store(false);
+    std::unique_lock<std::mutex> lock(queueMutex);
+    queueSpaceAvailable.wait(lock, [this]
+    {
+        return audioQueue.size() < maxQueuedChunks || !active.load() || cancelRequested.load();
     });
+
+    if (!active.load() || cancelRequested.load())
+        return;
+
+    audioQueue.push_back(std::move(chunk));
+    lock.unlock();
+    queueReady.notify_one();
+}
+
+void VideoExporter::requestCancel()
+{
+    cancelRequested.store(true);
+    inputEnded.store(true);
+    queueReady.notify_all();
+    queueSpaceAvailable.notify_all();
 }
 
 void VideoExporter::cancelExport()
 {
-    cancelRequested.store(true);
-
+    requestCancel();
     if (exportThread.joinable())
         exportThread.join();
 }
 
 VideoExporter::ExportProgress VideoExporter::getProgress() const
 {
-    ExportProgress p;
-    p.progress = progressValue.load();
-    p.isComplete = !exporting.load();
-    return p;
+    ExportProgress result;
+    result.progress = progressValue.load();
+    result.state = state.load();
+    result.isComplete = result.state == State::complete;
+    result.hasError = result.state == State::error;
+    result.renderedSeconds = renderedSeconds.load();
+    result.renderedFrames = renderedFrameCount.load();
+
+    std::lock_guard<std::mutex> lock(statusMutex);
+    result.statusText = statusMessage;
+    result.errorText = errorMessage;
+    result.outputPath = currentOutputPath;
+    return result;
+}
+
+void VideoExporter::exportThreadEntry()
+{
+    bool started = false;
+    bool succeeded = true;
+    int64_t capturedAudioFrames = 0;
+    int captureSampleRate = (int)std::lround(armedSampleRate);
+    double captureTimelineStart = 0.0;
+    juce::File tempVideo;
+    juce::File tempWav;
+    std::unique_ptr<juce::FileOutputStream> wavStream;
+    std::vector<uint8_t> frameBuffer;
+
+    for (;;)
+    {
+        AudioChunk chunk;
+        {
+            std::unique_lock<std::mutex> lock(queueMutex);
+
+            if (!started)
+            {
+                queueReady.wait(lock, [this]
+                {
+                    return !audioQueue.empty() || cancelRequested.load();
+                });
+            }
+            else if (audioQueue.empty() && !inputEnded.load() && !cancelRequested.load())
+            {
+                const bool receivedMore = queueReady.wait_for(
+                    lock, std::chrono::milliseconds(endOfBounceTimeoutMs), [this]
+                    {
+                        return !audioQueue.empty() || inputEnded.load() || cancelRequested.load();
+                    });
+                if (!receivedMore)
+                    inputEnded.store(true);
+            }
+
+            if (cancelRequested.load())
+                break;
+
+            if (audioQueue.empty())
+            {
+                if (started && inputEnded.load())
+                    break;
+                continue;
+            }
+
+            chunk = std::move(audioQueue.front());
+            audioQueue.pop_front();
+        }
+        queueSpaceAvailable.notify_all();
+
+        if (!started)
+        {
+            captureSampleRate = chunk.sampleRate > 0 ? chunk.sampleRate : captureSampleRate;
+            captureTimelineStart = std::isfinite(chunk.timelineStart) ? chunk.timelineStart : 0.0;
+            if (!beginLiveExport(chunk, tempVideo, tempWav, wavStream))
+            {
+                succeeded = false;
+                break;
+            }
+            frameBuffer.resize((size_t)armedSettings.width * (size_t)armedSettings.height * 4);
+            started = true;
+        }
+
+        if (!processChunk(chunk, *wavStream, capturedAudioFrames, captureSampleRate,
+                          captureTimelineStart, frameBuffer))
+        {
+            succeeded = false;
+            break;
+        }
+    }
+
+    if (cancelRequested.load())
+    {
+        if (wavStream != nullptr)
+            wavStream.reset();
+        closeEncoder();
+        tempVideo.deleteFile();
+        tempWav.deleteFile();
+        clearQueue();
+        active.store(false);
+        progressValue.store(0.0f);
+        setStatus(State::idle, "Export disarmed");
+        return;
+    }
+
+    if (started && succeeded)
+    {
+        setStatus(State::finalizing, "Finishing video and attaching the bounced audio...");
+        progressValue.store(0.92f);
+
+        wavStream->flush();
+        wavStream->setPosition(0);
+        writeWavHeader(*wavStream, captureSampleRate, 2, capturedAudioFrames);
+        wavStream->flush();
+        wavStream.reset();
+
+        succeeded = finishLiveExport(capturedAudioFrames, captureSampleRate, tempVideo, tempWav);
+    }
+
+    if (!started && succeeded)
+        setStatus(State::idle, "Export disarmed");
+
+    if (!succeeded)
+    {
+        wavStream.reset();
+        closeEncoder();
+    }
+
+    tempVideo.deleteFile();
+    tempWav.deleteFile();
+    clearQueue();
+    active.store(false);
+
+    if (succeeded && started)
+    {
+        progressValue.store(1.0f);
+        setStatus(State::complete, "Video export complete");
+    }
+}
+
+bool VideoExporter::beginLiveExport(const AudioChunk& firstChunk,
+                                    juce::File& tempVideo,
+                                    juce::File& tempWav,
+                                    std::unique_ptr<juce::FileOutputStream>& wavStream)
+{
+    juce::File finalFile(armedSettings.outputPath);
+    auto parent = finalFile.getParentDirectory();
+    if (!parent.isDirectory() && !parent.createDirectory())
+    {
+        fail("Could not create the export folder: " + parent.getFullPathName());
+        return false;
+    }
+
+    const auto stem = finalFile.getFileNameWithoutExtension() + "_lyricvst_tmp";
+    tempVideo = parent.getNonexistentChildFile(stem, ".mp4", false);
+    tempWav = parent.getNonexistentChildFile(stem, ".wav", false);
+
+    ExportSettings encoderSettings = armedSettings;
+    encoderSettings.outputPath = tempVideo.getFullPathName();
+    if (!openEncoder(encoderSettings) || !writeHeader())
+    {
+        fail("Could not start the H.264 video encoder");
+        closeEncoder();
+        return false;
+    }
+
+    wavStream = std::make_unique<juce::FileOutputStream>(tempWav);
+    if (wavStream->failedToOpen())
+    {
+        fail("Could not create the temporary audio stream");
+        wavStream.reset();
+        closeEncoder();
+        return false;
+    }
+
+    writeWavHeader(*wavStream, firstChunk.sampleRate, 2, 0);
+    setStatus(State::capturing, "DAW bounce detected - rendering video from live audio");
+    return true;
+}
+
+bool VideoExporter::processChunk(const AudioChunk& chunk,
+                                 juce::FileOutputStream& wavStream,
+                                 int64_t& capturedAudioFrames,
+                                 int& captureSampleRate,
+                                 double captureTimelineStart,
+                                 std::vector<uint8_t>& frameBuffer)
+{
+    if (!writeAudioChunk(wavStream, chunk))
+    {
+        fail("Could not write the bounced audio stream");
+        return false;
+    }
+
+    capturedAudioFrames += chunk.numSamples;
+    const double capturedDuration = (double)capturedAudioFrames / (double)captureSampleRate;
+
+    while (!cancelRequested.load()
+           && (double)renderedFrameCount.load() / (double)armedSettings.fps < capturedDuration)
+    {
+        const int64_t frameIndex = renderedFrameCount.load();
+        const double localTime = (double)frameIndex / (double)armedSettings.fps;
+        const double timelineTime = captureTimelineStart + localTime;
+
+        renderFrameToBuffer(frameBuffer.data(), armedSettings.width, armedSettings.height,
+                            timelineTime, armedEvents, chunk.params,
+                            chunk.bass, chunk.mid, chunk.treble,
+                            armedSettings.renderThreads);
+
+        if (!encodeAndWriteFrame(frameBuffer.data(), armedSettings.width, armedSettings.height))
+        {
+            fail("The H.264 encoder stopped while writing a frame");
+            return false;
+        }
+
+        renderedFrameCount.store(frameIndex + 1);
+        renderedSeconds.store(localTime);
+    }
+
+    const int totalSeconds = (int)renderedSeconds.load();
+    const auto timeText = juce::String(totalSeconds / 60) + ":"
+                        + juce::String(totalSeconds % 60).paddedLeft('0', 2);
+    setStatus(State::capturing,
+              "Rendering with DAW - " + timeText + "  |  "
+              + juce::String(renderedFrameCount.load()) + " frames");
+    return !cancelRequested.load();
+}
+
+bool VideoExporter::finishLiveExport(int64_t capturedAudioFrames,
+                                     int captureSampleRate,
+                                     const juce::File& tempVideo,
+                                     const juce::File& tempWav)
+{
+    if (!encodeAndWriteFrame(nullptr, 0, 0))
+    {
+        fail("Could not flush the final video frames");
+        closeEncoder();
+        return false;
+    }
+    closeEncoder();
+
+    const double duration = captureSampleRate > 0
+        ? (double)capturedAudioFrames / (double)captureSampleRate : 0.0;
+
+    if (!bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
+                             armedSettings.outputPath, duration))
+    {
+        fail("Video rendered, but FFmpeg could not attach the bounced audio");
+        return false;
+    }
+
+    return true;
 }
 
 bool VideoExporter::openEncoder(const ExportSettings& settings)
 {
-    frameCount = 0;
+    encoderFrameCount = 0;
+    headerWritten = false;
     const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_H264);
-    if (!codec) return false;
+    if (codec == nullptr)
+        return false;
 
-    avformat_alloc_output_context2(&formatContext, nullptr, nullptr, settings.outputPath.toRawUTF8());
-    if (!formatContext) return false;
+    avformat_alloc_output_context2(&formatContext, nullptr, nullptr,
+                                   settings.outputPath.toRawUTF8());
+    if (formatContext == nullptr)
+        return false;
 
-    avformat_new_stream(formatContext, codec);
-    if (!formatContext->streams[0]) return false;
-    videoStream = formatContext->streams[0];
+    videoStream = avformat_new_stream(formatContext, codec);
+    if (videoStream == nullptr)
+        return false;
 
     codecContext = avcodec_alloc_context3(codec);
-    if (!codecContext) return false;
+    if (codecContext == nullptr)
+        return false;
 
     codecContext->codec_id = AV_CODEC_ID_H264;
     codecContext->codec_type = AVMEDIA_TYPE_VIDEO;
@@ -205,16 +402,15 @@ bool VideoExporter::openEncoder(const ExportSettings& settings)
     codecContext->width = settings.width;
     codecContext->height = settings.height;
     codecContext->bit_rate = settings.bitrate;
-    codecContext->time_base = {1, settings.fps};
-    codecContext->framerate = {settings.fps, 1};
+    codecContext->time_base = { 1, settings.fps };
+    codecContext->framerate = { settings.fps, 1 };
     codecContext->gop_size = settings.fps;
     codecContext->max_b_frames = 0;
+    codecContext->thread_count = 0;
+    codecContext->thread_type = FF_THREAD_SLICE;
 
     av_opt_set(codecContext->priv_data, "preset", "fast", 0);
     av_opt_set(codecContext->priv_data, "tune", "zerolatency", 0);
-
-    codecContext->thread_count = 0;
-    codecContext->thread_type = FF_THREAD_SLICE;
 
     if (formatContext->oformat->flags & AVFMT_GLOBALHEADER)
         codecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
@@ -222,61 +418,69 @@ bool VideoExporter::openEncoder(const ExportSettings& settings)
     if (avcodec_open2(codecContext, codec, nullptr) < 0)
         return false;
 
-    avcodec_parameters_from_context(videoStream->codecpar, codecContext);
+    if (avcodec_parameters_from_context(videoStream->codecpar, codecContext) < 0)
+        return false;
     videoStream->time_base = codecContext->time_base;
 
-    // Frames come from a JUCE Image::ARGB whose native byte order on
-    // little-endian macOS is B,G,R,A - so it must be declared as BGRA, not
-    // RGBA, or every export is rendered with red and blue swapped.
-    swsContext = sws_getContext(
-        settings.width, settings.height, AV_PIX_FMT_BGRA,
-        settings.width, settings.height, AV_PIX_FMT_YUV420P,
-        SWS_BILINEAR, nullptr, nullptr, nullptr);
-    if (!swsContext) return false;
+    swsContext = sws_getContext(settings.width, settings.height, AV_PIX_FMT_BGRA,
+                                settings.width, settings.height, AV_PIX_FMT_YUV420P,
+                                SWS_BILINEAR, nullptr, nullptr, nullptr);
+    if (swsContext == nullptr)
+        return false;
 
     frame = av_frame_alloc();
+    if (frame == nullptr)
+        return false;
     frame->format = AV_PIX_FMT_YUV420P;
     frame->width = settings.width;
     frame->height = settings.height;
-    av_frame_get_buffer(frame, 0);
+    if (av_frame_get_buffer(frame, 0) < 0)
+        return false;
 
     packet = av_packet_alloc();
-
-    return true;
+    return packet != nullptr;
 }
 
 bool VideoExporter::writeHeader()
 {
-    if (!(formatContext->oformat->flags & AVFMT_NOFILE))
-    {
-        if (avio_open(&formatContext->pb, formatContext->url, AVIO_FLAG_WRITE) < 0)
-            return false;
-    }
-    return avformat_write_header(formatContext, nullptr) >= 0;
+    if (formatContext == nullptr)
+        return false;
+
+    if (!(formatContext->oformat->flags & AVFMT_NOFILE)
+        && avio_open(&formatContext->pb, formatContext->url, AVIO_FLAG_WRITE) < 0)
+        return false;
+
+    headerWritten = avformat_write_header(formatContext, nullptr) >= 0;
+    return headerWritten;
 }
 
 bool VideoExporter::encodeAndWriteFrame(const uint8_t* pixels, int width, int height)
 {
-    if (!pixels)
+    if (codecContext == nullptr || formatContext == nullptr)
+        return false;
+
+    if (pixels == nullptr)
     {
-        avcodec_send_frame(codecContext, nullptr);
+        if (avcodec_send_frame(codecContext, nullptr) < 0)
+            return false;
         while (avcodec_receive_packet(codecContext, packet) >= 0)
         {
             av_packet_rescale_ts(packet, codecContext->time_base, videoStream->time_base);
             packet->stream_index = videoStream->index;
-            av_interleaved_write_frame(formatContext, packet);
+            if (av_interleaved_write_frame(formatContext, packet) < 0)
+                return false;
             av_packet_unref(packet);
         }
         return true;
     }
 
-    av_frame_make_writable(frame);
+    if (av_frame_make_writable(frame) < 0)
+        return false;
 
     const uint8_t* srcSlice[1] = { pixels };
     int srcStride[1] = { width * 4 };
     sws_scale(swsContext, srcSlice, srcStride, 0, height, frame->data, frame->linesize);
-
-    frame->pts = frameCount++;
+    frame->pts = encoderFrameCount++;
 
     if (avcodec_send_frame(codecContext, frame) < 0)
         return false;
@@ -289,82 +493,103 @@ bool VideoExporter::encodeAndWriteFrame(const uint8_t* pixels, int width, int he
             return false;
         av_packet_unref(packet);
     }
-
     return true;
 }
 
-bool VideoExporter::writeAudioWav(const juce::String& path, double durationSeconds)
+void VideoExporter::closeEncoder()
 {
-    juce::File outFile(path);
-    outFile.deleteFile();
-    juce::FileOutputStream out(outFile);
-    if (out.failedToOpen()) return false;
-
-    int sampleRate = (int)audioSampleRate;
-    if (sampleRate <= 0) sampleRate = 44100;
-    int targetSamples = (int)std::ceil(durationSeconds * sampleRate);
-    if (targetSamples < 0) targetSamples = 0;
-    int dataSize = targetSamples * 2;
-
-    auto writeLE16 = [&out](int v)
+    if (formatContext != nullptr)
     {
-        out.writeByte((char)(v & 0xff));
-        out.writeByte((char)((v >> 8) & 0xff));
+        if (headerWritten)
+            av_write_trailer(formatContext);
+        if (!(formatContext->oformat->flags & AVFMT_NOFILE) && formatContext->pb != nullptr)
+            avio_closep(&formatContext->pb);
+        avformat_free_context(formatContext);
+        formatContext = nullptr;
+    }
+
+    if (codecContext != nullptr)
+        avcodec_free_context(&codecContext);
+    if (swsContext != nullptr)
+    {
+        sws_freeContext(swsContext);
+        swsContext = nullptr;
+    }
+    if (frame != nullptr)
+        av_frame_free(&frame);
+    if (packet != nullptr)
+        av_packet_free(&packet);
+
+    videoStream = nullptr;
+    headerWritten = false;
+}
+
+void VideoExporter::writeWavHeader(juce::OutputStream& out, int sampleRate,
+                                   int channels, int64_t sampleFrames)
+{
+    const int bitsPerSample = 16;
+    const int64_t dataSize64 = sampleFrames * channels * (bitsPerSample / 8);
+    const uint32_t dataSize = (uint32_t)juce::jlimit<int64_t>(0, 0xffffffffLL, dataSize64);
+
+    auto writeLE16 = [&out](uint16_t value)
+    {
+        out.writeByte((char)(value & 0xff));
+        out.writeByte((char)((value >> 8) & 0xff));
     };
-    auto writeLE32 = [&out](int v)
+    auto writeLE32 = [&out](uint32_t value)
     {
-        out.writeByte((char)(v & 0xff));
-        out.writeByte((char)((v >> 8) & 0xff));
-        out.writeByte((char)((v >> 16) & 0xff));
-        out.writeByte((char)((v >> 24) & 0xff));
+        out.writeByte((char)(value & 0xff));
+        out.writeByte((char)((value >> 8) & 0xff));
+        out.writeByte((char)((value >> 16) & 0xff));
+        out.writeByte((char)((value >> 24) & 0xff));
     };
 
     out.write("RIFF", 4);
-    writeLE32(36 + dataSize);
+    writeLE32(36u + dataSize);
     out.write("WAVE", 4);
     out.write("fmt ", 4);
     writeLE32(16);
     writeLE16(1);
-    writeLE16(1);
-    writeLE32(sampleRate);
-    writeLE32(sampleRate * 2);
-    writeLE16(2);
-    writeLE16(16);
+    writeLE16((uint16_t)channels);
+    writeLE32((uint32_t)sampleRate);
+    writeLE32((uint32_t)(sampleRate * channels * bitsPerSample / 8));
+    writeLE16((uint16_t)(channels * bitsPerSample / 8));
+    writeLE16(bitsPerSample);
     out.write("data", 4);
     writeLE32(dataSize);
-
-    int rawSamples = (int)rawAudioData.size();
-    std::vector<int16_t> pcm(targetSamples);
-    for (int i = 0; i < targetSamples; ++i)
-    {
-        float s = (i < rawSamples) ? rawAudioData[i] : 0.0f;
-        if (s > 1.0f) s = 1.0f;
-        else if (s < -1.0f) s = -1.0f;
-        pcm[i] = (int16_t)(s * 32767.0f);
-    }
-    out.write(pcm.data(), (size_t)targetSamples * 2);
-
-    return true;
 }
 
-void VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath, const juce::String& wavPath,
-                                        const juce::String& outputPath, double durationSeconds)
+bool VideoExporter::writeAudioChunk(juce::OutputStream& out, const AudioChunk& chunk)
+{
+    std::vector<int16_t> pcm(chunk.stereoSamples.size());
+    for (size_t i = 0; i < chunk.stereoSamples.size(); ++i)
+    {
+        const float sample = juce::jlimit(-1.0f, 1.0f, chunk.stereoSamples[i]);
+        pcm[i] = (int16_t)std::lround(sample * 32767.0f);
+    }
+    return out.write(pcm.data(), pcm.size() * sizeof(int16_t));
+}
+
+bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
+                                        const juce::String& wavPath,
+                                        const juce::String& outputPath,
+                                        double durationSeconds)
 {
     juce::String ffmpegPath = "ffmpeg";
     static const juce::StringArray candidates = { "/opt/homebrew/bin/ffmpeg",
                                                   "/usr/local/bin/ffmpeg",
                                                   "/usr/bin/ffmpeg" };
-    for (auto& c : candidates)
-        if (juce::File(c).existsAsFile())
+    for (const auto& candidate : candidates)
+    {
+        if (juce::File(candidate).existsAsFile())
         {
-            ffmpegPath = c;
+            ffmpegPath = candidate;
             break;
         }
+    }
 
-    juce::StringArray args =
-    {
-        ffmpegPath,
-        "-y",
+    juce::StringArray args = {
+        ffmpegPath, "-y",
         "-i", videoPath,
         "-i", wavPath,
         "-map", "0:v:0",
@@ -380,177 +605,105 @@ void VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath, const juc
 
     juce::ChildProcess process;
     if (!process.start(args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
-        return;
+        return false;
 
-    double totalUs = durationSeconds * 1000000.0;
-    double startFrac = 0.88;
-    double endFrac = 1.0;
-
-    auto parseOutput = [&](juce::String& accumulated)
+    const double totalUs = durationSeconds * 1000000.0;
+    juce::String accumulated;
+    auto parseOutput = [&]
     {
         char buffer[2048];
-        while (true)
+        for (;;)
         {
-            int n = process.readProcessOutput(buffer, (int)sizeof(buffer) - 1);
-            if (n <= 0) break;
-            buffer[n] = 0;
+            const int count = process.readProcessOutput(buffer, (int)sizeof(buffer) - 1);
+            if (count <= 0)
+                break;
+            buffer[count] = 0;
             accumulated += juce::String(buffer);
         }
-        while (true)
+
+        for (;;)
         {
-            int newline = accumulated.indexOf("\n");
-            if (newline < 0) break;
-            juce::String line = accumulated.substring(0, newline);
+            const int newline = accumulated.indexOfChar('\n');
+            if (newline < 0)
+                break;
+            const auto line = accumulated.substring(0, newline).trim();
             accumulated = accumulated.substring(newline + 1);
-            if (line.startsWith("out_time_us="))
+            if (line.startsWith("out_time_us=") && totalUs > 0.0)
             {
-                double us = line.substring(12).getDoubleValue();
-                if (totalUs > 0.0)
-                {
-                    float frac = (float)(startFrac + (endFrac - startFrac) * (us / totalUs));
-                    if (frac > (float)endFrac) frac = (float)endFrac;
-                    progressValue.store(frac);
-                }
+                const double fraction = line.substring(12).getDoubleValue() / totalUs;
+                progressValue.store((float)juce::jlimit(0.92, 0.99, 0.92 + fraction * 0.07));
             }
         }
     };
 
-    juce::String accumulated;
     while (!process.waitForProcessToFinish(50))
-        parseOutput(accumulated);
-    parseOutput(accumulated);
-}
-
-void VideoExporter::closeEncoder()
-{
-    if (formatContext)
     {
-        if (!(formatContext->oformat->flags & AVFMT_NOFILE))
-            av_write_trailer(formatContext);
-
-        if (!(formatContext->oformat->flags & AVFMT_NOFILE))
-            avio_closep(&formatContext->pb);
-
-        avformat_free_context(formatContext);
-        formatContext = nullptr;
+        parseOutput();
+        if (cancelRequested.load())
+        {
+            process.kill();
+            return false;
+        }
     }
+    parseOutput();
 
-    if (codecContext)
-    {
-        avcodec_free_context(&codecContext);
-        codecContext = nullptr;
-    }
-
-    if (swsContext)
-    {
-        sws_freeContext(swsContext);
-        swsContext = nullptr;
-    }
-
-    if (frame)
-    {
-        av_frame_free(&frame);
-        frame = nullptr;
-    }
-
-    if (packet)
-    {
-        av_packet_free(&packet);
-        packet = nullptr;
-    }
+    return process.getExitCode() == 0 && juce::File(outputPath).existsAsFile();
 }
 
 void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
-                                         double timeSeconds,
-                                         const std::vector<LyricEvent>& events,
-                                         const CrtParams& crtParams,
-                                         int maxThreads)
+                                        double timelineSeconds,
+                                        const std::vector<LyricEvent>& events,
+                                        const CrtParams& crtParams,
+                                        float bass, float mid, float treble,
+                                        int maxThreads)
 {
-    juce::Image img(juce::Image::ARGB, width, height, true);
+    int activeIndex = -1;
+    for (int i = 0; i < (int)events.size(); ++i)
+        if (events[i].startTime >= 0.0 && timelineSeconds >= events[i].startTime)
+            activeIndex = i;
+
+    juce::String text;
+    if (activeIndex >= 0 && activeIndex < (int)events.size())
+        text = events[(size_t)activeIndex].text;
+
+    juce::Image image(juce::Image::ARGB, width, height, true);
     {
-        juce::Graphics g(img);
-
-        int idx = -1;
-        for (int i = 0; i < (int)events.size(); ++i)
-        {
-            if (events[i].startTime >= 0.0 && timeSeconds >= events[i].startTime)
-                idx = i;
-        }
-
-        juce::String text;
-        if (idx >= 0 && idx < (int)events.size())
-            text = events[idx].text;
-
-        float t = (float)timeSeconds;
-        float bass = 0.5f, mid = 0.5f, treble = 0.5f;
-
-        if (!cachedAudio.empty())
-        {
-            lookupCachedAudio(timeSeconds, bass, mid, treble);
-        }
-        else
-        {
-            float beat = std::abs(std::sin(t * 2.2f)) * std::abs(std::sin(t * 3.1f));
-            float pulse1 = std::pow(std::max(0.0f, std::sin(t * 4.4f)), 3.0f);
-            float pulse2 = std::pow(std::max(0.0f, std::sin(t * 6.7f + 0.5f)), 4.0f);
-            bass = juce::jlimit(0.0f, 1.0f, 0.5f * beat + 0.4f * pulse1 + 0.1f);
-            mid = juce::jlimit(0.0f, 1.0f, 0.4f * std::abs(std::sin(t * 3.3f + 1.0f)) + 0.3f * pulse2 + 0.1f);
-            treble = juce::jlimit(0.0f, 1.0f, 0.5f * std::abs(std::sin(t * 5.5f + 2.0f)) + 0.3f * std::abs(std::cos(t * 8.1f)) + 0.1f);
-        }
-
-        CrtRenderer::renderSoftwareFrame(g, width, height, t, text, crtParams,
-                                          bass, mid, treble, 1.0f, maxThreads, true);
+        juce::Graphics graphics(image);
+        CrtRenderer::renderSoftwareFrame(graphics, width, height, timelineSeconds,
+                                         text, crtParams, bass, mid, treble,
+                                         1.0f, maxThreads, true);
     }
 
-    juce::Image::BitmapData bitmap(img, juce::Image::BitmapData::readOnly);
-    std::memcpy(buffer, bitmap.data, width * height * 4);
+    juce::Image::BitmapData bitmap(image, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < height; ++y)
+        std::memcpy(buffer + (size_t)y * (size_t)width * 4,
+                    bitmap.getLinePointer(y), (size_t)width * 4);
 }
 
-void VideoExporter::lookupCachedAudio(double time, float& bass, float& mid, float& treble) const
+void VideoExporter::setStatus(State newState, const juce::String& message)
 {
-    if (cachedAudio.empty())
-    {
-        bass = mid = treble = 0.5f;
-        return;
-    }
+    state.store(newState);
+    std::lock_guard<std::mutex> lock(statusMutex);
+    statusMessage = message;
+}
 
-    if (time <= cachedStartTime)
+void VideoExporter::fail(const juce::String& message)
+{
     {
-        bass = cachedAudio.front().bass;
-        mid = cachedAudio.front().mid;
-        treble = cachedAudio.front().treble;
-        return;
+        std::lock_guard<std::mutex> lock(statusMutex);
+        errorMessage = message;
+        statusMessage = message;
     }
+    state.store(State::error);
+    progressValue.store(0.0f);
+    active.store(false);
+    queueReady.notify_all();
+    queueSpaceAvailable.notify_all();
+}
 
-    if (time >= cachedEndTime)
-    {
-        bass = cachedAudio.back().bass;
-        mid = cachedAudio.back().mid;
-        treble = cachedAudio.back().treble;
-        return;
-    }
-
-    for (int i = 0; i < (int)cachedAudio.size() - 1; ++i)
-    {
-        if (time >= cachedAudio[i].time && time <= cachedAudio[i + 1].time)
-        {
-            double range = cachedAudio[i + 1].time - cachedAudio[i].time;
-            if (range <= 0.0)
-            {
-                bass = cachedAudio[i].bass;
-                mid = cachedAudio[i].mid;
-                treble = cachedAudio[i].treble;
-                return;
-            }
-            float frac = (float)((time - cachedAudio[i].time) / range);
-            bass = cachedAudio[i].bass + frac * (cachedAudio[i + 1].bass - cachedAudio[i].bass);
-            mid = cachedAudio[i].mid + frac * (cachedAudio[i + 1].mid - cachedAudio[i].mid);
-            treble = cachedAudio[i].treble + frac * (cachedAudio[i + 1].treble - cachedAudio[i].treble);
-            return;
-        }
-    }
-
-    bass = cachedAudio.back().bass;
-    mid = cachedAudio.back().mid;
-    treble = cachedAudio.back().treble;
+void VideoExporter::clearQueue()
+{
+    std::lock_guard<std::mutex> lock(queueMutex);
+    audioQueue.clear();
+    queueSpaceAvailable.notify_all();
 }

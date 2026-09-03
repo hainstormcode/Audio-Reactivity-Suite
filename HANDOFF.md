@@ -1,7 +1,7 @@
 # LyricVST — Full Handoff Document
 
 ## Project Overview
-A JUCE-based VST3/AU plugin that displays lyric text on a CRT-styled preview with audio-reactive visuals, allows recording timing via down arrow during playback, and exports video via FFmpeg. Built with C++20, JUCE 8.0.6, and Homebrew FFmpeg 8.1.2 on macOS 26.
+A JUCE-based VST3/AU plugin that displays lyric text on a CRT-styled preview with audio-reactive visuals, allows recording timing via down arrow during playback, and renders a matching video during the DAW's own offline audio bounce. Built with C++20, JUCE 8.0.6, and FFmpeg on macOS.
 
 ---
 
@@ -34,12 +34,14 @@ lyric_vst/
 - **CMake 3.22+**, policy CMP0177 NEW, `LANGUAGES C CXX`, C++20
 - **JUCE 8.0.6** via `FetchContent` (JUCE 7 did not compile on macOS 26)
 - **Plugin formats:** VST3 + AU
+- **Shipping product:** `LyricVSTv2` by Hainstorm (`com.hainstorm.LyricVSTv2`, plugin code `LYV2`), intentionally distinct from the original `LyricVST`
 - **Plugin identity:** Company "Hainstorm" (HAIN), Plugin "LYRC"
 - `EDITOR_WANTS_KEYBOARD_FOCUS TRUE`, `NEEDS_MIDI_INPUT TRUE`, `COPY_PLUGIN_AFTER_BUILD TRUE`
+- `LYRICVST_COPY_PLUGIN_AFTER_BUILD` can be set OFF for sandboxed/CI builds; it defaults ON for normal local installation
 - **FFmpeg linking:** `pkg-config` for libavcodec, libavformat, libswscale, libavutil. `find_library` resolves full paths. Linked to all format targets via foreach loop.
 - **JUCE modules:** `juce_audio_utils`, `juce_audio_processors`, `juce_gui_extra`, `juce_dsp`, `juce_opengl`
 - **Compile defs:** `JUCE_WEB_BROWSER=0`, `JUCE_USE_CURL=0`, `JUCE_VST3_CAN_REPLACE_VST2=0`
-- Installed to: `~/Library/Audio/Plug-Ins/VST3/` and `~/Library/Audio/Plug-Ins/Components/`
+- Installed to: `~/Library/Audio/Plug-Ins/VST3/LyricVSTv2.vst3` and `~/Library/Audio/Plug-Ins/Components/LyricVSTv2.component`; the original `LyricVST` bundles are not replaced
 
 ---
 
@@ -135,9 +137,8 @@ Called by paint(). Creates small image at (width*renderScale, height*renderScale
 - Edges are drawn as lines, alpha = amount * 0.4
 
 ### Settings Panel
-- Gear icon button in bottom-right of preview
-- Overlay panel with quality slider (renderScale 0.25-1.0)
-- Semi-transparent overlay, centered rounded rect panel
+- Preview quality slider in the main header (renderScale 0.2-1.0)
+- Focus Preview button hides the editing workspace and expands the CRT preview
 
 ---
 
@@ -173,26 +174,32 @@ struct ResonanceNode {
 
 ---
 
-## VideoExporter — Offline Export
+## VideoExporter — DAW-Coupled Offline Export
 
 ### ExportSettings
-Width (1920), height (1080), fps (60), bitrate (20Mbps), outputPath.
+Width (1920), height (1080), fps (30), bitrate (20Mbps), renderThreads, outputPath.
 
-### Threading
-- Separate `std::thread` for export
-- `std::atomic<bool> exporting`, `cancelRequested`; `std::atomic<float> progressValue`
-- `std::mutex encoderMutex` protects all FFmpeg objects
-- `cancelExport()` sets flag and joins thread
+### Workflow and threading
+- The user chooses settings and presses **Arm for DAW Export**; there is no manual cache pass.
+- `PluginProcessor::processBlock()` checks JUCE's `isNonRealtime()` flag. The first offline block starts the export.
+- Every offline block sends stereo PCM, DAW timeline time, FFT band levels, and the current automated visual parameters to a bounded six-chunk queue.
+- A dedicated worker renders/encodes frames and streams 16-bit stereo PCM directly to a temporary WAV.
+- The bounded queue applies back-pressure when video rendering is slower than the DAW, intentionally slowing the DAW bounce instead of accumulating the song in memory.
+- A non-realtime-to-realtime transition or 1.5 seconds with an empty queue marks the end of the bounce. The worker then finalizes automatically.
+- The state machine is `idle -> armed -> capturing -> finalizing -> complete/error`; cancellation is safe from the editor or processor destructor.
 
 ### FFmpeg Pipeline
 1. `openEncoder()` — H.264, preset=fast, tune=zerolatency, max_b_frames=0, GOP=fps
-2. `writeHeader()` — opens output, writes format header
-3. `encodeAndWriteFrame()` — sws_scale RGBA->YUV420P, avcodec_send_frame/receive_packet
-4. `closeEncoder()` — writes trailer, frees all resources
+2. `writeHeader()` — opens a unique temporary MP4 and writes its format header
+3. `encodeAndWriteFrame()` — converts JUCE BGRA to YUV420P and writes sequential frame PTS values
+4. PCM is written incrementally to a stereo WAV whose length header is patched at the end
+5. FFmpeg stream-copies the H.264 video and attaches the captured audio as AAC into the selected MP4/MOV destination
+6. Temporary files are deleted on completion, cancellation, or error
 
 ### Frame Rendering — renderFrameToBuffer()
-- Creates juce::Image, calls `CrtRenderer::renderSoftwareFrame()` with simulated audio
-- Simulated audio: sine-wave based beat, pulse1, pulse2 for bass/mid/treble
+- Creates a JUCE image and calls `CrtRenderer::renderSoftwareFrame()` with the actual FFT values from the corresponding DAW audio block
+- Lyric lookups use absolute DAW project time while output frame PTS starts at zero for the selected bounce range
+- Visual parameter automation is captured per block rather than frozen when the export is armed
 - **Note:** Export does NOT include resonance overlay (only the static method is called)
 
 ---
@@ -258,14 +265,13 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 ## PluginEditor — UI Layout and Flow
 
 ### Layout
-- Default size: 1000x800, resizable 800x600 to 1920x1200
-- **Divider at 55% height:** Top = preview + lyrics, Bottom = timeline + inspector
-- **Top panel:** Preset bar (24px) | CRT preview (right 65%) | Lyric line editor (left 35%)
-- **Bottom panel:** Timeline (left) | Inspector in viewport (right, 220px)
-- **Status bar** (24px bottom): Status label + Export button + Fullscreen button
+- Default size: 1080x780, resizable from 760x620 to 3280x2340
+- Custom `LyricLookAndFeel` provides the dark navy, mint, and periwinkle design system and rounded controls
+- A 58px header contains branding, presets, and preview quality
+- Four responsive cards contain lyric script, live preview, timing, and the scrollable look inspector
+- A 46px footer contains contextual guidance, timing reset, Focus Preview, and Export Video
 - **Fullscreen mode:** CRT fills entire bounds, all else hidden
-- **Export panel mode:** Replaces all UI, shows export settings
-- **Settings panel:** Overlay with gear icon button, quality slider
+- **Export panel mode:** Replaces the workspace with a three-step Arm/Bounce/Deliver flow, export settings, live state, and cancel control
 
 ### Timer Callback (15 Hz)
 1. Pushes audio analysis to CRT renderer
@@ -323,14 +329,14 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ## PropertyInspector — Visual Parameters
 
-7 sections with colored headers (41 sliders + 1 font selector):
+8 sections with colored headers (40 sliders + 1 font selector):
 1. **Visual (6):** Glow, Bloom, Scanlines, CRT Warp, Noise, Chromatic
-2. **Typography (7):** Text Size, Brightness, Opacity, Color Hue, Color Sat, Tracking, Kerning + Font combo
+2. **Typography (6):** Text Size, Brightness, Opacity, Color Hue, Color Sat, Letter Spacing + Font combo
 3. **CRT Static (2):** CRT Static, Static Bright
 4. **Movement (4):** Shake, Sensitivity, Camera Zoom, Camera Rotation
-5. **Audio Reactivity (4):** Spectrum Influence, Bass Sens, Mid Sens, Treble Sens
-6. **Background (9):** BG Bright, BG Rotation, BG Scale, BG Blur, Color Tint, Shadow Offset X/Y, Shadow Blur, Shadow Brightness
-7. **Effects (9):** Film Grain, Light Leak, Light Leak Hue, BG Gradient Angle, BG Color1 Hue/Sat, BG Color2 Hue/Sat, Line Spacing
+5. **Audio Reactivity (4):** Bass Sens, Mid Sens, Treble Sens, Spectrum Influence
+6. **Background (4):** BG Bright, BG Rotation, BG Scale, BG Blur
+7. **Effects (9):** Shadow Offset X/Y, Shadow Blur, Shadow Brightness, Film Grain, Light Leak, Light Leak Hue, Line Spacing, Color Tint
 8. **Resonance (5):** Resonance Amount, Node Size, Line Width, Spring Stiff, Damping
 
 Custom `NonScrollSlider` subclass ignores mouse wheel (prevents scroll interference in Viewport). Font selector with "Custom..." option triggers FileChooser for .ttf/.otf.
@@ -343,7 +349,7 @@ Custom `NonScrollSlider` subclass ignores mouse wheel (prevents scroll interfere
 
 - 5 built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal
 - User presets stored in `~/Library/Application Support/Hainstorm/LyricVST/Presets/` as XML
-- **TODO:** `VisualPreset` struct needs updating to save all 50+ parameters (currently only saves 13)
+- Presets persist all currently exposed visual, reactivity, shadow, film, light-leak, line-spacing, and resonance settings
 
 ---
 
@@ -365,51 +371,10 @@ Custom `NonScrollSlider` subclass ignores mouse wheel (prevents scroll interfere
 
 ## Known Issues
 
-1. **Export != Preview:** Same renderSoftwareFrame() called, but preview renders at 0.5x scale while export renders at full resolution. Font size, glow radius, bloom radius, and scanline frequency all scale with pixel dimensions. Also export uses simulated audio vs real audio. **Export does NOT include resonance overlay.**
+1. **Resonance is preview-only:** Export calls the static `renderSoftwareFrame()` and does not composite the node/edge overlay drawn by `paintSoftware()`.
 
-2. **Preset incomplete:** VisualPreset only saves 13 of 50+ parameters.
+2. **Host offline flag dependency:** Automatic start depends on the DAW reporting its bounce as non-realtime through VST3/AU. Supported hosts should do this, but a compatibility fallback may be needed for a host that does not.
 
-3. **Static font globals:** `customFontExists` and `customFontFileGlobal` are file-scope statics in CrtRenderer.cpp. Works for single instance but architecturally fragile.
+3. **Static font globals:** `customFontExists` and `customFontFileGlobal` are file-scope statics in CrtRenderer.cpp. The frame texture cache is now thread-local, but the selected custom font remains shared between plugin instances.
 
-4. **PropertyInspector hardcoded arrays:** Adding new sliders requires updating 3 parallel arrays in 3 methods.
-
----
-
-## THE NEXT TASK: Making Export Match Preview
-
-### Root Causes of Mismatch
-
-**Problem 1: Resolution-dependent rendering.**
-Preview calls `paintSoftware()` which renders to `(width*0.5, height*0.5)` then upscales. Export renders at full (1920x1080). The font size formula `textSize * (height / 700.0f)` produces different sizes. Glow/bloom radii are in UV space but the text texture is at different resolutions. Scanline frequency uses `height` directly.
-
-**Problem 2: Simulated audio.**
-Export generates synthetic sine-wave audio. Preview uses real FFT data.
-
-**Problem 3: Resonance not in export.**
-Export calls the static renderSoftwareFrame() directly, bypassing paintSoftware() which draws the resonance overlay.
-
-### Solution Approach
-
-To make export match preview, you need to ensure `renderSoftwareFrame()` is called with the **same effective resolution** and **same audio data** as the preview.
-
-**For resolution:** Either:
-- (A) Render export at preview-scale resolution (e.g. 960x540 for 1080p) then upscale, OR
-- (B) Make the renderer resolution-independent (normalize all pixel-dependent values to UV space), OR
-- (C) Render the text at the same relative size by adjusting the textSize parameter for export resolution
-
-**For audio:** Either:
-- (A) Accept simulated audio as a limitation (already implemented), OR
-- (B) Pre-analyze the audio file and pass per-frame bass/mid/treble to the exporter, OR
-- (C) Let user provide an audio-reactivity curve
-
-**For resonance:** Either:
-- (A) Add resonance rendering to renderSoftwareFrame() itself, OR
-- (B) Have the exporter call paintSoftware() instead of renderSoftwareFrame() directly, OR
-- (C) Accept resonance as preview-only
-
-The simplest fix for visual matching is option (A) for audio and (B) for resolution: normalize all pixel-dependent calculations in renderSoftwareFrame() to use UV coordinates (0-1 range) instead of pixel coordinates. Specifically:
-- Font size should be relative to height (already is, via `height/700.0f`)
-- Glow radius is already in UV space (glowRadius is multiplied by UV offsets)
-- Bloom radius is already in UV space
-- Scanline frequency uses `warpedV * height * 1.5` — this should be normalized
-- Noise coordinates use pixel-space values — should be normalized
+4. **PropertyInspector hardcoded arrays:** Adding new sliders requires updating the parallel section arrays in `paint()`, `getContentHeight()`, and `resized()`.

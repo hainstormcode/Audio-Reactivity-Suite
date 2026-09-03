@@ -18,7 +18,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "LyricVST"; }
+    const juce::String getName() const override { return JucePlugin_Name; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -36,30 +36,18 @@ public:
     LyricManager& getLyricManager() { return lyricManager; }
     AudioAnalyzer& getAnalyzer() { return analyzer; }
     juce::AudioProcessorValueTreeState& getAPVTS() { return parameters; }
-    std::vector<float> getAndClearRawAudio();
-    void clearRawAudio();
     double getAudioSampleRate() const { return getSampleRate(); }
 
-    // The exporter and audio cache live in the processor, not the editor, so an
-    // export keeps running and keeps its cached audio even if the plugin window
-    // is closed while the plugin is still instantiated on the track. Progress
-    // is polled via getExportProgress().
-    void startAudioCache();
-    void feedAudioCache(double time, float bass, float mid, float treble, float rms);
-    void feedRawAudioSamples(const std::vector<float>& samples);
-    void clearAudioCache();
-    bool hasAudioCache() const;
-    double getCacheStartTime() const;
-    double getCacheEndTime() const;
-    const std::vector<CachedAudioSample>& getAudioCache() const;
-
-    void startExport(const VideoExporter::ExportSettings& settings,
-                     const CrtParams& crtParams,
-                     double audioSampleRate);
-    bool isExporting() const { return exporter.isExporting(); }
+    // Export lives in the processor so it remains armed when the editor is
+    // closed. Audio/video are streamed from the DAW's offline process calls.
+    bool armDawExport(const VideoExporter::ExportSettings& settings,
+                      const CrtParams& crtParams);
+    bool isExporting() const { return exporter.isActive(); }
     void requestExportCancel() { exporter.requestCancel(); }
     VideoExporter::ExportProgress getExportProgress() const { return exporter.getProgress(); }
     VideoExporter& getExporter() { return exporter; }
+
+    CrtParams getCurrentCrtParams() const;
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -69,17 +57,8 @@ private:
     VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
 
-    // Audio captured while caching, owned here so it survives window close.
-    std::vector<CachedAudioSample> audioCache;
-    std::vector<float> audioRawSamples;
-    double audioCacheStartTime = 0.0;
-    double audioCacheEndTime = 0.0;
-
     int lastLyricIndex = -1;
     bool isRecording = false;
-
-    std::vector<float> rawAudioBuffer;
-    std::mutex rawAudioMutex;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessor)
 };

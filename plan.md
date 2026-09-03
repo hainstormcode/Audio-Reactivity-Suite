@@ -35,13 +35,15 @@ Build a professional CRT-styled lyric video generator plugin (VST3/AU) using JUC
 2.  **Time Alignment:** Map key-press timestamps to the DAW's playhead position.
 3.  **Timeline UI:** A scrollable view of lyric events with draggable start/end points.
 
-### Phase 5: Video Export Engine (FFmpeg)
-1.  **Renderer Class:** A separate "headless" renderer that can render frames at arbitrary resolutions.
-2.  **FFmpeg Wrapper:** Integrate `libav` for encoding frames into MP4/MOV.
-3.  **Offline Logic:** Implement the `renderVideo` function that steps through the song time, renders each frame to a buffer, and encodes it.
+### Phase 5: DAW-Coupled Video Export Engine (FFmpeg)
+1.  **Arm Workflow:** Let the user choose video settings and arm the plugin before starting the DAW's normal offline bounce.
+2.  **Host Integration:** Detect JUCE's non-realtime process mode and stream each audio block, DAW time, FFT levels, and automated visual parameters to a bounded worker queue.
+3.  **Back-Pressure:** Slow the DAW bounce when necessary instead of requiring a separate real-time cache pass or retaining a full song in memory.
+4.  **FFmpeg Pipeline:** Encode H.264 frames as blocks arrive, stream stereo PCM to a temporary WAV, then attach that audio to the requested MP4/MOV automatically.
+5.  **Lifecycle:** Keep the exporter in the processor so arming/rendering survives an editor close and auto-finalizes after the host's offline stream ends.
 
 ### Phase 6: UI & Final Polish
-1.  **Editor Layout:** Modern dark-themed UI.
+1.  **Editor Layout:** Responsive card-based dark UI with a shared look-and-feel and clear workspace hierarchy.
 2.  **Inspector:** Property panels for all visual settings.
 3.  **Presets:** Simple XML-based preset system.
 

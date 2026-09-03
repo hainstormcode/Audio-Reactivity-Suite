@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <limits>
 
 LyricVSTAudioProcessor::LyricVSTAudioProcessor()
     : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true)
@@ -37,21 +38,8 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
 
     analyzer.process(buffer);
 
-    {
-        int numSamples = buffer.getNumSamples();
-        int numChannels = buffer.getNumChannels();
-        std::lock_guard<std::mutex> lock(rawAudioMutex);
-        rawAudioBuffer.reserve(rawAudioBuffer.size() + numSamples);
-        for (int i = 0; i < numSamples; ++i)
-        {
-            float mix = 0.0f;
-            for (int ch = 0; ch < numChannels; ++ch)
-                mix += buffer.getSample(ch, i);
-            rawAudioBuffer.push_back(mix / (float)numChannels);
-        }
-    }
-    
     // Playhead tracking for lyric highlighting
+    double timelineStart = std::numeric_limits<double>::quiet_NaN();
     if (auto* playHead = getPlayHead())
     {
         if (auto position = playHead->getPosition())
@@ -59,6 +47,7 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             auto timeInSeconds = position->getTimeInSeconds();
             if (timeInSeconds.hasValue())
             {
+                timelineStart = *timeInSeconds;
                 int index = lyricManager.getActiveLyricIndex(*timeInSeconds);
                 if (index != lastLyricIndex)
                 {
@@ -67,6 +56,18 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                 }
             }
         }
+    }
+
+    // Hosts mark their accelerated bounce path as non-realtime. Once armed,
+    // each of those blocks is streamed to the video worker. The bounded queue
+    // may slow the host's bounce, which keeps video and audio frame-accurate.
+    if (exporter.isActive())
+    {
+        const bool offline = isNonRealtime();
+        const auto renderParams = offline ? getCurrentCrtParams() : CrtParams{};
+        exporter.processAudioBlock(buffer, timelineStart, offline,
+                                   analyzer.getBassLevel(), analyzer.getMidLevel(),
+                                   analyzer.getTrebleLevel(), renderParams);
     }
 }
 
@@ -200,76 +201,64 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     return { params.begin(), params.end() };
 }
 
-std::vector<float> LyricVSTAudioProcessor::getAndClearRawAudio()
+bool LyricVSTAudioProcessor::armDawExport(const VideoExporter::ExportSettings& settings,
+                                         const CrtParams& crtParams)
 {
-    std::lock_guard<std::mutex> lock(rawAudioMutex);
-    auto result = std::move(rawAudioBuffer);
-    rawAudioBuffer.clear();
+    return exporter.armExport(settings, lyricManager, crtParams, getSampleRate());
+}
+
+CrtParams LyricVSTAudioProcessor::getCurrentCrtParams() const
+{
+    auto value = [this](const char* id, float fallback)
+    {
+        if (auto* parameter = parameters.getRawParameterValue(id))
+            return parameter->load();
+        return fallback;
+    };
+
+    CrtParams result;
+    result.glow = value("glow", result.glow);
+    result.bloom = value("bloom", result.bloom);
+    result.scanlines = value("scanlines", result.scanlines);
+    result.warp = value("warp", result.warp);
+    result.noise = value("noise", result.noise);
+    result.chromatic = value("chromatic", result.chromatic);
+    result.bgBrightness = value("bg_brightness", result.bgBrightness);
+    result.textSize = value("text_size", result.textSize);
+    result.textBrightness = value("text_brightness", result.textBrightness);
+    result.opacity = value("opacity", result.opacity);
+    result.shake = value("shake", result.shake);
+    result.sensitivity = value("sensitivity", result.sensitivity);
+    result.crtStatic = value("crt_static", result.crtStatic);
+    result.staticBrightness = value("static_brightness", result.staticBrightness);
+    result.fontChoice = (int)std::lround(value("font_choice", (float)result.fontChoice));
+    result.textHue = value("text_hue", result.textHue);
+    result.textSaturation = value("text_saturation", result.textSaturation);
+    result.bgRotation = value("bg_rotation", result.bgRotation);
+    result.bgScale = value("bg_scale", result.bgScale);
+    result.bgBlur = value("bg_blur", result.bgBlur);
+    result.tracking = value("tracking", result.tracking);
+    result.cameraZoom = value("camera_zoom", result.cameraZoom);
+    result.cameraRotation = value("camera_rotation", result.cameraRotation);
+    result.spectrumInfluence = value("spectrum_influence", result.spectrumInfluence);
+    result.bassSens = value("bass_sens", result.bassSens);
+    result.midSens = value("mid_sens", result.midSens);
+    result.trebleSens = value("treble_sens", result.trebleSens);
+    result.colorTint = value("color_tint", result.colorTint);
+    result.shadowOffsetX = value("shadow_offset_x", result.shadowOffsetX);
+    result.shadowOffsetY = value("shadow_offset_y", result.shadowOffsetY);
+    result.shadowBlur = value("shadow_blur", result.shadowBlur);
+    result.shadowBrightness = value("shadow_brightness", result.shadowBrightness);
+    result.filmGrain = value("film_grain", result.filmGrain);
+    result.lightLeak = value("light_leak", result.lightLeak);
+    result.lightLeakHue = value("light_leak_hue", result.lightLeakHue);
+    result.lineSpacing = value("line_spacing", result.lineSpacing);
+    result.resonanceAmount = value("resonance_amount", result.resonanceAmount);
+    result.resonanceNodeSize = value("resonance_node_size", result.resonanceNodeSize);
+    result.resonanceLineWidth = value("resonance_line_width", result.resonanceLineWidth);
+    result.resonanceSpring = value("resonance_spring", result.resonanceSpring);
+    result.resonanceDamping = value("resonance_damping", result.resonanceDamping);
     return result;
-}
-
-void LyricVSTAudioProcessor::clearRawAudio()
-{
-    std::lock_guard<std::mutex> lock(rawAudioMutex);
-    rawAudioBuffer.clear();
-}
-
-void LyricVSTAudioProcessor::startAudioCache()
-{
-    audioCache.clear();
-    audioRawSamples.clear();
-    audioCacheStartTime = 0.0;
-    audioCacheEndTime = 0.0;
-}
-
-void LyricVSTAudioProcessor::feedAudioCache(double time, float bass, float mid, float treble, float rms)
-{
-    audioCache.push_back({ time, bass, mid, treble, rms });
-    if (audioCache.size() == 1)
-        audioCacheStartTime = time;
-    audioCacheEndTime = time;
-}
-
-void LyricVSTAudioProcessor::feedRawAudioSamples(const std::vector<float>& samples)
-{
-    audioRawSamples.insert(audioRawSamples.end(), samples.begin(), samples.end());
-}
-
-void LyricVSTAudioProcessor::clearAudioCache()
-{
-    audioCache.clear();
-    audioRawSamples.clear();
-    audioCacheStartTime = 0.0;
-    audioCacheEndTime = 0.0;
-}
-
-bool LyricVSTAudioProcessor::hasAudioCache() const
-{
-    return !audioCache.empty() || !audioRawSamples.empty();
-}
-
-double LyricVSTAudioProcessor::getCacheStartTime() const
-{
-    return audioCacheStartTime;
-}
-
-double LyricVSTAudioProcessor::getCacheEndTime() const
-{
-    return audioCacheEndTime;
-}
-
-const std::vector<CachedAudioSample>& LyricVSTAudioProcessor::getAudioCache() const
-{
-    return audioCache;
-}
-
-void LyricVSTAudioProcessor::startExport(const VideoExporter::ExportSettings& settings,
-                                         const CrtParams& crtParams,
-                                         double audioSampleRate)
-{
-    exporter.startExport(settings, lyricManager, crtParams, audioCache,
-                         audioRawSamples, audioCacheStartTime, audioCacheEndTime,
-                         audioSampleRate);
 }
 
 // Static instantiation for JUCE

@@ -1,4 +1,5 @@
 #include "TimelineComponent.h"
+#include "LyricLookAndFeel.h"
 
 TimelineComponent::TimelineComponent(LyricManager& mgr)
     : lyricManager(mgr), horizontalScrollBar(false)
@@ -23,14 +24,14 @@ void TimelineComponent::paint(juce::Graphics& g)
                            .withTrimmedBottom(20); // space for scrollbar
 
     // Background
-    g.fillAll(juce::Colour(0xff1e1e1e));
+    g.fillAll(juce::Colour(0xff0d131d));
 
     // Header background
-    g.setColour(juce::Colour(0xff2a2a2a));
+    g.setColour(LyricTheme::raised.withAlpha(0.72f));
     g.fillRect(bounds.withHeight(headerHeight));
 
     // Draw time grid lines
-    g.setColour(juce::Colour(0xff3a3a3a));
+    g.setColour(LyricTheme::border.withAlpha(0.55f));
     double visibleStart = viewOffset;
     double visibleEnd = viewOffset + (double)trackArea.getWidth() / pixelsPerSecond;
 
@@ -54,11 +55,11 @@ void TimelineComponent::paint(juce::Graphics& g)
             double secs = t - mins * 60.0;
             juce::String label = juce::String(mins) + ":" +
                                  juce::String(secs, 1);
-            g.setColour(juce::Colour(0xff888888));
+            g.setColour(LyricTheme::muted);
             g.setFont(juce::FontOptions(11.0f));
             g.drawText(label, x - 20, trackArea.getY() - 14, 40, 14,
                        juce::Justification::centred, false);
-            g.setColour(juce::Colour(0xff3a3a3a));
+            g.setColour(LyricTheme::border.withAlpha(0.55f));
         }
     }
 
@@ -76,12 +77,12 @@ void TimelineComponent::paint(juce::Graphics& g)
                               (ev.duration <= 0 || playheadTime < ev.startTime + ev.duration));
 
         juce::Colour bgColour = isHighlighted
-            ? juce::Colour(0xff4488cc)
-            : juce::Colour(0xff333333);
+            ? LyricTheme::accentBlue.withAlpha(0.85f)
+            : LyricTheme::raised;
         juce::Colour borderColour = (i == selectedEventIndex)
-            ? juce::Colour(0xffaaffff)
-            : isHighlighted ? juce::Colour(0xff66aaff)
-                            : juce::Colour(0xff555555);
+            ? LyricTheme::accent
+            : isHighlighted ? LyricTheme::accentBlue.brighter(0.18f)
+                            : LyricTheme::border;
 
         g.setColour(bgColour);
         g.fillRoundedRectangle(eventBounds.toFloat(), 3.0f);
@@ -90,21 +91,21 @@ void TimelineComponent::paint(juce::Graphics& g)
         g.drawRoundedRectangle(eventBounds.toFloat(), 3.0f, 1.0f);
 
         // Resize handles
-        g.setColour(juce::Colour(0xff888888));
+        g.setColour(LyricTheme::muted.withAlpha(0.8f));
         g.fillRect(eventBounds.getX(), eventBounds.getY() + 4, 3, eventBounds.getHeight() - 8);
         g.fillRect(eventBounds.getRight() - 3, eventBounds.getY() + 4, 3, eventBounds.getHeight() - 8);
 
         // Text
         if (eventBounds.getWidth() > 30)
         {
-            g.setColour(juce::Colours::white);
+            g.setColour(LyricTheme::text);
             g.setFont(juce::FontOptions(12.0f));
             g.drawText(ev.text, eventBounds.reduced(8, 0),
                        juce::Justification::centredLeft, true);
         }
 
         // Index number
-        g.setColour(juce::Colour(0xff999999));
+        g.setColour(LyricTheme::text.withAlpha(0.62f));
         g.setFont(juce::FontOptions(9.0f));
         g.drawText(juce::String(i + 1), eventBounds.reduced(2),
                    juce::Justification::topRight, true);
@@ -114,7 +115,7 @@ void TimelineComponent::paint(juce::Graphics& g)
     int phX = trackArea.getX() + getXAtTime(playheadTime) - getXAtTime(viewOffset);
     if (phX >= trackArea.getX() && phX <= trackArea.getRight())
     {
-        g.setColour(juce::Colour(0xffcc3333));
+        g.setColour(LyricTheme::danger);
         g.drawLine((float)phX, (float)trackArea.getY(),
                    (float)phX, (float)trackArea.getBottom(), 2.0f);
 
@@ -129,9 +130,9 @@ void TimelineComponent::paint(juce::Graphics& g)
     // Empty state
     if (events.empty())
     {
-        g.setColour(juce::Colour(0xff666666));
+        g.setColour(LyricTheme::muted);
         g.setFont(juce::FontOptions(14.0f));
-        g.drawText("Paste lyrics and press Down Arrow during playback to record timings",
+        g.drawText("Add lyrics, play the DAW, then tap ↓ to place each line",
                    trackArea, juce::Justification::centred, true);
     }
 }

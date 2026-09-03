@@ -4,7 +4,6 @@
 #include "PluginProcessor.h"
 #include "VideoExporter.h"
 #include "CrtRenderer.h"
-#include "LyricManager.h"
 
 class ExportPanel : public juce::Component,
                     private juce::Timer
@@ -21,66 +20,47 @@ public:
     void setProcessor(LyricVSTAudioProcessor* processor);
     bool isExportActive() const;
 
-    void feedAudioData(double time, float bass, float mid, float treble, float rms);
-    void feedRawAudio(const std::vector<float>& samples);
-    bool isCaching() const { return state == CacheState::Caching; }
-    bool isIdle() const { return state == CacheState::Idle; }
-    void resetCache();
-
     std::function<void()> onBack;
-    std::function<void()> onCacheStart;
 
 private:
-    enum class CacheState { Idle, Caching, Ready, Exporting };
-
     void timerCallback() override;
-    void drawWaveform(juce::Graphics& g, juce::Rectangle<int> bounds);
+    void armExport();
+    void updateStateDisplay(const VideoExporter::ExportProgress& progress);
+    void setControlsEnabled(bool enabled);
+    VideoExporter::ExportSettings collectSettings() const;
+    juce::String getOutputPath() const;
+    static juce::String formatTime(double seconds);
 
-    CacheState state = CacheState::Idle;
+    juce::Label titleLabel;
+    juce::Label subtitleLabel;
+    juce::Label stateLabel;
+    juce::Label stateDetailLabel;
 
-    // The cached audio itself lives in the processor so it survives window
-    // close/reopen; the panel only mirrors the current state and shows it.
-
-    // Cache UI
-    juce::TextButton cacheButton{"Start Caching"};
-    juce::Label cacheStatusLabel;
-    juce::Label cacheTimeLabel;
-
-    // Resolution
     juce::ComboBox resolutionBox;
     juce::Label resolutionLabel;
     juce::Label customResLabel;
     juce::TextEditor customWidth;
     juce::TextEditor customHeight;
 
-    // FPS
     juce::ComboBox fpsBox;
     juce::Label fpsLabel;
 
-    // Bitrate
     juce::Slider bitrateSlider;
     juce::Label bitrateLabel;
-    juce::Label bitrateValueLabel;
 
-    // Format
     juce::ComboBox formatBox;
     juce::Label formatLabel;
 
-    // CPU usage
-    juce::Label cpuLabel;
     juce::Slider cpuSlider;
-    juce::Label cpuValueLabel;
+    juce::Label cpuLabel;
 
-    // Buttons
-    juce::TextButton backButton{"Back"};
-    juce::TextButton exportButton{"Start Export"};
-    juce::TextButton browseButton{"Browse..."};
-
-    // File path
     juce::Label outputLabel;
     juce::TextEditor outputPath;
+    juce::TextButton browseButton{"Choose File"};
 
-    // Progress
+    juce::TextButton backButton{"Back to editor"};
+    juce::TextButton armButton{"Arm for DAW Export"};
+
     double progressValue = 0.0;
     juce::ProgressBar progressBar;
 
@@ -88,10 +68,5 @@ private:
     CrtParams crtParams;
     double audioSampleRate = 44100.0;
 
-    void startExport();
-    void startCaching();
-    void showCacheControls(bool show);
-    void showExportControls(bool show);
-    juce::String getOutputPath();
-    juce::String formatTime(double seconds);
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ExportPanel)
 };

@@ -1,0 +1,159 @@
+#include "../Source/PluginEditor.h"
+
+#include <iostream>
+
+namespace
+{
+constexpr int defaultWidth = 1280;
+constexpr int defaultHeight = 820;
+
+int parseDimension(const char* value, int fallback)
+{
+    if (value == nullptr)
+        return fallback;
+
+    return juce::jmax(320, juce::String(value).getIntValue());
+}
+}
+
+int main(int argc, char* argv[])
+{
+    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+
+    const auto output = argc > 1
+        ? juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]))
+        : juce::File("/private/tmp/LyricVSTEditor.png");
+    const int width = parseDimension(argc > 2 ? argv[2] : nullptr, defaultWidth);
+    const int height = parseDimension(argc > 3 ? argv[3] : nullptr, defaultHeight);
+    const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
+    const juce::StringArray designPages { "Typography", "Audio response", "Motion",
+                                          "CRT texture", "Scene & light" };
+    const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene" };
+    const int designPage = pageScenarios.indexOf(scenario);
+
+    if (!output.getParentDirectory().createDirectory())
+    {
+        std::cerr << "Could not create output directory: "
+                  << output.getParentDirectory().getFullPathName() << "\n";
+        return 1;
+    }
+
+    LyricVSTAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+
+    auto& lyrics = processor.getLyricManager();
+    if (scenario != "empty")
+    {
+        const juce::StringArray lines {
+            "We turn the static", "into something golden", "Let the city disappear",
+            "when the night comes alive", "All the light we carry", "finds a way back home",
+            "We turn the static", "into something golden"
+        };
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            lyrics.addEvent(i - 1, lines[i]);
+            if (i < 6)
+                lyrics.updateTiming(i, 1.25 + (double)i * 4.5);
+        }
+    }
+
+    LyricVSTAudioProcessorEditor editor(processor);
+    editor.setSize(width, height);
+    editor.resized();
+    editor.timerCallback();
+
+    if (scenario == "minimal")
+    {
+        for (auto* child : editor.getChildren())
+            if (auto* combo = dynamic_cast<juce::ComboBox*>(child))
+                for (int index = 0; index < combo->getNumItems(); ++index)
+                    if (combo->getItemText(index) == "Soft Minimal")
+                        combo->setSelectedItemIndex(index, juce::sendNotificationSync);
+        editor.timerCallback();
+    }
+
+    if (scenario.startsWith("export") || scenario == "focus" || scenario == "presets"
+        || scenario == "save" || designPage >= 0)
+    {
+        const auto target = scenario.startsWith("export") ? "Export video"
+                          : scenario == "focus" ? "Focus"
+                          : designPage >= 0 ? "Design"
+                          : scenario == "save" ? "Save as" : "Library";
+        const auto children = editor.getChildren();
+        for (auto* child : children)
+            if (auto* button = dynamic_cast<juce::TextButton*>(child))
+                if (button->getButtonText() == target && button->onClick)
+                {
+                    button->onClick();
+                    break;
+                }
+    }
+    if (designPage >= 0)
+    {
+        for (auto* child : editor.getChildren())
+            if (auto* viewport = dynamic_cast<juce::Viewport*>(child))
+                if (auto* inspector = dynamic_cast<PropertyInspector*>(viewport->getViewedComponent()))
+                    for (auto* control : inspector->getChildren())
+                        if (auto* combo = dynamic_cast<juce::ComboBox*>(control))
+                            if (combo->getNumItems() == designPages.size())
+                                combo->setSelectedItemIndex(designPage, juce::sendNotificationSync);
+    }
+    if (scenario == "export-custom")
+    {
+        for (auto* child : editor.getChildren())
+            if (auto* panel = dynamic_cast<ExportPanel*>(child))
+                for (auto* field : panel->getChildren())
+                    if (auto* combo = dynamic_cast<juce::ComboBox*>(field))
+                        if (combo->getNumItems() >= 5 && combo->getItemText(4) == "Custom")
+                            combo->setSelectedId(5, juce::sendNotificationSync);
+    }
+    if (scenario == "export-armed")
+    {
+        for (auto* child : editor.getChildren())
+            if (auto* panel = dynamic_cast<ExportPanel*>(child))
+            {
+                for (auto* control : panel->getChildren())
+                    if (auto* button = dynamic_cast<juce::TextButton*>(control))
+                        if (button->getButtonText() == "Arm export" && button->onClick)
+                        {
+                            button->onClick();
+                            break;
+                        }
+                panel->setProcessor(&processor);
+            }
+        // No offline audio is supplied: this demonstrates the armed UI without
+        // creating a video. Processor teardown safely disarms the waiting worker.
+    }
+
+    // The CRT preview renders on its own worker. The first paint requests a
+    // frame; the second paint collects it after a short bounded wait.
+    editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f);
+    juce::Thread::sleep(500);
+    editor.timerCallback();
+    const auto image = editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f);
+
+    auto stream = output.createOutputStream();
+    if (stream == nullptr)
+    {
+        std::cerr << "Could not open snapshot output: " << output.getFullPathName() << "\n";
+        return 2;
+    }
+
+    if (!stream->setPosition(0) || stream->truncate().failed())
+    {
+        std::cerr << "Could not replace snapshot output: " << output.getFullPathName() << "\n";
+        return 3;
+    }
+
+    juce::PNGImageFormat png;
+    if (!png.writeImageToStream(image, *stream))
+    {
+        std::cerr << "Could not encode snapshot PNG\n";
+        return 4;
+    }
+
+    stream->flush();
+    std::cout << "Wrote " << image.getWidth() << "x" << image.getHeight()
+              << " editor snapshot to " << output.getFullPathName() << "\n";
+    return 0;
+}

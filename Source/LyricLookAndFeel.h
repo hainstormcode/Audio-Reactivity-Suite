@@ -3,18 +3,24 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <cmath>
 
+// Shared design tokens for every editor surface. Centralizing these keeps the
+// native UI cohesive as new controls and states are added.
 namespace LyricTheme
 {
-inline const juce::Colour canvas      { 0xff090d14 };
-inline const juce::Colour panel       { 0xff111824 };
-inline const juce::Colour raised      { 0xff182231 };
-inline const juce::Colour border      { 0xff26344a };
-inline const juce::Colour text        { 0xffe8eef7 };
-inline const juce::Colour muted       { 0xff8491a6 };
-inline const juce::Colour accent      { 0xff5de1c1 };
-inline const juce::Colour accentBlue  { 0xff718cff };
-inline const juce::Colour warning     { 0xffffbd69 };
-inline const juce::Colour danger      { 0xffff6b7a };
+inline const juce::Colour canvas       { 0xff0a0b0f };
+inline const juce::Colour panel        { 0xff111318 };
+inline const juce::Colour raised       { 0xff181b22 };
+inline const juce::Colour elevated     { 0xff20242d };
+inline const juce::Colour border       { 0xff2a2f3a };
+inline const juce::Colour borderSoft   { 0xff1d2027 };
+inline const juce::Colour text         { 0xfff2f3f5 };
+inline const juce::Colour muted        { 0xff9298a3 };
+inline const juce::Colour subtle       { 0xff626975 };
+inline const juce::Colour accent       { 0xff9387ff };
+inline const juce::Colour accentBlue   { 0xff62c8ff };
+inline const juce::Colour success      { 0xff65dca3 };
+inline const juce::Colour warning      { 0xffffc56e };
+inline const juce::Colour danger       { 0xffff6f82 };
 }
 
 class LyricLookAndFeel final : public juce::LookAndFeel_V4
@@ -24,13 +30,20 @@ public:
     {
         setColour(juce::PopupMenu::backgroundColourId, LyricTheme::raised);
         setColour(juce::PopupMenu::textColourId, LyricTheme::text);
-        setColour(juce::PopupMenu::highlightedBackgroundColourId, LyricTheme::accentBlue.withAlpha(0.55f));
+        setColour(juce::PopupMenu::headerTextColourId, LyricTheme::muted);
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, LyricTheme::accent.withAlpha(0.24f));
         setColour(juce::PopupMenu::highlightedTextColourId, LyricTheme::text);
-        setColour(juce::TooltipWindow::backgroundColourId, LyricTheme::raised);
+        setColour(juce::TooltipWindow::backgroundColourId, LyricTheme::elevated);
         setColour(juce::TooltipWindow::textColourId, LyricTheme::text);
         setColour(juce::TooltipWindow::outlineColourId, LyricTheme::border);
-        setColour(juce::ScrollBar::thumbColourId, LyricTheme::border.brighter(0.25f));
+        setColour(juce::ScrollBar::thumbColourId, LyricTheme::subtle.withAlpha(0.72f));
         setColour(juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
+        setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+        setColour(juce::TextEditor::textColourId, LyricTheme::text);
+        setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
+        setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
+        setColour(juce::TextEditor::highlightColourId, LyricTheme::accent.withAlpha(0.3f));
+        setColour(juce::CaretComponent::caretColourId, LyricTheme::accentBlue);
     }
 
     void drawButtonBackground(juce::Graphics& g, juce::Button& button,
@@ -39,23 +52,74 @@ public:
     {
         auto colour = background;
         if (!button.isEnabled())
-            colour = colour.withMultipliedAlpha(0.38f);
+            colour = colour.withMultipliedAlpha(0.34f);
         else if (down)
-            colour = colour.darker(0.14f);
+            colour = colour.darker(0.13f);
         else if (highlighted)
-            colour = colour.brighter(0.11f);
+            colour = colour.brighter(background.getPerceivedBrightness() < 0.25f ? 0.09f : 0.045f);
 
         auto bounds = button.getLocalBounds().toFloat().reduced(0.5f);
+        const auto radius = juce::jmin(7.0f, bounds.getHeight() * 0.24f);
         g.setColour(colour);
-        g.fillRoundedRectangle(bounds, juce::jmin(8.0f, bounds.getHeight() * 0.28f));
-        g.setColour((highlighted ? LyricTheme::text : LyricTheme::border).withAlpha(0.55f));
-        g.drawRoundedRectangle(bounds, juce::jmin(8.0f, bounds.getHeight() * 0.28f), 1.0f);
+        g.fillRoundedRectangle(bounds, radius);
+
+        const bool isStrongAction = background == LyricTheme::accent
+                                 || background == LyricTheme::accentBlue
+                                 || background == LyricTheme::danger;
+        if (!isStrongAction || highlighted)
+        {
+            g.setColour((highlighted ? LyricTheme::text : LyricTheme::border)
+                            .withAlpha(highlighted ? 0.23f : 0.72f));
+            g.drawRoundedRectangle(bounds, radius, 1.0f);
+        }
+
+        if (button.hasKeyboardFocus(true))
+        {
+            g.setColour(LyricTheme::accent.withAlpha(0.72f));
+            g.drawRoundedRectangle(bounds.reduced(2.0f), juce::jmax(2.0f, radius - 2.0f), 1.0f);
+        }
     }
 
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override
     {
-        return juce::Font(juce::FontOptions(juce::jmin(13.0f, buttonHeight * 0.42f),
+        return juce::Font(juce::FontOptions(juce::jmin(12.5f, buttonHeight * 0.39f),
                                              juce::Font::bold));
+    }
+
+    juce::Font getComboBoxFont(juce::ComboBox&) override
+    {
+        return juce::Font(juce::FontOptions(12.0f));
+    }
+
+    juce::Font getPopupMenuFont() override
+    {
+        return juce::Font(juce::FontOptions(12.5f));
+    }
+
+    void fillTextEditorBackground(juce::Graphics& g, int width, int height,
+                                   juce::TextEditor& editor) override
+    {
+        g.setColour(editor.findColour(juce::TextEditor::backgroundColourId));
+        g.fillRoundedRectangle(0.5f, 0.5f, (float)width - 1.0f,
+                               (float)height - 1.0f, 6.0f);
+    }
+
+    void drawTextEditorOutline(juce::Graphics& g, int width, int height,
+                                juce::TextEditor& editor) override
+    {
+        if (!editor.isEnabled()) return;
+        g.setColour(editor.findColour(editor.hasKeyboardFocus(true)
+            ? juce::TextEditor::focusedOutlineColourId : juce::TextEditor::outlineColourId));
+        g.drawRoundedRectangle(0.5f, 0.5f, (float)width - 1.0f,
+                               (float)height - 1.0f, 6.0f, 1.0f);
+    }
+
+    juce::Label* createSliderTextBox(juce::Slider& slider) override
+    {
+        auto* label = LookAndFeel_V4::createSliderTextBox(slider);
+        label->setFont(juce::FontOptions(11.5f));
+        label->setJustificationType(juce::Justification::centred);
+        return label;
     }
 
     void drawComboBox(juce::Graphics& g, int width, int height, bool isDown,
@@ -64,24 +128,28 @@ public:
     {
         juce::ignoreUnused(buttonX, buttonY, buttonW, buttonH);
         auto bounds = juce::Rectangle<float>(0.5f, 0.5f, (float)width - 1.0f, (float)height - 1.0f);
-        g.setColour(box.findColour(juce::ComboBox::backgroundColourId));
-        g.fillRoundedRectangle(bounds, 7.0f);
-        g.setColour(isDown ? LyricTheme::accentBlue : box.findColour(juce::ComboBox::outlineColourId));
-        g.drawRoundedRectangle(bounds, 7.0f, 1.0f);
+        const auto background = box.findColour(juce::ComboBox::backgroundColourId);
+        g.setColour(box.isEnabled() ? background : background.withMultipliedAlpha(0.45f));
+        g.fillRoundedRectangle(bounds, 6.0f);
+        g.setColour((isDown ? LyricTheme::accent : box.findColour(juce::ComboBox::outlineColourId))
+                        .withMultipliedAlpha(box.isEnabled() ? 1.0f : 0.45f));
+        g.drawRoundedRectangle(bounds, 6.0f, 1.0f);
 
-        juce::Path arrow;
         const float centreX = (float)width - 15.0f;
         const float centreY = (float)height * 0.5f;
-        arrow.startNewSubPath(centreX - 4.0f, centreY - 2.0f);
+        juce::Path arrow;
+        arrow.startNewSubPath(centreX - 3.5f, centreY - 1.5f);
         arrow.lineTo(centreX, centreY + 2.0f);
-        arrow.lineTo(centreX + 4.0f, centreY - 2.0f);
-        g.setColour(box.findColour(juce::ComboBox::arrowColourId));
-        g.strokePath(arrow, juce::PathStrokeType(1.6f));
+        arrow.lineTo(centreX + 3.5f, centreY - 1.5f);
+        g.setColour(box.findColour(juce::ComboBox::arrowColourId)
+                        .withMultipliedAlpha(box.isEnabled() ? 1.0f : 0.4f));
+        g.strokePath(arrow, juce::PathStrokeType(1.45f, juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
     }
 
     void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override
     {
-        label.setBounds(10, 1, box.getWidth() - 30, box.getHeight() - 2);
+        label.setBounds(11, 1, box.getWidth() - 32, box.getHeight() - 2);
         label.setFont(juce::FontOptions(12.0f));
     }
 
@@ -97,17 +165,35 @@ public:
         }
 
         const float centreY = (float)y + (float)height * 0.5f;
-        auto track = juce::Rectangle<float>((float)x, centreY - 2.0f,
-                                            (float)width, 4.0f);
-        g.setColour(LyricTheme::border.withAlpha(slider.isEnabled() ? 0.75f : 0.3f));
-        g.fillRoundedRectangle(track, 2.0f);
-        g.setColour(slider.findColour(juce::Slider::trackColourId)
-                           .withMultipliedAlpha(slider.isEnabled() ? 1.0f : 0.35f));
-        g.fillRoundedRectangle(track.withRight(sliderPos), 2.0f);
+        auto track = juce::Rectangle<float>((float)x, centreY - 1.25f,
+                                            (float)width, 2.5f);
+        const float enabledAlpha = slider.isEnabled() ? 1.0f : 0.35f;
+        if ((bool)slider.getProperties().getWithDefault("hueTrack", false))
+        {
+            juce::ColourGradient rainbow(juce::Colour::fromHSV(0.0f, 0.65f, 0.85f, enabledAlpha),
+                track.getX(), centreY, juce::Colour::fromHSV(1.0f, 0.65f, 0.85f, enabledAlpha),
+                track.getRight(), centreY, false);
+            for (int stop = 1; stop < 6; ++stop)
+                rainbow.addColour(stop / 6.0, juce::Colour::fromHSV(stop / 6.0f, 0.65f, 0.85f, enabledAlpha));
+            g.setGradientFill(rainbow);
+            g.fillRoundedRectangle(track, 1.25f);
+        }
+        else
+        {
+            g.setColour(LyricTheme::border.withAlpha(0.9f * enabledAlpha));
+            g.fillRoundedRectangle(track, 1.25f);
+            g.setColour(slider.findColour(juce::Slider::trackColourId).withMultipliedAlpha(enabledAlpha));
+            g.fillRoundedRectangle(track.withRight(juce::jlimit(track.getX(), track.getRight(), sliderPos)), 1.25f);
+        }
 
-        g.setColour(slider.findColour(juce::Slider::thumbColourId)
-                           .withMultipliedAlpha(slider.isEnabled() ? 1.0f : 0.4f));
-        g.fillEllipse(sliderPos - 5.5f, centreY - 5.5f, 11.0f, 11.0f);
+        const bool hot = slider.isMouseOverOrDragging();
+        if (hot)
+        {
+            g.setColour(slider.findColour(juce::Slider::thumbColourId).withAlpha(0.14f * enabledAlpha));
+            g.fillEllipse(sliderPos - 8.0f, centreY - 8.0f, 16.0f, 16.0f);
+        }
+        g.setColour(slider.findColour(juce::Slider::thumbColourId).withMultipliedAlpha(enabledAlpha));
+        g.fillEllipse(sliderPos - 4.5f, centreY - 4.5f, 9.0f, 9.0f);
     }
 
     void drawProgressBar(juce::Graphics& g, juce::ProgressBar& bar,
@@ -116,27 +202,40 @@ public:
     {
         auto bounds = juce::Rectangle<float>(0.0f, 0.0f, (float)width, (float)height).reduced(0.5f);
         g.setColour(bar.findColour(juce::ProgressBar::backgroundColourId));
-        g.fillRoundedRectangle(bounds, 5.0f);
+        g.fillRoundedRectangle(bounds, 4.0f);
 
         if (progress >= 0.0)
         {
             g.setColour(bar.findColour(juce::ProgressBar::foregroundColourId));
-            g.fillRoundedRectangle(bounds.withWidth(bounds.getWidth() * (float)progress), 5.0f);
+            g.fillRoundedRectangle(bounds.withWidth(bounds.getWidth() * juce::jlimit(0.0f, 1.0f, (float)progress)), 4.0f);
         }
         else
         {
-            const float phase = (float)(juce::Time::getMillisecondCounterHiRes() * 0.001);
-            const float start = std::fmod(phase * 0.65f, 1.25f) - 0.25f;
+            // Unknown duration is a stationary marker, never a time-driven sweep.
             g.setColour(bar.findColour(juce::ProgressBar::foregroundColourId));
-            g.fillRoundedRectangle(bounds.withX(bounds.getX() + start * bounds.getWidth())
-                                         .withWidth(bounds.getWidth() * 0.25f), 5.0f);
+            g.fillRoundedRectangle(bounds.withWidth(bounds.getWidth() * 0.25f), 4.0f);
         }
 
         if (textToShow.isNotEmpty())
         {
             g.setColour(LyricTheme::text);
-            g.setFont(juce::FontOptions(11.0f));
+            g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
             g.drawText(textToShow, 0, 0, width, height, juce::Justification::centred, false);
         }
+    }
+
+    void drawScrollbar(juce::Graphics& g, juce::ScrollBar& bar,
+                       int x, int y, int width, int height,
+                       bool isVertical, int thumbStart, int thumbSize,
+                       bool isMouseOver, bool isMouseDown) override
+    {
+        juce::ignoreUnused(bar);
+        auto thumb = isVertical
+            ? juce::Rectangle<float>((float)x + width * 0.34f, (float)thumbStart,
+                                     width * 0.32f, (float)thumbSize)
+            : juce::Rectangle<float>((float)thumbStart, (float)y + height * 0.34f,
+                                     (float)thumbSize, height * 0.32f);
+        g.setColour(LyricTheme::subtle.withAlpha(isMouseDown ? 0.9f : isMouseOver ? 0.72f : 0.48f));
+        g.fillRoundedRectangle(thumb, juce::jmin(3.0f, isVertical ? thumb.getWidth() : thumb.getHeight()));
     }
 };

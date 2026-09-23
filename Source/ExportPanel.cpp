@@ -1,100 +1,174 @@
 #include "ExportPanel.h"
+#include "LyricLookAndFeel.h"
 
 namespace
 {
-constexpr juce::uint32 pageColour = 0xff090d14;
-constexpr juce::uint32 panelColour = 0xff111824;
-constexpr juce::uint32 raisedColour = 0xff182231;
-constexpr juce::uint32 borderColour = 0xff26344a;
-constexpr juce::uint32 textColour = 0xffe8eef7;
-constexpr juce::uint32 mutedColour = 0xff8491a6;
-constexpr juce::uint32 accentColour = 0xff5de1c1;
-constexpr juce::uint32 blueColour = 0xff718cff;
-constexpr juce::uint32 dangerColour = 0xffff6b7a;
+struct ExportLayout
+{
+    juce::Rectangle<int> content;
+    juce::Rectangle<int> header;
+    juce::Rectangle<int> workflow;
+    juce::Rectangle<int> settings;
+    juce::Rectangle<int> footer;
+    bool compact = false;
+};
+
+ExportLayout makeExportLayout(juce::Rectangle<int> bounds)
+{
+    ExportLayout result;
+    const int horizontalMargin = bounds.getWidth() < 820 ? 16 : 30;
+    const int verticalMargin = bounds.getHeight() < 680 ? 14 : 24;
+    auto available = bounds.reduced(horizontalMargin, verticalMargin);
+
+    result.content = available.withSizeKeepingCentre(juce::jmin(960, available.getWidth()),
+                                                     juce::jmin(680, available.getHeight()));
+    result.compact = result.content.getHeight() < 650;
+
+    auto remaining = result.content;
+    const int gap = result.compact ? 10 : 14;
+    result.header = remaining.removeFromTop(result.compact ? 62 : 72);
+    remaining.removeFromTop(gap);
+    result.workflow = remaining.removeFromTop(result.compact ? 104 : 116);
+    remaining.removeFromTop(gap);
+    result.footer = remaining.removeFromBottom(result.compact ? 44 : 46);
+    remaining.removeFromBottom(gap);
+    result.settings = remaining;
+    return result;
+}
+
+juce::Colour stateColourFor(VideoExporter::State state)
+{
+    switch (state)
+    {
+        case VideoExporter::State::armed:      return LyricTheme::warning;
+        case VideoExporter::State::capturing:  return LyricTheme::accentBlue;
+        case VideoExporter::State::finalizing: return LyricTheme::accent;
+        case VideoExporter::State::complete:   return LyricTheme::success;
+        case VideoExporter::State::error:      return LyricTheme::danger;
+        case VideoExporter::State::idle:       return LyricTheme::accent;
+    }
+    return LyricTheme::accent;
+}
+
+struct StepState
+{
+    int active = 0;
+    int completed = 0;
+};
+
+StepState getStepState(VideoExporter::State state)
+{
+    switch (state)
+    {
+        case VideoExporter::State::armed:
+        case VideoExporter::State::capturing:  return { 1, 1 };
+        case VideoExporter::State::finalizing: return { 2, 2 };
+        case VideoExporter::State::complete:   return { 2, 3 };
+        case VideoExporter::State::error:
+        case VideoExporter::State::idle:       return { 0, 0 };
+    }
+    return {};
+}
 }
 
 ExportPanel::ExportPanel() : progressBar(progressValue)
 {
-    auto configureLabel = [this](juce::Label& label, const juce::String& text)
+    auto configureLabel = [this](juce::Label& label, const juce::String& text,
+                                 float size, juce::Colour colour,
+                                 juce::Justification justification = juce::Justification::centredLeft)
     {
         addAndMakeVisible(label);
         label.setText(text, juce::dontSendNotification);
-        label.setColour(juce::Label::textColourId, juce::Colour(textColour));
-        label.setFont(juce::FontOptions(12.0f));
+        label.setColour(juce::Label::textColourId, colour);
+        label.setFont(juce::FontOptions(size));
+        label.setJustificationType(justification);
     };
 
-    configureLabel(titleLabel, "DAW BOUNCE EXPORT");
-    titleLabel.setFont(juce::FontOptions(22.0f, juce::Font::bold));
-    titleLabel.setColour(juce::Label::textColourId, juce::Colour(accentColour));
-
+    configureLabel(titleLabel, "Export video", 25.0f, LyricTheme::text,
+                   juce::Justification::centred);
+    titleLabel.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
     configureLabel(subtitleLabel,
-                   "Arm once, then export your project normally. LyricVSTv2 renders the video from the same offline audio pass.");
-    subtitleLabel.setColour(juce::Label::textColourId, juce::Colour(mutedColour));
+                   "Render video from the same offline pass as your DAW bounce.",
+                   12.5f, LyricTheme::muted, juce::Justification::centred);
 
-    configureLabel(stateLabel, "READY TO ARM");
-    stateLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-    stateLabel.setColour(juce::Label::textColourId, juce::Colour(accentColour));
+    configureLabel(stateLabel, "Ready to arm", 12.0f, LyricTheme::accent);
+    stateLabel.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+    configureLabel(stateDetailLabel,
+                   "Choose settings, arm export, then bounce your song in the DAW.",
+                   12.0f, LyricTheme::muted);
+    stateDetailLabel.setMinimumHorizontalScale(0.74f);
 
-    configureLabel(stateDetailLabel, "Choose a destination and settings below.");
-    stateDetailLabel.setColour(juce::Label::textColourId, juce::Colour(mutedColour));
-    stateDetailLabel.setJustificationType(juce::Justification::centredRight);
-
-    configureLabel(resolutionLabel, "Resolution");
-    configureLabel(fpsLabel, "Frame rate");
-    configureLabel(bitrateLabel, "Video bitrate");
-    configureLabel(formatLabel, "Container");
-    configureLabel(cpuLabel, "Render CPU");
-    configureLabel(outputLabel, "Video destination");
-    configureLabel(customResLabel, "Custom size");
-    customResLabel.setColour(juce::Label::textColourId, juce::Colour(mutedColour));
-    customResLabel.setFont(juce::FontOptions(11.0f));
+    auto configureFieldLabel = [&configureLabel](juce::Label& label, const juce::String& text)
+    {
+        configureLabel(label, text, 11.5f, LyricTheme::muted);
+    };
+    configureFieldLabel(resolutionLabel, "Resolution");
+    configureFieldLabel(fpsLabel, "Frame rate");
+    configureFieldLabel(bitrateLabel, "Video bitrate");
+    configureFieldLabel(formatLabel, "Format");
+    configureFieldLabel(cpuLabel, "Render CPU");
+    configureFieldLabel(outputLabel, "Destination");
+    configureFieldLabel(customResLabel, "Width  /  Height");
+    customResLabel.setFont(juce::FontOptions(10.5f));
 
     auto configureCombo = [this](juce::ComboBox& box)
     {
         addAndMakeVisible(box);
-        box.setColour(juce::ComboBox::backgroundColourId, juce::Colour(raisedColour));
-        box.setColour(juce::ComboBox::textColourId, juce::Colour(textColour));
-        box.setColour(juce::ComboBox::arrowColourId, juce::Colour(accentColour));
-        box.setColour(juce::ComboBox::outlineColourId, juce::Colour(borderColour));
+        box.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
+        box.setColour(juce::ComboBox::textColourId, LyricTheme::text);
+        box.setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
+        box.setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
     };
 
     configureCombo(resolutionBox);
-    resolutionBox.addItem("HD 720p  ·  1280 × 720", 1);
-    resolutionBox.addItem("Full HD  ·  1920 × 1080", 2);
-    resolutionBox.addItem("QHD  ·  2560 × 1440", 3);
-    resolutionBox.addItem("4K UHD  ·  3840 × 2160", 4);
+    resolutionBox.setTitle("Video resolution");
+    resolutionBox.addItem("HD 720p  -  1280 x 720", 1);
+    resolutionBox.addItem("Full HD  -  1920 x 1080", 2);
+    resolutionBox.addItem("QHD  -  2560 x 1440", 3);
+    resolutionBox.addItem("4K UHD  -  3840 x 2160", 4);
     resolutionBox.addItem("Custom", 5);
     resolutionBox.setSelectedId(2, juce::dontSendNotification);
 
     configureCombo(fpsBox);
-    fpsBox.addItem("24 fps  ·  cinematic", 1);
-    fpsBox.addItem("30 fps  ·  standard", 2);
-    fpsBox.addItem("60 fps  ·  smooth", 3);
+    fpsBox.setTitle("Video frame rate");
+    fpsBox.addItem("24 fps", 1);
+    fpsBox.addItem("30 fps", 2);
+    fpsBox.addItem("60 fps", 3);
     fpsBox.setSelectedId(2, juce::dontSendNotification);
 
     configureCombo(formatBox);
-    formatBox.addItem("MP4  ·  H.264", 1);
-    formatBox.addItem("MOV  ·  H.264", 2);
+    formatBox.setTitle("Video format");
+    formatBox.addItem("MP4  -  H.264", 1);
+    formatBox.addItem("MOV  -  H.264", 2);
     formatBox.setSelectedId(1, juce::dontSendNotification);
 
     auto configureEditor = [this](juce::TextEditor& editor)
     {
         addAndMakeVisible(editor);
-        editor.setColour(juce::TextEditor::textColourId, juce::Colour(textColour));
-        editor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(raisedColour));
-        editor.setColour(juce::TextEditor::outlineColourId, juce::Colour(borderColour));
-        editor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(blueColour));
+        editor.setMultiLine(false);
+        editor.setReturnKeyStartsNewLine(false);
+        editor.setColour(juce::TextEditor::textColourId, LyricTheme::text);
+        editor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+        editor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
+        editor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
+        editor.setColour(juce::TextEditor::highlightColourId, LyricTheme::accent.withAlpha(0.3f));
         editor.setFont(juce::FontOptions(12.0f));
+        editor.setIndents(10, 0);
+        editor.setJustification(juce::Justification::centredLeft);
     };
 
     configureEditor(customWidth);
+    customWidth.setTitle("Custom video width in pixels");
     customWidth.setText("1920", false);
     customWidth.setInputRestrictions(5, "0123456789");
     configureEditor(customHeight);
+    customHeight.setTitle("Custom video height in pixels");
     customHeight.setText("1080", false);
     customHeight.setInputRestrictions(5, "0123456789");
     configureEditor(outputPath);
-    outputPath.setTooltip("The video is written here while your DAW exports its audio.");
+    outputPath.setTitle("Video destination");
+    outputPath.setTextToShowWhenEmpty("Choose where to save the finished video", LyricTheme::subtle);
+    outputPath.setTooltip("LyricVST writes the finished video to this location after the DAW bounce.");
 
     auto configureSlider = [this](juce::Slider& slider, double minimum,
                                   double maximum, double interval, double initial)
@@ -103,46 +177,32 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         slider.setRange(minimum, maximum, interval);
         slider.setValue(initial, juce::dontSendNotification);
         slider.setSliderStyle(juce::Slider::LinearHorizontal);
-        slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 66, 24);
-        slider.setColour(juce::Slider::trackColourId, juce::Colour(accentColour));
-        slider.setColour(juce::Slider::thumbColourId, juce::Colour(textColour));
-        slider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(textColour));
-        slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(raisedColour));
-        slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(borderColour));
+        slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 72, 28);
+        slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
+        slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
+        slider.setColour(juce::Slider::textBoxTextColourId, LyricTheme::text);
+        slider.setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::raised);
+        slider.setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::border);
     };
 
     configureSlider(bitrateSlider, 1.0, 100.0, 0.5, 20.0);
+    bitrateSlider.setTitle("Video bitrate in megabits per second");
     bitrateSlider.setTextValueSuffix(" Mbps");
     configureSlider(cpuSlider, 10.0, 100.0, 10.0, 100.0);
+    cpuSlider.setTitle("Render CPU percentage");
     cpuSlider.setTextValueSuffix(" %");
-    cpuSlider.setTooltip("Higher values make the DAW bounce finish sooner, but use more CPU.");
+    cpuSlider.setTooltip("Higher values finish the DAW bounce sooner, while using more CPU.");
 
     addAndMakeVisible(browseButton);
-    browseButton.setColour(juce::TextButton::buttonColourId, juce::Colour(raisedColour));
-    browseButton.setColour(juce::TextButton::textColourOffId, juce::Colour(textColour));
-    browseButton.onClick = [this]
-    {
-        const auto extension = formatBox.getSelectedId() == 2 ? ".mov" : ".mp4";
-        auto chooser = std::make_shared<juce::FileChooser>(
-            "Choose video destination", juce::File(getOutputPath()), "*" + juce::String(extension));
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode
-                             | juce::FileBrowserComponent::canSelectFiles
-                             | juce::FileBrowserComponent::warnAboutOverwriting,
-            [this, chooser, extension](const juce::FileChooser& fileChooser)
-            {
-                auto file = fileChooser.getResult();
-                if (file == juce::File{})
-                    return;
-                auto path = file.getFullPathName();
-                if (!file.getFileExtension().equalsIgnoreCase(extension))
-                    path += extension;
-                outputPath.setText(path, juce::dontSendNotification);
-            });
-    };
+    browseButton.setButtonText("Choose file");
+    browseButton.setColour(juce::TextButton::buttonColourId, LyricTheme::elevated);
+    browseButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    browseButton.onClick = [this] { chooseDestination(); };
 
     addAndMakeVisible(backButton);
-    backButton.setColour(juce::TextButton::buttonColourId, juce::Colour(raisedColour));
-    backButton.setColour(juce::TextButton::textColourOffId, juce::Colour(textColour));
+    backButton.setButtonText("Back to editor");
+    backButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    backButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
     backButton.onClick = [this]
     {
         if (onBack)
@@ -150,14 +210,14 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     };
 
     addAndMakeVisible(armButton);
-    armButton.setColour(juce::TextButton::buttonColourId, juce::Colour(accentColour));
-    armButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff07110f));
+    armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+    armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
     armButton.onClick = [this]
     {
         if (processorPtr != nullptr && processorPtr->isExporting())
         {
             processorPtr->requestExportCancel();
-            stateDetailLabel.setText("Stopping export safely...", juce::dontSendNotification);
+            stateDetailLabel.setText("Stopping safely...", juce::dontSendNotification);
         }
         else
         {
@@ -165,9 +225,15 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         }
     };
 
+    addAndMakeVisible(showInFinderButton);
+    showInFinderButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+    showInFinderButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+    showInFinderButton.onClick = [this] { showCompletedFile(); };
+    showInFinderButton.setVisible(false);
+
     addAndMakeVisible(progressBar);
-    progressBar.setColour(juce::ProgressBar::backgroundColourId, juce::Colour(raisedColour));
-    progressBar.setColour(juce::ProgressBar::foregroundColourId, juce::Colour(accentColour));
+    progressBar.setColour(juce::ProgressBar::backgroundColourId, LyricTheme::borderSoft);
+    progressBar.setColour(juce::ProgressBar::foregroundColourId, LyricTheme::accent);
     progressBar.setVisible(false);
 
     resolutionBox.onChange = [this]
@@ -177,20 +243,26 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         customWidth.setVisible(custom);
         customHeight.setVisible(custom);
         resized();
+        repaint();
     };
 
     formatBox.onChange = [this]
     {
         const auto extension = formatBox.getSelectedId() == 2 ? ".mov" : ".mp4";
         auto path = outputPath.getText().trim();
-        auto currentExtension = juce::File(path).getFileExtension();
+        if (path.isEmpty())
+        {
+            outputPath.setText(createTimestampedOutputPath(extension), juce::dontSendNotification);
+            return;
+        }
+
+        const auto currentExtension = juce::File(path).getFileExtension();
         if (currentExtension.equalsIgnoreCase(".mp4") || currentExtension.equalsIgnoreCase(".mov"))
-            outputPath.setText(path.dropLastCharacters(currentExtension.length()) + extension,
-                               juce::dontSendNotification);
+            path = path.dropLastCharacters(currentExtension.length());
+        outputPath.setText(path + extension, juce::dontSendNotification);
     };
 
-    auto desktop = juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
-    outputPath.setText(desktop.getChildFile("LyricVSTv2_Video.mp4").getFullPathName(), false);
+    outputPath.setText(createTimestampedOutputPath(".mp4"), false);
     resolutionBox.onChange();
     startTimerHz(10);
 }
@@ -198,6 +270,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
 ExportPanel::~ExportPanel()
 {
     stopTimer();
+    fileChooser.reset();
 }
 
 void ExportPanel::setExportData(const CrtParams& params, double sampleRate)
@@ -230,130 +303,227 @@ bool ExportPanel::isExportActive() const
 
 void ExportPanel::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(pageColour));
+    juce::ColourGradient background(LyricTheme::canvas.brighter(0.012f), 0.0f, 0.0f,
+                                    LyricTheme::canvas, 0.0f, (float)getHeight(), false);
+    g.setGradientFill(background);
+    g.fillAll();
 
-    auto bounds = getLocalBounds().reduced(26);
-    auto header = bounds.removeFromTop(70);
-    juce::ignoreUnused(header);
+    const auto layout = makeExportLayout(getLocalBounds());
 
-    auto workflow = bounds.removeFromTop(132);
-    g.setColour(juce::Colour(panelColour));
-    g.fillRoundedRectangle(workflow.toFloat(), 14.0f);
-    g.setColour(juce::Colour(borderColour));
-    g.drawRoundedRectangle(workflow.toFloat(), 14.0f, 1.0f);
-
-    const int stepY = workflow.getY() + 28;
-    const int stepWidth = workflow.getWidth() / 3;
-    const juce::String stepTitles[] = { "ARM", "BOUNCE", "DELIVER" };
-    const juce::String stepDetails[] = { "Lock export settings", "Export audio in your DAW", "Video finishes automatically" };
-    for (int i = 0; i < 3; ++i)
+    auto drawSurface = [&g](juce::Rectangle<int> bounds)
     {
-        const int centreX = workflow.getX() + stepWidth * i + stepWidth / 2;
-        g.setColour(i == 0 ? juce::Colour(accentColour) : juce::Colour(blueColour));
-        g.fillEllipse((float)centreX - 11.0f, (float)stepY - 11.0f, 22.0f, 22.0f);
-        g.setColour(juce::Colour(pageColour));
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-        g.drawText(juce::String(i + 1), centreX - 11, stepY - 11, 22, 22,
-                   juce::Justification::centred, false);
+        g.setColour(LyricTheme::panel);
+        g.fillRoundedRectangle(bounds.toFloat(), 12.0f);
+        g.setColour(LyricTheme::borderSoft);
+        g.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), 12.0f, 1.0f);
+    };
+    drawSurface(layout.workflow);
+    drawSurface(layout.settings);
 
-        if (i < 2)
-        {
-            g.setColour(juce::Colour(borderColour));
-            g.drawLine((float)centreX + 18.0f, (float)stepY,
-                       (float)(centreX + stepWidth - 18), (float)stepY, 1.0f);
-        }
+    const auto stepState = getStepState(displayedState);
+    const auto workflow = layout.workflow.reduced(layout.compact ? 18 : 24, 0);
+    const int statusHeight = layout.compact ? 30 : 32;
+    const auto stepsArea = workflow.withTrimmedBottom(statusHeight + 3);
+    const float stepY = (float)stepsArea.getY() + (layout.compact ? 22.0f : 25.0f);
+    const float firstX = (float)stepsArea.getX() + 50.0f;
+    const float lastX = (float)stepsArea.getRight() - 50.0f;
+    const float spacing = (lastX - firstX) * 0.5f;
+    const juce::String titles[] = { "Arm", "Bounce", "Deliver" };
+    const juce::String details[] = {
+        "Lock video settings",
+        "Run an offline DAW bounce",
+        "Audio and video are joined"
+    };
 
-        g.setColour(juce::Colour(textColour));
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-        g.drawText(stepTitles[i], centreX - stepWidth / 2 + 8, stepY + 17,
-                   stepWidth - 16, 18, juce::Justification::centred, false);
-        g.setColour(juce::Colour(mutedColour));
-        g.setFont(juce::FontOptions(10.0f));
-        g.drawFittedText(stepDetails[i], centreX - stepWidth / 2 + 12, stepY + 35,
-                         stepWidth - 24, 30, juce::Justification::centred, 2);
+    for (int i = 0; i < 2; ++i)
+    {
+        const float x1 = firstX + spacing * (float)i + 13.0f;
+        const float x2 = firstX + spacing * (float)(i + 1) - 13.0f;
+        g.setColour(i < stepState.completed ? LyricTheme::success.withAlpha(0.78f)
+                                            : LyricTheme::border);
+        g.drawLine(x1, stepY, x2, stepY, 1.5f);
     }
 
-    bounds.removeFromTop(14);
-    auto settings = bounds;
-    settings.removeFromBottom(66);
-    g.setColour(juce::Colour(panelColour));
-    g.fillRoundedRectangle(settings.toFloat(), 14.0f);
-    g.setColour(juce::Colour(borderColour));
-    g.drawRoundedRectangle(settings.toFloat(), 14.0f, 1.0f);
-    g.setColour(juce::Colour(accentColour));
-    g.fillRoundedRectangle((float)settings.getX() + 18.0f, (float)settings.getY() + 18.0f,
-                           3.0f, 18.0f, 1.5f);
-    g.setColour(juce::Colour(textColour));
-    g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-    g.drawText("EXPORT SETTINGS", settings.getX() + 30, settings.getY() + 16,
-               settings.getWidth() - 48, 22, juce::Justification::centredLeft, false);
-
-    const auto progress = processorPtr != nullptr ? processorPtr->getExportProgress()
-                                                  : VideoExporter::ExportProgress{};
-    if (progress.state == VideoExporter::State::error)
+    for (int i = 0; i < 3; ++i)
     {
-        g.setColour(juce::Colour(dangerColour));
-        g.drawRoundedRectangle(workflow.toFloat().reduced(1.0f), 14.0f, 1.5f);
+        const float centreX = firstX + spacing * (float)i;
+        const bool done = i < stepState.completed;
+        const bool active = i == stepState.active && stepState.completed < 3;
+        const auto stepColour = done ? LyricTheme::success
+                                     : active ? stateColourFor(displayedState)
+                                              : LyricTheme::subtle;
+
+        g.setColour(done || active ? stepColour : LyricTheme::raised);
+        g.fillEllipse(centreX - 11.0f, stepY - 11.0f, 22.0f, 22.0f);
+        if (!done && !active)
+        {
+            g.setColour(LyricTheme::border);
+            g.drawEllipse(centreX - 10.5f, stepY - 10.5f, 21.0f, 21.0f, 1.0f);
+        }
+
+        g.setColour(done || active ? LyricTheme::canvas : LyricTheme::muted);
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.drawText(done ? juce::String::charToString(0x2713) : juce::String(i + 1),
+                   juce::roundToInt(centreX) - 11, juce::roundToInt(stepY) - 11,
+                   22, 22, juce::Justification::centred, false);
+
+        const int textWidth = juce::jmax(90, juce::roundToInt(spacing) - 18);
+        g.setColour(done || active ? LyricTheme::text : LyricTheme::muted);
+        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        g.drawText(titles[i], juce::roundToInt(centreX) - textWidth / 2,
+                   juce::roundToInt(stepY) + 16, textWidth, 18,
+                   juce::Justification::centred, false);
+
+        if (!layout.compact)
+        {
+            g.setColour(LyricTheme::subtle);
+            g.setFont(juce::FontOptions(10.5f));
+            g.drawText(details[i], juce::roundToInt(centreX) - textWidth / 2,
+                       juce::roundToInt(stepY) + 34, textWidth, 16,
+                       juce::Justification::centred, false);
+        }
+    }
+
+    auto statusDivider = layout.workflow.reduced(20, 0);
+    statusDivider.setTop(layout.workflow.getBottom() - statusHeight - 4);
+    g.setColour(LyricTheme::borderSoft);
+    g.drawHorizontalLine(statusDivider.getY(), (float)statusDivider.getX(),
+                         (float)statusDivider.getRight());
+
+    auto settingsTitle = layout.settings.reduced(20, 0).removeFromTop(layout.compact ? 43 : 48);
+    g.setColour(LyricTheme::text);
+    g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+    g.drawText("Export settings", settingsTitle, juce::Justification::centredLeft, false);
+    g.setColour(LyricTheme::borderSoft);
+    g.drawHorizontalLine(settingsTitle.getBottom(), (float)settingsTitle.getX(),
+                         (float)settingsTitle.getRight());
+
+    if (displayedState == VideoExporter::State::error)
+    {
+        g.setColour(LyricTheme::danger.withAlpha(0.72f));
+        g.drawRoundedRectangle(layout.workflow.toFloat().reduced(0.75f), 12.0f, 1.5f);
     }
 }
 
 void ExportPanel::resized()
 {
-    auto bounds = getLocalBounds().reduced(26);
-    auto header = bounds.removeFromTop(70);
-    titleLabel.setBounds(header.removeFromTop(30));
-    subtitleLabel.setBounds(header.removeFromTop(24));
+    const auto layout = makeExportLayout(getLocalBounds());
 
-    auto workflow = bounds.removeFromTop(132);
-    auto stateRow = workflow.removeFromBottom(32).reduced(18, 0);
-    stateLabel.setBounds(stateRow.removeFromLeft(170));
-    stateDetailLabel.setBounds(stateRow);
+    auto header = layout.header;
+    titleLabel.setBounds(header.removeFromTop(layout.compact ? 34 : 39));
+    subtitleLabel.setBounds(header.removeFromTop(23));
 
-    bounds.removeFromTop(14);
-    auto footer = bounds.removeFromBottom(66);
-    auto settings = bounds.reduced(18);
-    settings.removeFromTop(38);
+    const int statusHeight = layout.compact ? 30 : 32;
+    auto statusRow = layout.workflow.reduced(20, 0).removeFromBottom(statusHeight);
+    stateLabel.setBounds(statusRow.removeFromLeft(layout.compact ? 132 : 150));
+    statusRow.removeFromLeft(8);
+    stateDetailLabel.setBounds(statusRow);
+    progressBar.setBounds(layout.workflow.getX() + 1, layout.workflow.getBottom() - 4,
+                          layout.workflow.getWidth() - 2, 4);
 
-    const int columnGap = 28;
-    auto leftColumn = settings.removeFromLeft((settings.getWidth() - columnGap) / 2);
-    settings.removeFromLeft(columnGap);
-    auto rightColumn = settings;
+    auto settings = layout.settings.reduced(layout.compact ? 16 : 20);
+    settings.removeFromTop(layout.compact ? 35 : 40);
 
-    auto placeRow = [](juce::Rectangle<int>& column, juce::Label& label,
-                       juce::Component& control, int height = 30)
+    auto destination = settings.removeFromTop(layout.compact ? 65 : 70);
+    outputLabel.setBounds(destination.removeFromTop(20));
+    auto destinationControls = destination.removeFromTop(36);
+    auto chooseArea = destinationControls.removeFromRight(layout.compact ? 104 : 116);
+    destinationControls.removeFromRight(8);
+    outputPath.setBounds(destinationControls);
+    browseButton.setBounds(chooseArea);
+
+    settings.removeFromTop(layout.compact ? 8 : 12);
+
+    auto placeVerticalField = [](juce::Rectangle<int> area, juce::Label& label,
+                                 juce::Component& control)
     {
-        auto row = column.removeFromTop(46);
-        label.setBounds(row.removeFromLeft(106));
-        control.setBounds(row.withHeight(height).withCentre(row.getCentre()));
+        label.setBounds(area.removeFromTop(19));
+        area.removeFromTop(3);
+        control.setBounds(area.removeFromTop(34));
     };
 
-    placeRow(leftColumn, resolutionLabel, resolutionBox);
-    if (resolutionBox.getSelectedId() == 5)
+    const bool wide = settings.getWidth() >= 620;
+    if (wide)
     {
-        auto row = leftColumn.removeFromTop(42);
-        customResLabel.setBounds(row.removeFromLeft(106));
-        customWidth.setBounds(row.removeFromLeft((row.getWidth() - 10) / 2).withHeight(28));
-        row.removeFromLeft(10);
-        customHeight.setBounds(row.withHeight(28));
+        const int gap = layout.compact ? 12 : 16;
+        auto comboRow = settings.removeFromTop(resolutionBox.getSelectedId() == 5 ? 104 : 58);
+        const int columnWidth = (comboRow.getWidth() - gap * 2) / 3;
+        auto resolutionArea = comboRow.removeFromLeft(columnWidth);
+        comboRow.removeFromLeft(gap);
+        auto frameRateArea = comboRow.removeFromLeft(columnWidth);
+        comboRow.removeFromLeft(gap);
+        auto formatArea = comboRow;
+
+        auto resolutionTop = resolutionArea.removeFromTop(58);
+        placeVerticalField(resolutionTop, resolutionLabel, resolutionBox);
+        if (resolutionBox.getSelectedId() == 5)
+        {
+            customResLabel.setBounds(resolutionArea.removeFromTop(16));
+            resolutionArea.removeFromTop(2);
+            auto customControls = resolutionArea.removeFromTop(28);
+            auto widthArea = customControls.removeFromLeft((customControls.getWidth() - 8) / 2);
+            customControls.removeFromLeft(8);
+            customWidth.setBounds(widthArea);
+            customHeight.setBounds(customControls);
+        }
+        placeVerticalField(frameRateArea, fpsLabel, fpsBox);
+        placeVerticalField(formatArea, formatLabel, formatBox);
+
+        settings.removeFromTop(layout.compact ? 8 : 12);
+        auto sliderRow = settings.removeFromTop(58);
+        auto bitrateArea = sliderRow.removeFromLeft((sliderRow.getWidth() - gap) / 2);
+        sliderRow.removeFromLeft(gap);
+        placeVerticalField(bitrateArea, bitrateLabel, bitrateSlider);
+        placeVerticalField(sliderRow, cpuLabel, cpuSlider);
     }
-    placeRow(leftColumn, fpsLabel, fpsBox);
-    placeRow(leftColumn, formatLabel, formatBox);
+    else
+    {
+        const int gap = 10;
+        auto takeTwoColumns = [&settings, gap](int height)
+        {
+            auto row = settings.removeFromTop(height);
+            auto left = row.removeFromLeft((row.getWidth() - gap) / 2);
+            row.removeFromLeft(gap);
+            return std::pair<juce::Rectangle<int>, juce::Rectangle<int>> { left, row };
+        };
 
-    placeRow(rightColumn, bitrateLabel, bitrateSlider);
-    placeRow(rightColumn, cpuLabel, cpuSlider);
+        auto first = takeTwoColumns(58);
+        placeVerticalField(first.first, resolutionLabel, resolutionBox);
+        placeVerticalField(first.second, fpsLabel, fpsBox);
+        if (resolutionBox.getSelectedId() == 5)
+        {
+            settings.removeFromTop(6);
+            auto customRow = settings.removeFromTop(28);
+            customResLabel.setBounds(customRow.removeFromLeft(108));
+            auto widthArea = customRow.removeFromLeft((customRow.getWidth() - 8) / 2);
+            customRow.removeFromLeft(8);
+            customWidth.setBounds(widthArea);
+            customHeight.setBounds(customRow);
+        }
+        settings.removeFromTop(8);
+        auto second = takeTwoColumns(58);
+        placeVerticalField(second.first, formatLabel, formatBox);
+        placeVerticalField(second.second, bitrateLabel, bitrateSlider);
+        settings.removeFromTop(8);
+        auto cpuArea = settings.removeFromTop(58);
+        placeVerticalField(cpuArea, cpuLabel, cpuSlider);
 
-    auto outputRow = rightColumn.removeFromTop(46);
-    outputLabel.setBounds(outputRow.removeFromLeft(106));
-    auto chooseArea = outputRow.removeFromRight(102);
-    outputRow.removeFromRight(8);
-    outputPath.setBounds(outputRow.withHeight(30));
-    browseButton.setBounds(chooseArea.withHeight(30));
+    }
 
-    progressBar.setBounds(rightColumn.removeFromTop(30));
+    auto footer = layout.footer;
+    backButton.setBounds(footer.removeFromLeft(layout.compact ? 126 : 136));
 
-    footer.reduce(0, 14);
-    backButton.setBounds(footer.removeFromLeft(150));
-    armButton.setBounds(footer.removeFromRight(210));
+    const int armWidth = layout.compact ? 178 : 198;
+    armButton.setBounds(footer.removeFromRight(armWidth));
+    if (showInFinderButton.isVisible())
+    {
+        footer.removeFromRight(8);
+        showInFinderButton.setBounds(footer.removeFromRight(layout.compact ? 122 : 136));
+    }
+    else
+    {
+        showInFinderButton.setBounds({});
+    }
 }
 
 void ExportPanel::armExport()
@@ -363,15 +533,68 @@ void ExportPanel::armExport()
 
     auto settings = collectSettings();
     outputPath.setText(settings.outputPath, juce::dontSendNotification);
+    outputPath.setTooltip(settings.outputPath);
+    completedOutputPath.clear();
+    showInFinderButton.setVisible(false);
+
     if (!processorPtr->armDawExport(settings, crtParams))
     {
-        stateLabel.setText("COULD NOT ARM", juce::dontSendNotification);
-        stateLabel.setColour(juce::Label::textColourId, juce::Colour(dangerColour));
+        displayedState = VideoExporter::State::error;
+        stateLabel.setText("Could not arm", juce::dontSendNotification);
+        stateLabel.setColour(juce::Label::textColourId, LyricTheme::danger);
         stateDetailLabel.setText("Check the destination and try again.", juce::dontSendNotification);
+        repaint();
         return;
     }
 
     updateStateDisplay(processorPtr->getExportProgress());
+}
+
+void ExportPanel::chooseDestination()
+{
+    const auto extension = formatBox.getSelectedId() == 2 ? ".mov" : ".mp4";
+    auto initialPath = outputPath.getText().trim();
+    if (initialPath.isEmpty())
+        initialPath = createTimestampedOutputPath(extension);
+
+    fileChooser = std::make_unique<juce::FileChooser>(
+        "Choose video destination", juce::File(initialPath), "*" + juce::String(extension));
+
+    browseButton.setEnabled(false);
+    juce::Component::SafePointer<ExportPanel> safeThis(this);
+    fileChooser->launchAsync(juce::FileBrowserComponent::saveMode
+                             | juce::FileBrowserComponent::canSelectFiles
+                             | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safeThis, extension](const juce::FileChooser& chooser)
+        {
+            if (safeThis == nullptr)
+                return;
+
+            safeThis->browseButton.setEnabled(true);
+            auto file = chooser.getResult();
+            if (file == juce::File{})
+                return;
+
+            auto path = file.getFullPathName();
+            if (!file.getFileExtension().equalsIgnoreCase(extension))
+                path += extension;
+
+            safeThis->completedOutputPath.clear();
+            safeThis->showInFinderButton.setVisible(false);
+            safeThis->outputPath.setText(path, juce::dontSendNotification);
+            safeThis->outputPath.setTooltip(path);
+            safeThis->resized();
+        });
+}
+
+void ExportPanel::showCompletedFile()
+{
+    if (completedOutputPath.isEmpty())
+        return;
+
+    const juce::File output(completedOutputPath);
+    if (output.existsAsFile())
+        output.revealToUser();
 }
 
 void ExportPanel::timerCallback()
@@ -382,40 +605,106 @@ void ExportPanel::timerCallback()
 
 void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progress)
 {
+    displayedState = progress.state;
     const bool active = progress.state == VideoExporter::State::armed
                      || progress.state == VideoExporter::State::capturing
                      || progress.state == VideoExporter::State::finalizing;
     setControlsEnabled(!active);
-    armButton.setButtonText(active ? "Cancel Export"
-                                   : progress.state == VideoExporter::State::complete
-                                       ? "Arm Another Export" : "Arm for DAW Export");
-    armButton.setColour(juce::TextButton::buttonColourId,
-                        active ? juce::Colour(dangerColour) : juce::Colour(accentColour));
 
-    progressValue = progress.progress;
-    progressBar.setVisible(progress.state == VideoExporter::State::capturing
-                           || progress.state == VideoExporter::State::finalizing);
+    if (active)
+    {
+        armButton.setButtonText("Cancel export");
+        armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::danger);
+        armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+    }
+    else if (progress.state == VideoExporter::State::complete)
+    {
+        armButton.setButtonText("Export another");
+        armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    }
+    else
+    {
+        armButton.setButtonText("Arm export");
+        armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+        armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+    }
 
-    juce::String stateText = "READY TO ARM";
-    juce::Colour stateColour(accentColour);
+    // VST3 does not provide the host's bounce end time. Show honest stage
+    // completion instead of a fabricated render percentage or moving marquee.
     switch (progress.state)
     {
-        case VideoExporter::State::armed:      stateText = "WAITING FOR DAW"; break;
-        case VideoExporter::State::capturing:  stateText = "RENDERING LIVE"; break;
-        case VideoExporter::State::finalizing: stateText = "FINALIZING"; break;
-        case VideoExporter::State::complete:   stateText = "EXPORT COMPLETE"; break;
-        case VideoExporter::State::error:      stateText = "EXPORT NEEDS ATTENTION"; stateColour = juce::Colour(dangerColour); break;
-        case VideoExporter::State::idle:        break;
+        case VideoExporter::State::armed:      progressValue = 1.0 / 3.0; break;
+        case VideoExporter::State::capturing:  progressValue = 1.0 / 3.0; break;
+        case VideoExporter::State::finalizing:
+            progressValue = 2.0 / 3.0 + juce::jlimit(0.0, 1.0,
+                ((double)progress.progress - 0.92) / 0.08) / 3.0;
+            break;
+        case VideoExporter::State::complete:   progressValue = 1.0; break;
+        case VideoExporter::State::idle:       progressValue = 0.0; break;
+        case VideoExporter::State::error:      break; // Retain progress reached before failure.
     }
-    stateLabel.setText(stateText, juce::dontSendNotification);
-    stateLabel.setColour(juce::Label::textColourId, stateColour);
+    progressBar.setVisible(progress.state != VideoExporter::State::idle);
+    progressBar.setColour(juce::ProgressBar::foregroundColourId,
+                          stateColourFor(progress.state));
+    progressBar.repaint();
 
-    auto detail = progress.hasError ? progress.errorText : progress.statusText;
-    if (detail.isEmpty())
-        detail = "Choose a destination and settings below.";
-    if (progress.state == VideoExporter::State::complete && progress.outputPath.isNotEmpty())
-        detail += "  ·  " + progress.outputPath;
+    juce::String stateText = "Ready to arm";
+    juce::String detail = "Choose settings, arm export, then bounce your song in the DAW.";
+    stateDetailLabel.setTooltip({});
+    switch (progress.state)
+    {
+        case VideoExporter::State::armed:
+            stateText = "Waiting for DAW";
+            detail = "Armed. Start an offline bounce in your DAW.";
+            break;
+        case VideoExporter::State::capturing:
+            stateText = "DAW bounce active";
+            detail = progress.statusText.isNotEmpty()
+                       ? progress.statusText : "Rendering video from the bounced audio...";
+            break;
+        case VideoExporter::State::finalizing:
+            stateText = "Finishing video";
+            detail = progress.statusText.isNotEmpty()
+                       ? progress.statusText : "Attaching the bounced audio...";
+            break;
+        case VideoExporter::State::complete:
+            stateText = "Video ready";
+            if (progress.outputPath.isNotEmpty())
+            {
+                completedOutputPath = progress.outputPath;
+                detail = "Saved " + juce::File(progress.outputPath).getFileName();
+                stateDetailLabel.setTooltip(progress.outputPath);
+            }
+            else
+            {
+                detail = "Export completed successfully.";
+            }
+            break;
+        case VideoExporter::State::error:
+            stateText = "Export issue";
+            detail = progress.hasError && progress.errorText.isNotEmpty()
+                       ? progress.errorText : "The export could not be completed.";
+            break;
+        case VideoExporter::State::idle:
+            if (progress.statusText.isNotEmpty() && progress.statusText != "Ready")
+                detail = progress.statusText;
+            break;
+    }
+
+    stateLabel.setText(stateText, juce::dontSendNotification);
+    stateLabel.setColour(juce::Label::textColourId, stateColourFor(progress.state));
     stateDetailLabel.setText(detail, juce::dontSendNotification);
+
+    const bool canReveal = progress.state == VideoExporter::State::complete
+                        && completedOutputPath.isNotEmpty()
+                        && juce::File(completedOutputPath).existsAsFile();
+    if (showInFinderButton.isVisible() != canReveal)
+    {
+        showInFinderButton.setVisible(canReveal);
+        resized();
+    }
+
     repaint();
 }
 
@@ -468,21 +757,26 @@ juce::String ExportPanel::getOutputPath() const
     const auto wantedExtension = formatBox.getSelectedId() == 2 ? ".mov" : ".mp4";
     auto path = outputPath.getText().trim();
     if (path.isEmpty())
-    {
-        auto desktop = juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
-        auto timestamp = juce::Time::getCurrentTime().formatted("%Y%m%d_%H%M%S");
-        path = desktop.getChildFile("LyricVSTv2_" + timestamp + wantedExtension).getFullPathName();
-    }
+        path = createTimestampedOutputPath(wantedExtension);
 
     auto extension = juce::File(path).getFileExtension();
     if (extension.equalsIgnoreCase(".mp4") || extension.equalsIgnoreCase(".mov"))
-        return path.dropLastCharacters(extension.length()) + wantedExtension;
-    return path + wantedExtension;
+        path = path.dropLastCharacters(extension.length());
+
+    auto candidate = juce::File(path + wantedExtension);
+    if (candidate.exists())
+        candidate = candidate.getNonexistentSibling(true);
+    return candidate.getFullPathName();
 }
 
-juce::String ExportPanel::formatTime(double seconds)
+juce::String ExportPanel::createTimestampedOutputPath(const juce::String& extension) const
 {
-    const int wholeSeconds = juce::jmax(0, (int)seconds);
-    return juce::String(wholeSeconds / 60) + ":"
-         + juce::String(wholeSeconds % 60).paddedLeft('0', 2);
+    const auto desktop = juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
+    const auto now = juce::Time::getCurrentTime();
+    const auto milliseconds = juce::String(now.toMilliseconds() % 1000).paddedLeft('0', 3);
+    const auto timestamp = now.formatted("%Y-%m-%d_%H-%M-%S") + "_" + milliseconds;
+    auto output = desktop.getChildFile("LyricVST_" + timestamp + extension);
+    if (output.exists())
+        output = output.getNonexistentSibling(true);
+    return output.getFullPathName();
 }

@@ -8,7 +8,8 @@ public:
     using juce::Slider::Slider;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
-        ignoreUnused(e, wheel);
+        if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+            viewport->mouseWheelMove(e.getEventRelativeTo(viewport), wheel);
     }
 };
 
@@ -24,18 +25,29 @@ public:
 
     void attachToParameters(juce::AudioProcessorValueTreeState& apvts);
     void detachFromParameters();
-
     void parameterChanged(const juce::String& parameterID, float newValue) override;
 
     int getContentHeight() const;
 
     std::function<void(const juce::File&)> onCustomFontSelected;
+    std::function<void()> onLayoutChanged;
 
 private:
+    enum class Page
+    {
+        type = 1,
+        react,
+        motion,
+        crt,
+        scene
+    };
+
     struct SliderEntry
     {
         juce::String paramId;
         juce::String label;
+        juce::String tooltip;
+        Page page = Page::type;
         std::unique_ptr<juce::Slider> slider;
         std::unique_ptr<juce::Label> labelComponent;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
@@ -45,16 +57,31 @@ private:
     {
         juce::String paramId;
         juce::String label;
+        Page page = Page::type;
         std::unique_ptr<juce::ComboBox> combo;
         std::unique_ptr<juce::Label> labelComponent;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
+        // Raw 6 and legacy raw 7 both represent the Custom font item. The
+        // separate Choose font file action is never published as a parameter.
+        int rawValue = 0;
+        std::unique_ptr<juce::ParameterAttachment> attachment;
     };
 
+    juce::ComboBox pageSelector;
+    Page currentPage = Page::type;
     std::vector<std::unique_ptr<SliderEntry>> sliders;
     std::vector<std::unique_ptr<FontEntry>> fontEntries;
 
-    void addSlider(const juce::String& paramId, const juce::String& label);
-    void addFontSelector(const juce::String& paramId, const juce::String& label);
+    void addSlider(Page page, const juce::String& paramId, const juce::String& label,
+                   const juce::String& tooltip = {});
+    void addFontSelector(Page page, const juce::String& paramId, const juce::String& label);
+    void updatePageVisibility();
+    int getVisibleControlCount() const;
+    juce::String getPageDescription() const;
+
+    static constexpr int selectorHeight = 34;
+    static constexpr int descriptionHeight = 38;
+    static constexpr int rowHeight = 43;
+    static constexpr int topPadding = 4;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PropertyInspector)
 };

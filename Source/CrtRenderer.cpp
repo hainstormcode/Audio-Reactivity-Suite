@@ -307,7 +307,8 @@ void CrtRenderer::renderThreadEntry()
             lastAnimRenderMs = nowMs;
         }
 
-        repaint();
+        // The message-thread timer presents completed frames. Calling
+        // Component::repaint from this worker can race a closing editor.
     }
 }
 

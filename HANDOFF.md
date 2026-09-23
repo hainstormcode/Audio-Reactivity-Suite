@@ -35,7 +35,8 @@ lyric_vst/
 - **JUCE 8.0.6** via `FetchContent` (JUCE 7 did not compile on macOS 26)
 - **Plugin formats:** VST3 + AU
 - **Shipping product:** `LyricVSTv2` by Hainstorm (`com.hainstorm.LyricVSTv2`, plugin code `LYV2`), intentionally distinct from the original `LyricVST`
-- **Plugin identity:** Company "Hainstorm" (HAIN), Plugin "LYRC"
+- **Visible branding:** `PLUGIN_NAME` is `LyricVST`, with the `LYRIC//VST` wordmark. The V2 bundle filename/ID and `LYV2` plugin code remain separate to protect the original plugin and retain V2 project compatibility; new export filenames use `LyricVST_...`
+- **Plugin identity:** Company "Hainstorm" (HAIN), Plugin "LYV2"
 - `EDITOR_WANTS_KEYBOARD_FOCUS TRUE`, `NEEDS_MIDI_INPUT TRUE`, `COPY_PLUGIN_AFTER_BUILD TRUE`
 - `LYRICVST_COPY_PLUGIN_AFTER_BUILD` can be set OFF for sandboxed/CI builds; it defaults ON for normal local installation
 - **FFmpeg linking:** `pkg-config` for libavcodec, libavformat, libswscale, libavutil. `find_library` resolves full paths. Linked to all format targets via foreach loop.
@@ -265,13 +266,17 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 ## PluginEditor — UI Layout and Flow
 
 ### Layout
-- Default size: 1080x780, resizable from 760x620 to 3280x2340
-- Custom `LyricLookAndFeel` provides the dark navy, mint, and periwinkle design system and rounded controls
-- A 58px header contains branding, presets, and preview quality
-- Four responsive cards contain lyric script, live preview, timing, and the scrollable look inspector
-- A 46px footer contains contextual guidance, timing reset, Focus Preview, and Export Video
-- **Fullscreen mode:** CRT fills entire bounds, all else hidden
+- Default size: 1280x820, resizable from 760x620 to 3280x2340; editor size is restored from project state
+- `LyricLookAndFeel` and the shared `LyricTheme` palette provide charcoal surfaces, lavender accents, restrained borders, consistent rounded controls, and visible keyboard focus
+- A 64px toolbar contains branding, preset selection/library/save actions, and Export video
+- At widths of 1100px and above, the workspace has a script rail, central 16:9 preview, and a focused design inspector; narrower windows combine Script/Design into one tabbed rail
+- Preview quality and Focus live in the preview header; low/mid/high audio meters sit below the video
+- A full-width timeline has adaptive time markings, selected/hovered cues, edge resize handles, zoom, and Fit. Fitted views remain fitted on resize; manual zoom is preserved
+- A 34px footer contains contextual timing guidance
+- **Focus mode:** Letterboxed 16:9 preview with an Exit focus control
 - **Export panel mode:** Replaces the workspace with a three-step Arm/Bounce/Deliver flow, export settings, live state, and cancel control
+- Export progress uses a non-animated bar painted directly from the current state, without JUCE's timer interpolation or an indeterminate sweep. During capture the DAW does not supply its bounce end time, so the bar shows stage completion while rendered time/frame counts show actual work; final audio mux progress advances the final stage
+- UI separator text is ASCII (slashes/hyphens). Deliberate symbols use explicit UTF-8 conversion or Unicode code points to avoid JUCE narrow-string mojibake
 
 ### Timer Callback (15 Hz)
 1. Pushes audio analysis to CRT renderer
@@ -290,7 +295,9 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 - Initial sync reads current values on wire
 
 ### Recording Mode
-- `lyricEditor.onDownArrowPressed` callback: captures DAW playhead time, calls `lyricManager.updateTiming(recordingIndex, time)`, increments recordingIndex
+- Start timing explicitly arms Down Arrow and Delete/Backspace shortcuts. Timing is recorded only during DAW playback, with focus on the editor, timeline, or lyric row selector—not a text field, slider, or menu
+- Down Arrow assigns the first untimed line at the DAW playhead; Delete/Backspace clears the selected line's timing. Clicking a lyric row also selects its timeline cue and updates the stopped preview
+- Opening the preset library disarms timing. Rendering and export continue independently of the editor window
 
 ---
 
@@ -298,16 +305,17 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ### Architecture
 - `juce::Viewport` containing a `listContent` component
-- Each row: `[NumberButton(32px)] [TextEditor(flex)] [DeleteButton(24px)]`
-- Special "+" add row at bottom
+- Each 38px row has a minimal number selector, timed-state dot, editable text, and a discreet delete control. Wider rails also show timestamps
+- Special "+" add row accepts a single line or a pasted multiline verse; blank pasted lines are skipped
+- Empty-state guidance and accessibility titles describe the controls. Dragging selects text rather than scrolling the viewport
 
 ### Key Handling
 - **RowKeyListener (on each TextEditor):** Down = select next + onDownArrowPressed. Up = select prev. Return = select next.
 - **AddRowKeyListener:** Up = select last event. Return = handleAddRowReturn. Down = swallowed.
-- **LyricLineEditorComponent::keyPressed (on component itself):** Down = select next + onDownArrowPressed. Up = select prev. Fires when no child has keyboard focus (e.g., after clicking number button).
+- With focus on the lyric row selector (not the text editor), the main editor's armed timing shortcuts handle cue recording
 
 ### Row Selection
-- `selectRow(row, focusEditor=true)`: Updates selectedRow, highlights number button (blue), optionally grabs keyboard focus on text editor
+- `selectRow(row, focusEditor=true)`: Updates selectedRow, highlights the row/number in lavender, optionally grabs keyboard focus on the text editor, and notifies the linked timeline
 - Number buttons are clickable: clicking calls `grabKeyboardFocus()` on the component (NOT the text editor), then `selectRow(idx, false)`
 - This means clicking a number selects the row for recording WITHOUT focusing the text editor, so spacebar goes to Ableton for playback
 
@@ -329,19 +337,16 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ## PropertyInspector — Visual Parameters
 
-8 sections with colored headers (40 sliders + 1 font selector):
-1. **Visual (6):** Glow, Bloom, Scanlines, CRT Warp, Noise, Chromatic
-2. **Typography (6):** Text Size, Brightness, Opacity, Color Hue, Color Sat, Letter Spacing + Font combo
-3. **CRT Static (2):** CRT Static, Static Bright
-4. **Movement (4):** Shake, Sensitivity, Camera Zoom, Camera Rotation
-5. **Audio Reactivity (4):** Bass Sens, Mid Sens, Treble Sens, Spectrum Influence
-6. **Background (4):** BG Bright, BG Rotation, BG Scale, BG Blur
-7. **Effects (9):** Shadow Offset X/Y, Shadow Blur, Shadow Brightness, Film Grain, Light Leak, Light Leak Hue, Line Spacing, Color Tint
-8. **Resonance (5):** Resonance Amount, Node Size, Line Width, Spring Stiff, Damping
+Five focused pages retain all 40 sliders and the typeface selector:
+1. **Typography:** size, brightness, opacity, hue, saturation, tracking, line height, typeface
+2. **Audio response:** master and band sensitivity, spectrum influence, glow, bloom
+3. **Motion:** shake, camera zoom/rotation, and resonance settings
+4. **CRT texture:** scanlines, curvature, noise, chromatic separation, static, film grain
+5. **Scene & light:** background, shadow, light-leak, and scene-tint settings
 
-Custom `NonScrollSlider` subclass ignores mouse wheel (prevents scroll interference in Viewport). Font selector with "Custom..." option triggers FileChooser for .ttf/.otf.
+Controls carry their page metadata; no parallel section-index arrays are required. Values use percentages or degrees where appropriate; hue sliders display a colour spectrum, and double-click restores defaults. `NonScrollSlider` forwards wheel gestures to the surrounding viewport instead of accidentally changing values.
 
-**Note:** Section layout uses hardcoded arrays (`sliderStarts`, `sliderCounts`, `fontCounts`) in paint(), getContentHeight(), and resized(). Must be updated when adding/removing sliders.
+The typeface selector uses `ParameterAttachment` to preserve the published 0..7 font automation range: values 0..5 are built-ins, and both 6 and legacy 7 display Custom. Host restoration never opens a chooser. A separate Choose font file action lets the user replace a custom font repeatedly; cancellation leaves the original value unchanged. The chosen path is saved as `custom_font_path` in project state.
 
 ---
 
@@ -377,4 +382,12 @@ Custom `NonScrollSlider` subclass ignores mouse wheel (prevents scroll interfere
 
 3. **Static font globals:** `customFontExists` and `customFontFileGlobal` are file-scope statics in CrtRenderer.cpp. The frame texture cache is now thread-local, but the selected custom font remains shared between plugin instances.
 
-4. **PropertyInspector hardcoded arrays:** Adding new sliders requires updating the parallel section arrays in `paint()`, `getContentHeight()`, and `resized()`.
+---
+
+## UI Verification Targets
+
+Configure with `LYRICVST_BUILD_TESTS=ON` and `LYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF` for local checks without installing a plugin.
+
+- `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `minimal`, `empty`, `design`, `react`, `motion`, `crt`, `scene`, `focus`, `export`, `export-custom`, `export-armed`, `presets`, and `save`
+- `LyricVSTEditorInteractions` (also registered with CTest) checks non-animated progress painting and direct value updates, clean UI text/branding, export navigation, saved preview quality, legacy font automation mapping and silent restoration, multiline lyric paste, linked selection, responsive timeline fitting, and safe teardown with preset overlays
+- `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass and verifies that a video file is produced, then removes its temporary output

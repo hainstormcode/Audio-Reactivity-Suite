@@ -19,6 +19,8 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
@@ -27,6 +29,8 @@ public:
     void setTotalDuration(double duration);
     void refreshEvents();
     void selectEvent(int index);
+    void fitToEvents();
+    void zoomBy(double factor, double anchorTime = -1.0);
 
     double getTimeAtX(int x) const;
     int getXAtTime(double time) const;
@@ -41,26 +45,47 @@ private:
     juce::ScrollBar horizontalScrollBar;
 
     double playheadTime = 0.0;
-    double totalDuration = 300.0;
+    double totalDuration = 30.0;
+    double requestedDuration = 0.0;
     double pixelsPerSecond = 10.0;
     double viewOffset = 0.0;
-    bool userIsZooming = false;
+    double autoFollowResumeMs = 0.0;
+    bool playheadMovedSinceLastTick = false;
+    bool fitViewActive = false;
+    int lastStateVersion = -1;
     int selectedEventIndex = -1;
+    int hoveredEventIndex = -1;
 
     enum class DragMode { None, MoveEvent, ResizeStart, ResizeEnd };
     DragMode dragMode = DragMode::None;
+    DragMode hoveredDragMode = DragMode::None;
     int dragEventIndex = -1;
     double dragStartTime = 0.0;
-    double dragOriginalValue = 0.0;
+    double dragOriginalStart = 0.0;
+    double dragOriginalDuration = 0.0;
+    bool dragChangedTiming = false;
 
-    static constexpr int trackHeight = 30;
-    static constexpr int headerHeight = 25;
-    static constexpr int minEventWidth = 20;
+    static constexpr int rulerHeight = 28;
+    static constexpr int scrollBarHeight = 14;
+    static constexpr int minEventWidth = 22;
     static constexpr double minEventDuration = 0.05;
 
+    juce::Rectangle<int> getRulerArea() const;
+    juce::Rectangle<int> getTrackArea() const;
+    juce::Rectangle<int> getLaneArea() const;
     juce::Rectangle<int> getEventBounds(int index) const;
     int getEventAtPosition(juce::Point<int> pos) const;
     DragMode getDragModeAtPosition(juce::Point<int> pos, int eventIndex) const;
+    void updateHover(juce::Point<int> position);
+    void updateMouseCursor();
+    void updateTimelineExtent();
+    void updateScrollBar();
+    void suspendAutoFollow();
+    double getProjectEndTime() const;
+    double getVisibleDuration() const;
+    double getMaxViewOffset() const;
+    double getMajorGridStep() const;
+    juce::String formatTime(double seconds, bool includeTenths = false) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TimelineComponent)
 };

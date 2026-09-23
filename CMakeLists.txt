@@ -29,6 +29,10 @@ juce_add_plugin(LyricVST
     PLUGIN_MANUFACTURER_CODE "HAIN"
     PLUGIN_CODE "LYV2"
     FORMATS VST3 AU
+    # The visible name is independent of the V2 bundle filename/ID, so the
+    # original LyricVST installation and existing V2 projects remain intact.
+    PLUGIN_NAME "LyricVST"
+    DESCRIPTION "LyricVST"
     PRODUCT_NAME "LyricVSTv2"
 )
 
@@ -135,4 +139,40 @@ if(LYRICVST_BUILD_TESTS)
         ${FFMPEG_LIBS}
     )
     target_compile_features(LyricVSTExporterSmoke PRIVATE cxx_std_20)
+
+    add_executable(LyricVSTEditorSnapshot Tests/EditorSnapshot.cpp)
+    target_include_directories(LyricVSTEditorSnapshot PRIVATE
+        ${AVCODEC_INCLUDE_DIRS}
+        ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS}
+        ${AVUTIL_INCLUDE_DIRS}
+    )
+    target_link_libraries(LyricVSTEditorSnapshot PRIVATE
+        LyricVST
+        juce::juce_audio_processors
+        juce::juce_audio_utils
+        juce::juce_gui_extra
+        ${FFMPEG_LIBS}
+    )
+    target_compile_features(LyricVSTEditorSnapshot PRIVATE cxx_std_20)
+
+    add_executable(LyricVSTEditorInteractions Tests/EditorInteractions.cpp)
+    target_include_directories(LyricVSTEditorInteractions PRIVATE
+        ${AVCODEC_INCLUDE_DIRS}
+        ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS}
+        ${AVUTIL_INCLUDE_DIRS}
+    )
+    target_link_libraries(LyricVSTEditorInteractions PRIVATE
+        LyricVST
+        juce::juce_audio_processors
+        juce::juce_audio_utils
+        juce::juce_gui_extra
+        ${FFMPEG_LIBS}
+    )
+    target_compile_features(LyricVSTEditorInteractions PRIVATE cxx_std_20)
+
+    enable_testing()
+    add_test(NAME LyricVSTEditorInteractions COMMAND LyricVSTEditorInteractions)
+    set_tests_properties(LyricVSTEditorInteractions PROPERTIES TIMEOUT 20)
 endif()

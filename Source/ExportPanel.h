@@ -5,6 +5,31 @@
 #include "VideoExporter.h"
 #include "CrtRenderer.h"
 
+#include <memory>
+
+// Paint the reported value directly. DAWs may starve the message thread during
+// an offline bounce, so neither an activity sweep nor timer interpolation is useful.
+class ExportProgressBar final : public juce::ProgressBar
+{
+public:
+    explicit ExportProgressBar(double& value) : juce::ProgressBar(value), displayedValue(value)
+    {
+        setPercentageDisplay(false);
+        setTitle("Export stage progress");
+        setTooltip("Shows export stages. The DAW does not report the total bounce length; rendered time and frames show the work completed.");
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        getLookAndFeel().drawProgressBar(g, *this, getWidth(), getHeight(), displayedValue, {});
+    }
+
+    void visibilityChanged() override {} // Intentionally no animation timer.
+
+private:
+    double& displayedValue;
+};
+
 class ExportPanel : public juce::Component,
                     private juce::Timer
 {
@@ -25,11 +50,13 @@ public:
 private:
     void timerCallback() override;
     void armExport();
+    void chooseDestination();
+    void showCompletedFile();
     void updateStateDisplay(const VideoExporter::ExportProgress& progress);
     void setControlsEnabled(bool enabled);
     VideoExporter::ExportSettings collectSettings() const;
     juce::String getOutputPath() const;
-    static juce::String formatTime(double seconds);
+    juce::String createTimestampedOutputPath(const juce::String& extension) const;
 
     juce::Label titleLabel;
     juce::Label subtitleLabel;
@@ -60,13 +87,17 @@ private:
 
     juce::TextButton backButton{"Back to editor"};
     juce::TextButton armButton{"Arm for DAW Export"};
+    juce::TextButton showInFinderButton{"Show in Finder"};
 
     double progressValue = 0.0;
-    juce::ProgressBar progressBar;
+    ExportProgressBar progressBar;
 
     LyricVSTAudioProcessor* processorPtr = nullptr;
     CrtParams crtParams;
     double audioSampleRate = 44100.0;
+    VideoExporter::State displayedState = VideoExporter::State::idle;
+    juce::String completedOutputPath;
+    std::unique_ptr<juce::FileChooser> fileChooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ExportPanel)
 };

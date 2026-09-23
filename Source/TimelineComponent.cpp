@@ -1,359 +1,758 @@
 #include "TimelineComponent.h"
 #include "LyricLookAndFeel.h"
 
+#include <array>
+#include <cmath>
+
+namespace
+{
+constexpr double minimumTimelineDuration = 30.0;
+constexpr double minimumZoom = 1.0;
+constexpr double maximumZoom = 400.0;
+constexpr double autoFollowDelayMs = 1200.0;
+}
+
 TimelineComponent::TimelineComponent(LyricManager& mgr)
     : lyricManager(mgr), horizontalScrollBar(false)
 {
-    horizontalScrollBar.setRangeLimits(0.0, totalDuration);
-    horizontalScrollBar.setCurrentRange(0.0, juce::jmin(30.0, totalDuration));
     horizontalScrollBar.addListener(this);
+    horizontalScrollBar.setColour(juce::ScrollBar::thumbColourId,
+                                  LyricTheme::muted.withAlpha(0.72f));
+    horizontalScrollBar.setColour(juce::ScrollBar::trackColourId,
+                                  LyricTheme::raised.withAlpha(0.72f));
     addAndMakeVisible(horizontalScrollBar);
+    setTitle("Lyric timing timeline");
+    setDescription("Drag lyric clips to adjust timing. Drag their edges to resize them.");
+    setWantsKeyboardFocus(true);
 
-    startTimerHz(30);
+    lastStateVersion = lyricManager.stateVersion.load();
+    updateTimelineExtent();
+    startTimerHz(15);
 }
 
 TimelineComponent::~TimelineComponent()
 {
+    stopTimer();
     horizontalScrollBar.removeListener(this);
 }
 
 void TimelineComponent::paint(juce::Graphics& g)
 {
-    auto bounds = getLocalBounds();
-    auto trackArea = bounds.withTrimmedTop(headerHeight)
-                           .withTrimmedBottom(20); // space for scrollbar
+    auto rulerArea = getRulerArea();
+    const auto trackArea = getTrackArea();
+    const auto laneArea = getLaneArea();
 
-    // Background
-    g.fillAll(juce::Colour(0xff0d131d));
+    g.fillAll(LyricTheme::canvas);
 
-    // Header background
-    g.setColour(LyricTheme::raised.withAlpha(0.72f));
-    g.fillRect(bounds.withHeight(headerHeight));
+    g.setColour(LyricTheme::raised.withAlpha(0.74f));
+    g.fillRect(rulerArea);
+    g.setColour(LyricTheme::border.withAlpha(0.72f));
+    g.drawHorizontalLine(rulerArea.getBottom() - 1, 0.0f, (float)getWidth());
 
-    // Draw time grid lines
-    g.setColour(LyricTheme::border.withAlpha(0.55f));
-    double visibleStart = viewOffset;
-    double visibleEnd = viewOffset + (double)trackArea.getWidth() / pixelsPerSecond;
+    if (trackArea.isEmpty())
+        return;
 
-    // Determine grid spacing
-    double gridStep = 1.0;
-    if (pixelsPerSecond < 5.0) gridStep = 10.0;
-    else if (pixelsPerSecond < 20.0) gridStep = 5.0;
-    else if (pixelsPerSecond < 50.0) gridStep = 2.0;
+    g.setColour(LyricTheme::panel.withAlpha(0.72f));
+    g.fillRoundedRectangle(laneArea.toFloat(), 7.0f);
+    g.setColour(LyricTheme::border.withAlpha(0.62f));
+    g.drawRoundedRectangle(laneArea.toFloat().reduced(0.5f), 7.0f, 1.0f);
 
-    double firstGrid = std::floor(visibleStart / gridStep) * gridStep;
-    for (double t = firstGrid; t <= visibleEnd; t += gridStep)
+    const double visibleStart = viewOffset;
+    const double visibleEnd = viewOffset + getVisibleDuration();
+    const double majorStep = getMajorGridStep();
+    const double minorStep = majorStep / 4.0;
+    const double firstTick = std::floor(visibleStart / minorStep) * minorStep;
+
+    for (double time = firstTick; time <= visibleEnd + minorStep * 0.25; time += minorStep)
     {
-        int x = trackArea.getX() + getXAtTime(t) - getXAtTime(visibleStart);
-        if (x >= trackArea.getX() && x <= trackArea.getRight())
-        {
-            g.drawLine((float)x, (float)trackArea.getY(),
-                       (float)x, (float)trackArea.getBottom(), 1.0f);
+        const int tickIndex = juce::roundToInt(time / minorStep);
+        const bool isMajor = (tickIndex % 4) == 0;
+        const float x = (float)trackArea.getX()
+                      + (float)((time - visibleStart) * pixelsPerSecond);
 
-            // Time label
-            int mins = (int)(t / 60.0);
-            double secs = t - mins * 60.0;
-            juce::String label = juce::String(mins) + ":" +
-                                 juce::String(secs, 1);
+        if (x < (float)trackArea.getX() - 1.0f || x > (float)trackArea.getRight() + 1.0f)
+            continue;
+
+        g.setColour(LyricTheme::border.withAlpha(isMajor ? 0.55f : 0.22f));
+        g.drawVerticalLine(juce::roundToInt(x),
+                           (float)rulerArea.getBottom() - (isMajor ? 9.0f : 5.0f),
+                           (float)trackArea.getBottom());
+
+        if (isMajor)
+        {
+            const bool showTenths = majorStep < 1.0;
+            const auto label = formatTime(juce::jmax(0.0, time), showTenths);
+            const int labelWidth = showTenths ? 54 : 46;
+            int labelX = juce::roundToInt(x) + 5;
+            if (labelX + labelWidth > rulerArea.getRight() - 68)
+                labelX = juce::roundToInt(x) - labelWidth - 5;
+
             g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(11.0f));
-            g.drawText(label, x - 20, trackArea.getY() - 14, 40, 14,
-                       juce::Justification::centred, false);
-            g.setColour(LyricTheme::border.withAlpha(0.55f));
+            g.setFont(juce::FontOptions(10.5f));
+            g.drawText(label, labelX, rulerArea.getY() + 4, labelWidth,
+                       rulerArea.getHeight() - 9,
+                       juce::Justification::centredLeft, false);
         }
     }
 
-    // Draw events
     const auto& events = lyricManager.getEvents();
-    for (int i = 0; i < (int)events.size(); ++i)
+    const int activeEvent = lyricManager.getActiveLyricIndex(playheadTime);
+
+    auto drawEvent = [&](int index)
     {
-        auto eventBounds = getEventBounds(i);
-        if (!eventBounds.intersects(trackArea)) continue;
+        if (index < 0 || index >= (int)events.size())
+            return;
 
-        const auto& ev = events[i];
+        const auto eventBounds = getEventBounds(index);
+        if (eventBounds.isEmpty() || !eventBounds.intersects(trackArea))
+            return;
 
-        // Event block
-        bool isHighlighted = (playheadTime >= ev.startTime &&
-                              (ev.duration <= 0 || playheadTime < ev.startTime + ev.duration));
+        const bool isSelected = index == selectedEventIndex;
+        const bool isHovered = index == hoveredEventIndex;
+        const bool isActive = index == activeEvent;
 
-        juce::Colour bgColour = isHighlighted
-            ? LyricTheme::accentBlue.withAlpha(0.85f)
-            : LyricTheme::raised;
-        juce::Colour borderColour = (i == selectedEventIndex)
-            ? LyricTheme::accent
-            : isHighlighted ? LyricTheme::accentBlue.brighter(0.18f)
-                            : LyricTheme::border;
+        auto fill = LyricTheme::raised;
+        auto outline = LyricTheme::border;
+        auto eventText = LyricTheme::text;
 
-        g.setColour(bgColour);
-        g.fillRoundedRectangle(eventBounds.toFloat(), 3.0f);
-
-        g.setColour(borderColour);
-        g.drawRoundedRectangle(eventBounds.toFloat(), 3.0f, 1.0f);
-
-        // Resize handles
-        g.setColour(LyricTheme::muted.withAlpha(0.8f));
-        g.fillRect(eventBounds.getX(), eventBounds.getY() + 4, 3, eventBounds.getHeight() - 8);
-        g.fillRect(eventBounds.getRight() - 3, eventBounds.getY() + 4, 3, eventBounds.getHeight() - 8);
-
-        // Text
-        if (eventBounds.getWidth() > 30)
+        if (isHovered)
         {
-            g.setColour(LyricTheme::text);
-            g.setFont(juce::FontOptions(12.0f));
-            g.drawText(ev.text, eventBounds.reduced(8, 0),
+            fill = fill.brighter(0.07f);
+            outline = LyricTheme::accentBlue.withAlpha(0.82f);
+        }
+        if (isSelected)
+        {
+            fill = LyricTheme::raised.overlaidWith(
+                LyricTheme::accentBlue.withAlpha(0.28f));
+            outline = LyricTheme::accentBlue;
+        }
+        if (isActive)
+        {
+            fill = LyricTheme::accent;
+            outline = LyricTheme::accent.brighter(0.12f);
+            eventText = LyricTheme::canvas;
+        }
+
+        auto eventRect = eventBounds.toFloat();
+        if (isSelected)
+        {
+            g.setColour(LyricTheme::accentBlue.withAlpha(0.13f));
+            g.fillRoundedRectangle(eventRect.expanded(3.0f, 3.0f), 7.0f);
+        }
+
+        g.setColour(fill);
+        g.fillRoundedRectangle(eventRect, 5.0f);
+        g.setColour(outline);
+        g.drawRoundedRectangle(eventRect.reduced(0.5f), 5.0f,
+                               isSelected ? 1.6f : 1.0f);
+
+        const bool showHandles = isSelected || isHovered;
+        if (showHandles && eventBounds.getWidth() >= 18)
+        {
+            g.setColour(eventText.withAlpha(0.62f));
+            const float handleTop = eventRect.getCentreY() - 7.0f;
+            g.fillRoundedRectangle(eventRect.getX() + 4.0f, handleTop,
+                                   2.0f, 14.0f, 1.0f);
+            g.fillRoundedRectangle(eventRect.getRight() - 6.0f, handleTop,
+                                   2.0f, 14.0f, 1.0f);
+        }
+
+        if (eventBounds.getWidth() >= 34)
+        {
+            auto textArea = eventBounds.reduced(showHandles ? 9 : 7, 0);
+            g.setColour(eventText);
+            g.setFont(juce::Font(juce::FontOptions(isSelected ? 11.5f : 11.0f,
+                                                   isSelected ? juce::Font::bold : juce::Font::plain)));
+            g.drawText(events[index].text, textArea,
                        juce::Justification::centredLeft, true);
         }
+        else
+        {
+            g.setColour(eventText.withAlpha(0.9f));
+            g.fillEllipse(eventRect.withSizeKeepingCentre(4.0f, 4.0f));
+        }
+    };
 
-        // Index number
-        g.setColour(LyricTheme::text.withAlpha(0.62f));
-        g.setFont(juce::FontOptions(9.0f));
-        g.drawText(juce::String(i + 1), eventBounds.reduced(2),
-                   juce::Justification::topRight, true);
-    }
+    // Selected events are painted last, so they remain legible when short events overlap.
+    for (int i = 0; i < (int)events.size(); ++i)
+        if (i != selectedEventIndex)
+            drawEvent(i);
+    drawEvent(selectedEventIndex);
 
-    // Draw playhead
-    int phX = trackArea.getX() + getXAtTime(playheadTime) - getXAtTime(viewOffset);
-    if (phX >= trackArea.getX() && phX <= trackArea.getRight())
+    const int playheadX = trackArea.getX()
+                        + juce::roundToInt((playheadTime - viewOffset) * pixelsPerSecond);
+    if (playheadX >= trackArea.getX() && playheadX <= trackArea.getRight())
     {
+        g.setColour(LyricTheme::danger.withAlpha(0.16f));
+        g.fillRect(playheadX - 2, trackArea.getY(), 5, trackArea.getHeight());
         g.setColour(LyricTheme::danger);
-        g.drawLine((float)phX, (float)trackArea.getY(),
-                   (float)phX, (float)trackArea.getBottom(), 2.0f);
+        g.drawVerticalLine(playheadX, (float)rulerArea.getBottom(),
+                           (float)trackArea.getBottom());
 
-        // Playhead triangle
-        juce::Path triangle;
-        triangle.addTriangle((float)(phX - 5), (float)trackArea.getY(),
-                             (float)(phX + 5), (float)trackArea.getY(),
-                             (float)phX, (float)(trackArea.getY() + 8));
-        g.fillPath(triangle);
+        juce::Path marker;
+        marker.addTriangle((float)playheadX - 5.0f, (float)rulerArea.getBottom(),
+                           (float)playheadX + 5.0f, (float)rulerArea.getBottom(),
+                           (float)playheadX, (float)rulerArea.getBottom() + 7.0f);
+        g.fillPath(marker);
     }
 
-    // Empty state
+    const auto playheadLabel = formatTime(playheadTime, true);
+    auto timeBadge = rulerArea.removeFromRight(64).reduced(4, 5);
+    g.setColour(LyricTheme::canvas.withAlpha(0.88f));
+    g.fillRoundedRectangle(timeBadge.toFloat(), 5.0f);
+    g.setColour(LyricTheme::text);
+    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    g.drawText(playheadLabel, timeBadge, juce::Justification::centred, false);
+
+    int timedCount = 0;
+    for (const auto& event : events)
+        if (event.startTime >= 0.0)
+            ++timedCount;
+
     if (events.empty())
     {
-        g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(14.0f));
-        g.drawText("Add lyrics, play the DAW, then tap ↓ to place each line",
-                   trackArea, juce::Justification::centred, true);
+        g.setColour(LyricTheme::text.withAlpha(0.88f));
+        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        g.drawText("Your timed lyrics will appear here", laneArea.reduced(16, 6),
+                   juce::Justification::centred, true);
+    }
+    else if (trackArea.getHeight() >= 84)
+    {
+        const int helperY = trackArea.getBottom() - 20;
+        g.setColour(LyricTheme::muted.withAlpha(0.9f));
+        g.setFont(juce::FontOptions(9.5f));
+        g.drawText("Drag to move / edges resize / double-click clears",
+                   trackArea.getX() + 8, helperY,
+                   juce::jmax(0, trackArea.getWidth() - 130), 16,
+                   juce::Justification::centredLeft, true);
+        g.drawText(juce::String(timedCount) + " / " + juce::String((int)events.size()) + " timed",
+                   trackArea.getRight() - 116, helperY, 108, 16,
+                   juce::Justification::centredRight, false);
     }
 }
 
 void TimelineComponent::resized()
 {
-    auto bounds = getLocalBounds();
-    auto bottomBar = bounds.removeFromBottom(20);
-    horizontalScrollBar.setBounds(bottomBar);
+    horizontalScrollBar.setBounds(getLocalBounds().removeFromBottom(scrollBarHeight)
+                                                  .reduced(6, 2));
+    if (fitViewActive)
+        fitToEvents();
+    else
+        updateScrollBar();
 }
 
 void TimelineComponent::timerCallback()
 {
-    // Auto-scroll to follow playhead during playback, but not when user is zooming
-    if (!userIsZooming)
+    bool needsRepaint = false;
+    const int currentStateVersion = lyricManager.stateVersion.load();
+    if (currentStateVersion != lastStateVersion)
     {
-        auto trackArea = getLocalBounds().withTrimmedTop(headerHeight).withTrimmedBottom(20);
-        double visibleEnd = viewOffset + (double)trackArea.getWidth() / pixelsPerSecond;
+        lastStateVersion = currentStateVersion;
+        updateTimelineExtent();
+        needsRepaint = true;
+    }
 
-        if (playheadTime > visibleEnd - 1.0)
+    const bool autoFollowAllowed = dragMode == DragMode::None
+                               && juce::Time::getMillisecondCounterHiRes() >= autoFollowResumeMs;
+    if (playheadMovedSinceLastTick && autoFollowAllowed)
+    {
+        const double visibleDuration = getVisibleDuration();
+        const double safeStart = viewOffset + visibleDuration * 0.10;
+        const double safeEnd = viewOffset + visibleDuration * 0.88;
+
+        if (playheadTime < safeStart || playheadTime > safeEnd)
         {
-            viewOffset = juce::jmax(0.0, playheadTime - (double)trackArea.getWidth() / pixelsPerSecond + 2.0);
-            horizontalScrollBar.setCurrentRange(viewOffset, horizontalScrollBar.getCurrentRangeSize());
+            viewOffset = juce::jlimit(0.0, getMaxViewOffset(),
+                                      playheadTime - visibleDuration * 0.18);
+            updateScrollBar();
         }
     }
 
-    repaint();
+    if (playheadMovedSinceLastTick)
+        needsRepaint = true;
+    playheadMovedSinceLastTick = false;
+
+    if (needsRepaint)
+        repaint();
 }
 
 void TimelineComponent::mouseDown(const juce::MouseEvent& e)
 {
-    auto trackArea = getLocalBounds().withTrimmedTop(headerHeight).withTrimmedBottom(20);
-    if (!trackArea.contains(e.getPosition())) return;
+    if (!getTrackArea().contains(e.getPosition()))
+        return;
 
-    int eventIdx = getEventAtPosition(e.getPosition());
-    if (eventIdx >= 0)
+    grabKeyboardFocus();
+    suspendAutoFollow();
+    updateHover(e.getPosition());
+
+    const int eventIndex = getEventAtPosition(e.getPosition());
+    if (eventIndex >= 0)
     {
-        selectedEventIndex = eventIdx;
+        selectedEventIndex = eventIndex;
         if (onEventSelected)
-            onEventSelected(eventIdx);
-        repaint();
+            onEventSelected(eventIndex);
 
-        dragMode = getDragModeAtPosition(e.getPosition(), eventIdx);
-        dragEventIndex = eventIdx;
+        dragMode = getDragModeAtPosition(e.getPosition(), eventIndex);
+        dragEventIndex = eventIndex;
         dragStartTime = getTimeAtX(e.getPosition().getX());
-        const auto& events = lyricManager.getEvents();
-        if (dragMode == DragMode::MoveEvent)
-            dragOriginalValue = events[eventIdx].startTime;
-        else if (dragMode == DragMode::ResizeStart)
-            dragOriginalValue = events[eventIdx].startTime;
-        else if (dragMode == DragMode::ResizeEnd)
-            dragOriginalValue = events[eventIdx].duration;
+        dragOriginalStart = lyricManager.getEvents()[eventIndex].startTime;
+        dragOriginalDuration = lyricManager.getEvents()[eventIndex].duration;
+        dragChangedTiming = false;
+        updateMouseCursor();
+        repaint();
+        return;
     }
-    else
-    {
-        // Click on empty space: move playhead
-        double clickTime = getTimeAtX(e.getPosition().getX());
-        setPlayheadPosition(clickTime);
-    }
+
+    dragMode = DragMode::None;
+    dragEventIndex = -1;
+    setPlayheadPosition(getTimeAtX(e.getPosition().getX()));
+    repaint();
 }
 
 void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 {
-    if (dragMode == DragMode::None || dragEventIndex < 0) return;
+    if (dragMode == DragMode::None || dragEventIndex < 0)
+        return;
 
     auto& events = lyricManager.getEditableEvents();
-    if (dragEventIndex >= (int)events.size()) return;
+    if (dragEventIndex >= (int)events.size())
+        return;
 
-    double currentTime = getTimeAtX(e.getPosition().getX());
-    double delta = currentTime - dragStartTime;
+    suspendAutoFollow();
+    const double currentTime = getTimeAtX(e.getPosition().getX());
+    const double delta = currentTime - dragStartTime;
 
     if (dragMode == DragMode::MoveEvent)
     {
-        double newTime = juce::jmax(0.0, dragOriginalValue + delta);
+        const double newTime = juce::jmax(0.0, dragOriginalStart + delta);
         if (onEventTimingChanged)
             onEventTimingChanged(dragEventIndex, newTime);
     }
     else if (dragMode == DragMode::ResizeEnd)
     {
-        double newDuration = juce::jmax(minEventDuration, dragOriginalValue + delta);
-        events[dragEventIndex].duration = newDuration;
+        events[dragEventIndex].duration = juce::jmax(minEventDuration,
+                                                     dragOriginalDuration + delta);
     }
     else if (dragMode == DragMode::ResizeStart)
     {
-        double newTime = juce::jmax(0.0, dragOriginalValue + delta);
+        const double originalEnd = dragOriginalStart
+                                 + juce::jmax(minEventDuration, dragOriginalDuration);
+        const double newTime = juce::jlimit(0.0, originalEnd - minEventDuration,
+                                            dragOriginalStart + delta);
         if (onEventTimingChanged)
             onEventTimingChanged(dragEventIndex, newTime);
+        events[dragEventIndex].duration = originalEnd - newTime;
     }
 
+    dragChangedTiming = true;
+    updateTimelineExtent();
     repaint();
 }
 
 void TimelineComponent::mouseUp(const juce::MouseEvent& e)
 {
+    if (dragChangedTiming
+        && (dragMode == DragMode::ResizeStart || dragMode == DragMode::ResizeEnd))
+    {
+        lyricManager.syncToState();
+        lastStateVersion = lyricManager.stateVersion.load();
+    }
+
     dragMode = DragMode::None;
     dragEventIndex = -1;
+    dragChangedTiming = false;
+    updateHover(e.getPosition());
+    updateMouseCursor();
 }
 
 void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
 {
-    auto trackArea = getLocalBounds().withTrimmedTop(headerHeight).withTrimmedBottom(20);
-    if (!trackArea.contains(e.getPosition())) return;
+    if (!getTrackArea().contains(e.getPosition()))
+        return;
 
-    int eventIdx = getEventAtPosition(e.getPosition());
-    if (eventIdx >= 0)
+    const int eventIndex = getEventAtPosition(e.getPosition());
+    if (eventIndex >= 0)
     {
-        // Double-click to clear the timing assignment
-        lyricManager.clearTiming(eventIdx);
-        selectedEventIndex = eventIdx;
+        lyricManager.clearTiming(eventIndex);
+        selectedEventIndex = eventIndex;
+        hoveredEventIndex = -1;
+        hoveredDragMode = DragMode::None;
+        updateMouseCursor();
+        updateTimelineExtent();
         repaint();
     }
+    else
+    {
+        fitToEvents();
+    }
+}
+
+void TimelineComponent::mouseMove(const juce::MouseEvent& e)
+{
+    updateHover(e.getPosition());
+}
+
+void TimelineComponent::mouseExit(const juce::MouseEvent&)
+{
+    if (hoveredEventIndex != -1)
+    {
+        hoveredEventIndex = -1;
+        hoveredDragMode = DragMode::None;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
+void TimelineComponent::mouseWheelMove(const juce::MouseEvent& e,
+                                       const juce::MouseWheelDetails& wheel)
+{
+    suspendAutoFollow();
+
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+    {
+        const double delta = (double)wheel.deltaY;
+        if (std::abs(delta) > 0.0001)
+        {
+            const double anchor = getTimeAtX(e.getPosition().getX());
+            zoomBy(std::pow(1.12, delta * 3.0), anchor);
+        }
+        return;
+    }
+
+    const double horizontalDelta = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) * 0.25
+                                 ? (double)wheel.deltaX
+                                 : (double)wheel.deltaY;
+    if (std::abs(horizontalDelta) <= 0.0001)
+        return;
+
+    fitViewActive = false;
+    viewOffset -= horizontalDelta * getVisibleDuration() * 0.16;
+    viewOffset = juce::jlimit(0.0, getMaxViewOffset(), viewOffset);
+    updateScrollBar();
+    repaint();
 }
 
 void TimelineComponent::scrollBarMoved(juce::ScrollBar* bar, double newRangeStart)
 {
-    viewOffset = newRangeStart;
+    if (bar != &horizontalScrollBar)
+        return;
+
+    suspendAutoFollow();
+    fitViewActive = false;
+    viewOffset = juce::jlimit(0.0, getMaxViewOffset(), newRangeStart);
     repaint();
-}
-
-void TimelineComponent::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
-{
-    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
-    {
-        userIsZooming = true;
-        double factor = wheel.deltaY > 0 ? 1.05 : 1.0 / 1.05;
-        pixelsPerSecond = juce::jlimit(1.0, 200.0, pixelsPerSecond * factor);
-
-        auto trackArea = getLocalBounds().withTrimmedTop(headerHeight).withTrimmedBottom(20);
-        double mouseTime = getTimeAtX(e.getPosition().getX());
-        viewOffset = mouseTime - (double)(e.getPosition().getX() - trackArea.getX()) / pixelsPerSecond;
-        viewOffset = juce::jmax(0.0, viewOffset);
-        horizontalScrollBar.setCurrentRange(viewOffset, (double)trackArea.getWidth() / pixelsPerSecond);
-        repaint();
-
-        // Reset flag after a short delay so timerCallback doesn't auto-scroll immediately
-        juce::Timer::callAfterDelay(500, [this]() { userIsZooming = false; });
-    }
-    else
-    {
-        viewOffset += wheel.deltaY * -5.0;
-        viewOffset = juce::jmax(0.0, viewOffset);
-        horizontalScrollBar.setCurrentRange(viewOffset, horizontalScrollBar.getCurrentRangeSize());
-        repaint();
-    }
 }
 
 void TimelineComponent::setPlayheadPosition(double timeInSeconds)
 {
-    playheadTime = timeInSeconds;
+    const double clampedTime = juce::jmax(0.0, timeInSeconds);
+    if (std::abs(clampedTime - playheadTime) > 0.0001)
+    {
+        playheadTime = clampedTime;
+        playheadMovedSinceLastTick = true;
+
+        if (playheadTime + 5.0 > totalDuration)
+        {
+            totalDuration = playheadTime + 10.0;
+            updateScrollBar();
+        }
+    }
 }
 
 void TimelineComponent::setTotalDuration(double duration)
 {
-    totalDuration = duration;
-    horizontalScrollBar.setRangeLimits(0.0, totalDuration);
+    requestedDuration = juce::jmax(0.0, duration);
+    updateTimelineExtent();
+    repaint();
 }
 
 void TimelineComponent::refreshEvents()
 {
+    const int eventCount = (int)lyricManager.getEvents().size();
+    if (selectedEventIndex >= eventCount)
+        selectedEventIndex = eventCount - 1;
+    if (hoveredEventIndex >= eventCount)
+        hoveredEventIndex = -1;
+
+    lastStateVersion = lyricManager.stateVersion.load();
+    updateTimelineExtent();
     repaint();
 }
 
 void TimelineComponent::selectEvent(int index)
 {
-    if (index >= 0 && index < (int)lyricManager.getEvents().size())
+    const auto& events = lyricManager.getEvents();
+    if (index < 0 || index >= (int)events.size())
     {
-        selectedEventIndex = index;
+        selectedEventIndex = -1;
         repaint();
+        return;
     }
+
+    selectedEventIndex = index;
+    if (events[index].startTime >= 0.0)
+    {
+        const double visibleDuration = getVisibleDuration();
+        if (events[index].startTime < viewOffset
+            || events[index].startTime > viewOffset + visibleDuration)
+        {
+            viewOffset = juce::jlimit(0.0, getMaxViewOffset(),
+                                      events[index].startTime - visibleDuration * 0.28);
+            updateScrollBar();
+        }
+    }
+    repaint();
+}
+
+void TimelineComponent::fitToEvents()
+{
+    const auto trackArea = getTrackArea();
+    if (trackArea.getWidth() <= 0)
+        return;
+
+    const double contentEnd = juce::jmax(10.0, getProjectEndTime() + 2.0);
+    fitViewActive = true;
+    pixelsPerSecond = juce::jlimit(minimumZoom, maximumZoom,
+                                   (double)trackArea.getWidth() / contentEnd);
+    viewOffset = 0.0;
+    suspendAutoFollow();
+    updateTimelineExtent();
+    repaint();
+}
+
+void TimelineComponent::zoomBy(double factor, double anchorTime)
+{
+    if (!std::isfinite(factor) || factor <= 0.0)
+        return;
+
+    const auto trackArea = getTrackArea();
+    if (trackArea.getWidth() <= 0)
+        return;
+
+    if (anchorTime < 0.0)
+        anchorTime = viewOffset + getVisibleDuration() * 0.5;
+
+    fitViewActive = false;
+    const double anchorPixel = (anchorTime - viewOffset) * pixelsPerSecond;
+    pixelsPerSecond = juce::jlimit(minimumZoom, maximumZoom,
+                                   pixelsPerSecond * factor);
+    viewOffset = anchorTime - anchorPixel / pixelsPerSecond;
+    viewOffset = juce::jlimit(0.0, getMaxViewOffset(), viewOffset);
+    suspendAutoFollow();
+    updateScrollBar();
+    repaint();
 }
 
 double TimelineComponent::getTimeAtX(int x) const
 {
-    auto trackArea = getLocalBounds().withTrimmedTop(headerHeight).withTrimmedBottom(20);
-    double relX = (double)(x - trackArea.getX());
-    return viewOffset + relX / pixelsPerSecond;
+    const auto trackArea = getTrackArea();
+    return viewOffset + (double)(x - trackArea.getX()) / pixelsPerSecond;
 }
 
 int TimelineComponent::getXAtTime(double time) const
 {
-    return (int)((time) * pixelsPerSecond);
+    return juce::roundToInt(time * pixelsPerSecond);
+}
+
+juce::Rectangle<int> TimelineComponent::getRulerArea() const
+{
+    return getLocalBounds().removeFromTop(juce::jmin(rulerHeight, getHeight()));
+}
+
+juce::Rectangle<int> TimelineComponent::getTrackArea() const
+{
+    auto area = getLocalBounds();
+    area.removeFromTop(juce::jmin(rulerHeight, area.getHeight()));
+    area.removeFromBottom(juce::jmin(scrollBarHeight, area.getHeight()));
+    return area;
+}
+
+juce::Rectangle<int> TimelineComponent::getLaneArea() const
+{
+    const auto trackArea = getTrackArea();
+    if (trackArea.isEmpty())
+        return {};
+
+    const bool hasGuidanceSpace = trackArea.getHeight() >= 84;
+    const int spaceForGuidance = hasGuidanceSpace ? 34 : 12;
+    const int desiredHeight = juce::jlimit(24, 54,
+                                           juce::jmax(24, trackArea.getHeight() - spaceForGuidance));
+    const int laneHeight = juce::jmin(desiredHeight, trackArea.getHeight());
+    const int idealY = trackArea.getCentreY() - laneHeight / 2
+                     - (hasGuidanceSpace ? 3 : 0);
+    const int laneY = juce::jlimit(trackArea.getY(), trackArea.getBottom() - laneHeight,
+                                     idealY);
+    return { trackArea.getX() + 4, laneY,
+             juce::jmax(0, trackArea.getWidth() - 8), laneHeight };
 }
 
 juce::Rectangle<int> TimelineComponent::getEventBounds(int index) const
 {
     const auto& events = lyricManager.getEvents();
-    if (index < 0 || index >= (int)events.size())
+    if (index < 0 || index >= (int)events.size() || events[index].startTime < 0.0)
         return {};
 
-    const auto& ev = events[index];
-    if (ev.startTime < 0.0)
+    const auto laneArea = getLaneArea();
+    if (laneArea.isEmpty())
         return {};
 
-    auto trackArea = getLocalBounds().withTrimmedTop(headerHeight).withTrimmedBottom(20);
-
-    int startX = (int)((ev.startTime - viewOffset) * pixelsPerSecond) + trackArea.getX();
-    int width = juce::jmax(minEventWidth, (int)(ev.duration * pixelsPerSecond));
-    if (ev.duration <= 0) width = juce::jmax(minEventWidth, (int)(1.0 * pixelsPerSecond));
-
-    return juce::Rectangle<int>(startX, trackArea.getY() + 2, width, trackHeight - 4);
+    const auto& event = events[index];
+    const int startX = getTrackArea().getX()
+                     + juce::roundToInt((event.startTime - viewOffset) * pixelsPerSecond);
+    const double visualDuration = event.duration > 0.0 ? event.duration : 1.0;
+    const int width = juce::jmax(minEventWidth,
+                                 juce::roundToInt(visualDuration * pixelsPerSecond));
+    return { startX, laneArea.getY() + 5, width,
+             juce::jmax(1, laneArea.getHeight() - 10) };
 }
 
-int TimelineComponent::getEventAtPosition(juce::Point<int> pos) const
+int TimelineComponent::getEventAtPosition(juce::Point<int> position) const
 {
     const auto& events = lyricManager.getEvents();
-    for (int i = (int)events.size() - 1; i >= 0; --i)
+    if (selectedEventIndex >= 0 && selectedEventIndex < (int)events.size()
+        && getEventBounds(selectedEventIndex).contains(position))
     {
-        if (getEventBounds(i).contains(pos))
-            return i;
+        return selectedEventIndex;
     }
+
+    for (int i = (int)events.size() - 1; i >= 0; --i)
+        if (getEventBounds(i).contains(position))
+            return i;
     return -1;
 }
 
 TimelineComponent::DragMode TimelineComponent::getDragModeAtPosition(
-    juce::Point<int> pos, int eventIndex) const
+    juce::Point<int> position, int eventIndex) const
 {
-    auto bounds = getEventBounds(eventIndex);
-    if (bounds.isEmpty()) return DragMode::None;
+    const auto bounds = getEventBounds(eventIndex);
+    if (bounds.isEmpty())
+        return DragMode::None;
 
-    int relX = pos.getX() - bounds.getX();
-    if (relX < 6) return DragMode::ResizeStart;
-    if (relX > bounds.getWidth() - 6) return DragMode::ResizeEnd;
+    const int relativeX = position.getX() - bounds.getX();
+    if (relativeX <= 7)
+        return DragMode::ResizeStart;
+    if (relativeX >= bounds.getWidth() - 8)
+        return DragMode::ResizeEnd;
     return DragMode::MoveEvent;
+}
+
+void TimelineComponent::updateHover(juce::Point<int> position)
+{
+    const int newHoveredEvent = getEventAtPosition(position);
+    const auto newHoverMode = newHoveredEvent >= 0
+                            ? getDragModeAtPosition(position, newHoveredEvent)
+                            : DragMode::None;
+
+    if (newHoveredEvent != hoveredEventIndex || newHoverMode != hoveredDragMode)
+    {
+        hoveredEventIndex = newHoveredEvent;
+        hoveredDragMode = newHoverMode;
+        updateMouseCursor();
+        repaint();
+    }
+}
+
+void TimelineComponent::updateMouseCursor()
+{
+    const auto mode = dragMode != DragMode::None ? dragMode : hoveredDragMode;
+    if (mode == DragMode::ResizeStart || mode == DragMode::ResizeEnd)
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+    else if (dragMode == DragMode::MoveEvent)
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+    else if (mode == DragMode::MoveEvent)
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    else
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+}
+
+void TimelineComponent::updateTimelineExtent()
+{
+    const double projectEnd = getProjectEndTime();
+    const double tailPadding = juce::jmax(5.0, getVisibleDuration() * 0.08);
+    totalDuration = juce::jmax(minimumTimelineDuration,
+                               juce::jmax(requestedDuration,
+                                          juce::jmax(projectEnd + tailPadding,
+                                                     playheadTime + 5.0)));
+    viewOffset = juce::jlimit(0.0, getMaxViewOffset(), viewOffset);
+    updateScrollBar();
+}
+
+void TimelineComponent::updateScrollBar()
+{
+    const double visibleDuration = getVisibleDuration();
+    if (visibleDuration <= 0.0)
+    {
+        horizontalScrollBar.setRangeLimits(0.0, totalDuration);
+        return;
+    }
+
+    const double rangeEnd = juce::jmax(totalDuration, visibleDuration);
+    viewOffset = juce::jlimit(0.0, juce::jmax(0.0, rangeEnd - visibleDuration),
+                              viewOffset);
+    horizontalScrollBar.setRangeLimits(0.0, rangeEnd);
+    horizontalScrollBar.setCurrentRange(viewOffset, visibleDuration,
+                                        juce::dontSendNotification);
+}
+
+void TimelineComponent::suspendAutoFollow()
+{
+    autoFollowResumeMs = juce::Time::getMillisecondCounterHiRes() + autoFollowDelayMs;
+}
+
+double TimelineComponent::getProjectEndTime() const
+{
+    double endTime = 0.0;
+    for (const auto& event : lyricManager.getEvents())
+    {
+        if (event.startTime < 0.0)
+            continue;
+        endTime = juce::jmax(endTime, event.startTime
+                                      + (event.duration > 0.0 ? event.duration : 1.0));
+    }
+    return endTime;
+}
+
+double TimelineComponent::getVisibleDuration() const
+{
+    return pixelsPerSecond > 0.0
+         ? (double)getTrackArea().getWidth() / pixelsPerSecond
+         : 0.0;
+}
+
+double TimelineComponent::getMaxViewOffset() const
+{
+    return juce::jmax(0.0, totalDuration - getVisibleDuration());
+}
+
+double TimelineComponent::getMajorGridStep() const
+{
+    static constexpr std::array<double, 16> steps {
+        0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0,
+        30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0
+    };
+    const double desiredSeconds = 82.0 / juce::jmax(minimumZoom, pixelsPerSecond);
+    for (const auto step : steps)
+        if (step >= desiredSeconds)
+            return step;
+    return steps.back();
+}
+
+juce::String TimelineComponent::formatTime(double seconds, bool includeTenths) const
+{
+    seconds = juce::jmax(0.0, seconds);
+    const int totalWholeSeconds = (int)std::floor(seconds);
+    const int hours = totalWholeSeconds / 3600;
+    const int minutes = (totalWholeSeconds / 60) % 60;
+    const int wholeSeconds = totalWholeSeconds % 60;
+
+    juce::String result;
+    if (hours > 0)
+        result = juce::String(hours) + ":" + juce::String(minutes).paddedLeft('0', 2)
+               + ":" + juce::String(wholeSeconds).paddedLeft('0', 2);
+    else
+        result = juce::String(minutes) + ":" + juce::String(wholeSeconds).paddedLeft('0', 2);
+
+    if (includeTenths && hours == 0)
+        result += "." + juce::String((int)std::floor(std::fmod(seconds, 1.0) * 10.0));
+    return result;
 }

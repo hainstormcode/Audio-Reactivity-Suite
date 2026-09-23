@@ -165,7 +165,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"crt_static", 1}, "CRT Static", 0.0f, 1.0f, 0.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"static_brightness", 1}, "Static Brightness", 0.0f, 1.0f, 0.3f));
 
-    // Font selection (0-5 maps to different fonts)
+    // 0-5 are built-in fonts; 6 is the persisted custom-font slot.
+    // Keep the published range so saved host automation retains its normalized values.
     params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"font_choice", 1}, "Font", 0, 7, 0));
 
     // Text Color

@@ -10,6 +10,20 @@
 #include "ResonanceEngine.h"
 #include "LyricLookAndFeel.h"
 
+class AudioMeterStrip final : public juce::Component
+{
+public:
+    void setLevels(float bass, float mid, float treble);
+    void setTransportRunning(bool running);
+    void paint(juce::Graphics&) override;
+
+private:
+    float bassLevel = 0.0f;
+    float midLevel = 0.0f;
+    float trebleLevel = 0.0f;
+    bool transportRunning = false;
+};
+
 class LyricVSTAudioProcessorEditor : public juce::AudioProcessorEditor,
                                      private juce::Timer,
                                      private juce::AudioProcessorValueTreeState::Listener,
@@ -49,6 +63,11 @@ private:
 
     // Timeline
     juce::TextButton clearTimingButton{"Clear Timing"};
+    juce::TextButton timingModeButton{"Start Timing"};
+    juce::TextButton timelineZoomOutButton{"-"};
+    juce::TextButton timelineFitButton{"Fit"};
+    juce::TextButton timelineZoomInButton{"+"};
+    bool timingModeActive = false;
 
     // Fullscreen preview
     juce::TextButton fullscreenButton{"Fullscreen"};
@@ -60,6 +79,7 @@ private:
     juce::TextButton savePresetButton{"Save"};
     juce::TextButton loadPresetButton{"Load"};
     juce::TextButton deletePresetButton{"Del"};
+    std::unique_ptr<juce::Component> presetOverlay;
 
     juce::Label statusLabel;
     
@@ -92,7 +112,14 @@ private:
     // Preview quality slider (top right)
     juce::Slider previewQualitySlider;
     juce::Label previewQualityLabel;
+    AudioMeterStrip audioMeters;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> previewQualityAttachment;
+
+    bool transportPlaying = false;
+    double transportTime = 0.0;
+    juce::TextButton scriptTabButton{"Script"};
+    juce::TextButton designTabButton{"Design"};
+    bool compactDesignPage = false;
 
     // Stub parameters (previously unused)
     std::atomic<float> bgRotationParam{0.0f};

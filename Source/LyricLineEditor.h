@@ -20,8 +20,26 @@ public:
 
     std::function<void()> onLyricsChanged;
     std::function<void()> onDownArrowPressed;
+    // Emitted when a lyric row is selected from this editor. This gives the
+    // timeline a safe way to mirror selections without coupling the widgets.
+    std::function<void(int)> onSelectionChanged;
 
 private:
+    class MinimalButton : public juce::Button
+    {
+    public:
+        enum class Kind { index, add, remove };
+
+        explicit MinimalButton(Kind buttonKind);
+        void paintButton(juce::Graphics&, bool isMouseOverButton,
+                         bool isButtonDown) override;
+        void setSelected(bool shouldBeSelected);
+
+    private:
+        Kind kind;
+        bool selected = false;
+    };
+
     class NavTextEditor : public juce::TextEditor
     {
     public:
@@ -32,11 +50,21 @@ private:
         void focusGained(juce::Component::FocusChangeType cause) override;
     };
 
+    class ListContentComponent : public juce::Component
+    {
+    public:
+        explicit ListContentComponent(LyricLineEditorComponent& editor) : owner(editor) {}
+        void paint(juce::Graphics&) override;
+
+    private:
+        LyricLineEditorComponent& owner;
+    };
+
     struct RowWidgets
     {
-        std::unique_ptr<juce::TextButton> numberBtn;
+        std::unique_ptr<MinimalButton> numberBtn;
         std::unique_ptr<NavTextEditor> textEditor;
-        std::unique_ptr<juce::TextButton> deleteBtn;
+        std::unique_ptr<MinimalButton> deleteBtn;
         int eventIndex = -1;
     };
 
@@ -45,13 +73,21 @@ private:
     void handleTextChange(int eventIndex);
     void handleDelete(int eventIndex);
     void handleAddRowReturn();
+    void handleAddRowTextChange();
+    void addLinesFromText(const juce::String& text);
     void handlePaste(int afterIndex, const juce::String& multilineText);
     void focusAddRow();
+    void setAddRowSelected();
     void updateRowHighlights();
     void setSelectedRowForEditor(int index);
+    void paintListContent(juce::Graphics&);
+    void updateAccessibilityForRow(int index);
+    int getFirstRowY() const;
+    int getRowY(int index) const;
+    static juce::String formatTimestamp(double seconds);
 
     juce::Viewport viewport;
-    juce::Component listContent;
+    ListContentComponent listContent;
 
     std::vector<RowWidgets> rows;
     RowWidgets addRowWidgets;
@@ -60,11 +96,13 @@ private:
     int selectedRow = 0;
     bool rebuilding = false;
 
-    static constexpr int rowHeight = 30;
-    static constexpr int rowGap = 4;
-    static constexpr int labelWidth = 34;
+    static constexpr int rowHeight = 38;
+    static constexpr int rowGap = 5;
+    static constexpr int labelWidth = 32;
+    static constexpr int statusWidth = 14;
     static constexpr int deleteBtnWidth = 28;
-    static constexpr int pad = 5;
+    static constexpr int emptyStateHeight = 78;
+    static constexpr int pad = 6;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricLineEditorComponent)
 };

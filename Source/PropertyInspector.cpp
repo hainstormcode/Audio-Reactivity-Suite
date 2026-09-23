@@ -14,7 +14,8 @@ PropertyInspector::PropertyInspector()
     pageSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
     pageSelector.setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
     pageSelector.setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
-    pageSelector.setTooltip("Choose a focused group of design controls");
+    pageSelector.setTitle("Design section");
+    pageSelector.setTooltip("Choose which part of the look to edit. All sections affect the same preview.");
     pageSelector.onChange = [this]
     {
         currentPage = (Page)pageSelector.getSelectedId();
@@ -25,53 +26,48 @@ PropertyInspector::PropertyInspector()
     };
 
     // Type
-    addSlider(Page::type, "text_size", "Size", "Lyric type size");
-    addSlider(Page::type, "text_brightness", "Brightness", "Brightness of the lyric text");
+    addSlider(Page::type, "text_size", "Size", "Lyric type size, scaled to the output frame", "TYPE & SPACING");
+    addSlider(Page::type, "tracking", "Letter width", "Expand or condense the lyric letterforms");
+    addSlider(Page::type, "line_spacing", "Line height", "Wrapped-line spacing as a multiple of the type size");
+    addSlider(Page::type, "text_brightness", "Brightness", "Brightness of the lyric text; 100% is the reference level", "COLOUR");
     addSlider(Page::type, "opacity", "Opacity", "Overall lyric opacity");
-    addSlider(Page::type, "text_hue", "Hue", "Lyric colour hue");
-    addSlider(Page::type, "text_saturation", "Saturation", "Lyric colour saturation");
-    addSlider(Page::type, "tracking", "Tracking", "Space between letters");
-    addSlider(Page::type, "line_spacing", "Line height", "Space between wrapped lyric lines");
+    addSlider(Page::type, "text_hue", "Hue", "Lyric colour. Raise Saturation to make the hue visible.");
+    addSlider(Page::type, "text_saturation", "Saturation", "Colour intensity; 0% keeps the lyric white");
     addFontSelector(Page::type, "font_choice", "Typeface");
 
     // Audio response
-    addSlider(Page::react, "sensitivity", "Master", "Overall audio-reactive intensity");
-    addSlider(Page::react, "bass_sens", "Bass", "Low-frequency response");
-    addSlider(Page::react, "mid_sens", "Mids", "Mid-frequency response");
-    addSlider(Page::react, "treble_sens", "Treble", "High-frequency response");
-    addSlider(Page::react, "spectrum_influence", "Spectrum", "How strongly the spectrum shapes motion");
-    addSlider(Page::react, "glow", "Glow", "Audio-reactive text glow");
+    addSlider(Page::react, "sensitivity", "Intensity", "Overall audio response; 1x is normal sensitivity", "RESPONSE");
+    addSlider(Page::react, "bass_sens", "Bass", "Low-frequency response; 1x is normal sensitivity");
+    addSlider(Page::react, "mid_sens", "Mids", "Mid-frequency response; 1x is normal sensitivity");
+    addSlider(Page::react, "treble_sens", "Treble", "High-frequency response; 1x is normal sensitivity");
+    addSlider(Page::react, "spectrum_influence", "Spectrum", "Blend from a steady effect at 0% to audio-shaped effects at 100%");
+    addSlider(Page::react, "glow", "Glow", "Audio-reactive text glow; values above 100% intensify the effect", "LIGHT");
     addSlider(Page::react, "bloom", "Bloom", "Highlight bloom around bright areas");
 
     // Motion
-    addSlider(Page::motion, "shake", "Shake", "Audio-driven camera shake");
-    addSlider(Page::motion, "camera_zoom", "Zoom", "Camera scale");
-    addSlider(Page::motion, "camera_rotation", "Rotation", "Camera rotation");
-    addSlider(Page::motion, "resonance_amount", "Resonance", "Animated resonance network amount");
-    addSlider(Page::motion, "resonance_node_size", "Node size", "Resonance point size");
-    addSlider(Page::motion, "resonance_line_width", "Line width", "Resonance connection width");
-    addSlider(Page::motion, "resonance_spring", "Spring", "Resonance spring stiffness");
-    addSlider(Page::motion, "resonance_damping", "Damping", "Resonance motion damping");
+    addSlider(Page::motion, "shake", "Shake", "Bass-driven camera movement. Adjust its response in Audio response.", "CAMERA");
+    addSlider(Page::motion, "camera_zoom", "Zoom", "Camera magnification; 1x shows the original framing");
+    addSlider(Page::motion, "camera_rotation", "Rotation", "Rotate the camera; 0 degrees is level");
 
     // CRT texture
-    addSlider(Page::crt, "scanlines", "Scanlines", "CRT scanline intensity");
+    addSlider(Page::crt, "scanlines", "Scanlines", "CRT scanline intensity", "SCREEN");
     addSlider(Page::crt, "warp", "Curvature", "CRT screen curvature");
-    addSlider(Page::crt, "noise", "Noise", "Fine analogue noise");
-    addSlider(Page::crt, "chromatic", "Chromatic", "RGB channel separation");
+    addSlider(Page::crt, "chromatic", "RGB split", "Separate the red, green and blue channels at edges");
+    addSlider(Page::crt, "noise", "Noise", "Fine analogue noise", "TEXTURE");
     addSlider(Page::crt, "crt_static", "Static", "CRT static amount");
     addSlider(Page::crt, "static_brightness", "Static level", "Static brightness");
     addSlider(Page::crt, "film_grain", "Film grain", "Cinematic grain texture");
 
     // Scene and light
-    addSlider(Page::scene, "bg_brightness", "Background", "Background brightness");
-    addSlider(Page::scene, "bg_rotation", "BG rotation", "Background rotation");
-    addSlider(Page::scene, "bg_scale", "BG scale", "Background scale");
-    addSlider(Page::scene, "bg_blur", "BG blur", "Background blur");
-    addSlider(Page::scene, "shadow_offset_x", "Shadow X", "Horizontal lyric shadow offset");
-    addSlider(Page::scene, "shadow_offset_y", "Shadow Y", "Vertical lyric shadow offset");
-    addSlider(Page::scene, "shadow_blur", "Shadow blur", "Lyric shadow softness");
-    addSlider(Page::scene, "shadow_brightness", "Shadow level", "Lyric shadow brightness");
-    addSlider(Page::scene, "light_leak", "Light leak", "Cinematic light-leak amount");
+    addSlider(Page::scene, "bg_brightness", "Brightness", "Background brightness", "BACKGROUND");
+    addSlider(Page::scene, "bg_rotation", "Rotation", "Background rotation");
+    addSlider(Page::scene, "bg_scale", "Scale", "Background magnification; 1x is the original scale");
+    addSlider(Page::scene, "bg_blur", "Blur", "Background blur");
+    addSlider(Page::scene, "shadow_offset_x", "Horizontal", "Horizontal lyric shadow offset in output pixels", "SHADOW");
+    addSlider(Page::scene, "shadow_offset_y", "Vertical", "Vertical lyric shadow offset in output pixels");
+    addSlider(Page::scene, "shadow_blur", "Softness", "Lyric shadow softness");
+    addSlider(Page::scene, "shadow_brightness", "Brightness", "Lyric shadow brightness");
+    addSlider(Page::scene, "light_leak", "Light leak", "Cinematic light-leak amount", "LIGHT & TINT");
     addSlider(Page::scene, "light_leak_hue", "Leak hue", "Light-leak colour");
     addSlider(Page::scene, "color_tint", "Scene tint", "Overall scene colour tint");
 
@@ -94,35 +90,28 @@ void PropertyInspector::paint(juce::Graphics& g)
                      descriptionHeight - 8, juce::Justification::topLeft, 2, 0.9f);
 
     int y = topPadding + selectorHeight + descriptionHeight;
-    int visibleIndex = 0;
-    for (const auto& entry : sliders)
+    forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
     {
-        if (entry->page != currentPage)
-            continue;
-
-        if ((visibleIndex & 1) != 0)
+        if (section.isNotEmpty())
         {
-            g.setColour(LyricTheme::raised.withAlpha(0.44f));
-            g.fillRoundedRectangle(4.0f, (float)y + 2.0f,
-                                   (float)getWidth() - 8.0f, (float)rowHeight - 4.0f, 5.0f);
+            g.setColour(LyricTheme::borderSoft);
+            g.drawHorizontalLine(y + 1, 9.0f, (float)getWidth() - 9.0f);
+            g.setColour(LyricTheme::subtle);
+            g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+            g.drawText(section, 9, y + 5, getWidth() - 18, sectionHeight - 6,
+                       juce::Justification::centredLeft);
+            y += sectionHeight;
         }
         y += rowHeight;
-        ++visibleIndex;
-    }
+    });
 
-    for (const auto& entry : fontEntries)
-    {
-        if (entry->page != currentPage)
-            continue;
-        if ((visibleIndex & 1) != 0)
-        {
-            g.setColour(LyricTheme::raised.withAlpha(0.44f));
-            g.fillRoundedRectangle(4.0f, (float)y + 2.0f,
-                                   (float)getWidth() - 8.0f, (float)rowHeight - 4.0f, 5.0f);
-        }
-        y += rowHeight;
-        ++visibleIndex;
-    }
+    g.setColour(LyricTheme::borderSoft);
+    g.drawHorizontalLine(y + 6, 9.0f, (float)getWidth() - 9.0f);
+    g.setColour(LyricTheme::subtle);
+    g.setFont(juce::FontOptions(10.0f));
+    g.drawFittedText("Click a value to type. Double-click a slider to reset.",
+                    9, y + 13, getWidth() - 18, interactionHintHeight - 13,
+                    juce::Justification::topLeft, 2, 1.0f);
 }
 
 void PropertyInspector::resized()
@@ -131,44 +120,44 @@ void PropertyInspector::resized()
     pageSelector.setBounds(8, topPadding, bounds.getWidth() - 16, selectorHeight);
 
     int y = topPadding + selectorHeight + descriptionHeight;
-    const int labelWidth = juce::jlimit(84, 104, bounds.getWidth() / 3);
-    auto placeControl = [&](juce::Label& label, juce::Component& control)
+    const int labelWidth = juce::jlimit(80, 96, bounds.getWidth() / 3);
+    forEachVisibleControl([&](juce::Label& label, juce::Component& control, const juce::String& section)
     {
-        label.setBounds(9, y + 8, labelWidth, 27);
-        control.setBounds(labelWidth + 14, y + 6,
-                          juce::jmax(40, bounds.getWidth() - labelWidth - 23), 31);
+        if (section.isNotEmpty())
+            y += sectionHeight;
+        label.setBounds(9, y + 6, labelWidth, 27);
+        control.setBounds(labelWidth + 14, y + 5,
+                          juce::jmax(40, bounds.getWidth() - labelWidth - 23), 30);
         y += rowHeight;
-    };
-
-    for (auto& entry : sliders)
-        if (entry->page == currentPage)
-            placeControl(*entry->labelComponent, *entry->slider);
-
-    for (auto& entry : fontEntries)
-        if (entry->page == currentPage)
-            placeControl(*entry->labelComponent, *entry->combo);
+    });
 }
 
 int PropertyInspector::getContentHeight() const
 {
-    return topPadding + selectorHeight + descriptionHeight
-         + getVisibleControlCount() * rowHeight + 8;
+    int height = topPadding + selectorHeight + descriptionHeight + interactionHintHeight + 8;
+    forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
+    {
+        height += rowHeight + (section.isNotEmpty() ? sectionHeight : 0);
+    });
+    return height;
 }
 
 void PropertyInspector::addSlider(Page page, const juce::String& paramId,
-                                  const juce::String& label, const juce::String& tooltip)
+                                  const juce::String& label, const juce::String& tooltip,
+                                  const juce::String& sectionHeading)
 {
     auto entry = std::make_unique<SliderEntry>();
     entry->page = page;
     entry->paramId = paramId;
     entry->label = label;
     entry->tooltip = tooltip;
+    entry->sectionHeading = sectionHeading;
 
     entry->labelComponent = std::make_unique<juce::Label>();
     entry->labelComponent->setText(label, juce::dontSendNotification);
     entry->labelComponent->setJustificationType(juce::Justification::centredLeft);
     entry->labelComponent->setFont(juce::FontOptions(11.5f));
-    entry->labelComponent->setColour(juce::Label::textColourId, LyricTheme::muted);
+    entry->labelComponent->setColour(juce::Label::textColourId, LyricTheme::text.withAlpha(0.82f));
     entry->labelComponent->setTooltip(tooltip);
 
     entry->slider = std::make_unique<NonScrollSlider>();
@@ -176,13 +165,14 @@ void PropertyInspector::addSlider(Page page, const juce::String& paramId,
     entry->slider->setDescription(tooltip);
     entry->slider->getProperties().set("hueTrack", paramId == "text_hue" || paramId == "light_leak_hue");
     entry->slider->setSliderStyle(juce::Slider::LinearHorizontal);
-    entry->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 49, 23);
+    entry->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 23);
     entry->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
     entry->slider->setColour(juce::Slider::thumbColourId, LyricTheme::text);
     entry->slider->setColour(juce::Slider::textBoxTextColourId, LyricTheme::text);
     entry->slider->setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::raised);
     entry->slider->setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
-    entry->slider->setTooltip(tooltip + " - Double-click to reset");
+    entry->slider->setTooltip(tooltip.trimEnd().trimCharactersAtEnd(".")
+                             + ". Click the value to type; double-click the slider to reset.");
 
     addAndMakeVisible(entry->labelComponent.get());
     addAndMakeVisible(entry->slider.get());
@@ -201,7 +191,7 @@ void PropertyInspector::addFontSelector(Page page, const juce::String& paramId,
     entry->labelComponent->setText(label, juce::dontSendNotification);
     entry->labelComponent->setJustificationType(juce::Justification::centredLeft);
     entry->labelComponent->setFont(juce::FontOptions(11.5f));
-    entry->labelComponent->setColour(juce::Label::textColourId, LyricTheme::muted);
+    entry->labelComponent->setColour(juce::Label::textColourId, LyricTheme::text.withAlpha(0.82f));
 
     entry->combo = std::make_unique<juce::ComboBox>();
     entry->combo->addItem("Default Sans", 1);
@@ -292,14 +282,22 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
         }
         entry->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             apvts, entry->paramId, *entry->slider);
-        const bool percentage = entry->slider->getMinimum() == 0.0 && entry->slider->getMaximum() == 1.0;
+        const bool percentage = (entry->slider->getMinimum() == 0.0 && entry->slider->getMaximum() == 1.0)
+                             || entry->paramId == "text_brightness" || entry->paramId == "glow";
         const bool degrees = entry->paramId.contains("rotation") || entry->paramId.contains("hue");
-        entry->slider->textFromValueFunction = [percentage, degrees](double value)
+        const bool multiplier = entry->paramId == "sensitivity" || entry->paramId.endsWith("_sens")
+                             || entry->paramId == "camera_zoom" || entry->paramId == "bg_scale"
+                             || entry->paramId == "line_spacing";
+        const bool pixels = entry->paramId == "shadow_offset_x" || entry->paramId == "shadow_offset_y";
+        entry->slider->textFromValueFunction = [percentage, degrees, multiplier, pixels](double value)
         {
             if (percentage) return juce::String(juce::roundToInt(value * 100.0)) + "%";
             if (degrees) return juce::String(juce::roundToInt(value)) + juce::String::charToString(0x00b0);
             if (std::abs(value) < 0.005) value = 0.0;
-            return juce::String(value, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+            const auto number = juce::String(value, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+            if (multiplier) return number + "x";
+            if (pixels) return juce::String(juce::roundToInt(value)) + " px";
+            return number;
         };
         entry->slider->valueFromTextFunction = [percentage](const juce::String& text)
         {
@@ -357,27 +355,28 @@ void PropertyInspector::updatePageVisibility()
     repaint();
 }
 
-int PropertyInspector::getVisibleControlCount() const
+void PropertyInspector::forEachVisibleControl(
+    const std::function<void(juce::Label&, juce::Component&, const juce::String&)>& visitor) const
 {
-    int count = 0;
-    for (const auto& entry : sliders)
-        if (entry->page == currentPage)
-            ++count;
+    // One traversal drives painting, child bounds and scroll height, keeping the
+    // section spacing consistent even in the narrow Design rail.
     for (const auto& entry : fontEntries)
         if (entry->page == currentPage)
-            ++count;
-    return count;
+            visitor(*entry->labelComponent, *entry->combo, "TYPEFACE");
+    for (const auto& entry : sliders)
+        if (entry->page == currentPage)
+            visitor(*entry->labelComponent, *entry->slider, entry->sectionHeading);
 }
 
 juce::String PropertyInspector::getPageDescription() const
 {
     switch (currentPage)
     {
-        case Page::type:   return "Shape the lyric type, colour and spacing.";
-        case Page::react:  return "Tune how the visual responds to each frequency band.";
-        case Page::motion: return "Compose camera movement and resonance behavior.";
-        case Page::crt:    return "Dial in analogue texture and screen character.";
-        case Page::scene:  return "Balance the background, shadows, tint and light.";
+        case Page::type:   return "Set the type first. Add colour with Hue and Saturation.";
+        case Page::react:  return "Play audio in your DAW to tune the response. Start with Intensity.";
+        case Page::motion: return "Frame with Zoom and Rotation. Add Shake for movement with the beat.";
+        case Page::crt:    return "Build an analogue look. Start low and layer the textures.";
+        case Page::scene:  return "Set the background, separate the lyric with shadow, then add light.";
     }
     return {};
 }

@@ -3,7 +3,6 @@
 #include <juce_opengl/juce_opengl.h>
 #include "LyricManager.h"
 #include "AudioAnalyzer.h"
-#include "ResonanceEngine.h"
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -46,11 +45,6 @@ struct CrtParams
     float lightLeak = 0.0f;
     float lightLeakHue = 30.0f;
     float lineSpacing = 1.2f;
-    float resonanceAmount = 0.0f;
-    float resonanceNodeSize = 4.0f;
-    float resonanceLineWidth = 1.5f;
-    float resonanceSpring = 0.5f;
-    float resonanceDamping = 0.3f;
 
     bool operator==(const CrtParams& o) const
     {
@@ -89,12 +83,7 @@ struct CrtParams
             && filmGrain == o.filmGrain
             && lightLeak == o.lightLeak
             && lightLeakHue == o.lightLeakHue
-            && lineSpacing == o.lineSpacing
-            && resonanceAmount == o.resonanceAmount
-            && resonanceNodeSize == o.resonanceNodeSize
-            && resonanceLineWidth == o.resonanceLineWidth
-            && resonanceSpring == o.resonanceSpring
-            && resonanceDamping == o.resonanceDamping;
+            && lineSpacing == o.lineSpacing;
     }
 };
 
@@ -122,9 +111,6 @@ public:
     void setRenderScale(float scale) { renderScale.store(scale); textureNeedsUpdate.store(true); }
     float getRenderScale() const { return renderScale.load(); }
     void setCustomFontFile(const juce::File& fontFile);
-    void setResonanceData(const std::vector<struct ResonanceNode>& nodes,
-                          const std::vector<std::pair<int, int>>& edges,
-                          float amount, float nodeSize, float lineWidth);
 
     juce::OpenGLContext openGLContext;
 
@@ -187,16 +173,6 @@ private:
 
     void requestRender();
     void renderThreadEntry();
-
-    // Resonance data
-    std::vector<ResonanceNode> resonanceNodes;
-    std::vector<std::pair<int, int>> resonanceEdges;
-    float resonanceAmount = 0.0f;
-    float resonanceNodeSize = 0.0f;
-    float resonanceLineWidth = 0.0f;
-    juce::CriticalSection resonanceLock;
-    int lastRenderWidth = 0;
-    int lastRenderHeight = 0;
 
     void rebuildTextTexture();
     void compileShader();

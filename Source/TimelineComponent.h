@@ -4,6 +4,7 @@
 #include "LyricManager.h"
 
 class TimelineComponent : public juce::Component,
+                          public juce::SettableTooltipClient,
                           public juce::Timer,
                           public juce::ScrollBar::Listener
 {

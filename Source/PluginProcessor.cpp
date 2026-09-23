@@ -192,13 +192,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     // Line Spacing
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"line_spacing", 1}, "Line Spacing", 0.5f, 3.0f, 1.2f));
 
-    // Resonance Animation
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"resonance_amount", 1}, "Resonance Amount", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"resonance_node_size", 1}, "Node Size", 1.0f, 20.0f, 4.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"resonance_line_width", 1}, "Line Width", 0.5f, 5.0f, 1.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"resonance_spring", 1}, "Spring Stiffness", 0.0f, 1.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"resonance_damping", 1}, "Spring Damping", 0.0f, 1.0f, 0.3f));
-
     return { params.begin(), params.end() };
 }
 
@@ -254,11 +247,6 @@ CrtParams LyricVSTAudioProcessor::getCurrentCrtParams() const
     result.lightLeak = value("light_leak", result.lightLeak);
     result.lightLeakHue = value("light_leak_hue", result.lightLeakHue);
     result.lineSpacing = value("line_spacing", result.lineSpacing);
-    result.resonanceAmount = value("resonance_amount", result.resonanceAmount);
-    result.resonanceNodeSize = value("resonance_node_size", result.resonanceNodeSize);
-    result.resonanceLineWidth = value("resonance_line_width", result.resonanceLineWidth);
-    result.resonanceSpring = value("resonance_spring", result.resonanceSpring);
-    result.resonanceDamping = value("resonance_damping", result.resonanceDamping);
     return result;
 }
 

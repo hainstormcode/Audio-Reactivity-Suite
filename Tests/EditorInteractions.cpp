@@ -1,5 +1,6 @@
 #include "../Source/PluginEditor.h"
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -201,6 +202,111 @@ void checkStaticExportProgress()
     std::cout << "Passed: static export progress and timer-independent updates\n";
 }
 
+void checkPublishedParameters(LyricVSTAudioProcessor& processor)
+{
+    // New controls must not silently shift the IDs/order of existing DAW automation.
+    constexpr std::array<const char*, 37> expectedIDs {
+        "glow", "bloom", "scanlines", "warp", "noise", "chromatic",
+        "bg_brightness", "bg_rotation", "bg_scale", "bg_blur",
+        "text_size", "text_brightness", "tracking", "opacity",
+        "shake", "camera_zoom", "camera_rotation", "sensitivity", "spectrum_influence",
+        "bass_sens", "mid_sens", "treble_sens", "color_tint", "crt_static", "static_brightness",
+        "font_choice", "text_hue", "text_saturation", "render_scale",
+        "shadow_offset_x", "shadow_offset_y", "shadow_blur", "shadow_brightness",
+        "film_grain", "light_leak", "light_leak_hue", "line_spacing"
+    };
+    const auto& parameters = processor.getParameters();
+    require(parameters.size() == (int)expectedIDs.size(),
+            "The processor does not expose exactly the 37 supported parameters");
+    for (int index = 0; index < parameters.size(); ++index)
+    {
+        auto* parameter = dynamic_cast<juce::AudioProcessorParameterWithID*>(parameters[index]);
+        require(parameter != nullptr && parameter->paramID == expectedIDs[(size_t)index],
+                "Published parameter IDs or order changed");
+        require(parameter->getParameterIndex() == index
+                    && processor.getAPVTS().getParameter(expectedIDs[(size_t)index]) == parameter,
+                "Host parameter indices and the parameter state disagree");
+    }
+    std::cout << "Passed: all 37 retained parameter IDs and host automation order\n";
+}
+
+void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
+{
+    LyricLookAndFeel lookAndFeel;
+    PropertyInspector inspector;
+    inspector.setLookAndFeel(&lookAndFeel);
+    inspector.attachToParameters(processor.getAPVTS());
+    inspector.setVisible(true);
+    inspector.setSize(254, inspector.getContentHeight());
+
+    auto* page = findComponent<juce::ComboBox>(inspector, [](auto& combo)
+    {
+        return combo.getTitle() == "Design section";
+    });
+    require(page != nullptr && page->getNumItems() == 5,
+            "The inspector's five Design sections were not found");
+    constexpr std::array<int, 5> sliderCounts { 7, 7, 3, 7, 11 };
+    for (int pageID = 1; pageID <= 5; ++pageID)
+    {
+        page->setSelectedId(pageID, juce::sendNotificationSync);
+        require(inspector.getWidth() == 254 && inspector.getHeight() == inspector.getContentHeight(),
+                "Changing Design sections did not update the narrow inspector's content height");
+        std::vector<juce::Rectangle<int>> occupied;
+        int sliderCount = 0;
+        int lastControlBottom = 0;
+        for (auto* child : inspector.getChildren())
+        {
+            if (!child->isVisible())
+                continue;
+            const auto bounds = child->getBounds();
+            require(!bounds.isEmpty() && inspector.getLocalBounds().contains(bounds),
+                    "A visible Design control is outside the narrow inspector's content bounds");
+            for (const auto& previous : occupied)
+                require(!bounds.intersects(previous), "Visible Design controls overlap in the narrow rail");
+            occupied.push_back(bounds);
+            lastControlBottom = juce::jmax(lastControlBottom, bounds.getBottom());
+            if (dynamic_cast<juce::Slider*>(child) != nullptr)
+                ++sliderCount;
+        }
+        require(sliderCount == sliderCounts[(size_t)(pageID - 1)],
+                "A Design page contains missing or obsolete effect controls");
+        require(inspector.getContentHeight() >= lastControlBottom + 25,
+                "The Design interaction hint is outside the scrollable content");
+        checkComponentUiText(inspector);
+    }
+
+    const auto checkUnit = [&](int pageID, const juce::String& title, double rawValue,
+                               const juce::String& expectedText, const juce::String& typedNumber,
+                               double expectedTypedValue)
+    {
+        page->setSelectedId(pageID, juce::sendNotificationSync);
+        auto* slider = findComponent<juce::Slider>(inspector, [&title](auto& candidate)
+        {
+            return candidate.isVisible() && candidate.getTitle() == title;
+        });
+        require(slider != nullptr && (bool)slider->textFromValueFunction
+                    && (bool)slider->valueFromTextFunction,
+                "A Design slider is missing its value formatter or parser");
+        const auto formatted = slider->textFromValueFunction(rawValue);
+        require(formatted == expectedText, "A Design slider displayed the wrong value or unit");
+        require(std::abs(slider->valueFromTextFunction(formatted) - rawValue) < 0.000001,
+                "A displayed Design value cannot round-trip back to its raw parameter value");
+        require(std::abs(slider->valueFromTextFunction(typedNumber) - expectedTypedValue) < 0.000001,
+                "Typing a Design value without the suffix changed its unit meaning");
+    };
+    checkUnit(1, "Opacity", 0.37, "37%", "42", 0.42);
+    checkUnit(1, "Brightness", 1.25, "125%", "150", 1.5);
+    checkUnit(2, "Glow", 1.75, "175%", "250", 2.5);
+    checkUnit(2, "Bass", 1.42, "1.42x", "0.8", 0.8);
+    checkUnit(3, "Zoom", 1.25, "1.25x", "1.5", 1.5);
+    checkUnit(3, "Rotation", -45.0, "-45" + juce::String::charToString(0x00b0), "90", 90.0);
+    checkUnit(5, "Horizontal", -12.0, "-12 px", "8", 8.0);
+    checkUnit(5, "Vertical", 9.0, "9 px", "-7", -7.0);
+
+    inspector.setLookAndFeel(nullptr);
+    std::cout << "Passed: five narrow Design layouts, supported controls, and percent/scale/angle/pixel units\n";
+}
+
 class EditorInteractionChecks final : private juce::Timer
 {
 public:
@@ -262,10 +368,22 @@ private:
     {
         checkStaticExportProgress();
         processor.prepareToPlay(48000.0, 512);
+        checkPublishedParameters(processor);
+        checkInspectorLayoutAndUnits(processor);
         auto* previewQuality = processor.getAPVTS().getParameter("render_scale");
         require(previewQuality != nullptr, "Preview quality parameter was not found");
         previewQuality->setValueNotifyingHost(previewQuality->convertTo0to1(0.75f));
         createEditor();
+
+        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
+        require(welcome != nullptr && welcome->isVisible() && !welcome->getBounds().isEmpty(),
+                "An empty project does not show its first-use preview guidance");
+        auto* addLyrics = findComponent<juce::TextButton>(*welcome, [](auto& button)
+        {
+            return button.getButtonText() == "Add lyrics";
+        });
+        require(addLyrics != nullptr && addLyrics->isVisible() && (bool)addLyrics->onClick,
+                "First-use preview guidance has no actionable Add lyrics button");
 
         auto* qualitySlider = findComponent<juce::Slider>(*editor, [](auto& slider)
         {
@@ -421,6 +539,10 @@ private:
         require(events[0].text == "First lyric" && events[1].text == "Second lyric"
                     && events[2].text == "Third lyric",
                 "Multiline paste changed the lyric order or retained blank lines");
+        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
+        require(welcome != nullptr && !welcome->isVisible(),
+                "First-use guidance still covers the preview after lyrics were added");
+        std::cout << "Passed: empty-project guidance yields to the lyric preview after paste\n";
 
         auto* lyricEditor = findComponent<LyricLineEditorComponent>(*editor,
                                                                    [](auto&) { return true; });

@@ -55,6 +55,7 @@ private:
     void showCompletedFile();
     void updateStateDisplay(const VideoExporter::ExportProgress& progress);
     void setControlsEnabled(bool enabled);
+    void updateSettingsSummary();
     VideoExporter::ExportSettings collectSettings() const;
     juce::String getOutputPath() const;
     juce::String createTimestampedOutputPath(const juce::String& extension) const;
@@ -63,6 +64,8 @@ private:
     juce::Label subtitleLabel;
     juce::Label stateLabel;
     juce::Label stateDetailLabel;
+    juce::Label settingsSummary;
+    juce::Label qualityHint;
 
     juce::ComboBox resolutionBox;
     juce::Label resolutionLabel;

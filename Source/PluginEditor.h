@@ -7,8 +7,8 @@
 #include "ExportPanel.h"
 #include "PresetManager.h"
 #include "LyricLineEditor.h"
-#include "ResonanceEngine.h"
 #include "LyricLookAndFeel.h"
+#include "PreviewWelcome.h"
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
 {
@@ -50,6 +50,7 @@ private:
     // Top panel: CRT preview + lyrics input
     LyricLineEditorComponent lyricEditor;
     CrtRenderer crtRenderer;
+    PreviewWelcome previewWelcome;
     
     // Bottom panel: Timeline + Inspector
     TimelineComponent timeline;
@@ -146,16 +147,6 @@ private:
     std::atomic<float> lightLeakHueParam{30.0f};
     std::atomic<float> lineSpacingParam{1.2f};
 
-    // Resonance animation
-    std::atomic<float> resonanceAmountParam{0.0f};
-    std::atomic<float> resonanceNodeSizeParam{4.0f};
-    std::atomic<float> resonanceLineWidthParam{1.5f};
-    std::atomic<float> resonanceSpringParam{0.5f};
-    std::atomic<float> resonanceDampingParam{0.3f};
-
-    ResonanceEngine resonanceEngine;
-    juce::String lastResonanceText;
-
     void updateCrtParams();
     CrtParams getCurrentCrtParams();
     void wireParameters();
@@ -163,6 +154,7 @@ private:
     void loadPreset(const VisualPreset& preset);
     void openPresetDialog(bool saveMode);
     void setTimingArmed(bool armed);
+    void updatePreviewVisibility();
     void showCrt() { crtRenderer.setVisible(true); }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessorEditor)

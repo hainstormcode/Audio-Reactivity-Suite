@@ -47,6 +47,7 @@ private:
         juce::String paramId;
         juce::String label;
         juce::String tooltip;
+        juce::String sectionHeading;
         Page page = Page::type;
         std::unique_ptr<juce::Slider> slider;
         std::unique_ptr<juce::Label> labelComponent;
@@ -72,15 +73,18 @@ private:
     std::vector<std::unique_ptr<FontEntry>> fontEntries;
 
     void addSlider(Page page, const juce::String& paramId, const juce::String& label,
-                   const juce::String& tooltip = {});
+                   const juce::String& tooltip = {}, const juce::String& sectionHeading = {});
     void addFontSelector(Page page, const juce::String& paramId, const juce::String& label);
     void updatePageVisibility();
-    int getVisibleControlCount() const;
+    void forEachVisibleControl(const std::function<void(juce::Label&, juce::Component&,
+                                                       const juce::String&)>& visitor) const;
     juce::String getPageDescription() const;
 
     static constexpr int selectorHeight = 34;
-    static constexpr int descriptionHeight = 38;
-    static constexpr int rowHeight = 43;
+    static constexpr int descriptionHeight = 44;
+    static constexpr int sectionHeight = 24;
+    static constexpr int rowHeight = 40;
+    static constexpr int interactionHintHeight = 38;
     static constexpr int topPadding = 4;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PropertyInspector)

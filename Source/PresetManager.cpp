@@ -61,11 +61,6 @@ void PresetManager::loadPresets()
                 p.lightLeakHue = (float)xml->getDoubleAttribute("lightLeakHue", 30.0);
                 p.colorTint = (float)xml->getDoubleAttribute("colorTint", 0.0);
                 p.lineSpacing = (float)xml->getDoubleAttribute("lineSpacing", 1.2);
-                p.resonanceAmount = (float)xml->getDoubleAttribute("resonanceAmount", 0.0);
-                p.resonanceNodeSize = (float)xml->getDoubleAttribute("resonanceNodeSize", 4.0);
-                p.resonanceLineWidth = (float)xml->getDoubleAttribute("resonanceLineWidth", 1.5);
-                p.resonanceSpring = (float)xml->getDoubleAttribute("resonanceSpring", 0.5);
-                p.resonanceDamping = (float)xml->getDoubleAttribute("resonanceDamping", 0.3);
                 presets.push_back(p);
             }
         }
@@ -116,11 +111,6 @@ void PresetManager::savePreset(const VisualPreset& preset)
     xml.setAttribute("lightLeakHue", (double)preset.lightLeakHue);
     xml.setAttribute("colorTint", (double)preset.colorTint);
     xml.setAttribute("lineSpacing", (double)preset.lineSpacing);
-    xml.setAttribute("resonanceAmount", (double)preset.resonanceAmount);
-    xml.setAttribute("resonanceNodeSize", (double)preset.resonanceNodeSize);
-    xml.setAttribute("resonanceLineWidth", (double)preset.resonanceLineWidth);
-    xml.setAttribute("resonanceSpring", (double)preset.resonanceSpring);
-    xml.setAttribute("resonanceDamping", (double)preset.resonanceDamping);
 
     xml.writeTo(file);
 

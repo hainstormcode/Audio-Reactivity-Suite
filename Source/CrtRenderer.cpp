@@ -487,18 +487,6 @@ void CrtRenderer::setCustomFontFile(const juce::File& fontFile)
     }
 }
 
-void CrtRenderer::setResonanceData(const std::vector<ResonanceNode>& nodes,
-                                    const std::vector<std::pair<int, int>>& edges,
-                                    float amount, float nodeSize, float lineWidth)
-{
-    juce::CriticalSection::ScopedLockType lock(resonanceLock);
-    resonanceNodes = nodes;
-    resonanceEdges = edges;
-    resonanceAmount = amount;
-    resonanceNodeSize = nodeSize;
-    resonanceLineWidth = lineWidth;
-}
-
 // ============================================================
 // Software rendering - pixel-accurate GLSL re-implementation
 // ============================================================
@@ -858,12 +846,6 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
     // latest frame, so heavy software rendering can't block slider drags.
     requestRender();
 
-    CrtParams overlayParams;
-    {
-        juce::CriticalSection::ScopedLockType lock(paramLock);
-        overlayParams = params;
-    }
-
     juce::Image frameToDraw;
     {
         juce::CriticalSection::ScopedLockType lock(frameLock);
@@ -872,47 +854,8 @@ void CrtRenderer::paintSoftware(juce::Graphics& g)
 
     if (frameToDraw.isValid())
     {
-        lastRenderWidth = frameToDraw.getWidth();
-        lastRenderHeight = frameToDraw.getHeight();
         g.setOpacity(1.0f);
         g.drawImage(frameToDraw, bounds.toFloat());
-    }
-
-    // Draw resonance overlay
-    {
-        juce::CriticalSection::ScopedLockType lock(resonanceLock);
-        if (resonanceAmount > 0.01f && !resonanceNodes.empty())
-        {
-            float textColorR, textColorG, textColorB;
-            hwHsv2rgb(overlayParams.textHue / 360.0f, overlayParams.textSaturation, 1.0f,
-                      textColorR, textColorG, textColorB);
-
-            // Draw edges as lines
-            g.setColour(juce::Colour::fromFloatRGBA(textColorR * 0.6f, textColorG * 0.6f, textColorB * 0.6f,
-                                                     0.4f * resonanceAmount));
-            for (auto& [a, b] : resonanceEdges)
-            {
-                if (a < (int)resonanceNodes.size() && b < (int)resonanceNodes.size())
-                {
-                    float x1 = resonanceNodes[a].x * bounds.getWidth() / (float)(lastRenderWidth > 0 ? lastRenderWidth : 1);
-                    float y1 = resonanceNodes[a].y * bounds.getHeight() / (float)(lastRenderHeight > 0 ? lastRenderHeight : 1);
-                    float x2 = resonanceNodes[b].x * bounds.getWidth() / (float)(lastRenderWidth > 0 ? lastRenderWidth : 1);
-                    float y2 = resonanceNodes[b].y * bounds.getHeight() / (float)(lastRenderHeight > 0 ? lastRenderHeight : 1);
-                    g.drawLine(x1, y1, x2, y2, resonanceLineWidth * 0.5f);
-                }
-            }
-
-            // Draw nodes as circles
-            float nodeRadius = resonanceNodeSize * 0.5f;
-            g.setColour(juce::Colour::fromFloatRGBA(textColorR, textColorG, textColorB,
-                                                     0.7f * resonanceAmount));
-            for (auto& node : resonanceNodes)
-            {
-                float nx = node.x * bounds.getWidth() / (float)(lastRenderWidth > 0 ? lastRenderWidth : 1);
-                float ny = node.y * bounds.getHeight() / (float)(lastRenderHeight > 0 ? lastRenderHeight : 1);
-                g.fillEllipse(nx - nodeRadius, ny - nodeRadius, nodeRadius * 2.0f, nodeRadius * 2.0f);
-            }
-        }
     }
 }
 

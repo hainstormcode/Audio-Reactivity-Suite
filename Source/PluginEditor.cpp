@@ -174,6 +174,16 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // CRT preview - added directly, no viewport wrapper
     addAndMakeVisible(crtRenderer);
+    addAndMakeVisible(previewWelcome);
+    previewWelcome.onAddLyrics = [this]
+    {
+        previewFullscreen = false;
+        fullscreenButton.setButtonText("Focus");
+        compactDesignPage = false;
+        resized();
+        lyricEditor.selectRow(lyricEditor.getNumEventRows());
+        repaint();
+    };
 
     // Lyric line editor
     addAndMakeVisible(lyricEditor);
@@ -183,6 +193,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     {
         localLyricChange = true;
         timeline.refreshEvents();
+        updatePreviewVisibility();
         if (!transportPlaying)
         {
             const auto& events = processor.getLyricManager().getEvents();
@@ -327,7 +338,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // Clear all timing button (subtle, bottom-left)
     addAndMakeVisible(clearTimingButton);
-    clearTimingButton.setButtonText("Clear");
+    clearTimingButton.setButtonText("Clear timing");
     clearTimingButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
     clearTimingButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
     clearTimingButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::raised);
@@ -419,8 +430,7 @@ LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
                                         "bass_sens","mid_sens","treble_sens","color_tint",
                                         "shadow_offset_x","shadow_offset_y","shadow_blur","shadow_brightness",
                                         "film_grain","light_leak","light_leak_hue",
-                                        "line_spacing",
-                                        "resonance_amount","resonance_node_size","resonance_line_width","resonance_spring","resonance_damping"};
+                                        "line_spacing"};
     for (auto& id : paramIds)
         apvts.removeParameterListener(id, this);
 
@@ -868,11 +878,6 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             p.filmGrain = editor->filmGrainParam.load();
             p.lightLeak = editor->lightLeakParam.load(); p.lightLeakHue = editor->lightLeakHueParam.load();
             p.colorTint = editor->colorTintParam.load(); p.lineSpacing = editor->lineSpacingParam.load();
-            p.resonanceAmount = editor->resonanceAmountParam.load();
-            p.resonanceNodeSize = editor->resonanceNodeSizeParam.load();
-            p.resonanceLineWidth = editor->resonanceLineWidthParam.load();
-            p.resonanceSpring = editor->resonanceSpringParam.load();
-            p.resonanceDamping = editor->resonanceDampingParam.load();
             editor->presetManager.savePreset(p);
             editor->refreshPresetList();
             int id = 1;
@@ -940,10 +945,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
                 p.shadowBlur = preset->shadowBlur; p.shadowBrightness = preset->shadowBrightness;
                 p.filmGrain = preset->filmGrain; p.lightLeak = preset->lightLeak;
                 p.lightLeakHue = preset->lightLeakHue; p.colorTint = preset->colorTint;
-                p.lineSpacing = preset->lineSpacing; p.resonanceAmount = preset->resonanceAmount;
-                p.resonanceNodeSize = preset->resonanceNodeSize;
-                p.resonanceLineWidth = preset->resonanceLineWidth;
-                p.resonanceSpring = preset->resonanceSpring; p.resonanceDamping = preset->resonanceDamping;
+                p.lineSpacing = preset->lineSpacing;
             }
             previewImage = juce::Image(juce::Image::RGB, 320, 180, true);
             juce::Graphics previewGraphics(previewImage);
@@ -1101,7 +1103,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     if (!regions.compact)
         drawSectionTitle(g, regions.inspectorCard, "Design");
     drawSectionTitle(g, regions.timelineCard, "Timeline",
-                     juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 326);
+                     juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 358);
 
     // Quiet status strip
     g.setColour(LyricTheme::panel);
@@ -1119,9 +1121,10 @@ void LyricVSTAudioProcessorEditor::resized()
 
     if (previewFullscreen)
     {
-        crtRenderer.setVisible(true);
+        updatePreviewVisibility();
         fullscreenButton.setVisible(true);
         crtRenderer.setBounds(fitSixteenByNine(bounds.reduced(24, 54)));
+        previewWelcome.setBounds(crtRenderer.getBounds());
         fullscreenButton.setBounds(bounds.getWidth() - 112, 14, 96, 32);
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
@@ -1145,6 +1148,7 @@ void LyricVSTAudioProcessorEditor::resized()
 
     if (showExportPanel)
     {
+        previewWelcome.setVisible(false);
         crtRenderer.setVisible(false);
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
@@ -1168,7 +1172,7 @@ void LyricVSTAudioProcessorEditor::resized()
         return;
     }
 
-    crtRenderer.setVisible(true);
+    updatePreviewVisibility();
     lyricEditor.setVisible(!regions.scriptCard.isEmpty());
     timeline.setVisible(true);
     settingsViewport.setVisible(!regions.inspectorCard.isEmpty());
@@ -1217,7 +1221,7 @@ void LyricVSTAudioProcessorEditor::resized()
     previewQualityLabel.setBounds(previewHeader.removeFromRight(100));
 
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
-    clearTimingButton.setBounds(timelineHeader.removeFromRight(58));
+    clearTimingButton.setBounds(timelineHeader.removeFromRight(90));
     timelineHeader.removeFromRight(7);
     timingModeButton.setBounds(timelineHeader.removeFromRight(104));
     timelineHeader.removeFromRight(12);
@@ -1232,6 +1236,7 @@ void LyricVSTAudioProcessorEditor::resized()
     previewContent.removeFromBottom(7);
     const auto stageBounds = fitSixteenByNine(previewContent);
     crtRenderer.setBounds(stageBounds);
+    previewWelcome.setBounds(stageBounds);
     audioMeters.setBounds(meterBounds.withSizeKeepingCentre(stageBounds.getWidth(), meterBounds.getHeight()));
 
     if (!regions.scriptCard.isEmpty())
@@ -1255,6 +1260,13 @@ void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
     wasDownArrowDown = false;
     wasDeleteDown = false;
     repaint();
+}
+
+void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
+{
+    const bool empty = processor.getLyricManager().getEvents().empty();
+    crtRenderer.setVisible(!showExportPanel && !empty);
+    previewWelcome.setVisible(!showExportPanel && empty);
 }
 
 void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
@@ -1317,6 +1329,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
 
     const auto& events = processor.getLyricManager().getEvents();
     bool isPlaying = false;
+    updatePreviewVisibility();
     bool hasTransportPosition = false;
     double currentTime = 0.0;
 
@@ -1470,6 +1483,9 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             if (event.startTime >= 0.0)
                 ++timedCount;
 
+        clearTimingButton.setEnabled(timedCount > 0);
+        timelineFitButton.setEnabled(timedCount > 0);
+
         if (events.empty())
             statusLabel.setText("Add your first lyric line, or paste a full verse",
                                 juce::dontSendNotification);
@@ -1492,6 +1508,10 @@ void LyricVSTAudioProcessorEditor::timerCallback()
                 message += "  /  Timing complete";
             statusLabel.setText(message, juce::dontSendNotification);
         }
+        else if (timedCount == (int)events.size())
+            statusLabel.setText("All " + juce::String(timedCount)
+                                + " lines timed  /  Drag cues to refine  /  Export video when ready",
+                                juce::dontSendNotification);
         else
             statusLabel.setText(juce::String(timedCount) + " of " + juce::String((int)events.size())
                                 + " lines timed  /  Choose Start timing to record cues",
@@ -1500,29 +1520,6 @@ void LyricVSTAudioProcessorEditor::timerCallback()
 
     updateCrtParams();
 
-    // Resonance animation: extract nodes when text changes, update physics
-    float resAmount = resonanceAmountParam.load();
-    if (resAmount > 0.01f && lastLyricText.isNotEmpty())
-    {
-        if (lastLyricText != lastResonanceText)
-        {
-            lastResonanceText = lastLyricText;
-            int rw = std::max((int)(crtRenderer.getBounds().getWidth() * crtRenderer.getRenderScale()), 32);
-            int rh = std::max((int)(crtRenderer.getBounds().getHeight() * crtRenderer.getRenderScale()), 32);
-            auto textImg = CrtRenderer::renderTextToImage(lastLyricText, rw, rh, getCurrentCrtParams());
-            resonanceEngine.extractNodesFromText(textImg, rw, rh);
-        }
-        resonanceEngine.update(bass, mid, treble, 1.0f / 15.0f,
-                               resonanceSpringParam.load(), resonanceDampingParam.load(),
-                               resonanceNodeSizeParam.load());
-        crtRenderer.setResonanceData(resonanceEngine.getNodes(), resonanceEngine.getEdges(),
-                                     resAmount, resonanceNodeSizeParam.load(), resonanceLineWidthParam.load());
-    }
-    else
-    {
-        crtRenderer.setResonanceData({}, {}, 0.0f, 0.0f, 0.0f);
-        lastResonanceText.clear();
-    }
 }
 
 void LyricVSTAudioProcessorEditor::parameterChanged(const juce::String& parameterID, float newValue)
@@ -1577,11 +1574,6 @@ void LyricVSTAudioProcessorEditor::parameterChanged(const juce::String& paramete
         lightLeakHueParam.store(newValue);
     }
     else if (parameterID == "line_spacing") lineSpacingParam.store(newValue);
-    else if (parameterID == "resonance_amount") resonanceAmountParam.store(newValue);
-    else if (parameterID == "resonance_node_size") resonanceNodeSizeParam.store(newValue);
-    else if (parameterID == "resonance_line_width") resonanceLineWidthParam.store(newValue);
-    else if (parameterID == "resonance_spring") resonanceSpringParam.store(newValue);
-    else if (parameterID == "resonance_damping") resonanceDampingParam.store(newValue);
 }
 
 void LyricVSTAudioProcessorEditor::comboBoxChanged(juce::ComboBox* combo)
@@ -1606,8 +1598,7 @@ void LyricVSTAudioProcessorEditor::wireParameters()
                                         "bass_sens","mid_sens","treble_sens","color_tint",
                                         "shadow_offset_x","shadow_offset_y","shadow_blur","shadow_brightness",
                                         "film_grain","light_leak","light_leak_hue",
-                                        "line_spacing",
-                                        "resonance_amount","resonance_node_size","resonance_line_width","resonance_spring","resonance_damping"};
+                                        "line_spacing"};
     for (auto& id : paramIds)
     {
         apvts.addParameterListener(id, this);
@@ -1655,11 +1646,6 @@ CrtParams LyricVSTAudioProcessorEditor::getCurrentCrtParams()
     p.lightLeak = lightLeakParam.load();
     p.lightLeakHue = lightLeakHueParam.load();
     p.lineSpacing = lineSpacingParam.load();
-    p.resonanceAmount = resonanceAmountParam.load();
-    p.resonanceNodeSize = resonanceNodeSizeParam.load();
-    p.resonanceLineWidth = resonanceLineWidthParam.load();
-    p.resonanceSpring = resonanceSpringParam.load();
-    p.resonanceDamping = resonanceDampingParam.load();
     return p;
 }
 
@@ -1729,9 +1715,4 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
     setParam("light_leak_hue", preset.lightLeakHue);
     setParam("color_tint", preset.colorTint);
     setParam("line_spacing", preset.lineSpacing);
-    setParam("resonance_amount", preset.resonanceAmount);
-    setParam("resonance_node_size", preset.resonanceNodeSize);
-    setParam("resonance_line_width", preset.resonanceLineWidth);
-    setParam("resonance_spring", preset.resonanceSpring);
-    setParam("resonance_damping", preset.resonanceDamping);
 }

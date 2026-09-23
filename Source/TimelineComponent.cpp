@@ -23,6 +23,7 @@ TimelineComponent::TimelineComponent(LyricManager& mgr)
     addAndMakeVisible(horizontalScrollBar);
     setTitle("Lyric timing timeline");
     setDescription("Drag lyric clips to adjust timing. Drag their edges to resize them.");
+    setTooltip("Drag a cue to move it; drag an edge to adjust its duration. Double-click clears its timing. Command-scroll zooms.");
     setWantsKeyboardFocus(true);
 
     lastStateVersion = lyricManager.stateVersion.load();
@@ -209,11 +210,16 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (event.startTime >= 0.0)
             ++timedCount;
 
-    if (events.empty())
+    if (timedCount == 0)
     {
+        // A script with no timings otherwise looks like a broken, empty track.
+        g.setColour(LyricTheme::panel);
+        g.fillRoundedRectangle(laneArea.toFloat().reduced(1.0f), 6.0f);
         g.setColour(LyricTheme::text.withAlpha(0.88f));
-        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-        g.drawText("Your timed lyrics will appear here", laneArea.reduced(16, 6),
+        g.setFont(juce::FontOptions(11.5f));
+        g.drawText(events.empty() ? "Add lyrics in Script to begin your timeline"
+                                  : "Start timing  /  Play your DAW  /  Tap Down Arrow for each line",
+                   laneArea.reduced(16, 3),
                    juce::Justification::centred, true);
     }
     else if (trackArea.getHeight() >= 84)
@@ -647,6 +653,17 @@ void TimelineComponent::updateHover(juce::Point<int> position)
     {
         hoveredEventIndex = newHoveredEvent;
         hoveredDragMode = newHoverMode;
+        if (newHoveredEvent >= 0)
+        {
+            const auto& cue = lyricManager.getEvents()[(size_t)newHoveredEvent];
+            const auto action = newHoverMode == DragMode::MoveEvent ? "Drag to move this cue"
+                : newHoverMode == DragMode::ResizeStart ? "Drag to change when this cue starts"
+                                                       : "Drag to change when this cue ends";
+            setTooltip(cue.text + "\n" + formatTime(cue.startTime, true) + " - "
+                       + formatTime(cue.startTime + cue.duration, true) + "\n" + action);
+        }
+        else
+            setTooltip("Drag a cue to move it; drag an edge to adjust its duration. Double-click clears its timing. Command-scroll zooms.");
         updateMouseCursor();
         repaint();
     }

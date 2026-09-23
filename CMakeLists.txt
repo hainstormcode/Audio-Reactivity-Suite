@@ -59,10 +59,9 @@ target_sources(LyricVST PRIVATE
     Source/PresetManager.h
     Source/LyricLineEditor.cpp
     Source/LyricLineEditor.h
-    Source/ResonanceEngine.cpp
-    Source/ResonanceEngine.h
     Source/LyricLookAndFeel.h
     Source/LyricTextEditor.h
+    Source/PreviewWelcome.h
 )
 
 # FFmpeg

@@ -97,6 +97,12 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
                    "Choose settings, arm export, then bounce your song in the DAW.",
                    12.0f, LyricTheme::muted);
     stateDetailLabel.setMinimumHorizontalScale(0.74f);
+    configureLabel(settingsSummary, {}, 11.0f, LyricTheme::muted,
+                   juce::Justification::centredRight);
+    settingsSummary.setTitle("Output video summary");
+    configureLabel(qualityHint,
+                   "Higher resolution and frame rate take longer to render. Preview quality does not affect export.",
+                   11.0f, LyricTheme::muted);
 
     auto configureFieldLabel = [&configureLabel](juce::Label& label, const juce::String& text)
     {
@@ -128,6 +134,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     resolutionBox.addItem("4K UHD  -  3840 x 2160", 4);
     resolutionBox.addItem("Custom", 5);
     resolutionBox.setSelectedId(2, juce::dontSendNotification);
+    resolutionBox.setTooltip("Choose the exported video size. Full HD is a useful starting point for most lyric videos.");
 
     configureCombo(fpsBox);
     fpsBox.setTitle("Video frame rate");
@@ -135,6 +142,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     fpsBox.addItem("30 fps", 2);
     fpsBox.addItem("60 fps", 3);
     fpsBox.setSelectedId(2, juce::dontSendNotification);
+    fpsBox.setTooltip("30 fps balances smooth movement and render time. 60 fps renders twice as many frames.");
 
     configureCombo(formatBox);
     formatBox.setTitle("Video format");
@@ -187,6 +195,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
 
     configureSlider(bitrateSlider, 1.0, 100.0, 0.5, 20.0);
     bitrateSlider.setTitle("Video bitrate in megabits per second");
+    bitrateSlider.setTooltip("Higher bitrate keeps more image detail and creates larger files. 20 Mbps is a useful starting point for Full HD.");
     bitrateSlider.setTextValueSuffix(" Mbps");
     configureSlider(cpuSlider, 10.0, 100.0, 10.0, 100.0);
     cpuSlider.setTitle("Render CPU percentage");
@@ -242,6 +251,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         customResLabel.setVisible(custom);
         customWidth.setVisible(custom);
         customHeight.setVisible(custom);
+        updateSettingsSummary();
         resized();
         repaint();
     };
@@ -263,6 +273,9 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     };
 
     outputPath.setText(createTimestampedOutputPath(".mp4"), false);
+    fpsBox.onChange = [this] { updateSettingsSummary(); };
+    customWidth.onTextChange = [this] { updateSettingsSummary(); };
+    customHeight.onTextChange = [this] { updateSettingsSummary(); };
     resolutionBox.onChange();
     startTimerHz(10);
 }
@@ -422,6 +435,8 @@ void ExportPanel::resized()
                           layout.workflow.getWidth() - 2, 4);
 
     auto settings = layout.settings.reduced(layout.compact ? 16 : 20);
+    settingsSummary.setBounds(layout.settings.reduced(20, 0)
+        .removeFromTop(layout.compact ? 43 : 48).withTrimmedLeft(160));
     settings.removeFromTop(layout.compact ? 35 : 40);
 
     auto destination = settings.removeFromTop(layout.compact ? 65 : 70);
@@ -510,6 +525,8 @@ void ExportPanel::resized()
 
     }
 
+    qualityHint.setBounds(settings.removeFromTop(juce::jmin(42, settings.getHeight())).reduced(2, 2));
+
     auto footer = layout.footer;
     backButton.setBounds(footer.removeFromLeft(layout.compact ? 126 : 136));
 
@@ -524,6 +541,23 @@ void ExportPanel::resized()
     {
         showInFinderButton.setBounds({});
     }
+}
+
+void ExportPanel::updateSettingsSummary()
+{
+    juce::String size;
+    switch (resolutionBox.getSelectedId())
+    {
+        case 1: size = "1280 x 720"; break;
+        case 3: size = "2560 x 1440"; break;
+        case 4: size = "3840 x 2160"; break;
+        case 5:
+            size = customWidth.getText().trim() + " x " + customHeight.getText().trim();
+            break;
+        default: size = "1920 x 1080"; break;
+    }
+    const int fps = fpsBox.getSelectedId() == 1 ? 24 : fpsBox.getSelectedId() == 3 ? 60 : 30;
+    settingsSummary.setText(size + "  /  " + juce::String(fps) + " fps", juce::dontSendNotification);
 }
 
 void ExportPanel::armExport()

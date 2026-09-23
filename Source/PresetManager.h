@@ -42,11 +42,6 @@ struct VisualPreset
     float lightLeakHue = 30.0f;
     float colorTint = 0.0f;
     float lineSpacing = 1.2f;
-    float resonanceAmount = 0.0f;
-    float resonanceNodeSize = 4.0f;
-    float resonanceLineWidth = 1.5f;
-    float resonanceSpring = 0.5f;
-    float resonanceDamping = 0.3f;
 };
 
 class PresetManager

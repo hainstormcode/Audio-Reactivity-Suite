@@ -23,8 +23,7 @@ lyric_vst/
     ├── PropertyInspector.h / .cpp
     ├── ExportPanel.h / .cpp
     ├── VideoExporter.h / .cpp
-    ├── PresetManager.h / .cpp
-    └── ResonanceEngine.h / .cpp
+    └── PresetManager.h / .cpp
 ```
 
 ---
@@ -48,36 +47,29 @@ lyric_vst/
 
 ## CrtRenderer — The Rendering Engine
 
-### CrtParams struct (43 fields)
+### CrtParams struct (36 fields)
 ```cpp
 struct CrtParams {
     // Original 17
     float glow, bloom, scanlines, warp, noise, chromatic, bgBrightness;
     float textSize, opacity, shake, sensitivity, crtStatic, staticBrightness, textBrightness;
-    int fontChoice;        // 0-5 = built-in, 6+ = custom from file
+    int fontChoice;        // 0-5 = built-in, 6/7 = custom from file
     float textHue, textSaturation;
 
-    // V2 activated stubs (12)
+    // Additional visual controls (11)
     float bgRotation, bgScale, bgBlur;
-    float tracking, kerning;
+    float tracking;
     float cameraZoom, cameraRotation;
     float spectrumInfluence;
     float bassSens, midSens, trebleSens;
     float colorTint;
 
-    // V2 new effects (13)
+    // Additional effects (8)
     float shadowOffsetX, shadowOffsetY;
     float shadowBlur, shadowBrightness;
     float filmGrain;
     float lightLeak, lightLeakHue;
-    float bgGradientAngle;
-    float bgColor1Hue, bgColor1Sat;
-    float bgColor2Hue, bgColor2Sat;
     float lineSpacing;
-
-    // V2 resonance (5)
-    float resonanceAmount, resonanceNodeSize, resonanceLineWidth;
-    float resonanceSpring, resonanceDamping;
 };
 ```
 
@@ -86,8 +78,8 @@ struct CrtParams {
 - Timer at 15 Hz calls `repaint()` -> `paint()` -> `paintSoftware()`
 - `openGLContext` is a public member
 - **paint() always calls paintSoftware()**. The GLSL path exists but is NOT used for display.
-- `renderScale = 0.5f` (default) — preview renders at 50% resolution, adjustable via settings panel (0.25-1.0)
-- `lastRenderWidth`/`lastRenderHeight` stored for resonance overlay scaling
+- `renderScale = 0.5f` (default) — preview renders at 50% resolution, adjustable in the preview header (0.2-1.0)
+- A dedicated render thread snapshots visual/audio state and renders into a cached frame; the UI thread presents the latest completed image
 
 ### Software Renderer — renderSoftwareFrame() (static method)
 **This is the critical code.** Static method, called by BOTH preview and export.
@@ -113,7 +105,7 @@ Per-pixel pipeline order:
 18. Output
 
 ### Software Renderer — paintSoftware() (non-static, on CrtRenderer instance)
-Called by paint(). Creates small image at (width*renderScale, height*renderScale), calls renderSoftwareFrame, then draws scaled to widget bounds. Also draws **resonance overlay** (edges as lines, nodes as circles) after the scaled image.
+Called by paint(). Requests background work, copies the most recent cached frame under a short lock, and draws it scaled to the widget bounds. The worker creates an image at `(width * renderScale, height * renderScale)` and calls `renderSoftwareFrame()`. Idle, unchanged previews reuse the cache; animation-only renders are limited to roughly 15 Hz.
 
 ### Key helper functions
 - `hwCrtWarp(u, v, amount, outU, outV)` — barrel distortion
@@ -131,47 +123,9 @@ Called by paint(). Creates small image at (width*renderScale, height*renderScale
 - Custom font stored in file-scope statics: `customFontExists`, `customFontFileGlobal`
 - **Line spacing:** Custom multiline rendering with `lineH = fontSize * lineSpacing`
 
-### Resonance
-- `setResonanceData(nodes, edges, amount, nodeSize, lineWidth)` — locks mutex, copies data
-- Resonance overlay drawn in `paintSoftware()` after the CRT image
-- Nodes are colored with text color, alpha = amount
-- Edges are drawn as lines, alpha = amount * 0.4
-
 ### Settings Panel
 - Preview quality slider in the main header (renderScale 0.2-1.0)
 - Focus Preview button hides the editing workspace and expands the CRT preview
-
----
-
-## ResonanceEngine — Spring Network Animation
-
-### ResonanceNode
-```cpp
-struct ResonanceNode {
-    float x, y;            // current position
-    float restX, restY;    // rest position (from text edge)
-    float vx, vy;          // velocity
-};
-```
-
-### Architecture
-- Separate class from CrtRenderer
-- Connected via `setResonanceData()` with `CriticalSection` lock
-- Updated from `PluginEditor::timerCallback()` at 15 Hz
-
-### Node Extraction (extractNodesFromText)
-1. Renders text to juce::Image via `CrtRenderer::renderTextToImage()`
-2. Edge detection: samples pixels on grid, checks if bright pixel has dark neighbor
-3. Creates nodes at edge pixel positions
-4. Connects nodes by proximity (max distance = 15% of image diagonal)
-5. Limits to 300 nodes max
-
-### Spring Physics (update)
-- Bass → outward force (away from center)
-- Mids → perpendicular jiggle
-- Treble → random perturbation
-- Spring force toward rest position
-- Configurable stiffness and damping
 
 ---
 
@@ -201,7 +155,6 @@ Width (1920), height (1080), fps (30), bitrate (20Mbps), renderThreads, outputPa
 - Creates a JUCE image and calls `CrtRenderer::renderSoftwareFrame()` with the actual FFT values from the corresponding DAW audio block
 - Lyric lookups use absolute DAW project time while output frame PTS starts at zero for the selected bounce range
 - Visual parameter automation is captured per block rather than frozen when the export is armed
-- **Note:** Export does NOT include resonance overlay (only the static method is called)
 
 ---
 
@@ -246,17 +199,15 @@ struct LyricEvent {
 
 ## PluginProcessor — State and Parameters
 
-### APVTS Parameters (~50 total)
+### APVTS Parameters (37 total)
 
-**Original 17 (connected to renderer):** glow (0-3), bloom (0-1), scanlines (0-1), warp (0-1), noise (0-1), chromatic (0-1), bg_brightness (0-1), text_size (30-400), text_brightness (0-2), opacity (0-1), shake (0-1), sensitivity (0-2), crt_static (0-1), static_brightness (0-1), font_choice (int 0-5), text_hue (0-360), text_saturation (0-1)
+**Original 17 (connected to renderer):** glow (0-3), bloom (0-1), scanlines (0-1), warp (0-1), noise (0-1), chromatic (0-1), bg_brightness (0-1), text_size (30-400), text_brightness (0-2), opacity (0-1), shake (0-1), sensitivity (0-2), crt_static (0-1), static_brightness (0-1), font_choice (int 0-7), text_hue (0-360), text_saturation (0-1)
 
-**Activated stubs (12):** bg_rotation (0-360), bg_scale (0.1-3), bg_blur (0-1), tracking (0.5-2), kerning (0.5-2), camera_zoom (0.5-2), camera_rotation (0-360), spectrum_influence (0-1), bass_sens (0-2), mid_sens (0-2), treble_sens (0-2), color_tint (0-1)
+**Additional visual controls (11):** bg_rotation (0-360), bg_scale (0.1-2), bg_blur (0-1), tracking (-10-50), camera_zoom (0.5-2), camera_rotation (-180-180), spectrum_influence (0-1), bass_sens (0-2), mid_sens (0-2), treble_sens (0-2), color_tint (0-1)
 
-**New effects (13):** shadow_offset_x (-20-20), shadow_offset_y (-20-20), shadow_blur (0-10), shadow_brightness (0-1), film_grain (0-0.3), light_leak (0-0.5), light_leak_hue (0-360), bg_gradient_angle (0-360), bg_color1_hue (0-360), bg_color1_sat (0-1), bg_color2_hue (0-360), bg_color2_sat (0-1), line_spacing (0.5-2)
+**Additional effects (8):** shadow_offset_x (-20-20), shadow_offset_y (-20-20), shadow_blur (0-20), shadow_brightness (0-1), film_grain (0-1), light_leak (0-1), light_leak_hue (0-360), line_spacing (0.5-3)
 
-**Resonance (5):** resonance_amount (0-1), resonance_node_size (1-20), resonance_line_width (0.5-5), resonance_spring (10-500), resonance_damping (0.01-0.5)
-
-**Render scale (1):** render_scale (0.25-1.0, default 0.5)
+**Render scale (1):** render_scale (0.2-1.0, default 0.5)
 
 ### State Save/Restore
 Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManager>` children. This prevents APVTS `replaceState()` from stripping lyric data during restore.
@@ -286,10 +237,9 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 5. Updates export button state
 6. Calls `getCurrentCrtParams()` to sync all visual params to renderer
 7. Checks `lyricManager.getStateVersion()` for state changes from setStateInformation
-8. **Resonance update:** If resonanceAmount > 0 and text changed, re-extracts nodes from rendered text image, calls resonanceEngine.update(), then sets resonance data on CrtRenderer
 
 ### Parameter Wiring
-- `wireParameters()` adds Listener for ~50 parameter IDs to APVTS
+- `wireParameters()` adds listeners for all 37 parameter IDs to APVTS; preview quality also uses a slider attachment
 - `parameterChanged()` stores values in `std::atomic<float>` members
 - `getCurrentCrtParams()` builds CrtParams from all atomics
 - Initial sync reads current values on wire
@@ -343,10 +293,10 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ## PropertyInspector — Visual Parameters
 
-Five focused pages retain all 40 sliders and the typeface selector:
+Five focused pages contain 35 sliders and the typeface selector:
 1. **Typography:** size, brightness, opacity, hue, saturation, tracking, line height, typeface
 2. **Audio response:** master and band sensitivity, spectrum influence, glow, bloom
-3. **Motion:** shake, camera zoom/rotation, and resonance settings
+3. **Motion:** shake and camera zoom/rotation
 4. **CRT texture:** scanlines, curvature, noise, chromatic separation, static, film grain
 5. **Scene & light:** background, shadow, light-leak, and scene-tint settings
 
@@ -360,7 +310,7 @@ The typeface selector uses `ParameterAttachment` to preserve the published 0..7 
 
 - 5 built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal
 - User presets stored in `~/Library/Application Support/Hainstorm/LyricVST/Presets/` as XML
-- Presets persist all currently exposed visual, reactivity, shadow, film, light-leak, line-spacing, and resonance settings
+- Presets persist all currently exposed visual, reactivity, shadow, film, light-leak, and line-spacing settings
 
 ---
 
@@ -382,11 +332,9 @@ The typeface selector uses `ParameterAttachment` to preserve the published 0..7 
 
 ## Known Issues
 
-1. **Resonance is preview-only:** Export calls the static `renderSoftwareFrame()` and does not composite the node/edge overlay drawn by `paintSoftware()`.
+1. **Host offline flag dependency:** Automatic start depends on the DAW reporting its bounce as non-realtime through VST3/AU. Supported hosts should do this, but a compatibility fallback may be needed for a host that does not.
 
-2. **Host offline flag dependency:** Automatic start depends on the DAW reporting its bounce as non-realtime through VST3/AU. Supported hosts should do this, but a compatibility fallback may be needed for a host that does not.
-
-3. **Static font globals:** `customFontExists` and `customFontFileGlobal` are file-scope statics in CrtRenderer.cpp. The frame texture cache is now thread-local, but the selected custom font remains shared between plugin instances.
+2. **Static font globals:** `customFontExists` and `customFontFileGlobal` are file-scope statics in CrtRenderer.cpp. The frame texture cache is now thread-local, but the selected custom font remains shared between plugin instances.
 
 ---
 

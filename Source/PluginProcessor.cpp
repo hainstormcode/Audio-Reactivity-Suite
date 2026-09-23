@@ -2,6 +2,25 @@
 #include "PluginEditor.h"
 #include <limits>
 
+namespace
+{
+juce::ValueTree restoreParameterTree(const juce::XmlElement& xml)
+{
+    auto state = juce::ValueTree::fromXml(xml);
+    // JUCE retains the current value when a parameter is absent from a saved
+    // tree. Older projects must not inherit a creative look loaded previously.
+    for (const auto& effect : creativeEffectDefinitions)
+        if (!state.getChildWithProperty("id", effect.id).isValid())
+        {
+            juce::ValueTree parameter("PARAM");
+            parameter.setProperty("id", effect.id, nullptr);
+            parameter.setProperty("value", effect.defaultValue, nullptr);
+            state.appendChild(parameter, nullptr);
+        }
+    return state;
+}
+}
+
 LyricVSTAudioProcessor::LyricVSTAudioProcessor()
     : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true)
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -97,7 +116,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
         // Legacy format: try old approach where APVTS state was the root
         if (wrapper != nullptr && wrapper->hasTagName(parameters.state.getType()))
         {
-            parameters.replaceState(juce::ValueTree::fromXml(*wrapper));
+            parameters.replaceState(restoreParameterTree(*wrapper));
             auto lyricsState = parameters.state.getChildWithName(LyricManager::StateId);
             if (lyricsState.isValid())
             {
@@ -110,7 +129,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
 
     auto* apvtsXml = wrapper->getChildByName(parameters.state.getType());
     if (apvtsXml != nullptr)
-        parameters.replaceState(juce::ValueTree::fromXml(*apvtsXml));
+        parameters.replaceState(restoreParameterTree(*apvtsXml));
 
     auto* lyricsXml = wrapper->getChildByName(LyricManager::StateId.toString());
     if (lyricsXml != nullptr)
@@ -192,6 +211,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     // Line Spacing
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"line_spacing", 1}, "Line Spacing", 0.5f, 3.0f, 1.2f));
 
+    // Append new effects so all retained parameter IDs and indices stay stable.
+    for (const auto& effect : creativeEffectDefinitions)
+    {
+        const juce::String group = effect.page == CreativeEffectPage::grade ? "Grade "
+                                 : effect.page == CreativeEffectPage::prism ? "Prism " : "Atmosphere ";
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID { effect.id, 1 }, group + effect.name,
+            juce::NormalisableRange<float> { effect.minimum, effect.maximum }, effect.defaultValue));
+    }
+
     return { params.begin(), params.end() };
 }
 
@@ -247,6 +276,8 @@ CrtParams LyricVSTAudioProcessor::getCurrentCrtParams() const
     result.lightLeak = value("light_leak", result.lightLeak);
     result.lightLeakHue = value("light_leak_hue", result.lightLeakHue);
     result.lineSpacing = value("line_spacing", result.lineSpacing);
+    for (const auto& effect : creativeEffectDefinitions)
+        result.effects.*(effect.member) = value(effect.id, effect.defaultValue);
     return result;
 }
 

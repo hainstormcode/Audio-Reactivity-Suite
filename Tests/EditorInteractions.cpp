@@ -216,9 +216,9 @@ void checkPublishedParameters(LyricVSTAudioProcessor& processor)
         "film_grain", "light_leak", "light_leak_hue", "line_spacing"
     };
     const auto& parameters = processor.getParameters();
-    require(parameters.size() == (int)expectedIDs.size(),
-            "The processor does not expose exactly the 37 supported parameters");
-    for (int index = 0; index < parameters.size(); ++index)
+    require(parameters.size() == (int)(expectedIDs.size() + creativeEffectDefinitions.size()),
+            "The processor's retained and new creative parameters are incomplete");
+    for (int index = 0; index < (int)expectedIDs.size(); ++index)
     {
         auto* parameter = dynamic_cast<juce::AudioProcessorParameterWithID*>(parameters[index]);
         require(parameter != nullptr && parameter->paramID == expectedIDs[(size_t)index],
@@ -243,10 +243,10 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     {
         return combo.getTitle() == "Design section";
     });
-    require(page != nullptr && page->getNumItems() == 5,
-            "The inspector's five Design sections were not found");
-    constexpr std::array<int, 5> sliderCounts { 7, 7, 3, 7, 11 };
-    for (int pageID = 1; pageID <= 5; ++pageID)
+    require(page != nullptr && page->getNumItems() == 8,
+            "The inspector's eight Design sections were not found");
+    constexpr std::array<int, 8> sliderCounts { 9, 5, 3, 7, 11, 4, 4, 5 };
+    for (int pageID = 1; pageID <= 8; ++pageID)
     {
         page->setSelectedId(pageID, juce::sendNotificationSync);
         require(inspector.getWidth() == 254 && inspector.getHeight() == inspector.getContentHeight(),
@@ -296,15 +296,20 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     };
     checkUnit(1, "Opacity", 0.37, "37%", "42", 0.42);
     checkUnit(1, "Brightness", 1.25, "125%", "150", 1.5);
-    checkUnit(2, "Glow", 1.75, "175%", "250", 2.5);
+    checkUnit(1, "Glow", 1.75, "175%", "250", 2.5);
+    checkUnit(1, "Bloom", 0.35, "35%", "50", 0.5);
     checkUnit(2, "Bass", 1.42, "1.42x", "0.8", 0.8);
     checkUnit(3, "Zoom", 1.25, "1.25x", "1.5", 1.5);
     checkUnit(3, "Rotation", -45.0, "-45" + juce::String::charToString(0x00b0), "90", 90.0);
     checkUnit(5, "Horizontal", -12.0, "-12 px", "8", 8.0);
     checkUnit(5, "Vertical", 9.0, "9 px", "-7", -7.0);
+    checkUnit(6, "Exposure", -1.25, "-1.25 EV", "0.5", 0.5);
+    checkUnit(6, "Warmth", -0.6, "-60%", "40", 0.4);
+    checkUnit(7, "Echo", 0.4, "40%", "50", 0.5);
+    checkUnit(8, "Letterbox", 0.12, "12%", "18", 0.18);
 
     inspector.setLookAndFeel(nullptr);
-    std::cout << "Passed: five narrow Design layouts, supported controls, and percent/scale/angle/pixel units\n";
+    std::cout << "Passed: eight narrow Design layouts, supported controls, and all value units\n";
 }
 
 class EditorInteractionChecks final : private juce::Timer

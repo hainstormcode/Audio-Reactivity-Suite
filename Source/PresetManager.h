@@ -1,4 +1,5 @@
 #pragma once
+#include "CreativeEffects.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <vector>
@@ -42,6 +43,7 @@ struct VisualPreset
     float lightLeakHue = 30.0f;
     float colorTint = 0.0f;
     float lineSpacing = 1.2f;
+    CreativeEffects effects;
 };
 
 class PresetManager

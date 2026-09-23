@@ -39,7 +39,10 @@ private:
         react,
         motion,
         crt,
-        scene
+        scene,
+        grade,
+        prism,
+        atmosphere
     };
 
     struct SliderEntry

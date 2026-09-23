@@ -61,6 +61,9 @@ void PresetManager::loadPresets()
                 p.lightLeakHue = (float)xml->getDoubleAttribute("lightLeakHue", 30.0);
                 p.colorTint = (float)xml->getDoubleAttribute("colorTint", 0.0);
                 p.lineSpacing = (float)xml->getDoubleAttribute("lineSpacing", 1.2);
+                for (const auto& effect : creativeEffectDefinitions)
+                    p.effects.*(effect.member) = juce::jlimit(effect.minimum, effect.maximum,
+                        (float)xml->getDoubleAttribute(effect.xmlAttribute, effect.defaultValue));
                 presets.push_back(p);
             }
         }
@@ -111,6 +114,8 @@ void PresetManager::savePreset(const VisualPreset& preset)
     xml.setAttribute("lightLeakHue", (double)preset.lightLeakHue);
     xml.setAttribute("colorTint", (double)preset.colorTint);
     xml.setAttribute("lineSpacing", (double)preset.lineSpacing);
+    for (const auto& effect : creativeEffectDefinitions)
+        xml.setAttribute(effect.xmlAttribute, (double)(preset.effects.*(effect.member)));
 
     xml.writeTo(file);
 
@@ -218,6 +223,54 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.glow = 0.2f; p.bloom = 0.1f; p.scanlines = 0.0f; p.warp = 0.0f;
         p.noise = 0.0f; p.chromatic = 0.03f; p.bgBrightness = 0.0f;
         p.textSize = 60.0f; p.opacity = 0.85f; p.shake = 0.0f; p.sensitivity = 0.5f;
+        builtins.push_back(p);
+    }
+
+    // New starting points keep the words readable; the additional effects
+    // supply the palette and framing instead of excessive glow.
+    auto creativeBase = [](const juce::String& name)
+    {
+        VisualPreset p;
+        p.name = name;
+        p.glow = 0.08f; p.bloom = 0.03f; p.scanlines = 0.0f; p.warp = 0.0f;
+        p.noise = 0.0f; p.chromatic = 0.0f; p.bgBrightness = 0.0f;
+        p.textSize = 86.0f; p.textBrightness = 1.0f;
+        p.sensitivity = 0.35f; p.shadowBrightness = 0.0f;
+        return p;
+    };
+    {
+        auto p = creativeBase("Afterhours");
+        p.effects.gradientAmount = 0.8f; p.effects.gradientHue = 230.0f;
+        p.effects.gradientAngle = 120.0f; p.effects.vignetteAmount = 0.6f;
+        p.effects.gradeSaturation = 0.7f; p.effects.gradeWarmth = -0.15f;
+        p.effects.echoAmount = 0.16f; p.effects.echoSpread = 0.12f;
+        builtins.push_back(p);
+    }
+    {
+        auto p = creativeBase("Neon Pulse");
+        p.glow = 0.15f; p.bloom = 0.1f;
+        p.textHue = 175.0f; p.textSaturation = 0.25f;
+        p.effects.gradientAmount = 0.55f; p.effects.gradientHue = 290.0f;
+        p.effects.gradeContrast = 1.15f; p.effects.gradeSaturation = 1.3f;
+        p.effects.prismAmount = 0.08f; p.effects.prismAngle = 15.0f;
+        p.effects.echoAmount = 0.24f; p.effects.echoSpread = 0.12f;
+        p.effects.vignetteAmount = 0.35f;
+        builtins.push_back(p);
+    }
+    {
+        auto p = creativeBase("Silver Screen");
+        p.glow = 0.02f; p.bloom = 0.0f; p.filmGrain = 0.045f;
+        p.effects.gradientAmount = 0.35f; p.effects.gradeSaturation = 0.0f;
+        p.effects.gradeContrast = 1.12f; p.effects.vignetteAmount = 0.65f;
+        p.effects.letterboxAmount = 0.12f;
+        builtins.push_back(p);
+    }
+    {
+        auto p = creativeBase("Golden Hour");
+        p.effects.gradientAmount = 0.75f; p.effects.gradientHue = 350.0f;
+        p.effects.gradientAngle = 65.0f; p.effects.gradeWarmth = 0.45f;
+        p.effects.gradeSaturation = 0.7f; p.effects.vignetteAmount = 0.35f;
+        p.filmGrain = 0.035f;
         builtins.push_back(p);
     }
 

@@ -878,6 +878,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             p.filmGrain = editor->filmGrainParam.load();
             p.lightLeak = editor->lightLeakParam.load(); p.lightLeakHue = editor->lightLeakHueParam.load();
             p.colorTint = editor->colorTintParam.load(); p.lineSpacing = editor->lineSpacingParam.load();
+            p.effects = editor->getCurrentCrtParams().effects;
             editor->presetManager.savePreset(p);
             editor->refreshPresetList();
             int id = 1;
@@ -946,6 +947,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
                 p.filmGrain = preset->filmGrain; p.lightLeak = preset->lightLeak;
                 p.lightLeakHue = preset->lightLeakHue; p.colorTint = preset->colorTint;
                 p.lineSpacing = preset->lineSpacing;
+                p.effects = preset->effects;
             }
             previewImage = juce::Image(juce::Image::RGB, 320, 180, true);
             juce::Graphics previewGraphics(previewImage);
@@ -1646,6 +1648,9 @@ CrtParams LyricVSTAudioProcessorEditor::getCurrentCrtParams()
     p.lightLeak = lightLeakParam.load();
     p.lightLeakHue = lightLeakHueParam.load();
     p.lineSpacing = lineSpacingParam.load();
+    for (const auto& effect : creativeEffectDefinitions)
+        if (auto* value = processor.getAPVTS().getRawParameterValue(effect.id))
+            p.effects.*(effect.member) = value->load();
     return p;
 }
 
@@ -1715,4 +1720,6 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
     setParam("light_leak_hue", preset.lightLeakHue);
     setParam("color_tint", preset.colorTint);
     setParam("line_spacing", preset.lineSpacing);
+    for (const auto& effect : creativeEffectDefinitions)
+        setParam(effect.id, preset.effects.*(effect.member));
 }

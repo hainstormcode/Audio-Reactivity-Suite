@@ -27,8 +27,8 @@ int main(int argc, char* argv[])
     const int height = parseDimension(argc > 3 ? argv[3] : nullptr, defaultHeight);
     const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
     const juce::StringArray designPages { "Typography", "Audio response", "Motion",
-                                          "CRT texture", "Scene & light" };
-    const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene" };
+                                          "CRT texture", "Scene & light", "Colour grade", "Prism & echo", "Atmosphere" };
+    const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene", "grade", "prism", "atmosphere" };
     const int designPage = pageScenarios.indexOf(scenario);
 
     if (!output.getParentDirectory().createDirectory())
@@ -62,12 +62,15 @@ int main(int argc, char* argv[])
     editor.resized();
     editor.timerCallback();
 
-    if (scenario == "minimal")
+    const juce::StringArray styleScenarios { "minimal", "afterhours", "neon", "silver", "golden" };
+    const juce::StringArray styleNames { "Soft Minimal", "Afterhours", "Neon Pulse", "Silver Screen", "Golden Hour" };
+    const int style = styleScenarios.indexOf(scenario);
+    if (style >= 0)
     {
         for (auto* child : editor.getChildren())
             if (auto* combo = dynamic_cast<juce::ComboBox*>(child))
                 for (int index = 0; index < combo->getNumItems(); ++index)
-                    if (combo->getItemText(index) == "Soft Minimal")
+                    if (combo->getItemText(index) == styleNames[style])
                         combo->setSelectedItemIndex(index, juce::sendNotificationSync);
         editor.timerCallback();
     }
@@ -98,7 +101,7 @@ int main(int argc, char* argv[])
                 if (auto* inspector = dynamic_cast<PropertyInspector*>(viewport->getViewedComponent()))
                     for (auto* control : inspector->getChildren())
                         if (auto* combo = dynamic_cast<juce::ComboBox*>(control))
-                            if (combo->getNumItems() == designPages.size())
+                            if (combo->getTitle() == "Design section")
                                 combo->setSelectedItemIndex(designPage, juce::sendNotificationSync);
     }
     if (scenario == "export-custom")

@@ -1,0 +1,321 @@
+#include "../Source/PluginProcessor.h"
+#include "../Source/CrtRenderer.h"
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <set>
+#include <string>
+
+namespace
+{
+constexpr int frameWidth = 320;
+constexpr int frameHeight = 180;
+int failures = 0;
+
+void require(bool condition, const std::string& description)
+{
+    if (!condition)
+    {
+        ++failures;
+        std::cerr << "FAIL: " << description << '\n';
+    }
+}
+
+bool closeEnough(float actual, float expected)
+{
+    return std::isfinite(actual) && std::abs(actual - expected) < 0.0001f;
+}
+
+CrtParams cleanParams()
+{
+    CrtParams params;
+    params.textSize = 180.0f;
+    params.textBrightness = 0.68f;
+    params.textHue = 24.0f;
+    params.textSaturation = 0.78f;
+    params.bgBrightness = 0.15f;
+    params.glow = 0.0f;
+    params.bloom = 0.0f;
+    params.scanlines = 0.0f;
+    params.warp = 0.0f;
+    params.noise = 0.0f;
+    params.chromatic = 0.0f;
+    params.shake = 0.0f;
+    params.sensitivity = 0.0f;
+    params.spectrumInfluence = 0.0f;
+    params.crtStatic = 0.0f;
+    params.shadowBrightness = 0.0f;
+    params.shadowBlur = 0.0f;
+    params.filmGrain = 0.0f;
+    params.lightLeak = 0.0f;
+    params.colorTint = 0.0f;
+    return params;
+}
+
+juce::Image render(const CrtParams& params, bool useCache = false, int threads = 1)
+{
+    juce::Image image(juce::Image::ARGB, frameWidth, frameHeight, true);
+    juce::Graphics graphics(image);
+    CrtRenderer::renderSoftwareFrame(graphics, frameWidth, frameHeight, 1.25,
+                                    "LYRIC", params, 0.0f, 0.0f, 0.0f,
+                                    1.0f, threads, useCache);
+    return image;
+}
+
+int differentPixels(const juce::Image& first, const juce::Image& second)
+{
+    if (first.getBounds() != second.getBounds())
+        return frameWidth * frameHeight;
+    int different = 0;
+    for (int y = 0; y < first.getHeight(); ++y)
+        for (int x = 0; x < first.getWidth(); ++x)
+            if (first.getPixelAt(x, y) != second.getPixelAt(x, y))
+                ++different;
+    return different;
+}
+
+bool isBlack(juce::Colour colour)
+{
+    return colour.getRed() == 0 && colour.getGreen() == 0 && colour.getBlue() == 0;
+}
+
+void checkNeutralDefaults()
+{
+    const CreativeEffects defaults;
+    std::set<std::string> ids;
+    for (const auto& definition : creativeEffectDefinitions)
+    {
+        const std::string id = definition.id;
+        require(ids.insert(id).second, "unique effect ID: " + id);
+        require(closeEnough(defaults.*(definition.member), definition.defaultValue),
+                "struct and registry defaults agree: " + id);
+        require(definition.defaultValue >= definition.minimum
+                    && definition.defaultValue <= definition.maximum,
+                "default is inside its parameter range: " + id);
+        require(id == definition.xmlAttribute, "stable preset attribute: " + id);
+    }
+    require(defaults.gradeExposure == 0.0f && defaults.gradeContrast == 1.0f
+                && defaults.gradeSaturation == 1.0f && defaults.gradeWarmth == 0.0f,
+            "grading defaults are neutral");
+    require(defaults.prismAmount == 0.0f && defaults.echoAmount == 0.0f
+                && defaults.gradientAmount == 0.0f && defaults.vignetteAmount == 0.0f
+                && defaults.letterboxAmount == 0.0f,
+            "creative additions are disabled by default");
+
+    const auto baseline = cleanParams();
+    auto secondaryOnly = baseline;
+    secondaryOnly.effects.prismAngle = 147.0f;
+    secondaryOnly.effects.echoSpread = 0.91f;
+    secondaryOnly.effects.gradientHue = 16.0f;
+    secondaryOnly.effects.gradientAngle = 191.0f;
+    require(differentPixels(render(baseline), render(secondaryOnly)) == 0,
+            "secondary controls are neutral while their amount is zero");
+}
+
+void checkVisibleEffects()
+{
+    const auto baseline = cleanParams();
+    const auto original = render(baseline);
+
+    struct EffectCase
+    {
+        const char* name;
+        float CreativeEffects::* member;
+        float value;
+    };
+    constexpr std::array<EffectCase, 9> primaryEffects {{
+        { "exposure", &CreativeEffects::gradeExposure, 0.8f },
+        { "contrast", &CreativeEffects::gradeContrast, 1.5f },
+        { "saturation", &CreativeEffects::gradeSaturation, 0.0f },
+        { "warmth", &CreativeEffects::gradeWarmth, 0.7f },
+        { "colour split", &CreativeEffects::prismAmount, 0.65f },
+        { "offset echo", &CreativeEffects::echoAmount, 0.7f },
+        { "gradient", &CreativeEffects::gradientAmount, 0.7f },
+        { "vignette", &CreativeEffects::vignetteAmount, 0.75f },
+        { "letterbox", &CreativeEffects::letterboxAmount, 0.12f }
+    }};
+    for (const auto& effect : primaryEffects)
+    {
+        auto changed = baseline;
+        changed.effects.*(effect.member) = effect.value;
+        require(differentPixels(original, render(changed)) > 8,
+                std::string("visible primary effect: ") + effect.name);
+    }
+
+    auto first = baseline;
+    first.effects.prismAmount = 0.7f;
+    auto second = first;
+    second.effects.prismAngle = 90.0f;
+    require(differentPixels(render(first), render(second)) > 8,
+            "split direction changes active colour separation");
+
+    first = baseline;
+    first.effects.echoAmount = 0.7f;
+    second = first;
+    second.effects.echoSpread = 0.85f;
+    require(differentPixels(render(first), render(second)) > 8,
+            "echo spread changes active spatial duplicates");
+
+    first = baseline;
+    first.effects.gradientAmount = 0.7f;
+    second = first;
+    second.effects.gradientHue = 30.0f;
+    require(differentPixels(render(first), render(second)) > 8,
+            "gradient hue changes active backdrop colour");
+    second = first;
+    second.effects.gradientAngle = 150.0f;
+    require(differentPixels(render(first), render(second)) > 8,
+            "gradient direction changes active backdrop orientation");
+
+    auto monochrome = baseline;
+    monochrome.effects.gradeSaturation = 0.0f;
+    const auto gray = render(monochrome);
+    bool everyPixelIsGray = true;
+    bool originalHasColour = false;
+    for (int y = 0; y < frameHeight; ++y)
+        for (int x = 0; x < frameWidth; ++x)
+        {
+            const auto pixel = gray.getPixelAt(x, y);
+            everyPixelIsGray &= pixel.getRed() == pixel.getGreen()
+                            && pixel.getGreen() == pixel.getBlue();
+            const auto source = original.getPixelAt(x, y);
+            originalHasColour |= source.getRed() != source.getGreen()
+                              || source.getGreen() != source.getBlue();
+        }
+    require(originalHasColour, "grayscale test begins with a coloured frame");
+    require(everyPixelIsGray, "zero saturation produces equal RGB channels everywhere");
+
+    auto letterboxed = baseline;
+    letterboxed.effects.letterboxAmount = 0.12f;
+    const auto framed = render(letterboxed);
+    const int barHeight = juce::roundToInt(frameHeight * letterboxed.effects.letterboxAmount);
+    bool barsAreBlack = true;
+    bool interiorIsVisible = false;
+    for (int y = 0; y < frameHeight; ++y)
+        for (int x = 0; x < frameWidth; ++x)
+            if (y < barHeight || y >= frameHeight - barHeight)
+                barsAreBlack &= isBlack(framed.getPixelAt(x, y));
+            else
+                interiorIsVisible |= !isBlack(framed.getPixelAt(x, y));
+    require(barsAreBlack, "letterbox is black across the full top and bottom edges");
+    require(interiorIsVisible, "letterbox preserves visible image between its bars");
+}
+
+void checkDeterministicRendering()
+{
+    auto combined = cleanParams();
+    combined.effects.gradeExposure = 0.35f;
+    combined.effects.gradeContrast = 1.17f;
+    combined.effects.gradeSaturation = 0.82f;
+    combined.effects.gradeWarmth = -0.23f;
+    combined.effects.prismAmount = 0.37f;
+    combined.effects.prismAngle = 127.0f;
+    combined.effects.echoAmount = 0.42f;
+    combined.effects.echoSpread = 0.61f;
+    combined.effects.gradientAmount = 0.28f;
+    combined.effects.gradientHue = 187.0f;
+    combined.effects.gradientAngle = 76.0f;
+    combined.effects.vignetteAmount = 0.32f;
+    combined.effects.letterboxAmount = 0.065f;
+
+    const auto uncached = render(combined, false, 1);
+    require(differentPixels(uncached, render(combined, true, 1)) == 0,
+            "cached and uncached combined effects are pixel-identical");
+    require(differentPixels(uncached, render(combined, true, 1)) == 0,
+            "reused text cache preserves the combined result");
+    require(differentPixels(uncached, render(combined, false, 2)) == 0,
+            "one and two render threads are pixel-identical");
+    require(differentPixels(uncached, render(combined, true, 2)) == 0,
+            "cache and two-thread rendering preserve the combined result");
+
+    // An already populated text cache must not freeze an effect adjustment.
+    combined.effects.gradeExposure = -0.65f;
+    require(differentPixels(render(combined, false, 1), render(combined, true, 2)) == 0,
+            "effect edits remain correct after the text cache has been populated");
+}
+
+void checkParameterState()
+{
+    LyricVSTAudioProcessor processor;
+    const CreativeEffects defaults;
+    const auto initial = processor.getCurrentCrtParams().effects;
+    CreativeEffects expected;
+    int index = 0;
+    for (const auto& definition : creativeEffectDefinitions)
+    {
+        const std::string id = definition.id;
+        auto* parameter = processor.getAPVTS().getParameter(definition.id);
+        require(parameter != nullptr, "processor publishes effect: " + id);
+        require(closeEnough(initial.*(definition.member), defaults.*(definition.member)),
+                "processor default matches neutral effect: " + id);
+        if (parameter == nullptr)
+            continue;
+
+        // Distinct, interior fractional values catch swapped fields as well as
+        // accidental integer truncation, clamping, and normalized/raw mixups.
+        const float fraction = 0.17f + 0.047f * static_cast<float>(index++);
+        const float raw = definition.minimum
+                        + (definition.maximum - definition.minimum) * fraction;
+        expected.*(definition.member) = raw;
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(raw));
+    }
+    const auto changed = processor.getCurrentCrtParams().effects;
+    for (const auto& definition : creativeEffectDefinitions)
+        require(closeEnough(changed.*(definition.member), expected.*(definition.member)),
+                std::string("parameter reaches renderer: ") + definition.id);
+
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    require(state.getSize() > 0, "processor serializes effect state");
+    LyricVSTAudioProcessor restored;
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    const auto restoredEffects = restored.getCurrentCrtParams().effects;
+    for (const auto& definition : creativeEffectDefinitions)
+    {
+        const std::string id = definition.id;
+        require(closeEnough(restoredEffects.*(definition.member), expected.*(definition.member)),
+                "project state restores effect: " + id);
+        if (const auto* raw = restored.getAPVTS().getRawParameterValue(definition.id))
+            require(closeEnough(raw->load(), expected.*(definition.member)),
+                    "restored APVTS value matches renderer: " + id);
+        else
+            require(false, "restored effect has a raw parameter: " + id);
+    }
+
+    // Both historic state layouts lack the new controls. Loading them into an
+    // instance that already has a creative look must actively reset additions.
+    auto oldTree = processor.getAPVTS().copyState();
+    for (const auto& definition : creativeEffectDefinitions)
+        oldTree.removeChild(oldTree.getChildWithProperty("id", definition.id), nullptr);
+    for (const bool wrapped : { false, true })
+    {
+        restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        auto oldXml = oldTree.createXml();
+        if (wrapped)
+        {
+            auto wrapper = std::make_unique<juce::XmlElement>("LyricVSTWrapper");
+            wrapper->addChildElement(oldXml.release());
+            oldXml = std::move(wrapper);
+        }
+        juce::MemoryBlock legacy;
+        juce::AudioProcessor::copyXmlToBinary(*oldXml, legacy);
+        restored.setStateInformation(legacy.getData(), static_cast<int>(legacy.getSize()));
+        for (const auto& definition : creativeEffectDefinitions)
+            require(closeEnough(restored.getCurrentCrtParams().effects.*(definition.member), definition.defaultValue),
+                    std::string("legacy project resets new effect: ") + definition.id);
+    }
+}
+}
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    checkNeutralDefaults();
+    checkVisibleEffects();
+    checkDeterministicRendering();
+    checkParameterState();
+    if (failures != 0)
+        return 1;
+    std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";
+    return 0;
+}

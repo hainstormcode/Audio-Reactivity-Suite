@@ -1,5 +1,6 @@
 #include "PropertyInspector.h"
 #include "LyricLookAndFeel.h"
+#include "CreativeEffects.h"
 
 PropertyInspector::PropertyInspector()
 {
@@ -9,6 +10,9 @@ PropertyInspector::PropertyInspector()
     pageSelector.addItem("Motion", (int)Page::motion);
     pageSelector.addItem("CRT texture", (int)Page::crt);
     pageSelector.addItem("Scene & light", (int)Page::scene);
+    pageSelector.addItem("Colour grade", (int)Page::grade);
+    pageSelector.addItem("Prism & echo", (int)Page::prism);
+    pageSelector.addItem("Atmosphere", (int)Page::atmosphere);
     pageSelector.setSelectedId((int)currentPage, juce::dontSendNotification);
     pageSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
     pageSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
@@ -33,6 +37,8 @@ PropertyInspector::PropertyInspector()
     addSlider(Page::type, "opacity", "Opacity", "Overall lyric opacity");
     addSlider(Page::type, "text_hue", "Hue", "Lyric colour. Raise Saturation to make the hue visible.");
     addSlider(Page::type, "text_saturation", "Saturation", "Colour intensity; 0% keeps the lyric white");
+    addSlider(Page::type, "glow", "Glow", "Audio-reactive text glow; values above 100% intensify the effect", "LIGHT");
+    addSlider(Page::type, "bloom", "Bloom", "Highlight bloom around bright areas");
     addFontSelector(Page::type, "font_choice", "Typeface");
 
     // Audio response
@@ -41,8 +47,6 @@ PropertyInspector::PropertyInspector()
     addSlider(Page::react, "mid_sens", "Mids", "Mid-frequency response; 1x is normal sensitivity");
     addSlider(Page::react, "treble_sens", "Treble", "High-frequency response; 1x is normal sensitivity");
     addSlider(Page::react, "spectrum_influence", "Spectrum", "Blend from a steady effect at 0% to audio-shaped effects at 100%");
-    addSlider(Page::react, "glow", "Glow", "Audio-reactive text glow; values above 100% intensify the effect", "LIGHT");
-    addSlider(Page::react, "bloom", "Bloom", "Highlight bloom around bright areas");
 
     // Motion
     addSlider(Page::motion, "shake", "Shake", "Bass-driven camera movement. Adjust its response in Audio response.", "CAMERA");
@@ -70,6 +74,13 @@ PropertyInspector::PropertyInspector()
     addSlider(Page::scene, "light_leak", "Light leak", "Cinematic light-leak amount", "LIGHT & TINT");
     addSlider(Page::scene, "light_leak_hue", "Leak hue", "Light-leak colour");
     addSlider(Page::scene, "color_tint", "Scene tint", "Overall scene colour tint");
+
+    for (const auto& effect : creativeEffectDefinitions)
+    {
+        const auto page = effect.page == CreativeEffectPage::grade ? Page::grade
+                        : effect.page == CreativeEffectPage::prism ? Page::prism : Page::atmosphere;
+        addSlider(page, effect.id, effect.name, effect.tooltip, effect.section);
+    }
 
     updatePageVisibility();
 }
@@ -163,7 +174,8 @@ void PropertyInspector::addSlider(Page page, const juce::String& paramId,
     entry->slider = std::make_unique<NonScrollSlider>();
     entry->slider->setTitle(label);
     entry->slider->setDescription(tooltip);
-    entry->slider->getProperties().set("hueTrack", paramId == "text_hue" || paramId == "light_leak_hue");
+    entry->slider->getProperties().set("hueTrack", paramId == "text_hue" || paramId == "light_leak_hue"
+                                                  || paramId == "gradient_hue");
     entry->slider->setSliderStyle(juce::Slider::LinearHorizontal);
     entry->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 23);
     entry->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
@@ -282,20 +294,28 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
         }
         entry->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             apvts, entry->paramId, *entry->slider);
-        const bool percentage = (entry->slider->getMinimum() == 0.0 && entry->slider->getMaximum() == 1.0)
-                             || entry->paramId == "text_brightness" || entry->paramId == "glow";
-        const bool degrees = entry->paramId.contains("rotation") || entry->paramId.contains("hue");
-        const bool multiplier = entry->paramId == "sensitivity" || entry->paramId.endsWith("_sens")
+        const CreativeEffectDefinition* creative = nullptr;
+        for (const auto& effect : creativeEffectDefinitions)
+            if (entry->paramId == effect.id) creative = &effect;
+        const bool percentage = creative != nullptr ? creative->unit == CreativeEffectUnit::percent
+            : (entry->slider->getMinimum() == 0.0 && entry->slider->getMaximum() == 1.0)
+              || entry->paramId == "text_brightness" || entry->paramId == "glow";
+        const bool degrees = creative != nullptr ? creative->unit == CreativeEffectUnit::degrees
+            : entry->paramId.contains("rotation") || entry->paramId.contains("hue");
+        const bool multiplier = creative != nullptr ? creative->unit == CreativeEffectUnit::multiplier
+            : entry->paramId == "sensitivity" || entry->paramId.endsWith("_sens")
                              || entry->paramId == "camera_zoom" || entry->paramId == "bg_scale"
                              || entry->paramId == "line_spacing";
+        const bool stops = creative != nullptr && creative->unit == CreativeEffectUnit::stops;
         const bool pixels = entry->paramId == "shadow_offset_x" || entry->paramId == "shadow_offset_y";
-        entry->slider->textFromValueFunction = [percentage, degrees, multiplier, pixels](double value)
+        entry->slider->textFromValueFunction = [percentage, degrees, multiplier, pixels, stops](double value)
         {
             if (percentage) return juce::String(juce::roundToInt(value * 100.0)) + "%";
             if (degrees) return juce::String(juce::roundToInt(value)) + juce::String::charToString(0x00b0);
             if (std::abs(value) < 0.005) value = 0.0;
             const auto number = juce::String(value, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
             if (multiplier) return number + "x";
+            if (stops) return number + " EV";
             if (pixels) return juce::String(juce::roundToInt(value)) + " px";
             return number;
         };
@@ -372,11 +392,14 @@ juce::String PropertyInspector::getPageDescription() const
 {
     switch (currentPage)
     {
-        case Page::type:   return "Set the type first. Add colour with Hue and Saturation.";
+        case Page::type:   return "Shape the words, add colour, then finish with Glow and Bloom.";
         case Page::react:  return "Play audio in your DAW to tune the response. Start with Intensity.";
         case Page::motion: return "Frame with Zoom and Rotation. Add Shake for movement with the beat.";
         case Page::crt:    return "Build an analogue look. Start low and layer the textures.";
         case Page::scene:  return "Set the background, separate the lyric with shadow, then add light.";
+        case Page::grade:  return "Grade the whole frame. Try muted tones for intimate tracks or vivid colour for pop.";
+        case Page::prism:  return "Split colour and layer offset echoes for electronic, psychedelic or dream-pop looks.";
+        case Page::atmosphere: return "Build a coloured backdrop, soften the edges or add a cinematic frame.";
     }
     return {};
 }

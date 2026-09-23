@@ -1027,6 +1027,24 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     bool needCamRot = std::abs(params.cameraRotation) > 0.1f;
     bool needCamZoom = std::abs(params.cameraZoom - 1.0f) > 0.01f;
 
+    const auto& effects = params.effects;
+    const float prismAngle = juce::degreesToRadians(effects.prismAngle);
+    const float prismX = std::cos(prismAngle) * effects.prismAmount * 0.045f;
+    const float prismY = std::sin(prismAngle) * effects.prismAmount * 0.045f;
+    const float echoOffset = effects.echoSpread * 0.12f;
+    const float gradientAngle = juce::degreesToRadians(effects.gradientAngle);
+    const float gradientX = std::cos(gradientAngle);
+    const float gradientY = std::sin(gradientAngle);
+    float backdropR1, backdropG1, backdropB1, backdropR2, backdropG2, backdropB2;
+    hwHsv2rgb(effects.gradientHue / 360.0f, 0.72f, 0.16f,
+              backdropR1, backdropG1, backdropB1);
+    hwHsv2rgb(std::fmod(effects.gradientHue + 55.0f, 360.0f) / 360.0f, 0.65f, 0.55f,
+              backdropR2, backdropG2, backdropB2);
+    const float exposureGain = std::exp2(effects.gradeExposure);
+    const bool needGrade = effects.gradeExposure != 0.0f || effects.gradeContrast != 1.0f
+                       || effects.gradeSaturation != 1.0f || effects.gradeWarmth != 0.0f;
+    const int letterboxPixels = juce::roundToInt(effects.letterboxAmount * height);
+
     juce::Image outputImg(juce::Image::ARGB, width, height, true);
     {
         juce::Image::BitmapData outBitmap(outputImg, juce::Image::BitmapData::writeOnly);
@@ -1044,13 +1062,19 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         float noiseCell = preview ? juce::jmax(1.0f, 1.0f / previewQuality) : 1.0f;
         float bassMul = 1.0f + specBass * params.sensitivity * 0.2f;
         float finalMul = params.opacity * params.textBrightness * 1.25f;
-        bool needChromatic = params.chromatic > 0.005f;
+        bool needChromatic = params.chromatic > 0.005f || effects.prismAmount > 0.001f;
         bool needScanlines = params.scanlines > 0.005f;
         bool needNoise = params.noise > 0.005f;
         bool needStatic = params.crtStatic > 0.01f;
 
         auto processRow = [&](int py)
         {
+            if (py < letterboxPixels || py >= height - letterboxPixels)
+            {
+                for (int px = 0; px < width; ++px)
+                    outBitmap.setPixelColour(px, py, juce::Colours::black);
+                return;
+            }
             const float baseV = (float)py / (float)height + cosShake;
             for (int px = 0; px < width; ++px)
             {
@@ -1102,9 +1126,9 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 float tr, tg, tb;
                 if (needChromatic)
                 {
-                    textRgb.sampleBilinearR(warpedU + chromaticOffset, warpedV, tr);
+                    textRgb.sampleBilinearR(warpedU + chromaticOffset + prismX, warpedV + prismY, tr);
                     textRgb.sampleBilinearG(warpedU, warpedV, tg);
-                    textRgb.sampleBilinearB(warpedU - chromaticOffset, warpedV, tb);
+                    textRgb.sampleBilinearB(warpedU - chromaticOffset - prismX, warpedV - prismY, tb);
                 }
                 else
                 {
@@ -1114,6 +1138,20 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 colorR += tr;
                 colorG += tg;
                 colorB += tb;
+
+                // Spatial echoes need no previous-frame state, so seeking and
+                // offline rendering always produce the same layered result.
+                float echoR = 0.0f, echoG = 0.0f, echoB = 0.0f;
+                if (effects.echoAmount > 0.001f)
+                {
+                    float first, second;
+                    textRgb.sampleBilinearG(warpedU - echoOffset, warpedV - echoOffset * 0.22f, first);
+                    textRgb.sampleBilinearG(warpedU + echoOffset * 0.72f, warpedV + echoOffset * 0.16f, second);
+                    const float amount = effects.echoAmount * params.opacity * params.textBrightness;
+                    echoR = (first * 0.30f + second * 0.85f) * amount;
+                    echoG = (first * 0.65f + second * 0.25f) * amount;
+                    echoB = (first * 0.95f + second * 0.70f) * amount;
+                }
 
                 if (needScanlines)
                 {
@@ -1198,6 +1236,21 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 colorG *= finalMul * textColorG;
                 colorB *= finalMul * textColorB;
 
+                colorR += echoR;
+                colorG += echoG;
+                colorB += echoB;
+
+                if (effects.gradientAmount > 0.001f)
+                {
+                    const float blend = juce::jlimit(0.0f, 1.0f,
+                        (warpedU - 0.5f) * gradientX + (warpedV - 0.5f) * gradientY + 0.5f);
+                    const float coverage = (1.0f - juce::jlimit(0.0f, 1.0f,
+                        juce::jmax(colorR, juce::jmax(colorG, colorB)))) * effects.gradientAmount;
+                    colorR += (backdropR1 + (backdropR2 - backdropR1) * blend) * coverage;
+                    colorG += (backdropG1 + (backdropG2 - backdropG1) * blend) * coverage;
+                    colorB += (backdropB1 + (backdropB2 - backdropB1) * blend) * coverage;
+                }
+
                 // Color tint: blend toward sepia/cool tint
                 if (params.colorTint > 0.001f)
                 {
@@ -1243,6 +1296,33 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     colorR += grain;
                     colorG += grain;
                     colorB += grain;
+                }
+
+                if (needGrade)
+                {
+                    colorR *= exposureGain * (1.0f + effects.gradeWarmth * 0.25f);
+                    colorG *= exposureGain;
+                    colorB *= exposureGain * (1.0f - effects.gradeWarmth * 0.25f);
+                    const float luma = colorR * 0.2126f + colorG * 0.7152f + colorB * 0.0722f;
+                    const auto grade = [&](float channel)
+                    {
+                        const float saturated = luma + (channel - luma) * effects.gradeSaturation;
+                        return (saturated - 0.18f) * effects.gradeContrast + 0.18f;
+                    };
+                    colorR = grade(colorR);
+                    colorG = grade(colorG);
+                    colorB = grade(colorB);
+                }
+
+                if (effects.vignetteAmount > 0.001f)
+                {
+                    const float x = (float)px / width - 0.5f;
+                    const float y = (float)py / height - 0.5f;
+                    const float edge = juce::jlimit(0.0f, 1.0f, (x * x + y * y) * 2.0f);
+                    const float shading = 1.0f - effects.vignetteAmount * edge * edge;
+                    colorR *= shading;
+                    colorG *= shading;
+                    colorB *= shading;
                 }
 
                 uint8_t or_ = (uint8_t)(std::clamp(colorR, 0.0f, 1.0f) * 255.0f);

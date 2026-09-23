@@ -3,6 +3,7 @@
 #include <juce_opengl/juce_opengl.h>
 #include "LyricManager.h"
 #include "AudioAnalyzer.h"
+#include "CreativeEffects.h"
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -45,6 +46,7 @@ struct CrtParams
     float lightLeak = 0.0f;
     float lightLeakHue = 30.0f;
     float lineSpacing = 1.2f;
+    CreativeEffects effects;
 
     bool operator==(const CrtParams& o) const
     {
@@ -83,7 +85,8 @@ struct CrtParams
             && filmGrain == o.filmGrain
             && lightLeak == o.lightLeak
             && lightLeakHue == o.lightLeakHue
-            && lineSpacing == o.lineSpacing;
+            && lineSpacing == o.lineSpacing
+            && effects == o.effects;
     }
 };
 

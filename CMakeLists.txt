@@ -62,6 +62,7 @@ target_sources(LyricVST PRIVATE
     Source/LyricLookAndFeel.h
     Source/LyricTextEditor.h
     Source/PreviewWelcome.h
+    Source/CreativeEffects.h
 )
 
 # FFmpeg
@@ -179,10 +180,20 @@ if(LYRICVST_BUILD_TESTS)
     )
     target_compile_features(LyricVSTEditorInteractions PRIVATE cxx_std_20)
 
+    add_executable(LyricVSTCreativeEffectsChecks Tests/CreativeEffectsChecks.cpp)
+    target_include_directories(LyricVSTCreativeEffectsChecks PRIVATE
+        ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS})
+    target_link_libraries(LyricVSTCreativeEffectsChecks PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+    target_compile_features(LyricVSTCreativeEffectsChecks PRIVATE cxx_std_20)
+
     enable_testing()
     add_test(NAME LyricVSTAudioAnalyzerChecks COMMAND LyricVSTAudioAnalyzerChecks)
     add_test(NAME LyricVSTExporterSmoke COMMAND LyricVSTExporterSmoke)
     add_test(NAME LyricVSTEditorInteractions COMMAND LyricVSTEditorInteractions)
+    add_test(NAME LyricVSTCreativeEffectsChecks COMMAND LyricVSTCreativeEffectsChecks)
+    set_tests_properties(LyricVSTCreativeEffectsChecks PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTAudioAnalyzerChecks LyricVSTExporterSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTEditorInteractions PROPERTIES TIMEOUT 20)
 endif()

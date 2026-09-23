@@ -47,7 +47,7 @@ lyric_vst/
 
 ## CrtRenderer — The Rendering Engine
 
-### CrtParams struct (36 fields)
+### CrtParams (36 original fields plus 13 creative-effect values)
 ```cpp
 struct CrtParams {
     // Original 17
@@ -70,6 +70,7 @@ struct CrtParams {
     float filmGrain;
     float lightLeak, lightLeakHue;
     float lineSpacing;
+    CreativeEffects effects;
 };
 ```
 
@@ -199,13 +200,17 @@ struct LyricEvent {
 
 ## PluginProcessor — State and Parameters
 
-### APVTS Parameters (37 total)
+### APVTS Parameters (50 total)
 
 **Original 17 (connected to renderer):** glow (0-3), bloom (0-1), scanlines (0-1), warp (0-1), noise (0-1), chromatic (0-1), bg_brightness (0-1), text_size (30-400), text_brightness (0-2), opacity (0-1), shake (0-1), sensitivity (0-2), crt_static (0-1), static_brightness (0-1), font_choice (int 0-7), text_hue (0-360), text_saturation (0-1)
 
 **Additional visual controls (11):** bg_rotation (0-360), bg_scale (0.1-2), bg_blur (0-1), tracking (-10-50), camera_zoom (0.5-2), camera_rotation (-180-180), spectrum_influence (0-1), bass_sens (0-2), mid_sens (0-2), treble_sens (0-2), color_tint (0-1)
 
 **Additional effects (8):** shadow_offset_x (-20-20), shadow_offset_y (-20-20), shadow_blur (0-20), shadow_brightness (0-1), film_grain (0-1), light_leak (0-1), light_leak_hue (0-360), line_spacing (0.5-3)
+
+**Creative effects (13):** `CreativeEffects.h` is the shared registry for field names, IDs, ranges, defaults, units, pages and preset attributes. Colour grade adds exposure (-2..2 stops), contrast (0.5..2x), saturation (0..200%), and warmth (-100..100%). Prism & echo adds channel split and direction, plus spatial coloured lyric duplicates and spread. Atmosphere adds gradient amount/hue/direction, full-frame vignette, and letterbox height (0..22% per edge).
+
+All new effect amounts default to zero and grading defaults are neutral. New parameters are appended after the 37 retained parameters, preserving their IDs/order. Restoring an older project explicitly inserts neutral defaults for absent creative parameters, even if the current instance previously loaded a different look. Old preset XML also defaults to neutral effects.
 
 **Render scale (1):** render_scale (0.2-1.0, default 0.5)
 
@@ -222,6 +227,7 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 - A 64px toolbar contains branding, preset selection, Library, Save as, and Export video; there is no redundant preset overflow menu
 - At widths of 1100px and above, the workspace has a script rail, central 16:9 preview, and a focused design inspector; narrower windows combine Script/Design into one tabbed rail
 - A fixed "Preview quality" label and quality slider (without percentage text) sit beside Focus in the preview header; calibrated logarithmic low/mid/high audio meters sit below the video
+- Empty projects show a separate first-use preview with an Add lyrics action and a short script/timing/export guide. This UI is never rendered into video
 - A full-width timeline has adaptive time markings, selected/hovered cues, edge resize handles, zoom, and Fit. Fitted views remain fitted on resize; manual zoom is preserved
 - A 34px footer contains contextual timing guidance
 - **Focus mode:** Letterboxed 16:9 preview with an Exit focus control
@@ -239,7 +245,7 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 7. Checks `lyricManager.getStateVersion()` for state changes from setStateInformation
 
 ### Parameter Wiring
-- `wireParameters()` adds listeners for all 37 parameter IDs to APVTS; preview quality also uses a slider attachment
+- `wireParameters()` adds listeners for the 37 retained parameter IDs; preview quality also uses a slider attachment. The 13 creative values are read from APVTS atomics when composing each preview/export parameter snapshot
 - `parameterChanged()` stores values in `std::atomic<float>` members
 - `getCurrentCrtParams()` builds CrtParams from all atomics
 - Initial sync reads current values on wire
@@ -293,12 +299,17 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ## PropertyInspector — Visual Parameters
 
-Five focused pages contain 35 sliders and the typeface selector:
-1. **Typography:** size, brightness, opacity, hue, saturation, tracking, line height, typeface
-2. **Audio response:** master and band sensitivity, spectrum influence, glow, bloom
+Eight focused pages contain 48 sliders and the typeface selector:
+1. **Typography:** size, brightness, opacity, hue, saturation, tracking, line height, typeface, glow and bloom
+2. **Audio response:** master and band sensitivity, spectrum influence
 3. **Motion:** shake and camera zoom/rotation
 4. **CRT texture:** scanlines, curvature, noise, chromatic separation, static, film grain
 5. **Scene & light:** background, shadow, light-leak, and scene-tint settings
+6. **Colour grade:** exposure, contrast, saturation and warmth applied to the finished frame
+7. **Prism & echo:** directional channel separation and coloured spatial text copies (not temporal trails)
+8. **Atmosphere:** coloured background gradient, edge shading and letterboxing
+
+The new effects are implemented in the same `renderSoftwareFrame()` path used by preview and export. They are stateless, deterministic for a given input, cached-frame aware, automatable and saved in both projects and look presets. Letterbox masks remain black after grading. Controls use grouped headings, short page guidance, and explicit percentage/multiplier/degree/EV units.
 
 Controls carry their page metadata; no parallel section-index arrays are required. Values use percentages or degrees where appropriate; hue sliders display a colour spectrum, and double-click restores defaults. `NonScrollSlider` forwards wheel gestures to the surrounding viewport instead of accidentally changing values.
 
@@ -308,9 +319,9 @@ The typeface selector uses `ParameterAttachment` to preserve the published 0..7 
 
 ## PresetManager
 
-- 5 built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal
+- 9 built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal, Afterhours, Neon Pulse, Silver Screen and Golden Hour
 - User presets stored in `~/Library/Application Support/Hainstorm/LyricVST/Presets/` as XML
-- Presets persist all currently exposed visual, reactivity, shadow, film, light-leak, and line-spacing settings
+- Presets persist visual, reactivity, shadow, film, light-leak, line-spacing and all 13 new creative-effect values
 
 ---
 
@@ -344,5 +355,7 @@ Configure with `LYRICVST_BUILD_TESTS=ON` and `LYRICVST_COPY_PLUGIN_AFTER_BUILD=O
 
 - `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `minimal`, `empty`, `design`, `react`, `motion`, `crt`, `scene`, `focus`, `export`, `export-custom`, `export-armed`, `timing-armed`, `presets`, and `save`
 - `LyricVSTEditorInteractions` (also registered with CTest) checks non-animated progress painting and direct value updates, clean UI text/branding, export navigation, saved preview quality, legacy font automation mapping and silent restoration, multiline lyric paste, linked selection, responsive timeline fitting, Command-Backspace, outside-click commits and native focus release, timing glow/transport-stop disarming, and safe teardown with preset overlays. Native focus checks require a macOS desktop session and window-services access; the command-line test registers itself as a UI process
-- `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass and verifies that a video file is produced, then removes its temporary output
+- `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass, decodes a frame from the finished video to verify monochrome grading, gradient and letterboxing, then removes its temporary output
 - `LyricVSTAudioAnalyzerChecks` checks calibrated band levels across 44.1/48/96 kHz, different block sizes, input levels, mono/stereo/antiphase audio, silence, and reset
+- `LyricVSTCreativeEffectsChecks` checks all 13 effects produce visible results, neutral defaults, inactive secondary controls, monochrome grading, letterbox coverage, identical cached/uncached and single/multithread rendering, and new/legacy project-state restoration
+- Additional snapshot scenarios: `grade`, `prism`, `atmosphere`, `afterhours`, `neon`, `silver`, `golden`. Interaction tests check all eight narrow inspector layouts and value-unit round trips

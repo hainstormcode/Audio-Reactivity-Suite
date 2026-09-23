@@ -73,10 +73,11 @@ int main(int argc, char* argv[])
     }
 
     if (scenario.startsWith("export") || scenario == "focus" || scenario == "presets"
-        || scenario == "save" || designPage >= 0)
+        || scenario == "save" || scenario == "timing-armed" || designPage >= 0)
     {
         const auto target = scenario.startsWith("export") ? "Export video"
                           : scenario == "focus" ? "Focus"
+                          : scenario == "timing-armed" ? "Start timing"
                           : designPage >= 0 ? "Design"
                           : scenario == "save" ? "Save as" : "Library";
         const auto children = editor.getChildren();
@@ -84,6 +85,8 @@ int main(int argc, char* argv[])
             if (auto* button = dynamic_cast<juce::TextButton*>(child))
                 if (button->getButtonText() == target && button->onClick)
                 {
+                    if (scenario == "timing-armed")
+                        button->setToggleState(true, juce::dontSendNotification);
                     button->onClick();
                     break;
                 }

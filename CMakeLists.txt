@@ -62,6 +62,7 @@ target_sources(LyricVST PRIVATE
     Source/ResonanceEngine.cpp
     Source/ResonanceEngine.h
     Source/LyricLookAndFeel.h
+    Source/LyricTextEditor.h
 )
 
 # FFmpeg
@@ -125,6 +126,13 @@ target_link_libraries(LyricVST PRIVATE
 juce_generate_juce_header(LyricVST)
 
 if(LYRICVST_BUILD_TESTS)
+    add_executable(LyricVSTAudioAnalyzerChecks
+        Tests/AudioAnalyzerChecks.cpp Source/AudioAnalyzer.cpp)
+    target_link_libraries(LyricVSTAudioAnalyzerChecks PRIVATE juce::juce_dsp)
+    target_compile_definitions(LyricVSTAudioAnalyzerChecks PRIVATE
+        JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_compile_features(LyricVSTAudioAnalyzerChecks PRIVATE cxx_std_20)
+
     add_executable(LyricVSTExporterSmoke Tests/ExporterSmoke.cpp)
     target_include_directories(LyricVSTExporterSmoke PRIVATE
         ${AVCODEC_INCLUDE_DIRS}
@@ -173,6 +181,9 @@ if(LYRICVST_BUILD_TESTS)
     target_compile_features(LyricVSTEditorInteractions PRIVATE cxx_std_20)
 
     enable_testing()
+    add_test(NAME LyricVSTAudioAnalyzerChecks COMMAND LyricVSTAudioAnalyzerChecks)
+    add_test(NAME LyricVSTExporterSmoke COMMAND LyricVSTExporterSmoke)
     add_test(NAME LyricVSTEditorInteractions COMMAND LyricVSTEditorInteractions)
+    set_tests_properties(LyricVSTAudioAnalyzerChecks LyricVSTExporterSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTEditorInteractions PROPERTIES TIMEOUT 20)
 endif()

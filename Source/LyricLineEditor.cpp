@@ -103,7 +103,7 @@ void LyricLineEditorComponent::ListContentComponent::paint(juce::Graphics& g)
 bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& key)
 {
     if (owner == nullptr)
-        return juce::TextEditor::keyPressed(key);
+        return LyricTextEditor::keyPressed(key);
 
     if (key == juce::KeyPress::downKey)
     {
@@ -135,7 +135,7 @@ bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& k
         owner->selectRow(rowIndex + 1);
         return true;
     }
-    return juce::TextEditor::keyPressed(key);
+    return LyricTextEditor::keyPressed(key);
 }
 
 void LyricLineEditorComponent::NavTextEditor::focusGained(juce::Component::FocusChangeType cause)
@@ -148,6 +148,13 @@ void LyricLineEditorComponent::NavTextEditor::focusGained(juce::Component::Focus
         else
             owner->setSelectedRowForEditor(rowIndex);
     }
+}
+
+void LyricLineEditorComponent::NavTextEditor::focusLost(juce::Component::FocusChangeType cause)
+{
+    LyricTextEditor::focusLost(cause);
+    if (owner != nullptr && !owner->rebuilding)
+        owner->commitPendingText();
 }
 
 LyricLineEditorComponent::LyricLineEditorComponent()
@@ -210,6 +217,10 @@ LyricLineEditorComponent::LyricLineEditorComponent()
 
 LyricLineEditorComponent::~LyricLineEditorComponent()
 {
+    rebuilding = true;
+    addRowWidgets.textEditor->owner = nullptr;
+    for (auto& row : rows)
+        row.textEditor->owner = nullptr;
     rows.clear();
 }
 
@@ -242,56 +253,8 @@ void LyricLineEditorComponent::rebuildRows()
 
     if (lyricManager != nullptr)
     {
-        const auto& events = lyricManager->getEvents();
-        for (int i = 0; i < (int)events.size(); ++i)
-        {
-            RowWidgets row;
-            row.eventIndex = i;
-
-            row.numberBtn = std::make_unique<MinimalButton>(MinimalButton::Kind::index);
-            row.numberBtn->setButtonText(juce::String(i + 1));
-
-            const int capturedIndex = i;
-            row.numberBtn->onClick = [this, capturedIndex]
-            {
-                grabKeyboardFocus();
-                selectRow(capturedIndex, false);
-            };
-            listContent.addAndMakeVisible(row.numberBtn.get());
-
-            row.textEditor = std::make_unique<NavTextEditor>();
-            row.textEditor->owner = this;
-            row.textEditor->rowIndex = i;
-            row.textEditor->setMultiLine(false, false);
-            row.textEditor->setBorder(juce::BorderSize<int>(0));
-            row.textEditor->setIndents(2, 0);
-            row.textEditor->setJustification(juce::Justification::centredLeft);
-            row.textEditor->setColour(juce::TextEditor::textColourId, LyricTheme::text);
-            row.textEditor->setColour(juce::TextEditor::backgroundColourId,
-                                      juce::Colours::transparentBlack);
-            row.textEditor->setColour(juce::TextEditor::outlineColourId,
-                                      juce::Colours::transparentBlack);
-            row.textEditor->setColour(juce::TextEditor::focusedOutlineColourId,
-                                      juce::Colours::transparentBlack);
-            row.textEditor->setColour(juce::TextEditor::highlightColourId,
-                                      LyricTheme::accent.withAlpha(0.30f));
-            row.textEditor->setFont(juce::FontOptions(13.5f));
-            row.textEditor->setText(events[i].text, false);
-            row.textEditor->onTextChange = [this, capturedIndex]
-            {
-                if (!rebuilding)
-                    handleTextChange(capturedIndex);
-            };
-            listContent.addAndMakeVisible(row.textEditor.get());
-
-            row.deleteBtn = std::make_unique<MinimalButton>(MinimalButton::Kind::remove);
-            row.deleteBtn->setButtonText(juce::String::charToString(0x00d7));
-            row.deleteBtn->onClick = [this, capturedIndex] { handleDelete(capturedIndex); };
-            listContent.addAndMakeVisible(row.deleteBtn.get());
-
-            rows.push_back(std::move(row));
-            updateAccessibilityForRow(i);
-        }
+        for (int i = 0; i < lyricManager->getNumEvents(); ++i)
+            appendRowWidgets(i);
     }
 
     listContent.addAndMakeVisible(addRowWidgets.numberBtn.get());
@@ -305,7 +268,57 @@ void LyricLineEditorComponent::rebuildRows()
     if (selectedRow >= 0 && selectedRow < (int)rows.size())
         selectRow(selectedRow, false);
     else
-        focusAddRow();
+        setAddRowSelected();
+}
+
+void LyricLineEditorComponent::appendRowWidgets(int i)
+{
+    RowWidgets row;
+    row.eventIndex = i;
+
+    row.numberBtn = std::make_unique<MinimalButton>(MinimalButton::Kind::index);
+    row.numberBtn->setButtonText(juce::String(i + 1));
+
+    const int capturedIndex = i;
+    row.numberBtn->onClick = [this, capturedIndex]
+    {
+        grabKeyboardFocus();
+        selectRow(capturedIndex, false);
+    };
+    listContent.addAndMakeVisible(row.numberBtn.get());
+
+    row.textEditor = std::make_unique<NavTextEditor>();
+    row.textEditor->owner = this;
+    row.textEditor->rowIndex = i;
+    row.textEditor->setMultiLine(false, false);
+    row.textEditor->setBorder(juce::BorderSize<int>(0));
+    row.textEditor->setIndents(2, 0);
+    row.textEditor->setJustification(juce::Justification::centredLeft);
+    row.textEditor->setColour(juce::TextEditor::textColourId, LyricTheme::text);
+    row.textEditor->setColour(juce::TextEditor::backgroundColourId,
+                              juce::Colours::transparentBlack);
+    row.textEditor->setColour(juce::TextEditor::outlineColourId,
+                              juce::Colours::transparentBlack);
+    row.textEditor->setColour(juce::TextEditor::focusedOutlineColourId,
+                              juce::Colours::transparentBlack);
+    row.textEditor->setColour(juce::TextEditor::highlightColourId,
+                              LyricTheme::accent.withAlpha(0.30f));
+    row.textEditor->setFont(juce::FontOptions(13.5f));
+    row.textEditor->setText(lyricManager->getEvents()[(size_t)i].text, false);
+    row.textEditor->onTextChange = [this, capturedIndex]
+    {
+        if (!rebuilding)
+            handleTextChange(capturedIndex);
+    };
+    listContent.addAndMakeVisible(row.textEditor.get());
+
+    row.deleteBtn = std::make_unique<MinimalButton>(MinimalButton::Kind::remove);
+    row.deleteBtn->setButtonText(juce::String::charToString(0x00d7));
+    row.deleteBtn->onClick = [this, capturedIndex] { handleDelete(capturedIndex); };
+    listContent.addAndMakeVisible(row.deleteBtn.get());
+
+    rows.push_back(std::move(row));
+    updateAccessibilityForRow(i);
 }
 
 int LyricLineEditorComponent::getFirstRowY() const
@@ -517,7 +530,32 @@ void LyricLineEditorComponent::handleAddRowReturn()
     addLinesFromText(addRowWidgets.textEditor->getText());
 }
 
-void LyricLineEditorComponent::addLinesFromText(const juce::String& text)
+void LyricLineEditorComponent::commitPendingText()
+{
+    if (rebuilding || lyricManager == nullptr)
+        return;
+
+    bool changed = false;
+    const int count = juce::jmin((int)rows.size(), lyricManager->getNumEvents());
+    for (int i = 0; i < count; ++i)
+    {
+        const auto text = rows[(size_t)i].textEditor->getText();
+        if (text != lyricManager->getEvents()[(size_t)i].text)
+        {
+            lyricManager->updateEventText(i, text);
+            updateAccessibilityForRow(i);
+            changed = true;
+        }
+    }
+
+    const auto pendingText = addRowWidgets.textEditor->getText();
+    if (pendingText.trim().isNotEmpty())
+        addLinesFromText(pendingText, false);
+    else if (changed && onLyricsChanged)
+        onLyricsChanged();
+}
+
+void LyricLineEditorComponent::addLinesFromText(const juce::String& text, bool continueEditing)
 {
     if (lyricManager == nullptr)
         return;
@@ -531,15 +569,27 @@ void LyricLineEditorComponent::addLinesFromText(const juce::String& text)
     if (filteredLines.isEmpty())
         return;
 
+    const int previousCount = (int)rows.size();
+    const bool wasAddRowSelected = selectedRow == previousCount;
     rebuilding = true;
     addRowWidgets.textEditor->setText({}, false);
-    rebuilding = false;
 
     for (const auto& line : filteredLines)
         lyricManager->addEvent(lyricManager->getNumEvents() - 1, line);
 
-    rebuildRows();
-    focusAddRow();
+    // Appending must not destroy an existing row that is receiving the same
+    // outside click which triggered this commit.
+    for (int i = previousCount; i < lyricManager->getNumEvents(); ++i)
+        appendRowWidgets(i);
+    rebuilding = false;
+    if (wasAddRowSelected)
+        selectedRow = continueEditing ? (int)rows.size() : (int)rows.size() - 1;
+    layoutRows();
+    updateRowHighlights();
+    if (continueEditing)
+        focusAddRow();
+    else if (wasAddRowSelected && onSelectionChanged)
+        onSelectionChanged(selectedRow);
 
     if (onLyricsChanged)
         onLyricsChanged();

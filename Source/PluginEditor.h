@@ -10,7 +10,7 @@
 #include "ResonanceEngine.h"
 #include "LyricLookAndFeel.h"
 
-class AudioMeterStrip final : public juce::Component
+class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     void setLevels(float bass, float mid, float treble);
@@ -35,6 +35,7 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
     
     void timerCallback() override;
 
@@ -63,11 +64,13 @@ private:
 
     // Timeline
     juce::TextButton clearTimingButton{"Clear Timing"};
-    juce::TextButton timingModeButton{"Start Timing"};
+    juce::TextButton timingModeButton{"Start timing"};
     juce::TextButton timelineZoomOutButton{"-"};
     juce::TextButton timelineFitButton{"Fit"};
     juce::TextButton timelineZoomInButton{"+"};
     bool timingModeActive = false;
+    bool timingPlaybackObserved = false;
+    double timingGlowStartedMs = 0.0;
 
     // Fullscreen preview
     juce::TextButton fullscreenButton{"Fullscreen"};
@@ -78,7 +81,6 @@ private:
     juce::ComboBox presetSelector;
     juce::TextButton savePresetButton{"Save"};
     juce::TextButton loadPresetButton{"Load"};
-    juce::TextButton deletePresetButton{"Del"};
     std::unique_ptr<juce::Component> presetOverlay;
 
     juce::Label statusLabel;
@@ -160,6 +162,7 @@ private:
     void refreshPresetList();
     void loadPreset(const VisualPreset& preset);
     void openPresetDialog(bool saveMode);
+    void setTimingArmed(bool armed);
     void showCrt() { crtRenderer.setVisible(true); }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessorEditor)

@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LyricManager.h"
+#include "LyricTextEditor.h"
 
 class LyricLineEditorComponent : public juce::Component
 {
@@ -17,6 +18,9 @@ public:
     int getSelectedRow() const { return selectedRow; }
     int getNumEventRows() const { return (int)rows.size(); }
     void selectRow(int row, bool focusEditor = true);
+    // Save any last queued row edit and append a pending new line, without
+    // changing keyboard focus or invalidating another row's click target.
+    void commitPendingText();
 
     std::function<void()> onLyricsChanged;
     std::function<void()> onDownArrowPressed;
@@ -40,7 +44,7 @@ private:
         bool selected = false;
     };
 
-    class NavTextEditor : public juce::TextEditor
+    class NavTextEditor : public LyricTextEditor
     {
     public:
         LyricLineEditorComponent* owner = nullptr;
@@ -48,6 +52,7 @@ private:
         bool isAddRow = false;
         bool keyPressed(const juce::KeyPress& key) override;
         void focusGained(juce::Component::FocusChangeType cause) override;
+        void focusLost(juce::Component::FocusChangeType cause) override;
     };
 
     class ListContentComponent : public juce::Component
@@ -69,12 +74,13 @@ private:
     };
 
     void rebuildRows();
+    void appendRowWidgets(int eventIndex);
     void layoutRows();
     void handleTextChange(int eventIndex);
     void handleDelete(int eventIndex);
     void handleAddRowReturn();
     void handleAddRowTextChange();
-    void addLinesFromText(const juce::String& text);
+    void addLinesFromText(const juce::String& text, bool continueEditing = true);
     void handlePaste(int afterIndex, const juce::String& multilineText);
     void focusAddRow();
     void setAddRowSelected();

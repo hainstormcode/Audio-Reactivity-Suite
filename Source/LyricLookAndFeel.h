@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_extra/juce_gui_extra.h>
+#include "LyricTextEditor.h"
 #include <cmath>
 
 // Shared design tokens for every editor surface. Centralizing these keeps the
@@ -116,7 +117,19 @@ public:
 
     juce::Label* createSliderTextBox(juce::Slider& slider) override
     {
-        auto* label = LookAndFeel_V4::createSliderTextBox(slider);
+        class SliderLabel final : public LyricEditableLabel
+        {
+        public:
+            void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}
+            std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+            {
+                return createIgnoredAccessibilityHandler(*this);
+            }
+        };
+        auto defaults = std::unique_ptr<juce::Label>(LookAndFeel_V4::createSliderTextBox(slider));
+        auto* label = new SliderLabel();
+        defaults->copyAllExplicitColoursTo(*label);
+        label->setKeyboardType(juce::TextInputTarget::decimalKeyboard);
         label->setFont(juce::FontOptions(11.5f));
         label->setJustificationType(juce::Justification::centred);
         return label;

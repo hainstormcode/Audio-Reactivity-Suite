@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "VideoExporter.h"
 #include "CrtRenderer.h"
+#include "LyricTextEditor.h"
 
 #include <memory>
 
@@ -66,8 +67,8 @@ private:
     juce::ComboBox resolutionBox;
     juce::Label resolutionLabel;
     juce::Label customResLabel;
-    juce::TextEditor customWidth;
-    juce::TextEditor customHeight;
+    LyricTextEditor customWidth;
+    LyricTextEditor customHeight;
 
     juce::ComboBox fpsBox;
     juce::Label fpsLabel;
@@ -82,7 +83,7 @@ private:
     juce::Label cpuLabel;
 
     juce::Label outputLabel;
-    juce::TextEditor outputPath;
+    LyricTextEditor outputPath;
     juce::TextButton browseButton{"Choose File"};
 
     juce::TextButton backButton{"Back to editor"};

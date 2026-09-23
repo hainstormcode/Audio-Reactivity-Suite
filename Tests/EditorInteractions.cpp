@@ -88,6 +88,71 @@ bool haveIdenticalPixels(const juce::Image& first, const juce::Image& second)
     return true;
 }
 
+juce::MouseEvent mouseDownOn(juce::Component& target)
+{
+    const juce::Point<float> position(4.0f, 4.0f);
+    const auto now = juce::Time::getCurrentTime();
+    return { juce::Desktop::getInstance().getMainMouseSource(), position,
+             juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+             &target, &target, now, position, now, 1, false };
+}
+
+void checkCommandBackspace()
+{
+   #if JUCE_MAC
+    LyricTextEditor field;
+    field.setSize(400, 40);
+    const juce::KeyPress commandBackspace(juce::KeyPress::backspaceKey,
+                                          juce::ModifierKeys::commandModifier, 0);
+
+    field.setText("before the caret and after", false);
+    field.setCaretPosition(16);
+    require(field.keyPressed(commandBackspace), "Command-Backspace was not handled");
+    require(field.getText() == " and after" && field.getCaretPosition() == 0,
+            "Command-Backspace did not preserve the suffix after a middle caret");
+    require(field.undo() && field.getText() == "before the caret and after",
+            "Command-Backspace cannot be undone as an editing operation");
+
+    field.setText("a whole lyric", false);
+    field.moveCaretToEnd();
+    field.keyPressed(commandBackspace);
+    require(field.isEmpty(), "Command-Backspace did not clear text before an end caret");
+
+    field.setText("keep selected suffix", false);
+    field.setHighlightedRegion({ 5, 13 });
+    field.keyPressed(commandBackspace);
+    require(field.getText() == "keep  suffix",
+            "Command-Backspace deleted text outside the highlighted selection");
+
+    field.setText("unchanged", false);
+    field.setCaretPosition(0);
+    field.keyPressed(commandBackspace);
+    require(field.getText() == "unchanged", "Command-Backspace at the beginning deleted the suffix");
+    field.moveCaretToEnd();
+    field.setReadOnly(true);
+    field.keyPressed(commandBackspace);
+    require(field.getText() == "unchanged", "Command-Backspace changed a read-only text field");
+    std::cout << "Passed: Command-Backspace caret, selection, suffix, undo, and read-only behavior\n";
+   #endif
+}
+
+class TestPlayHead final : public juce::AudioPlayHead
+{
+public:
+    bool hasPosition = true;
+    bool playing = false;
+
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        if (!hasPosition)
+            return {};
+        PositionInfo position;
+        position.setIsPlaying(playing);
+        position.setTimeInSeconds(10.0);
+        return position;
+    }
+};
+
 void checkStaticExportProgress()
 {
     LyricLookAndFeel lookAndFeel;
@@ -148,12 +213,14 @@ public:
     int getExitCode() const { return exitCode; }
 
 private:
+    TestPlayHead playHead;
     LyricVSTAudioProcessor processor;
     std::unique_ptr<LyricVSTAudioProcessorEditor> editor;
     juce::ComboBox* fontCombo = nullptr;
     std::function<void()> fontUserChange;
     int restorationNotifications = 0;
     int exitCode = 1;
+    juce::Component::SafePointer<juce::TextEditor> focusedLyricRow;
 
     void schedule(std::function<void()> step)
     {
@@ -209,6 +276,22 @@ private:
         require(std::abs(processor.getAPVTS().getRawParameterValue("render_scale")->load()
                          - 0.75f) < 0.001f,
                 "Opening the editor overwrote saved preview quality");
+        auto* qualityLabel = findComponent<juce::Label>(*editor, [](auto& label)
+        {
+            return label.getText() == "Preview quality";
+        });
+        require(qualityLabel != nullptr && qualityLabel->isVisible(),
+                "Preview quality does not have its complete visible label");
+        qualitySlider->setValue(0.5, juce::sendNotificationSync);
+        require(qualityLabel->getText() == "Preview quality",
+                "Changing quality replaced its label with an abbreviated percentage");
+        require(findComponent<juce::Button>(*editor, [](auto& button)
+        {
+            return button.getTitle().containsIgnoreCase("preset actions")
+                || button.getTooltip().containsIgnoreCase("preset actions")
+                || button.getButtonText() == "..."
+                || button.getButtonText() == juce::String::charToString(0x2026);
+        }) == nullptr, "The redundant preset actions button is still present");
 
         checkComponentUiText(*editor);
         checkExportView();
@@ -369,6 +452,158 @@ private:
         require(timeline->getXAtTime(1.0) == zoomedPosition,
                 "Resizing the editor replaced manual timeline zoom");
         std::cout << "Passed: restored preview quality and responsive timeline fit\n";
+
+        checkCommandBackspace();
+        // Focus changes require a real peer. Add it only after paste assertions:
+        // native focus notifications must not prematurely commit that fixture.
+       #if JUCE_MAC
+        // CTest launches a plain executable, not an application bundle. Register
+        // it as a UI process before asking macOS to make its window key.
+        juce::Process::setDockIconVisible(true);
+       #endif
+        editor->addToDesktop(0);
+        juce::Process::makeForegroundProcess();
+        editor->toFront(true);
+        juce::Timer::callAfterDelay(200, [this]
+        {
+            schedule([this] { checkOutsideClickCommit(); });
+        });
+    }
+
+    juce::TextEditor& newLyricField()
+    {
+        auto* field = findComponent<juce::TextEditor>(*editor, [](auto& candidate)
+        {
+            return candidate.getTitle() == "New lyric lines";
+        });
+        require(field != nullptr, "New-lyric text field was not found");
+        return *field;
+    }
+
+    void checkOutsideClickCommit()
+    {
+        auto& field = newLyricField();
+        field.grabKeyboardFocus();
+        if (!field.hasKeyboardFocus(true))
+            std::cerr << "Focus diagnostics: showing=" << field.isShowing()
+                      << " enabled=" << field.isEnabled()
+                      << " wants=" << field.getWantsKeyboardFocus()
+                      << " peer=" << (field.getPeer() != nullptr)
+                      << " peerFocused=" << (field.getPeer() != nullptr && field.getPeer()->isFocused())
+                      << " foreground=" << juce::Process::isForegroundProcess() << "\n";
+        require(field.hasKeyboardFocus(true), "Native peer did not give the lyric field keyboard focus");
+        field.setText("Pending outside click", true);
+        field.setHighlightedRegion({ 0, 7 });
+
+        editor->mouseDown(mouseDownOn(field));
+        require(processor.getLyricManager().getNumEvents() == 3,
+                "Clicking within the text field prematurely committed a new lyric");
+        require(field.hasKeyboardFocus(true) && field.getHighlightedRegion() == juce::Range<int>(0, 7),
+                "Clicking within the text field stole focus or cleared its selection");
+
+        editor->mouseDown(mouseDownOn(*editor));
+        const auto& events = processor.getLyricManager().getEvents();
+        require(events.size() == 4 && events.back().text == "Pending outside click",
+                "An outside click did not append the pending lyric immediately");
+        require(field.isEmpty() && editor->hasKeyboardFocus(false),
+                "An outside click left the old lyric caret active instead of restoring shortcuts");
+        editor->mouseDown(mouseDownOn(*editor));
+        require(processor.getLyricManager().getNumEvents() == 4,
+                "Repeated outside clicks appended the pending lyric more than once");
+        schedule([this] { checkFocusLossCommit(); });
+    }
+
+    void checkFocusLossCommit()
+    {
+        require(processor.getLyricManager().getNumEvents() == 4,
+                "A queued text notification appended an already committed lyric again");
+        auto& field = newLyricField();
+        field.grabKeyboardFocus();
+        field.setText("Saved on focus loss", true);
+        focusedLyricRow = findComponent<juce::TextEditor>(*editor, [](auto& candidate)
+        {
+            return candidate.getTitle() == "Lyric line 1";
+        });
+        require(focusedLyricRow != nullptr, "Existing lyric text field was not found");
+        focusedLyricRow->grabKeyboardFocus();
+        require(focusedLyricRow != nullptr && focusedLyricRow->hasKeyboardFocus(true),
+                "Committing pending lyrics destroyed or stole focus from the clicked row");
+        require(processor.getLyricManager().getNumEvents() == 5
+                    && processor.getLyricManager().getEvents().back().text == "Saved on focus loss",
+                "Leaving the new-lyric field did not save its pending text");
+
+        // Commit before the TextEditor's asynchronous onTextChange can fire.
+        focusedLyricRow->setText("Edited existing lyric", true);
+        editor->mouseDown(mouseDownOn(*editor));
+        require(processor.getLyricManager().getEvents().front().text == "Edited existing lyric",
+                "An outside click did not flush an existing lyric edit immediately");
+        schedule([this]
+        {
+            require(processor.getLyricManager().getNumEvents() == 5,
+                    "Focus loss and queued notifications created a duplicate lyric");
+            require(focusedLyricRow != nullptr,
+                    "Appending a lyric invalidated another text field's component");
+            std::cout << "Passed: outside-click commits, focus release, safe selection, and exactly-once appends\n";
+            checkTimingArmLifecycle();
+        });
+    }
+
+    void checkTimingArmLifecycle()
+    {
+        processor.setPlayHead(&playHead);
+        playHead.playing = false;
+        editor->timerCallback();
+        auto* timing = findComponent<juce::TextButton>(*editor, [](auto& button)
+        {
+            return button.getButtonText() == "Start timing";
+        });
+        require(timing != nullptr && (bool)timing->onClick, "Timing arm control was not found");
+
+        const auto renderEditorBackground = [this]
+        {
+            juce::Image image(juce::Image::ARGB, editor->getWidth(), editor->getHeight(), true);
+            juce::Graphics graphics(image);
+            editor->paint(graphics);
+            return image;
+        };
+        const auto unarmed = renderEditorBackground();
+        timing->setToggleState(true, juce::dontSendNotification);
+        timing->onClick();
+        editor->timerCallback();
+        require(timing->getToggleState() && timing->getButtonText() == "Timing armed",
+                "Timing disarmed while waiting for initial DAW playback");
+        const auto armed = renderEditorBackground();
+        require(!haveIdenticalPixels(unarmed, armed),
+                "Arming timing did not draw a visible timeline border indicator");
+        juce::Thread::sleep(120);
+        require(!haveIdenticalPixels(armed, renderEditorBackground()),
+                "The armed timeline glow does not change gently over time");
+
+        playHead.playing = true;
+        editor->timerCallback();
+        require(timing->getToggleState(), "Starting DAW playback disarmed timing");
+        playHead.hasPosition = false;
+        editor->timerCallback();
+        require(timing->getToggleState(), "A missing transport position incorrectly disarmed timing");
+        playHead.hasPosition = true;
+        playHead.playing = false;
+        editor->timerCallback();
+        require(!timing->getToggleState() && timing->getButtonText() == "Start timing",
+                "Stopping DAW playback did not disarm timing");
+        const auto stopped = renderEditorBackground();
+        juce::Thread::sleep(120);
+        require(haveIdenticalPixels(stopped, renderEditorBackground()),
+                "The timeline glow kept animating after DAW playback stopped");
+
+        // A subsequent take must wait for a fresh start, not inherit the last stop.
+        timing->setToggleState(true, juce::dontSendNotification);
+        timing->onClick();
+        editor->timerCallback();
+        require(timing->getToggleState(), "Rearming timing inherited a completed take's playback state");
+        timing->setToggleState(false, juce::dontSendNotification);
+        timing->onClick();
+        processor.setPlayHead(nullptr);
+        std::cout << "Passed: timing glow, initial arm, playback stop, missing transport, and rearming\n";
 
         closeEditorWithOverlay("Library", false);
         createEditor();

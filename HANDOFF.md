@@ -268,9 +268,9 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 ### Layout
 - Default size: 1280x820, resizable from 760x620 to 3280x2340; editor size is restored from project state
 - `LyricLookAndFeel` and the shared `LyricTheme` palette provide charcoal surfaces, lavender accents, restrained borders, consistent rounded controls, and visible keyboard focus
-- A 64px toolbar contains branding, preset selection/library/save actions, and Export video
+- A 64px toolbar contains branding, preset selection, Library, Save as, and Export video; there is no redundant preset overflow menu
 - At widths of 1100px and above, the workspace has a script rail, central 16:9 preview, and a focused design inspector; narrower windows combine Script/Design into one tabbed rail
-- Preview quality and Focus live in the preview header; low/mid/high audio meters sit below the video
+- A fixed "Preview quality" label and quality slider (without percentage text) sit beside Focus in the preview header; calibrated logarithmic low/mid/high audio meters sit below the video
 - A full-width timeline has adaptive time markings, selected/hovered cues, edge resize handles, zoom, and Fit. Fitted views remain fitted on resize; manual zoom is preserved
 - A 34px footer contains contextual timing guidance
 - **Focus mode:** Letterboxed 16:9 preview with an Exit focus control
@@ -298,6 +298,8 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 - Start timing explicitly arms Down Arrow and Delete/Backspace shortcuts. Timing is recorded only during DAW playback, with focus on the editor, timeline, or lyric row selector—not a text field, slider, or menu
 - Down Arrow assigns the first untimed line at the DAW playhead; Delete/Backspace clears the selected line's timing. Clicking a lyric row also selects its timeline cue and updates the stopped preview
 - Opening the preset library disarms timing. Rendering and export continue independently of the editor window
+- Armed timing has a subtle red breathing outline around the timeline card. It stays armed while waiting for the DAW to start, then disarms on the first observed playback stop; temporarily unavailable transport information does not disarm it
+- Clicking a blank surface returns keyboard focus to the editor. Timing keys also work with focused buttons, but never while editing text, adjusting a slider/dropdown, or inside the preset/export views
 
 ---
 
@@ -323,15 +325,19 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 - Single-line TextEditors, `onTextChange` -> `updateEventText()` (preserves timing)
 - Paste with newlines detected -> `handlePaste()` splits into multiple events, rebuilds rows
 - Delete button -> `handleDelete()` removes event, rebuilds
+- `commitPendingText()` flushes queued edits and appends non-empty text from the new-line field on focus loss or an outside click. Appending keeps existing row components stable and does not move focus back into a textbox
+- Shared `LyricTextEditor` supports macOS Cmd-Backspace to delete the selection or text from the caret to the start of its line, preserving the suffix. It is used for lyrics, preset names, export settings, and slider-value text fields
 
 ---
 
 ## AudioAnalyzer — FFT Analysis
 
-- FFT order 10 (1024 samples), Hann window, left channel only
+- Legacy reactive outputs retain their existing FFT order 10 (1024 samples), Hann window and left-channel behavior, so saved video looks do not change
 - Bands: Bass 20-250Hz, Mid 250-4000Hz, Treble 4000-20000Hz
 - Exponential smoothing: attack 10ms, release 150ms
 - Output: 4 `std::atomic<float>` — bass, mid, treble, rms
+- Separate display meters use a 2048-point Hann transform with summed band energy, window-power normalization, and stereo power averaging (no phase cancellation). All bands share a -60..0 dBFS logarithmic scale, calibrated so a full-scale sine reads 0 dBFS
+- Meter attack/release is 30/180 ms and independent of host block size. The meter getters return 0..1 display positions: -45 dB = 0.25; -39 dB = 0.35. These display values are not fed back into the video renderer
 
 ---
 
@@ -388,6 +394,7 @@ The typeface selector uses `ParameterAttachment` to preserve the published 0..7 
 
 Configure with `LYRICVST_BUILD_TESTS=ON` and `LYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF` for local checks without installing a plugin.
 
-- `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `minimal`, `empty`, `design`, `react`, `motion`, `crt`, `scene`, `focus`, `export`, `export-custom`, `export-armed`, `presets`, and `save`
-- `LyricVSTEditorInteractions` (also registered with CTest) checks non-animated progress painting and direct value updates, clean UI text/branding, export navigation, saved preview quality, legacy font automation mapping and silent restoration, multiline lyric paste, linked selection, responsive timeline fitting, and safe teardown with preset overlays
+- `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `minimal`, `empty`, `design`, `react`, `motion`, `crt`, `scene`, `focus`, `export`, `export-custom`, `export-armed`, `timing-armed`, `presets`, and `save`
+- `LyricVSTEditorInteractions` (also registered with CTest) checks non-animated progress painting and direct value updates, clean UI text/branding, export navigation, saved preview quality, legacy font automation mapping and silent restoration, multiline lyric paste, linked selection, responsive timeline fitting, Command-Backspace, outside-click commits and native focus release, timing glow/transport-stop disarming, and safe teardown with preset overlays. Native focus checks require a macOS desktop session and window-services access; the command-line test registers itself as a UI process
 - `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass and verifies that a video file is produced, then removes its temporary output
+- `LyricVSTAudioAnalyzerChecks` checks calibrated band levels across 44.1/48/96 kHz, different block sizes, input levels, mono/stereo/antiphase audio, silence, and reset

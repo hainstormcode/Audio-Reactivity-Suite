@@ -17,6 +17,12 @@ public:
     float getTrebleLevel() const { return smoothedTreble.load(); }
     float getRMS() const { return smoothedRMS.load(); }
 
+    // Display-only meters: shared -60 to 0 dBFS scale, with a full-scale sine
+    // reading 0 dB. The legacy levels above still drive the existing looks.
+    float getBassMeterLevel() const { return meterLevels[0].load(); }
+    float getMidMeterLevel() const { return meterLevels[1].load(); }
+    float getTrebleMeterLevel() const { return meterLevels[2].load(); }
+
 private:
     static constexpr int fftOrder = 10;
     static constexpr int fftSize = 1 << fftOrder;
@@ -45,8 +51,25 @@ private:
     // Smoothing ballistics (attack/release in seconds)
     float attackTime = 0.01f;   // Fast attack
     float releaseTime = 0.15f;  // Slow release
+
+    // A separate, slightly longer transform gives the low band enough frequency
+    // resolution at high sample rates without changing the reactive renderer.
+    static constexpr int meterFftOrder = 11;
+    static constexpr int meterFftSize = 1 << meterFftOrder;
+    juce::dsp::FFT meterFft { meterFftOrder };
+    juce::dsp::WindowingFunction<float> meterWindow {
+        meterFftSize, juce::dsp::WindowingFunction<float>::hann };
+    std::array<std::array<float, meterFftSize>, 2> meterFifo {};
+    std::array<float, meterFftSize * 2> meterFftData {};
+    std::array<double, 3> meterSmoothedPower {};
+    std::array<std::atomic<float>, 3> meterLevels {};
+    double meterWindowPower = 1.0;
+    int meterFifoIndex = 0;
+    int meterChannelCount = 0;
     
     void calculateLevels();
+    void processMeters(const juce::AudioBuffer<float>& buffer);
+    void calculateMeterLevels();
     float getAverageLevel(float startFreq, float endFreq);
     float smooth(float current, float target, float attackCoeff, float releaseCoeff);
 };

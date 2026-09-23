@@ -6,6 +6,15 @@ AudioAnalyzer::AudioAnalyzer()
 {
     std::fill(fifo.begin(), fifo.end(), 0.0f);
     std::fill(fftData.begin(), fftData.end(), 0.0f);
+
+    // JUCE can normalize its window's coherent gain. Measure the actual sum of
+    // squared coefficients, rather than assuming an unnormalized Hann window.
+    std::array<float, meterFftSize> windowCoefficients;
+    windowCoefficients.fill(1.0f);
+    meterWindow.multiplyWithWindowingTable(windowCoefficients.data(), meterFftSize);
+    meterWindowPower = 0.0;
+    for (const auto coefficient : windowCoefficients)
+        meterWindowPower += static_cast<double>(coefficient) * coefficient;
 }
 
 AudioAnalyzer::~AudioAnalyzer()
@@ -17,11 +26,20 @@ void AudioAnalyzer::prepare(const juce::dsp::ProcessSpec& spec)
     sampleRate = (float)spec.sampleRate;
     attackTime = 0.01f;
     releaseTime = 0.15f;
+    meterFifoIndex = 0;
+    meterChannelCount = 0;
+    meterSmoothedPower.fill(0.0);
+    for (auto& level : meterLevels)
+        level.store(0.0f);
 }
 
 void AudioAnalyzer::process(const juce::AudioBuffer<float>& buffer)
 {
     auto numSamples = buffer.getNumSamples();
+    if (buffer.getNumChannels() == 0 || numSamples == 0)
+        return;
+
+    processMeters(buffer);
     auto* channelData = buffer.getReadPointer(0); // Analyze left channel for simplicity
 
     for (int i = 0; i < numSamples; ++i)
@@ -51,6 +69,75 @@ void AudioAnalyzer::process(const juce::AudioBuffer<float>& buffer)
     smoothedMid.store(smooth(smoothedMid.load(), midLevel.load(), attackCoeff, releaseCoeff));
     smoothedTreble.store(smooth(smoothedTreble.load(), trebleLevel.load(), attackCoeff, releaseCoeff));
     smoothedRMS.store(smooth(smoothedRMS.load(), rmsLevel.load(), attackCoeff, releaseCoeff));
+}
+
+void AudioAnalyzer::processMeters(const juce::AudioBuffer<float>& buffer)
+{
+    const int channels = juce::jmin(2, buffer.getNumChannels());
+    if (channels != meterChannelCount)
+    {
+        meterChannelCount = channels;
+        meterFifoIndex = 0;
+    }
+
+    const auto* left = buffer.getReadPointer(0);
+    const auto* right = channels > 1 ? buffer.getReadPointer(1) : nullptr;
+    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+    {
+        meterFifo[0][meterFifoIndex] = left[sample];
+        if (right != nullptr)
+            meterFifo[1][meterFifoIndex] = right[sample];
+
+        if (++meterFifoIndex == meterFftSize)
+        {
+            calculateMeterLevels();
+            meterFifoIndex = 0;
+        }
+    }
+}
+
+void AudioAnalyzer::calculateMeterLevels()
+{
+    std::array<double, 3> bandEnergy {};
+    for (int channel = 0; channel < meterChannelCount; ++channel)
+    {
+        meterFftData.fill(0.0f);
+        std::copy(meterFifo[channel].begin(), meterFifo[channel].end(), meterFftData.begin());
+        meterWindow.multiplyWithWindowingTable(meterFftData.data(), meterFftSize);
+        meterFft.performFrequencyOnlyForwardTransform(meterFftData.data(), true);
+
+        for (int bin = 1; bin <= meterFftSize / 2; ++bin)
+        {
+            const double frequency = static_cast<double>(bin) * sampleRate / meterFftSize;
+            if (frequency < 20.0 || frequency >= 20000.0)
+                continue;
+
+            const int band = frequency < 250.0 ? 0 : (frequency < 4000.0 ? 1 : 2);
+            const double magnitude = meterFftData[bin];
+            // A real FFT stores one half of the spectrum. Nyquist is unique;
+            // every other positive-frequency bin has a negative-frequency twin.
+            const double symmetry = bin == meterFftSize / 2 ? 1.0 : 2.0;
+            bandEnergy[band] += symmetry * magnitude * magnitude;
+        }
+    }
+
+    // Parseval plus window-power normalization produces band RMS power.
+    // Average stereo power (not samples), so out-of-phase audio stays visible.
+    // The extra factor of two converts sine RMS to the usual peak dBFS scale.
+    const double normalization = 2.0 / (meterFftSize * meterWindowPower * meterChannelCount);
+    const double elapsedSeconds = static_cast<double>(meterFftSize) / sampleRate;
+    const double attackRetention = std::exp(-elapsedSeconds / 0.03);
+    const double releaseRetention = std::exp(-elapsedSeconds / 0.18);
+    for (size_t band = 0; band < bandEnergy.size(); ++band)
+    {
+        const double targetPower = bandEnergy[band] * normalization;
+        auto& power = meterSmoothedPower[band];
+        const double retention = targetPower > power ? attackRetention : releaseRetention;
+        power = targetPower + retention * (power - targetPower);
+
+        const double decibels = 10.0 * std::log10(juce::jmax(1.0e-12, power));
+        meterLevels[band].store(static_cast<float>(juce::jlimit(0.0, 1.0, (decibels + 60.0) / 60.0)));
+    }
 }
 
 void AudioAnalyzer::calculateLevels()

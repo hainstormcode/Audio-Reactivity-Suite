@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "LyricTextEditor.h"
 
 namespace
 {
@@ -242,9 +243,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     exportButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
     exportButton.onClick = [this]
     {
-        timingModeActive = false;
-        timingModeButton.setToggleState(false, juce::dontSendNotification);
-        timingModeButton.setButtonText("Start timing");
+        setTimingArmed(false);
         showExportPanel = true;
         exportPanel.setExportData(getCurrentCrtParams(), processor.getAudioSampleRate());
         exportPanel.setProcessor(&processor);
@@ -297,37 +296,6 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     loadPresetButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
     loadPresetButton.onClick = [this] { openPresetDialog(false); };
 
-    addAndMakeVisible(deletePresetButton);
-    deletePresetButton.setButtonText(juce::String::fromUTF8("•••"));
-    deletePresetButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    deletePresetButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
-    deletePresetButton.setTooltip("Preset actions");
-    deletePresetButton.onClick = [this]
-    {
-        const auto name = presetSelector.getText();
-        const auto preset = presetManager.getPresetByName(name);
-        juce::PopupMenu menu;
-        menu.addItem(1, "Open preset library...");
-        menu.addItem(2, "Save current look as...");
-        menu.addSeparator();
-        menu.addItem(3, "Remove \"" + name + "\"", name.isNotEmpty() && !preset.isFactory);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(deletePresetButton),
-            [safeThis = juce::Component::SafePointer<LyricVSTAudioProcessorEditor>(this), name](int result)
-            {
-                if (safeThis == nullptr)
-                    return;
-                if (result == 1)
-                    safeThis->openPresetDialog(false);
-                else if (result == 2)
-                    safeThis->openPresetDialog(true);
-                else if (result == 3)
-                {
-                    safeThis->presetManager.deletePreset(name);
-                    safeThis->refreshPresetList();
-                }
-            });
-    };
-
     // Status
     addAndMakeVisible(statusLabel);
     statusLabel.setText("Add lyrics to begin",
@@ -341,26 +309,21 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     previewQualityLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
     previewQualityLabel.setFont(juce::FontOptions(10.5f, juce::Font::bold));
     previewQualityLabel.setJustificationType(juce::Justification::centredRight);
+    previewQualityLabel.setText("Preview quality", juce::dontSendNotification);
 
     addAndMakeVisible(previewQualitySlider);
     previewQualitySlider.setSliderStyle(juce::Slider::LinearHorizontal);
     previewQualitySlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
     previewQualitySlider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
     previewQualitySlider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
+    previewQualitySlider.setTitle("Preview quality");
     previewQualitySlider.setTooltip("Preview quality: lower = lighter on CPU. Export always uses the resolution you choose in Export video.");
     previewQualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor.getAPVTS(), "render_scale", previewQualitySlider);
-    previewQualitySlider.onValueChange = [this]
-    {
-        float v = (float)previewQualitySlider.getValue();
-        previewQualityLabel.setText("PREVIEW " + juce::String((int)std::lround(v * 100.0f)) + "%",
-                                    juce::dontSendNotification);
-    };
-    // The attachment has already restored the host's saved value. Keep the
-    // display and renderer in sync without replacing it with the local default.
-    previewQualitySlider.onValueChange();
 
     addAndMakeVisible(audioMeters);
+    audioMeters.setTitle("Low, mid and high audio levels");
+    audioMeters.setTooltip("Logarithmic band levels: -60 to 0 dBFS. Each band uses the same scale.");
 
     // Clear all timing button (subtle, bottom-left)
     addAndMakeVisible(clearTimingButton);
@@ -393,22 +356,17 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     timingModeButton.setClickingTogglesState(true);
     timingModeButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
     timingModeButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-    timingModeButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::accent);
+    timingModeButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::danger);
     timingModeButton.setColour(juce::TextButton::textColourOnId, LyricTheme::canvas);
     timingModeButton.setTooltip("Arm the Down Arrow key for recording lyric timing");
     timingModeButton.onClick = [this]
     {
-        timingModeActive = timingModeButton.getToggleState();
-        timingModeButton.setButtonText(timingModeActive ? "Timing armed" : "Start timing");
+        setTimingArmed(timingModeButton.getToggleState());
         if (timingModeActive)
         {
             grabKeyboardFocus();
             statusLabel.setText("Timing armed  /  Play the DAW and tap Down Arrow for each line",
                                 juce::dontSendNotification);
-        }
-        else
-        {
-            wasDownArrowDown = false;
         }
     };
 
@@ -443,10 +401,12 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     timeline.selectEvent(lyricEditor.getSelectedRow());
     startTimerHz(15);
     setWantsKeyboardFocus(true);
+    addMouseListener(this, true);
 }
 
 LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
 {
+    removeMouseListener(this);
     auto& apvts = processor.getAPVTS();
     apvts.state.setProperty("editor_width", getWidth(), nullptr);
     apvts.state.setProperty("editor_height", getHeight(), nullptr);
@@ -470,9 +430,7 @@ LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
 
 void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
 {
-    timingModeActive = false;
-    timingModeButton.setToggleState(false, juce::dontSendNotification);
-    timingModeButton.setButtonText("Start timing");
+    setTimingArmed(false);
 
     class PresetNameDialog : public juce::Component, public juce::ListBoxModel
     {
@@ -1054,7 +1012,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             close();
         }
 
-        juce::TextEditor nameEditor;
+        LyricTextEditor nameEditor;
         juce::TextButton okBtn, cancelBtn;
         juce::ListBox listBox;
         juce::Label presetNameLabel, presetSourceLabel, createdLabel, placeholderLabel;
@@ -1108,6 +1066,21 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     drawCard(g, regions.inspectorCard);
     drawCard(g, regions.timelineCard);
 
+    if (timingModeActive)
+    {
+        const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - timingGlowStartedMs) * 0.001;
+        const float pulse = 0.5f + 0.5f * (float)std::sin(elapsed * juce::MathConstants<double>::twoPi / 2.4);
+        const auto outline = regions.timelineCard.toFloat().reduced(0.5f);
+        // A restrained, slowly breathing border; no flashing or moving shapes.
+        for (int spread = 4; spread >= 1; --spread)
+        {
+            g.setColour(LyricTheme::danger.withAlpha((0.012f + pulse * 0.012f) * (5 - spread)));
+            g.drawRoundedRectangle(outline.expanded((float)spread), 9.0f + spread, 1.5f);
+        }
+        g.setColour(LyricTheme::danger.withAlpha(0.30f + pulse * 0.24f));
+        g.drawRoundedRectangle(outline, 9.0f, 1.3f);
+    }
+
     const auto& events = processor.getLyricManager().getEvents();
     int timedCount = 0;
     for (const auto& event : events)
@@ -1124,7 +1097,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     stageDetail += juce::String(totalSeconds / 60) + ":"
                 + juce::String(totalSeconds % 60).paddedLeft('0', 2);
     drawSectionTitle(g, regions.previewCard, "Preview",
-                     regions.previewCard.getWidth() >= 510 ? stageDetail : juce::String{}, 238);
+                     regions.previewCard.getWidth() >= 560 ? stageDetail : juce::String{}, 254);
     if (!regions.compact)
         drawSectionTitle(g, regions.inspectorCard, "Design");
     drawSectionTitle(g, regions.timelineCard, "Timeline",
@@ -1156,7 +1129,6 @@ void LyricVSTAudioProcessorEditor::resized()
         presetSelector.setVisible(false);
         savePresetButton.setVisible(false);
         loadPresetButton.setVisible(false);
-        deletePresetButton.setVisible(false);
         statusLabel.setVisible(false);
         clearTimingButton.setVisible(false);
         exportButton.setVisible(false);
@@ -1180,7 +1152,6 @@ void LyricVSTAudioProcessorEditor::resized()
         presetSelector.setVisible(false);
         savePresetButton.setVisible(false);
         loadPresetButton.setVisible(false);
-        deletePresetButton.setVisible(false);
         statusLabel.setVisible(false);
         exportButton.setVisible(false);
         fullscreenButton.setVisible(false);
@@ -1204,7 +1175,6 @@ void LyricVSTAudioProcessorEditor::resized()
     presetSelector.setVisible(true);
     savePresetButton.setVisible(true);
     loadPresetButton.setVisible(true);
-    deletePresetButton.setVisible(true);
     statusLabel.setVisible(true);
     clearTimingButton.setVisible(true);
     exportButton.setVisible(true);
@@ -1222,13 +1192,11 @@ void LyricVSTAudioProcessorEditor::resized()
     toolbar.removeFromLeft(205);
     exportButton.setBounds(toolbar.removeFromRight(122));
     toolbar.removeFromRight(12);
-    presetSelector.setBounds(toolbar.removeFromLeft(juce::jmin(210, toolbar.getWidth() - 194)));
+    presetSelector.setBounds(toolbar.removeFromLeft(juce::jmin(250, toolbar.getWidth() - 152)));
     toolbar.removeFromLeft(8);
     loadPresetButton.setBounds(toolbar.removeFromLeft(68));
     toolbar.removeFromLeft(6);
     savePresetButton.setBounds(toolbar.removeFromLeft(70));
-    toolbar.removeFromLeft(6);
-    deletePresetButton.setBounds(toolbar.removeFromLeft(36));
 
     if (regions.compact)
     {
@@ -1246,7 +1214,7 @@ void LyricVSTAudioProcessorEditor::resized()
     previewHeader.removeFromRight(7);
     previewQualitySlider.setBounds(previewHeader.removeFromRight(78));
     previewHeader.removeFromRight(5);
-    previewQualityLabel.setBounds(previewHeader.removeFromRight(84));
+    previewQualityLabel.setBounds(previewHeader.removeFromRight(100));
 
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
     clearTimingButton.setBounds(timelineHeader.removeFromRight(58));
@@ -1277,6 +1245,53 @@ void LyricVSTAudioProcessorEditor::resized()
     statusLabel.setBounds(regions.footer.reduced(16, 5));
 }
 
+void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
+{
+    timingModeActive = armed;
+    timingPlaybackObserved = armed && transportPlaying;
+    timingGlowStartedMs = juce::Time::getMillisecondCounterHiRes();
+    timingModeButton.setToggleState(armed, juce::dontSendNotification);
+    timingModeButton.setButtonText(armed ? "Timing armed" : "Start timing");
+    wasDownArrowDown = false;
+    wasDeleteDown = false;
+    repaint();
+}
+
+void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
+{
+    auto* target = event.originalComponent;
+    bool clickedControl = false;
+    for (auto* component = target; component != nullptr && component != this;
+         component = component->getParentComponent())
+    {
+        if (dynamic_cast<juce::TextEditor*>(component) != nullptr)
+            return;
+        if (auto* label = dynamic_cast<juce::Label*>(component); label != nullptr && label->isBeingEdited())
+            return;
+        clickedControl = clickedControl || dynamic_cast<juce::Button*>(component) != nullptr
+            || dynamic_cast<juce::ComboBox*>(component) != nullptr
+            || dynamic_cast<juce::Slider*>(component) != nullptr
+            || dynamic_cast<juce::ListBox*>(component) != nullptr
+            || dynamic_cast<juce::ScrollBar*>(component) != nullptr;
+    }
+
+    lyricEditor.commitPendingText();
+
+    // Blank surfaces normally don't take focus, leaving the caret active in
+    // the old editor. Explicitly return those clicks to keyboard shortcuts.
+    // Interactive controls retain their own native keyboard behavior.
+    auto* focused = juce::Component::getCurrentlyFocusedComponent();
+    const bool textStillFocused = dynamic_cast<juce::TextEditor*>(focused) != nullptr
+                               && isParentOf(focused);
+    if (!clickedControl || textStillFocused)
+    {
+        if (presetOverlay != nullptr && presetOverlay->isVisible())
+            presetOverlay->grabKeyboardFocus();
+        else
+            grabKeyboardFocus();
+    }
+}
+
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
     // Check if LyricManager state changed (e.g. from setStateInformation)
@@ -1297,16 +1312,19 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     float rms = analyzer.getRMS();
 
     crtRenderer.setAudioData(bass, mid, treble, rms);
-    audioMeters.setLevels(bass, mid, treble);
+    audioMeters.setLevels(analyzer.getBassMeterLevel(), analyzer.getMidMeterLevel(),
+                          analyzer.getTrebleMeterLevel());
 
     const auto& events = processor.getLyricManager().getEvents();
     bool isPlaying = false;
+    bool hasTransportPosition = false;
     double currentTime = 0.0;
 
     if (auto* playHead = processor.getPlayHead())
     {
         if (auto position = playHead->getPosition())
         {
+            hasTransportPosition = true;
             isPlaying = position->getIsPlaying();
             auto timeInSeconds = position->getTimeInSeconds();
             if (timeInSeconds.hasValue())
@@ -1316,6 +1334,16 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             }
         }
     }
+
+    if (timingModeActive && hasTransportPosition)
+    {
+        if (isPlaying)
+            timingPlaybackObserved = true;
+        else if (timingPlaybackObserved)
+            setTimingArmed(false);
+    }
+    if (timingModeActive && !previewFullscreen && !showExportPanel)
+        repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).timelineCard.expanded(6));
 
     const bool transportDisplayChanged = transportPlaying != isPlaying
                                       || (int)transportTime != (int)currentTime;
@@ -1349,8 +1377,18 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     // This prevents changing a menu/slider with an arrow key from recording a
     // line by accident.
     auto* focusedComponent = juce::Component::getCurrentlyFocusedComponent();
-    const bool timingShortcutHasFocus = focusedComponent == this || focusedComponent == &timeline
-                                    || focusedComponent == &lyricEditor;
+    bool timingShortcutHasFocus = focusedComponent != nullptr
+        && (focusedComponent == this || isParentOf(focusedComponent))
+        && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown()
+        && !showExportPanel && (presetOverlay == nullptr || !presetOverlay->isVisible());
+    for (auto* component = focusedComponent; timingShortcutHasFocus && component != nullptr && component != this;
+         component = component->getParentComponent())
+    {
+        if (dynamic_cast<juce::TextEditor*>(component) != nullptr
+            || dynamic_cast<juce::ComboBox*>(component) != nullptr
+            || dynamic_cast<juce::Slider*>(component) != nullptr)
+            timingShortcutHasFocus = false;
+    }
     bool isDownNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
     if (timingModeActive && timingShortcutHasFocus
         && isDownNow && !wasDownArrowDown && isPlaying && !events.empty())

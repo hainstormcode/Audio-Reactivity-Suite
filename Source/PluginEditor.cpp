@@ -191,7 +191,9 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     lastSeenStateVersion = processor.getLyricManager().stateVersion.load();
     lyricEditor.onLyricsChanged = [this]
     {
-        localLyricChange = true;
+        // These widgets already reflect the local edit. Any later version is
+        // external (including host undo) and must rebuild them unconditionally.
+        lastSeenStateVersion = processor.getLyricManager().stateVersion.load();
         timeline.refreshEvents();
         updatePreviewVisibility();
         if (!transportPlaying)
@@ -240,10 +242,11 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     inspector.onCustomFontSelected = [this](const juce::File& fontFile)
     {
         crtRenderer.setCustomFontFile(fontFile);
-        processor.getAPVTS().state.setProperty("custom_font_path",
-                                               fontFile.getFullPathName(), nullptr);
+        processor.setCustomFontPath(fontFile.getFullPathName());
+        lastCustomFontPath = fontFile.getFullPathName();
     };
     const auto savedFontPath = processor.getAPVTS().state.getProperty("custom_font_path").toString();
+    lastCustomFontPath = savedFontPath;
     if (savedFontPath.isNotEmpty())
         crtRenderer.setCustomFontFile(juce::File(savedFontPath));
 
@@ -330,7 +333,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     previewQualitySlider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
     previewQualitySlider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
     previewQualitySlider.setTitle("Preview quality");
-    previewQualitySlider.setTooltip("Preview quality: lower = lighter on CPU. Export always uses the resolution you choose in Export video.");
+    previewQualitySlider.setTooltip("Preview quality: lower = lighter on CPU. Export not affected by preview quality.");
     previewQualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor.getAPVTS(), "render_scale", previewQualitySlider);
 
@@ -419,6 +422,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
 LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
 {
+    lyricEditor.commitPendingText();
     removeMouseListener(this);
     auto& apvts = processor.getAPVTS();
     apvts.state.setProperty("editor_width", getWidth(), nullptr);
@@ -1322,14 +1326,19 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
+    processor.applyPendingContentEdit();
+    const auto fontPath = processor.getAPVTS().state.getProperty("custom_font_path").toString();
+    if (fontPath != lastCustomFontPath)
+    {
+        lastCustomFontPath = fontPath;
+        crtRenderer.setCustomFontFile(juce::File(fontPath));
+    }
     // Check if LyricManager state changed (e.g. from setStateInformation)
     int currentVersion = processor.getLyricManager().stateVersion.load();
     if (currentVersion != lastSeenStateVersion)
     {
         lastSeenStateVersion = currentVersion;
-        if (!localLyricChange)
-            lyricEditor.rebuild();
-        localLyricChange = false;
+        lyricEditor.rebuild();
         timeline.refreshEvents();
     }
 
@@ -1696,7 +1705,15 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
     auto setParam = [&](const juce::String& id, float val)
     {
         if (auto* param = apvts.getParameter(id))
-            param->setValueNotifyingHost(param->convertTo0to1(val));
+        {
+            const auto normalized = param->convertTo0to1(val);
+            if (param->getValue() != normalized)
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost(normalized);
+                param->endChangeGesture();
+            }
+        }
     };
 
     setParam("glow", preset.glow);

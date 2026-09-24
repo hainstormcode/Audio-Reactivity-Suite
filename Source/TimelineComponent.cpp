@@ -33,6 +33,11 @@ TimelineComponent::TimelineComponent(LyricManager& mgr)
 
 TimelineComponent::~TimelineComponent()
 {
+    if (dragMode != DragMode::None)
+    {
+        if (dragChangedTiming) lyricManager.syncToState();
+        lyricManager.endEdit();
+    }
     stopTimer();
     horizontalScrollBar.removeListener(this);
 }
@@ -304,6 +309,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         dragOriginalStart = lyricManager.getEvents()[eventIndex].startTime;
         dragOriginalDuration = lyricManager.getEvents()[eventIndex].duration;
         dragChangedTiming = false;
+        lyricManager.beginEdit();
         updateMouseCursor();
         repaint();
         return;
@@ -364,6 +370,8 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
         lastStateVersion = lyricManager.stateVersion.load();
     }
 
+    if (dragMode != DragMode::None)
+        lyricManager.endEdit();
     dragMode = DragMode::None;
     dragEventIndex = -1;
     dragChangedTiming = false;

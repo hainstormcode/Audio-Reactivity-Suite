@@ -25,6 +25,16 @@ public:
     void updateTiming(int index, double startTime);
     void clearTiming(int index);
     void clearAllTiming();
+    bool splitWords();
+    void beginEdit();
+    void endEdit();
+    struct ScopedEdit
+    {
+        explicit ScopedEdit(LyricManager& manager) : owner(manager) { owner.beginEdit(); }
+        ~ScopedEdit() { owner.endEdit(); }
+        LyricManager& owner;
+    };
+    std::function<void()> onBeforeEdit, onEditBegin, onEditEnd;
     int getFirstUnassignedIndex() const;
     
     const std::vector<LyricEvent>& getEvents() const { return events; }
@@ -50,4 +60,6 @@ public:
 
 private:
     std::vector<LyricEvent> events;
+    int editDepth = 0;
+    bool editChanged = false;
 };

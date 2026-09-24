@@ -189,6 +189,15 @@ if(LYRICVST_BUILD_TESTS)
     target_compile_features(LyricVSTCreativeEffectsChecks PRIVATE cxx_std_20)
 
     enable_testing()
+    add_executable(LyricVSTHostUndoChecks Tests/HostUndoChecks.cpp)
+    target_include_directories(LyricVSTHostUndoChecks PRIVATE
+        ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS})
+    target_link_libraries(LyricVSTHostUndoChecks PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+    target_compile_features(LyricVSTHostUndoChecks PRIVATE cxx_std_20)
+    add_test(NAME LyricVSTHostUndoChecks COMMAND LyricVSTHostUndoChecks)
+    set_tests_properties(LyricVSTHostUndoChecks PROPERTIES TIMEOUT 40)
     add_test(NAME LyricVSTAudioAnalyzerChecks COMMAND LyricVSTAudioAnalyzerChecks)
     add_test(NAME LyricVSTExporterSmoke COMMAND LyricVSTExporterSmoke)
     add_test(NAME LyricVSTEditorInteractions COMMAND LyricVSTEditorInteractions)

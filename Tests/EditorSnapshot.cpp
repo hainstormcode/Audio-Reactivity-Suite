@@ -42,7 +42,15 @@ int main(int argc, char* argv[])
     processor.prepareToPlay(48000.0, 512);
 
     auto& lyrics = processor.getLyricManager();
-    if (scenario != "empty")
+    if (scenario.startsWith("quality-"))
+    {
+        lyrics.addEvent(-1, "test");
+        const float quality = scenario == "quality-low" ? 0.2f
+                            : scenario == "quality-medium" ? 0.5f : 1.0f;
+        auto* parameter = processor.getAPVTS().getParameter("render_scale");
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(quality));
+    }
+    else if (scenario != "empty")
     {
         const juce::StringArray lines {
             "We turn the static", "into something golden", "Let the city disappear",

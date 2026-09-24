@@ -4,8 +4,11 @@
 #include "LyricManager.h"
 #include "AudioAnalyzer.h"
 #include "VideoExporter.h"
+#include <map>
 
-class LyricVSTAudioProcessor : public juce::AudioProcessor
+class LyricVSTAudioProcessor : public juce::AudioProcessor,
+                              private juce::AudioProcessorValueTreeState::Listener,
+                              private juce::Timer
 {
 public:
     LyricVSTAudioProcessor();
@@ -50,12 +53,29 @@ public:
     CrtParams getCurrentCrtParams() const;
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    // Non-numeric content is represented to the host by an append-only edit
+    // revision. Its snapshots travel with the project, including redo branches.
+    static constexpr int maximumContentRevision = 1000000;
+    void applyPendingContentEdit();
+    void setCustomFontPath(const juce::String& path);
 
 private:
     LyricManager lyricManager;
     AudioAnalyzer analyzer;
     VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
+    juce::CriticalSection contentLock;
+    std::map<int, juce::ValueTree> contentHistory;
+    std::atomic<int> requestedContentRevision { -1 };
+    std::atomic<bool> publishingContent { false };
+    int currentContentRevision = 0;
+    int nextContentRevision = 1;
+    void beginContentEdit();
+    void endContentEdit();
+    juce::ValueTree captureContent() const;
+    void restoreContentHistory(const juce::XmlElement* history);
+    void parameterChanged(const juce::String&, float) override;
+    void timerCallback() override { applyPendingContentEdit(); }
 
     int lastLyricIndex = -1;
     bool isRecording = false;

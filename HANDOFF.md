@@ -210,7 +210,7 @@ struct LyricEvent {
 
 **Creative effects (13):** `CreativeEffects.h` is the shared registry for field names, IDs, ranges, defaults, units, pages and preset attributes. Colour grade adds exposure (-2..2 stops), contrast (0.5..2x), saturation (0..200%), and warmth (-100..100%). Prism & echo adds channel split and direction, plus spatial coloured lyric duplicates and spread. Atmosphere adds gradient amount/hue/direction, full-frame vignette, and letterbox height (0..22% per edge).
 
-All new effect amounts default to zero and grading defaults are neutral. New parameters are appended after the 37 retained parameters, preserving their IDs/order. Restoring an older project explicitly inserts neutral defaults for absent creative parameters, even if the current instance previously loaded a different look. Old preset XML also defaults to neutral effects.
+Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDefaults.h` (48 saved visual parameters). These are also the host/slider reset defaults; no runtime preset-file access is needed. Font and preview quality are unchanged because visual presets do not store them. Existing project state still overrides startup values. Creative effect struct/registry defaults remain neutral for legacy compatibility: restoring an older project explicitly inserts neutral defaults for absent creative parameters. Old preset XML also defaults to neutral effects. New parameters remain appended after the 37 retained parameters, preserving their IDs/order.
 
 **Render scale (1):** render_scale (0.2-1.0, default 0.5)
 
@@ -222,7 +222,18 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 ## PluginEditor — UI Layout and Flow
 
 - Hover descriptions use `HoverHelp`, a small fixed text area beneath the preview instead of floating tooltip windows. Child controls inherit their nearest tooltip; unrelated windows are excluded. Preset dialogs have their own help area below the still preview, and export uses its settings hint area.
+- Value-entry/reset boilerplate is removed from hover hints and inspector footers. The controls still support typing values and double-click reset.
 - Preview visibility is centralized and excludes the entire lifetime of a preset overlay, including deferred dismissal, timer refreshes, and resizing. This prevents the native preview surface from covering Library or Save as; closing the dialog restores the preview.
+- Preview quality scales shadow offsets along with the preview raster and preserves shadow softness. Glow/bloom use the same normalized radii at every quality; the extra blur downsample is capped so small previews do not collapse into a few pixels. Export still uses full quality.
+- The script toolbar's **Split words** preserves word order/punctuation and existing one-word cues. Newly split multi-word cues become untimed. The whole split is one host undo gesture; undo restores original text and exact timing.
+
+### Host undo and content revisions
+
+- Ordinary controls use JUCE parameter attachments (begin/change/end gestures). Preset loading now brackets every changed parameter with host gestures too.
+- A discrete `content_revision` parameter named **Content edit** is appended after all 50 visual/preview parameters. Never reorder or renumber existing IDs. The integer points to a content snapshot (lyrics/timing/custom-font path), letting the host restore non-numeric content through its normal parameter undo mechanism.
+- Fresh IDs increase monotonically, including after undo, so branched redo states are never overwritten. `ContentHistory` is saved in the project wrapper. Old projects without the journal start from their restored content. Missing revision IDs are ignored, not interpreted as blank scripts; this parameter is an edit-history selector, not a musical modulation control.
+- Live single-line typing stays local until Return/navigation/focus loss/editor close. Each saved change is one gesture; multiline paste, additions, word split, and timeline drag batch their changes. No-op edits create no gesture. While actively typing, normal text-editor undo still handles keystrokes.
+- Host callbacks only queue a revision atomically. A processor-owned message-thread timer applies it even with the editor closed; the editor also drains pending changes before refreshing. Restoring content never sends an edit gesture back to the host. Host undo-history policy/shortcuts remain under the DAW's control; tests simulate standard parameter callbacks rather than claiming validation in every host.
 
 ### Layout
 - Default size: 1280x820, resizable from 760x620 to 3280x2340; editor size is restored from project state
@@ -323,7 +334,7 @@ The typeface selector uses `ParameterAttachment` to preserve the published 0..7 
 ## PresetManager
 
 - 9 built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal, Afterhours, Neon Pulse, Silver Screen and Golden Hour
-- User presets stored in `~/Library/Application Support/Hainstorm/LyricVST/Presets/` as XML
+- User presets stored in `~/Library/Hainstorm/LyricVST/Presets/` as XML on macOS (JUCE's `userApplicationDataDirectory` is `~/Library`)
 - Presets persist visual, reactivity, shadow, film, light-leak, line-spacing and all 13 new creative-effect values
 
 ---
@@ -361,4 +372,5 @@ Configure with `LYRICVST_BUILD_TESTS=ON` and `LYRICVST_COPY_PLUGIN_AFTER_BUILD=O
 - `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass, decodes a frame from the finished video to verify monochrome grading, gradient and letterboxing, then removes its temporary output
 - `LyricVSTAudioAnalyzerChecks` checks calibrated band levels across 44.1/48/96 kHz, different block sizes, input levels, mono/stereo/antiphase audio, silence, and reset
 - `LyricVSTCreativeEffectsChecks` checks all 13 effects produce visible results, neutral defaults, inactive secondary controls, monochrome grading, letterbox coverage, identical cached/uncached and single/multithread rendering, and new/legacy project-state restoration
+- `LyricVSTHostUndoChecks` simulates host parameter callbacks and checks saved text vs live typing, single-gesture word split, punctuation/whitespace handling, exact timing restore, redo branches, project/legacy persistence, immediate edit-after-undo, custom font selection, slider gestures, preset callbacks and visible row refresh. It does not require or claim validation in a particular DAW.
 - Additional snapshot scenarios: `grade`, `prism`, `atmosphere`, `afterhours`, `neon`, `silver`, `golden`. Interaction tests check all eight narrow inspector layouts and value-unit round trips

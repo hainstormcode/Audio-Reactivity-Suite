@@ -87,7 +87,6 @@ private:
     static constexpr int descriptionHeight = 44;
     static constexpr int sectionHeight = 24;
     static constexpr int rowHeight = 40;
-    static constexpr int interactionHintHeight = 38;
     static constexpr int topPadding = 4;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PropertyInspector)

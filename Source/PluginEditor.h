@@ -88,10 +88,10 @@ private:
     juce::Label statusLabel;
     
     juce::String lastLyricText;
+    juce::String lastCustomFontPath;
     bool wasDownArrowDown = false;
     bool wasDeleteDown = false;
     int lastSeenStateVersion = 0;
-    bool localLyricChange = false;
 
     // APVTS parameter listeners
     std::atomic<float> glowParam{0.5f};

@@ -1,4 +1,5 @@
 #include "../Source/PluginProcessor.h"
+#include "../Source/StartupDefaults.h"
 #include "../Source/CrtRenderer.h"
 #include <array>
 #include <cmath>
@@ -234,10 +235,117 @@ void checkDeterministicRendering()
             "effect edits remain correct after the text cache has been populated");
 }
 
+juce::Image renderPreview(const CrtParams& params, float quality, bool reduceSize = true,
+                          bool useCache = false, const juce::String& text = "test")
+{
+    constexpr int displayWidth = 640;
+    constexpr int displayHeight = 360;
+    const int width = juce::roundToInt(displayWidth * (reduceSize ? quality : 1.0f));
+    const int height = juce::roundToInt(displayHeight * (reduceSize ? quality : 1.0f));
+    juce::Image image(juce::Image::ARGB, width, height, true);
+    juce::Graphics graphics(image);
+    CrtRenderer::renderSoftwareFrame(graphics, width, height, 1.25, text, params,
+                                    0.0f, 0.0f, 0.0f, quality, 2, useCache);
+    return image;
+}
+
+struct AddedLight
+{
+    double energy = 0.0;
+    double x = 0.0, y = 0.0;
+    double spreadX = 0.0, spreadY = 0.0;
+};
+
+AddedLight measureAddedLight(const juce::Image& withEffect, const juce::Image& withoutEffect)
+{
+    AddedLight result;
+    double sumX = 0.0, sumY = 0.0, sumXX = 0.0, sumYY = 0.0;
+    const int width = withEffect.getWidth(), height = withEffect.getHeight();
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            const double light = juce::jmax(0, static_cast<int>(withEffect.getPixelAt(x, y).getRed())
+                - static_cast<int>(withoutEffect.getPixelAt(x, y).getRed()));
+            const double px = (x + 0.5) * 640.0 / width;
+            const double py = (y + 0.5) * 360.0 / height;
+            result.energy += light;
+            sumX += light * px;
+            sumY += light * py;
+            sumXX += light * px * px;
+            sumYY += light * py * py;
+        }
+    if (result.energy > 0.0)
+    {
+        result.x = sumX / result.energy;
+        result.y = sumY / result.energy;
+        result.spreadX = std::sqrt(juce::jmax(0.0, sumXX / result.energy - result.x * result.x));
+        result.spreadY = std::sqrt(juce::jmax(0.0, sumYY / result.energy - result.y * result.y));
+    }
+    result.energy /= width * height;
+    return result;
+}
+
+void checkPreviewQualityConsistency()
+{
+    auto clean = cleanParams();
+    clean.bgBrightness = 0.0f;
+    clean.textSize = 220.0f;
+    clean.textSaturation = 0.0f;
+    clean.textBrightness = 0.5f;
+    clean.warp = 0.86f;
+
+    auto shadow = clean;
+    shadow.shadowBrightness = 0.59f;
+    shadow.shadowOffsetX = 16.0f;
+    shadow.shadowOffsetY = 24.0f;
+    const auto fullShadow = measureAddedLight(renderPreview(shadow, 1.0f), renderPreview(clean, 1.0f));
+    require(fullShadow.energy > 0.01, "shadow regression has measurable added light");
+    for (const float quality : { 0.75f, 0.5f, 0.25f, 0.2f })
+    {
+        const auto reduced = measureAddedLight(renderPreview(shadow, quality), renderPreview(clean, quality));
+        require(std::abs(reduced.x - fullShadow.x) < 5.0 && std::abs(reduced.y - fullShadow.y) < 5.0,
+                "shadow stays in the same position at preview quality " + std::to_string(quality)
+                    + " (dx=" + std::to_string(reduced.x - fullShadow.x)
+                    + ", dy=" + std::to_string(reduced.y - fullShadow.y) + ")");
+    }
+
+    // At a fixed raster size only the approximation budget changes. It must
+    // never turn a deliberately soft shadow into a crisp duplicate of the text.
+    shadow.shadowOffsetX = shadow.shadowOffsetY = 0.0f;
+    shadow.shadowBlur = 20.0f;
+    const auto fullSoftShadow = measureAddedLight(renderPreview(shadow, 1.0f, false),
+                                                 renderPreview(clean, 1.0f, false));
+    const auto previewSoftShadow = measureAddedLight(renderPreview(shadow, 0.5f, false),
+                                                    renderPreview(clean, 0.5f, false));
+    require(std::abs(previewSoftShadow.spreadY - fullSoftShadow.spreadY) < 4.0,
+            "low preview quality preserves the soft shadow footprint");
+
+    for (const bool bloom : { false, true })
+    {
+        auto effect = clean;
+        if (bloom) effect.bloom = 0.9f;
+        else effect.glow = 0.9f;
+        const auto full = measureAddedLight(renderPreview(effect, 1.0f, false),
+                                            renderPreview(clean, 1.0f, false));
+        const auto reduced = measureAddedLight(renderPreview(effect, 0.25f, false),
+                                               renderPreview(clean, 0.25f, false));
+        require(std::abs(full.spreadY - reduced.spreadY) < 3.0,
+                std::string(bloom ? "bloom" : "glow") + " keeps its radius at reduced preview quality");
+    }
+
+    // Quality participates in text-layer caching because pixel offsets are
+    // scaled before the reduced preview is expanded to its display size.
+    renderPreview(shadow, 1.0f, false, true);
+    shadow.shadowOffsetY = 24.0f;
+    renderPreview(shadow, 1.0f, false, true);
+    require(differentPixels(renderPreview(shadow, 0.25f, false, true),
+                            renderPreview(shadow, 0.25f, false, false)) == 0,
+            "cached shadow updates correctly when only preview quality changes");
+}
+
 void checkParameterState()
 {
     LyricVSTAudioProcessor processor;
-    const CreativeEffects defaults;
     const auto initial = processor.getCurrentCrtParams().effects;
     CreativeEffects expected;
     int index = 0;
@@ -246,8 +354,8 @@ void checkParameterState()
         const std::string id = definition.id;
         auto* parameter = processor.getAPVTS().getParameter(definition.id);
         require(parameter != nullptr, "processor publishes effect: " + id);
-        require(closeEnough(initial.*(definition.member), defaults.*(definition.member)),
-                "processor default matches neutral effect: " + id);
+        require(closeEnough(initial.*(definition.member), startupDefaultValue(definition.id, definition.defaultValue)),
+                "processor default matches defaultIdea: " + id);
         if (parameter == nullptr)
             continue;
 
@@ -313,6 +421,7 @@ int main()
     checkNeutralDefaults();
     checkVisibleEffects();
     checkDeterministicRendering();
+    checkPreviewQualityConsistency();
     checkParameterState();
     if (failures != 0)
         return 1;

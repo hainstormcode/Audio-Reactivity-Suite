@@ -10,6 +10,7 @@ LyricManager::~LyricManager()
 
 void LyricManager::setLyrics(const juce::String& text)
 {
+    if (onBeforeEdit) onBeforeEdit();
     events.clear();
     auto lines = juce::StringArray::fromLines(text);
     
@@ -35,6 +36,7 @@ void LyricManager::setLyrics(const juce::String& text)
 
 void LyricManager::updateTiming(int index, double startTime)
 {
+    if (onBeforeEdit) onBeforeEdit();
     if (index >= 0 && index < (int)events.size())
     {
         events[index].startTime = startTime;
@@ -57,6 +59,7 @@ void LyricManager::updateTiming(int index, double startTime)
 
 void LyricManager::clearTiming(int index)
 {
+    if (onBeforeEdit) onBeforeEdit();
     if (index >= 0 && index < (int)events.size())
     {
         events[index].startTime = -1.0;
@@ -85,6 +88,7 @@ void LyricManager::clearTiming(int index)
 
 void LyricManager::clearAllTiming()
 {
+    if (onBeforeEdit) onBeforeEdit();
     for (auto& ev : events)
     {
         ev.startTime = -1.0;
@@ -117,12 +121,14 @@ int LyricManager::getActiveLyricIndex(double currentTime) const
 
 void LyricManager::clear()
 {
+    if (onBeforeEdit) onBeforeEdit();
     events.clear();
     syncToState();
 }
 
 void LyricManager::addEvent(int afterIndex, const juce::String& text)
 {
+    if (onBeforeEdit) onBeforeEdit();
     LyricEvent ev;
     ev.text = text;
     ev.startTime = -1.0;
@@ -147,6 +153,7 @@ void LyricManager::addEvent(int afterIndex, const juce::String& text)
 
 void LyricManager::removeEvent(int index)
 {
+    if (onBeforeEdit) onBeforeEdit();
     if (index >= 0 && index < (int)events.size())
     {
         events.erase(events.begin() + index);
@@ -158,6 +165,7 @@ void LyricManager::removeEvent(int index)
 
 void LyricManager::updateEventText(int index, const juce::String& text)
 {
+    if (onBeforeEdit) onBeforeEdit();
     if (index >= 0 && index < (int)events.size())
     {
         events[index].text = text;
@@ -167,7 +175,7 @@ void LyricManager::updateEventText(int index, const juce::String& text)
 
 void LyricManager::syncToState()
 {
-    state.removeAllChildren(nullptr);
+    juce::ValueTree next(StateId);
     for (const auto& ev : events)
     {
         juce::ValueTree evTree(EventId);
@@ -175,9 +183,63 @@ void LyricManager::syncToState()
         evTree.setProperty("startTime", ev.startTime, nullptr);
         evTree.setProperty("duration", ev.duration, nullptr);
         evTree.setProperty("index", ev.index, nullptr);
-        state.addChild(evTree, -1, nullptr);
+        next.addChild(evTree, -1, nullptr);
     }
+    if (next.isEquivalentTo(state))
+        return;
+    if (!editChanged && onEditBegin)
+        onEditBegin();
+    editChanged = true;
+    state = next;
     stateVersion.fetch_add(1);
+    if (editDepth == 0)
+    {
+        editChanged = false;
+        if (onEditEnd) onEditEnd();
+    }
+}
+
+void LyricManager::beginEdit()
+{
+    if (onBeforeEdit) onBeforeEdit();
+    ++editDepth;
+}
+
+void LyricManager::endEdit()
+{
+    if (editDepth > 0 && --editDepth == 0 && editChanged)
+    {
+        editChanged = false;
+        if (onEditEnd) onEditEnd();
+    }
+}
+
+bool LyricManager::splitWords()
+{
+    if (onBeforeEdit) onBeforeEdit();
+    std::vector<LyricEvent> words;
+    bool changed = false;
+    for (const auto& event : events)
+    {
+        auto tokens = juce::StringArray::fromTokens(event.text, false);
+        tokens.removeEmptyStrings();
+        if (tokens.size() <= 1)
+        {
+            auto copy = event;
+            copy.index = (int)words.size();
+            words.push_back(copy);
+            continue;
+        }
+        changed = true;
+        // A line's timestamp cannot describe its individual words. Leave
+        // newly split words untimed; Undo restores the original exact timing.
+        for (const auto& token : tokens)
+            words.push_back({ token, -1.0, 0.0, (int)words.size() });
+    }
+    if (!changed) return false;
+    events = std::move(words);
+    syncToState();
+    return true;
 }
 
 void LyricManager::syncFromState()

@@ -485,6 +485,13 @@ void CrtRenderer::setCustomFontFile(const juce::File& fontFile)
         customFontExists = true;
         textureNeedsUpdate = true;
     }
+    else if (fontFile == juce::File())
+    {
+        customFontFile = juce::File();
+        customFontFileGlobal = juce::File();
+        customFontExists = false;
+        textureNeedsUpdate = true;
+    }
 }
 
 // ============================================================
@@ -872,14 +879,17 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 
     float t = (float)timeSeconds;
 
-    // Scalable preview quality: 1.0 = full quality (matches export exactly),
-    // lower values cheapen glow/bloom resolution and noise sampling.
-    bool preview = previewQuality < 0.999f;
+    // The preview's raster dimensions have already been reduced by this scale.
+    // Quality changes the sampling budget, never the position or footprint of
+    // an effect. Export uses 1.0 and retains the full-resolution appearance.
+    const float quality = juce::jlimit(0.05f, 1.0f, previewQuality);
+    bool preview = quality < 0.999f;
     int blurDown = 1;
     if (preview)
     {
-        float q = juce::jmax(previewQuality, 0.05f);
-        blurDown = juce::jmax(1, (int)std::floor(1.0f / q + 0.5f));
+        // Do not shrink an already-small preview into a handful of blur pixels.
+        const int maxDownsample = juce::jmax(1, juce::jmin(width, height) / 64);
+        blurDown = juce::jlimit(1, maxDownsample, juce::roundToInt(1.0f / quality));
     }
 
     // Apply per-band sensitivity and spectrum influence
@@ -903,6 +913,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     static thread_local juce::String cacheText;
     static thread_local CrtParams cacheParams;
     static thread_local int cacheW = 0, cacheH = 0;
+    static thread_local float cacheQuality = 1.0f;
     static thread_local FloatRgb cacheShadowRgb;
     static thread_local FloatRgb cacheTextRgb;
     static thread_local bool cacheNeedShadow = false;
@@ -910,6 +921,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 
     bool cacheHit = useTextCache && cacheValid
                     && cacheW == width && cacheH == height
+                    && cacheQuality == quality
                     && cacheText == text
                     && cacheParams == params;
 
@@ -933,6 +945,11 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             {
                 juce::Graphics sg(shadowImg);
                 sg.fillAll(juce::Colours::black);
+                // Offsets are full-quality output pixels. Leaving them as raw
+                // reduced-raster pixels made the shadow drift away from the
+                // lyric when the preview was enlarged back to its display size.
+                sg.addTransform(juce::AffineTransform::translation(
+                    params.shadowOffsetX * quality, params.shadowOffsetY * quality));
                 if (text.isNotEmpty())
                 {
                     float fontSize = params.textSize * ((float)height / 700.0f);
@@ -952,26 +969,35 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                         float lineH = fontSize * params.lineSpacing;
                         for (int i = 0; i < lines.size(); ++i)
                         {
-                            float ly = startY + (float)i * lineH + params.shadowOffsetY;
-                            float lx = (float)width * 0.5f + params.shadowOffsetX - (float)width * 0.5f;
-                            sg.drawText(lines[i], (int)lx, (int)ly, width, (int)lineH,
+                            float ly = startY + (float)i * lineH;
+                            sg.drawText(lines[i], 0, (int)ly, width, (int)lineH,
                                         juce::Justification::centred, false);
                         }
                     }
                     else
                     {
-                        sg.drawText(text, juce::Rectangle<int>((int)params.shadowOffsetX, (int)params.shadowOffsetY, width, height),
+                        sg.drawText(text, juce::Rectangle<int>(0, 0, width, height),
                                     juce::Justification::centred, false);
                     }
                 }
             }
             textImageToFloatRgb(shadowImg, shadowRgb);
-            // Blur the shadow (skipped in preview mode to save CPU)
-            if (params.shadowBlur > 0.5f && !preview)
+            // A soft shadow must remain soft at lower quality; omitting this
+            // pass made it look like a second, bent copy of the lyric.
+            if (params.shadowBlur > 0.5f)
             {
                 FloatRgb blurred;
                 float blurRad = params.shadowBlur * 0.01f;
-                computeGlowFloat(shadowRgb, blurred, blurRad, numThreads);
+                if (blurDown > 1)
+                {
+                    FloatRgb smallShadow;
+                    downsampleBox(shadowRgb, smallShadow, blurDown);
+                    computeGlowFloat(smallShadow, blurred, blurRad, numThreads);
+                }
+                else
+                {
+                    computeGlowFloat(shadowRgb, blurred, blurRad, numThreads);
+                }
                 shadowRgb = blurred;
             }
         }
@@ -986,6 +1012,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             cacheParams = params;
             cacheW = width;
             cacheH = height;
+            cacheQuality = quality;
             cacheTextRgb = textRgb;
             cacheNeedShadow = needShadow;
             if (needShadow)
@@ -1006,12 +1033,12 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         if (preview && blurDown > 1)
         {
             // Cheap preview: blur a downsampled copy, then bilinear-upsample when
-            // sampled in the main loop. Radii are scaled to keep the same footprint.
+            // sampled in the main loop. Radii are normalized UV distances, not
+            // pixels, so downsampling must not divide them a second time.
             FloatRgb smallTextRgb;
             downsampleBox(textRgb, smallTextRgb, blurDown);
-            float radiusScale = 1.0f / (float)blurDown;
-            if (needGlow)   computeGlowFloat(smallTextRgb, glowRgb, glowRadius * radiusScale, numThreads);
-            if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius * radiusScale, numThreads);
+            if (needGlow)   computeGlowFloat(smallTextRgb, glowRgb, glowRadius, numThreads);
+            if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius, numThreads);
         }
         else
         {
@@ -1059,7 +1086,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         float chromaticOffset = params.chromatic * 0.008f * (1.0f + specBass * params.sensitivity * 0.5f);
         float scanPow = 1.8f - params.scanlines * 1.5f;
         float noiseMix = params.noise * 0.5f;
-        float noiseCell = preview ? juce::jmax(1.0f, 1.0f / previewQuality) : 1.0f;
+        float noiseCell = preview ? juce::jmax(1.0f, 1.0f / quality) : 1.0f;
         float bassMul = 1.0f + specBass * params.sensitivity * 0.2f;
         float finalMul = params.opacity * params.textBrightness * 1.25f;
         bool needChromatic = params.chromatic > 0.005f || effects.prismAmount > 0.001f;

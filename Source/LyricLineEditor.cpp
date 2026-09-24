@@ -109,6 +109,7 @@ bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& k
     {
         if (isAddRow)
             return true;
+        owner->commitPendingText();
         owner->selectRow(rowIndex + 1);
         if (owner->onDownArrowPressed)
             owner->onDownArrowPressed();
@@ -116,6 +117,7 @@ bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& k
     }
     if (key == juce::KeyPress::upKey)
     {
+        owner->commitPendingText();
         if (isAddRow)
         {
             if (!owner->rows.empty())
@@ -132,6 +134,7 @@ bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& k
             owner->handleAddRowReturn();
             return true;
         }
+        owner->commitPendingText();
         owner->selectRow(rowIndex + 1);
         return true;
     }
@@ -163,6 +166,19 @@ LyricLineEditorComponent::LyricLineEditorComponent()
     setWantsKeyboardFocus(true);
     setTitle("Lyric script");
     setDescription("Edit and arrange the lyric lines used by the video.");
+    addAndMakeVisible(splitWordsButton);
+    splitWordsButton.setTooltip("Put each word on its own line. Split lines become untimed so you can record word-by-word cues. Undo restores the original script and timing.");
+    splitWordsButton.onClick = [this]
+    {
+        commitPendingText();
+        if (lyricManager != nullptr && lyricManager->splitWords())
+        {
+            rebuildRows();
+            selectRow(0, false);
+            if (onLyricsChanged) onLyricsChanged();
+        }
+        grabKeyboardFocus();
+    };
 
     addAndMakeVisible(viewport);
     viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
@@ -364,7 +380,10 @@ void LyricLineEditorComponent::layoutRows()
 
 void LyricLineEditorComponent::resized()
 {
-    viewport.setBounds(getLocalBounds());
+    auto bounds = getLocalBounds();
+    splitWordsButton.setBounds(bounds.removeFromTop(30).reduced(6, 2));
+    bounds.removeFromTop(4);
+    viewport.setBounds(bounds);
     layoutRows();
 }
 
@@ -469,11 +488,8 @@ void LyricLineEditorComponent::handleTextChange(int eventIndex)
         return;
     }
 
-    lyricManager->updateEventText(eventIndex, newText);
-    updateAccessibilityForRow(eventIndex);
-
-    if (onLyricsChanged)
-        onLyricsChanged();
+    // Single-line typing stays in the editor's own text undo buffer. Commit
+    // once on Return/focus loss, rather than emitting a host edit per key.
 }
 
 void LyricLineEditorComponent::handlePaste(int currentIndex,
@@ -488,6 +504,7 @@ void LyricLineEditorComponent::handlePaste(int currentIndex,
     if (filteredLines.isEmpty() || lyricManager == nullptr)
         return;
 
+    LyricManager::ScopedEdit edit(*lyricManager);
     lyricManager->updateEventText(currentIndex, filteredLines[0]);
     for (int i = 1; i < filteredLines.size(); ++i)
         lyricManager->addEvent(currentIndex + i - 1, filteredLines[i]);
@@ -569,6 +586,7 @@ void LyricLineEditorComponent::addLinesFromText(const juce::String& text, bool c
     if (filteredLines.isEmpty())
         return;
 
+    LyricManager::ScopedEdit edit(*lyricManager);
     const int previousCount = (int)rows.size();
     const bool wasAddRowSelected = selectedRow == previousCount;
     rebuilding = true;

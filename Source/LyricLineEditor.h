@@ -93,6 +93,7 @@ private:
     static juce::String formatTimestamp(double seconds);
 
     juce::Viewport viewport;
+    juce::TextButton splitWordsButton { "Split words" };
     ListContentComponent listContent;
 
     std::vector<RowWidgets> rows;

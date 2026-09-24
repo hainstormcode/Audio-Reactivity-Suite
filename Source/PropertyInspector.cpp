@@ -116,13 +116,6 @@ void PropertyInspector::paint(juce::Graphics& g)
         y += rowHeight;
     });
 
-    g.setColour(LyricTheme::borderSoft);
-    g.drawHorizontalLine(y + 6, 9.0f, (float)getWidth() - 9.0f);
-    g.setColour(LyricTheme::subtle);
-    g.setFont(juce::FontOptions(10.0f));
-    g.drawFittedText("Click a value to type. Double-click a slider to reset.",
-                    9, y + 13, getWidth() - 18, interactionHintHeight - 13,
-                    juce::Justification::topLeft, 2, 1.0f);
 }
 
 void PropertyInspector::resized()
@@ -145,7 +138,7 @@ void PropertyInspector::resized()
 
 int PropertyInspector::getContentHeight() const
 {
-    int height = topPadding + selectorHeight + descriptionHeight + interactionHintHeight + 8;
+    int height = topPadding + selectorHeight + descriptionHeight + 8;
     forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
     {
         height += rowHeight + (section.isNotEmpty() ? sectionHeight : 0);
@@ -183,8 +176,7 @@ void PropertyInspector::addSlider(Page page, const juce::String& paramId,
     entry->slider->setColour(juce::Slider::textBoxTextColourId, LyricTheme::text);
     entry->slider->setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::raised);
     entry->slider->setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
-    entry->slider->setTooltip(tooltip.trimEnd().trimCharactersAtEnd(".")
-                             + ". Click the value to type; double-click the slider to reset.");
+    entry->slider->setTooltip(tooltip);
 
     addAndMakeVisible(entry->labelComponent.get());
     addAndMakeVisible(entry->slider.get());

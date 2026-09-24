@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "StartupDefaults.h"
 #include <limits>
 
 namespace
@@ -17,6 +18,13 @@ juce::ValueTree restoreParameterTree(const juce::XmlElement& xml)
             parameter.setProperty("value", effect.defaultValue, nullptr);
             state.appendChild(parameter, nullptr);
         }
+    if (!state.getChildWithProperty("id", "content_revision").isValid())
+    {
+        juce::ValueTree revision("PARAM");
+        revision.setProperty("id", "content_revision", nullptr);
+        revision.setProperty("value", 0, nullptr);
+        state.appendChild(revision, nullptr);
+    }
     return state;
 }
 }
@@ -26,10 +34,102 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    contentHistory.emplace(0, captureContent());
+    parameters.addParameterListener("content_revision", this);
+    lyricManager.onBeforeEdit = [this] { applyPendingContentEdit(); };
+    lyricManager.onEditBegin = [this] { beginContentEdit(); };
+    lyricManager.onEditEnd = [this] { endContentEdit(); };
+    startTimerHz(30); // Host undo also works while the editor is closed.
 }
 
 LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
 {
+    stopTimer();
+    parameters.removeParameterListener("content_revision", this);
+    lyricManager.onBeforeEdit = lyricManager.onEditBegin = lyricManager.onEditEnd = nullptr;
+}
+
+juce::ValueTree LyricVSTAudioProcessor::captureContent() const
+{
+    juce::ValueTree content("Content");
+    content.addChild(lyricManager.state.createCopy(), -1, nullptr);
+    content.setProperty("custom_font_path", parameters.state.getProperty("custom_font_path"), nullptr);
+    return content;
+}
+
+void LyricVSTAudioProcessor::beginContentEdit()
+{
+    publishingContent.store(true);
+    parameters.getParameter("content_revision")->beginChangeGesture();
+}
+
+void LyricVSTAudioProcessor::endContentEdit()
+{
+    const juce::ScopedLock lock(contentLock);
+    auto* parameter = parameters.getParameter("content_revision");
+    if (nextContentRevision <= maximumContentRevision)
+    {
+        currentContentRevision = nextContentRevision++;
+        contentHistory.emplace(currentContentRevision, captureContent());
+        parameter->setValueNotifyingHost(parameter->convertTo0to1((float)currentContentRevision));
+    }
+    parameter->endChangeGesture();
+    publishingContent.store(false);
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void LyricVSTAudioProcessor::parameterChanged(const juce::String&, float value)
+{
+    // Host callbacks may arrive on the audio thread. Never parse XML, lock a
+    // journal, mutate script widgets, or echo a gesture back from this callback.
+    if (!publishingContent.load())
+        requestedContentRevision.store(juce::roundToInt(value));
+}
+
+void LyricVSTAudioProcessor::applyPendingContentEdit()
+{
+    if (publishingContent.load()) return;
+    const int revision = requestedContentRevision.exchange(-1);
+    if (revision < 0) return;
+    const juce::ScopedLock lock(contentLock);
+    const auto entry = contentHistory.find(revision);
+    if (entry == contentHistory.end() || revision == currentContentRevision) return;
+    currentContentRevision = revision;
+    lyricManager.state = entry->second.getChildWithName(LyricManager::StateId).createCopy();
+    lyricManager.syncFromState();
+    parameters.state.setProperty("custom_font_path", entry->second.getProperty("custom_font_path"), nullptr);
+}
+
+void LyricVSTAudioProcessor::setCustomFontPath(const juce::String& path)
+{
+    applyPendingContentEdit();
+    if (parameters.state.getProperty("custom_font_path").toString() == path) return;
+    beginContentEdit();
+    parameters.state.setProperty("custom_font_path", path, nullptr);
+    endContentEdit();
+}
+
+void LyricVSTAudioProcessor::restoreContentHistory(const juce::XmlElement* xml)
+{
+    contentHistory.clear();
+    currentContentRevision = juce::roundToInt(parameters.getRawParameterValue("content_revision")->load());
+    nextContentRevision = currentContentRevision + 1;
+    if (xml != nullptr)
+    {
+        const auto history = juce::ValueTree::fromXml(*xml);
+        for (const auto& entry : history)
+        {
+            const int id = entry.getProperty("revision", -1);
+            if (id >= 0 && id <= maximumContentRevision && entry.hasType("Content")
+                && entry.getChildWithName(LyricManager::StateId).isValid())
+            {
+                contentHistory.emplace(id, entry.createCopy());
+                nextContentRevision = juce::jmax(nextContentRevision, id + 1);
+            }
+        }
+    }
+    contentHistory[currentContentRevision] = captureContent();
+    requestedContentRevision.store(-1);
 }
 
 void LyricVSTAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -92,11 +192,14 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
 
 juce::AudioProcessorEditor* LyricVSTAudioProcessor::createEditor()
 {
+    applyPendingContentEdit();
     return new LyricVSTAudioProcessorEditor(*this);
 }
 
 void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    applyPendingContentEdit();
+    const juce::ScopedLock lock(contentLock);
     auto wrapper = std::make_unique<juce::XmlElement>("LyricVSTWrapper");
 
     auto apvtsTree = parameters.copyState();
@@ -105,11 +208,27 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto lyricsXml = lyricManager.state.createXml();
     wrapper->addChildElement(lyricsXml.release());
 
+    juce::ValueTree history("ContentHistory");
+    for (const auto& [revision, snapshot] : contentHistory)
+    {
+        auto entry = snapshot.createCopy();
+        entry.setProperty("revision", revision, nullptr);
+        history.addChild(entry, -1, nullptr);
+    }
+    wrapper->addChildElement(history.createXml().release());
+
     copyXmlToBinary(*wrapper, destData);
 }
 
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    const juce::ScopedLock lock(contentLock);
+    struct RestoreScope
+    {
+        std::atomic<bool>& flag;
+        explicit RestoreScope(std::atomic<bool>& value) : flag(value) { flag.store(true); }
+        ~RestoreScope() { flag.store(false); }
+    } restoreScope(publishingContent);
     std::unique_ptr<juce::XmlElement> wrapper(getXmlFromBinary(data, sizeInBytes));
     if (wrapper == nullptr || !wrapper->hasTagName("LyricVSTWrapper"))
     {
@@ -123,6 +242,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
                 lyricManager.state = lyricsState.createCopy();
                 lyricManager.syncFromState();
             }
+            restoreContentHistory(nullptr);
         }
         return;
     }
@@ -139,6 +259,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
     }
 
     lyricManager.stateVersion.fetch_add(1);
+    restoreContentHistory(wrapper->getChildByName("ContentHistory"));
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::createParameterLayout()
@@ -146,70 +267,70 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
     // Visual Parameters
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"glow", 1}, "Glow", 0.0f, 3.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bloom", 1}, "Bloom", 0.0f, 1.0f, 0.3f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"scanlines", 1}, "Scanline Amount", 0.0f, 1.0f, 0.2f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"warp", 1}, "CRT Warp", 0.0f, 1.0f, 0.1f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"noise", 1}, "Noise", 0.0f, 1.0f, 0.05f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"chromatic", 1}, "Chromatic Aberation", 0.0f, 1.0f, 0.1f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"glow", 1}, "Glow", 0.0f, 3.0f, startupDefaultValue("glow", 0.5f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bloom", 1}, "Bloom", 0.0f, 1.0f, startupDefaultValue("bloom", 0.3f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"scanlines", 1}, "Scanline Amount", 0.0f, 1.0f, startupDefaultValue("scanlines", 0.2f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"warp", 1}, "CRT Warp", 0.0f, 1.0f, startupDefaultValue("warp", 0.1f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"noise", 1}, "Noise", 0.0f, 1.0f, startupDefaultValue("noise", 0.05f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"chromatic", 1}, "Chromatic Aberation", 0.0f, 1.0f, startupDefaultValue("chromatic", 0.1f)));
     
     // Background
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_brightness", 1}, "Background Brightness", 0.0f, 1.0f, 0.1f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_rotation", 1}, "Background Rotation", 0.0f, 360.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_scale", 1}, "Background Scale", 0.1f, 2.0f, 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_blur", 1}, "Background Blur", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_brightness", 1}, "Background Brightness", 0.0f, 1.0f, startupDefaultValue("bg_brightness", 0.1f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_rotation", 1}, "Background Rotation", 0.0f, 360.0f, startupDefaultValue("bg_rotation", 0.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_scale", 1}, "Background Scale", 0.1f, 2.0f, startupDefaultValue("bg_scale", 1.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_blur", 1}, "Background Blur", 0.0f, 1.0f, startupDefaultValue("bg_blur", 0.0f)));
     
     // Typography
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_size", 1}, "Text Size", 30.0f, 400.0f, 60.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_brightness", 1}, "Text Brightness", 0.0f, 2.0f, 0.8f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"tracking", 1}, "Letter Spacing", -10.0f, 50.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"opacity", 1}, "Opacity", 0.0f, 1.0f, 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_size", 1}, "Text Size", 30.0f, 400.0f, startupDefaultValue("text_size", 60.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_brightness", 1}, "Text Brightness", 0.0f, 2.0f, startupDefaultValue("text_brightness", 0.8f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"tracking", 1}, "Letter Spacing", -10.0f, 50.0f, startupDefaultValue("tracking", 0.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"opacity", 1}, "Opacity", 0.0f, 1.0f, startupDefaultValue("opacity", 1.0f)));
     
     // Movement/Vibration
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shake", 1}, "Shake", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"camera_zoom", 1}, "Camera Zoom", 0.5f, 2.0f, 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"camera_rotation", 1}, "Camera Rotation", -180.0f, 180.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shake", 1}, "Shake", 0.0f, 1.0f, startupDefaultValue("shake", 0.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"camera_zoom", 1}, "Camera Zoom", 0.5f, 2.0f, startupDefaultValue("camera_zoom", 1.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"camera_rotation", 1}, "Camera Rotation", -180.0f, 180.0f, startupDefaultValue("camera_rotation", 0.0f)));
     
     // Audio Reactivity
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"sensitivity", 1}, "Audio Sensitivity", 0.0f, 2.0f, 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"spectrum_influence", 1}, "Spectrum Influence", 0.0f, 1.0f, 0.5f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bass_sens", 1}, "Bass Sensitivity", 0.0f, 2.0f, 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"mid_sens", 1}, "Mid Sensitivity", 0.0f, 2.0f, 1.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"treble_sens", 1}, "Treble Sensitivity", 0.0f, 2.0f, 1.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"sensitivity", 1}, "Audio Sensitivity", 0.0f, 2.0f, startupDefaultValue("sensitivity", 1.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"spectrum_influence", 1}, "Spectrum Influence", 0.0f, 1.0f, startupDefaultValue("spectrum_influence", 0.5f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bass_sens", 1}, "Bass Sensitivity", 0.0f, 2.0f, startupDefaultValue("bass_sens", 1.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"mid_sens", 1}, "Mid Sensitivity", 0.0f, 2.0f, startupDefaultValue("mid_sens", 1.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"treble_sens", 1}, "Treble Sensitivity", 0.0f, 2.0f, startupDefaultValue("treble_sens", 1.0f)));
     
     // Color
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"color_tint", 1}, "Color Tint", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"color_tint", 1}, "Color Tint", 0.0f, 1.0f, startupDefaultValue("color_tint", 0.0f)));
 
     // CRT Static background
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"crt_static", 1}, "CRT Static", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"static_brightness", 1}, "Static Brightness", 0.0f, 1.0f, 0.3f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"crt_static", 1}, "CRT Static", 0.0f, 1.0f, startupDefaultValue("crt_static", 0.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"static_brightness", 1}, "Static Brightness", 0.0f, 1.0f, startupDefaultValue("static_brightness", 0.3f)));
 
     // 0-5 are built-in fonts; 6 is the persisted custom-font slot.
     // Keep the published range so saved host automation retains its normalized values.
     params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"font_choice", 1}, "Font", 0, 7, 0));
 
     // Text Color
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_hue", 1}, "Text Hue", 0.0f, 360.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_saturation", 1}, "Text Saturation", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_hue", 1}, "Text Hue", 0.0f, 360.0f, startupDefaultValue("text_hue", 0.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_saturation", 1}, "Text Saturation", 0.0f, 1.0f, startupDefaultValue("text_saturation", 0.0f)));
 
     // Settings
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"render_scale", 1}, "Preview Quality", 0.2f, 1.0f, 0.5f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"render_scale", 1}, "Preview Quality", 0.2f, 1.0f, startupDefaultValue("render_scale", 0.5f)));
 
     // Text Shadow
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_offset_x", 1}, "Shadow Offset X", -20.0f, 20.0f, 2.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_offset_y", 1}, "Shadow Offset Y", -20.0f, 20.0f, 2.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_blur", 1}, "Shadow Blur", 0.0f, 20.0f, 4.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_brightness", 1}, "Shadow Brightness", 0.0f, 1.0f, 0.3f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_offset_x", 1}, "Shadow Offset X", -20.0f, 20.0f, startupDefaultValue("shadow_offset_x", 2.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_offset_y", 1}, "Shadow Offset Y", -20.0f, 20.0f, startupDefaultValue("shadow_offset_y", 2.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_blur", 1}, "Shadow Blur", 0.0f, 20.0f, startupDefaultValue("shadow_blur", 4.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_brightness", 1}, "Shadow Brightness", 0.0f, 1.0f, startupDefaultValue("shadow_brightness", 0.3f)));
 
     // Film Grain
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"film_grain", 1}, "Film Grain", 0.0f, 1.0f, 0.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"film_grain", 1}, "Film Grain", 0.0f, 1.0f, startupDefaultValue("film_grain", 0.0f)));
 
     // Light Leak
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"light_leak", 1}, "Light Leak", 0.0f, 1.0f, 0.0f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"light_leak_hue", 1}, "Light Leak Hue", 0.0f, 360.0f, 30.0f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"light_leak", 1}, "Light Leak", 0.0f, 1.0f, startupDefaultValue("light_leak", 0.0f)));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"light_leak_hue", 1}, "Light Leak Hue", 0.0f, 360.0f, startupDefaultValue("light_leak_hue", 30.0f)));
 
     // Line Spacing
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"line_spacing", 1}, "Line Spacing", 0.5f, 3.0f, 1.2f));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"line_spacing", 1}, "Line Spacing", 0.5f, 3.0f, startupDefaultValue("line_spacing", 1.2f)));
 
     // Append new effects so all retained parameter IDs and indices stay stable.
     for (const auto& effect : creativeEffectDefinitions)
@@ -218,9 +339,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
                                  : effect.page == CreativeEffectPage::prism ? "Prism " : "Atmosphere ";
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID { effect.id, 1 }, group + effect.name,
-            juce::NormalisableRange<float> { effect.minimum, effect.maximum }, effect.defaultValue));
+            juce::NormalisableRange<float> { effect.minimum, effect.maximum },
+            startupDefaultValue(effect.id, effect.defaultValue)));
     }
 
+    // Appended, never inserted among existing automation IDs. Discrete values
+    // select persisted content snapshots for host undo/redo, not live typing.
+    params.push_back(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID { "content_revision", 1 }, "Content edit", 0, maximumContentRevision, 0));
     return { params.begin(), params.end() };
 }
 

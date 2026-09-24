@@ -1,4 +1,5 @@
 #include "../Source/PluginEditor.h"
+#include "../Source/StartupDefaults.h"
 
 #include <array>
 #include <cmath>
@@ -30,6 +31,8 @@ void require(bool condition, const char* message)
 
 void requireCleanUiText(const juce::String& text, const char* field)
 {
+    require(!text.contains("Click the value to type; double-click the slider to reset."),
+            "A hover hint still includes the redundant value/reset instructions");
     // These are the characteristic bytes-as-Unicode artifacts from passing
     // UTF-8 literals to JUCE's ASCII String constructor. User-entered content
     // is deliberately not fed to this assertion.
@@ -205,6 +208,30 @@ void checkStaticExportProgress()
 void checkPublishedParameters(LyricVSTAudioProcessor& processor)
 {
     require(processor.getName() == "lyricVST", "The host-facing plugin name is incorrect");
+    for (const auto& entry : startupDefaults)
+    {
+        auto* parameter = processor.getAPVTS().getParameter(juce::String(entry.id.data()));
+        require(parameter != nullptr, "A defaultIdea parameter is missing");
+        require(std::abs(parameter->convertFrom0to1(parameter->getValue()) - entry.value) < 0.001f,
+                "Fresh plugin state does not match defaultIdea");
+        require(std::abs(parameter->convertFrom0to1(parameter->getDefaultValue()) - entry.value) < 0.001f,
+                "Parameter reset value does not match defaultIdea");
+    }
+    require(processor.getLyricManager().getEvents().empty(), "Startup look added unwanted lyric content");
+    // A look is only a fresh-instance default, never an override of saved work.
+    LyricVSTAudioProcessor saved, restored;
+    for (const auto& entry : startupDefaults)
+        saved.getAPVTS().getParameter(juce::String(entry.id.data()))->setValueNotifyingHost(0.42f);
+    juce::MemoryBlock state;
+    saved.getStateInformation(state);
+    restored.setStateInformation(state.getData(), (int)state.getSize());
+    for (const auto& entry : startupDefaults)
+    {
+        const juce::String id(entry.id.data());
+        require(std::abs(saved.getAPVTS().getRawParameterValue(id)->load()
+                         - restored.getAPVTS().getRawParameterValue(id)->load()) < 0.001f,
+                "Startup look overwrote a restored project parameter");
+    }
     // New controls must not silently shift the IDs/order of existing DAW automation.
     constexpr std::array<const char*, 37> expectedIDs {
         "glow", "bloom", "scanlines", "warp", "noise", "chromatic",
@@ -217,8 +244,10 @@ void checkPublishedParameters(LyricVSTAudioProcessor& processor)
         "film_grain", "light_leak", "light_leak_hue", "line_spacing"
     };
     const auto& parameters = processor.getParameters();
-    require(parameters.size() == (int)(expectedIDs.size() + creativeEffectDefinitions.size()),
+    require(parameters.size() == (int)(expectedIDs.size() + creativeEffectDefinitions.size() + 1),
             "The processor's retained and new creative parameters are incomplete");
+    require(processor.getAPVTS().getParameter("content_revision")->getParameterIndex() == parameters.size() - 1,
+            "Content edit parameter was not appended after existing parameters");
     for (int index = 0; index < (int)expectedIDs.size(); ++index)
     {
         auto* parameter = dynamic_cast<juce::AudioProcessorParameterWithID*>(parameters[index]);
@@ -271,8 +300,8 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
         }
         require(sliderCount == sliderCounts[(size_t)(pageID - 1)],
                 "A Design page contains missing or obsolete effect controls");
-        require(inspector.getContentHeight() >= lastControlBottom + 25,
-                "The Design interaction hint is outside the scrollable content");
+        require(inspector.getContentHeight() >= lastControlBottom + 8,
+                "The Design controls lack bottom padding");
         checkComponentUiText(inspector);
     }
 
@@ -397,6 +426,8 @@ private:
         });
         require(qualitySlider != nullptr && std::abs(qualitySlider->getValue() - 0.75) < 0.001,
                 "Opening the editor did not display saved preview quality");
+        require(qualitySlider->getTooltip() == "Preview quality: lower = lighter on CPU. Export not affected by preview quality.",
+                "Preview quality hint does not match the requested wording");
         require(std::abs(processor.getAPVTS().getRawParameterValue("render_scale")->load()
                          - 0.75f) < 0.001f,
                 "Opening the editor overwrote saved preview quality");

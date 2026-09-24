@@ -369,7 +369,8 @@ void checkParameterState()
 
         // Distinct, interior fractional values catch swapped fields as well as
         // accidental integer truncation, clamping, and normalized/raw mixups.
-        const float fraction = 0.17f + 0.029f * static_cast<float>(index++);
+        const float fraction = 0.17f + 0.6f * static_cast<float>(index++)
+                                     / (creativeEffectDefinitions.size() - 1);
         const float raw = definition.minimum
                         + (definition.maximum - definition.minimum) * fraction;
         expected.*(definition.member) = raw;
@@ -441,6 +442,8 @@ void checkInkBloom(const juce::String& galleryDirectory)
     p.textBrightness = 1.0f;
     p.sensitivity = 1.0f;
     p.effects.inkAudio = 1.0f;
+    p.effects.backgroundValue = 1.0f;
+    p.effects.foregroundValue = 0.25f;
     const auto dry = renderInk(p);
     require(dry.getPixelAt(5, 5).getBrightness() > 0.85f, "Ink Bloom provides a paper surface");
     require(differentPixels(dry, renderInk(p, {}, 640, 360, 3, 0, 0, 72.5)) == 0,
@@ -459,6 +462,15 @@ void checkInkBloom(const juce::String& galleryDirectory)
             "cue-relative ink arrival is distinct from both clear paper and settled type");
     require(differentPixels(arrival, renderInk(p, cue, 640, 360, 3, 0, 0, 999.0)) == 0,
             "seeking/parallel export reproduces the exact ink frame without frame history");
+    auto soakedCue = cue;
+    soakedCue.elapsed = p.effects.inkAbsorb;
+    auto crisp = p;
+    crisp.effects.inkBleed = 0.0f;
+    const auto earlyWash = measureAddedLight(renderInk(crisp, soakedCue), renderInk(p, soakedCue));
+    soakedCue.elapsed = 4.0;
+    const auto lateWash = measureAddedLight(renderInk(crisp, soakedCue), renderInk(p, soakedCue));
+    require(lateWash.spreadY > earlyWash.spreadY + 0.3,
+            "watercolor wash spreads outward as the cue soaks instead of shrinking to a crisp outline");
     auto changed = p;
     changed.effects.inkDirection = 180.0f;
     require(differentPixels(arrival, renderInk(changed, cue)) > 100, "arrival direction changes the reveal");
@@ -547,6 +559,150 @@ void checkInkBloom(const juce::String& galleryDirectory)
         save("ink-low-quality.png", renderInk(p, {}, 128, 72));
     }
 }
+
+void checkPaletteAndPaper(const juce::String& galleryDirectory)
+{
+    auto p = cleanParams();
+    p.textHue = p.textSaturation = p.bgBrightness = 0.0f;
+    p.textBrightness = 1.0f;
+    p.sensitivity = 1.0f;
+    p.effects.inkPaper = p.effects.cutGrain = 0.0f;
+    p.effects.cutAudio = 1.0f;
+    LyricRenderContext cue;
+    cue.timed = true; cue.cueIndex = 3; cue.elapsed = 0.32; cue.timelineTime = 4.32;
+
+    const auto save = [&](const juce::String& name, const juce::Image& image)
+    {
+        if (galleryDirectory.isEmpty()) return;
+        const juce::File directory(galleryDirectory);
+        directory.createDirectory();
+        auto stream = directory.getChildFile(name).createOutputStream();
+        require(stream != nullptr, "create palette review image");
+        if (stream)
+        {
+            stream->setPosition(0); stream->truncate();
+            require(juce::PNGImageFormat().writeImageToStream(image, *stream), "write palette review image");
+        }
+    };
+
+    // Verify the whole pipeline in both directions, not just hard-coded black
+    // or white end frames. Negative-space halos and material layers must invert
+    // their contrast rather than disappear on a light background.
+    for (int material = 0; material < 3; ++material)
+        for (float blend : { 0.0f, 0.5f, 1.0f })
+        {
+            auto dark = p;
+            dark.glow = 0.15f; dark.bloom = 0.06f; dark.scanlines = 0.5f;
+            dark.warp = 0.2f; dark.noise = 0.12f; dark.chromatic = 0.18f;
+            dark.shadowBrightness = 0.25f; dark.filmGrain = 0.1f;
+            dark.effects.prismAmount = 0.1f; dark.effects.echoAmount = 0.15f;
+            dark.effects.gradientAmount = 0.1f; dark.lightLeak = 0.1f;
+            dark.effects.vignetteAmount = 0.4f;
+            if (material == 1) dark.effects.inkAmount = blend;
+            if (material == 2) dark.effects.cutAmount = blend;
+            auto light = dark;
+            light.effects.foregroundValue = 0.0f;
+            light.effects.backgroundValue = 1.0f;
+            const auto darkImage = renderInk(dark, cue);
+            const auto lightImage = renderInk(light, cue);
+            int largestError = 0;
+            for (int y = 0; y < darkImage.getHeight(); ++y)
+                for (int x = 0; x < darkImage.getWidth(); ++x)
+                {
+                    const auto a = darkImage.getPixelAt(x, y), b = lightImage.getPixelAt(x, y);
+                    largestError = juce::jmax(largestError, std::abs(a.getRed() + b.getRed() - 255),
+                                             std::abs(a.getGreen() + b.getGreen() - 255),
+                                             std::abs(a.getBlue() + b.getBlue() - 255));
+                }
+            require(largestError <= 2, "CRT/material effects preserve their contrast with an inverted palette");
+            if (blend == 1.0f)
+            {
+                save("palette-dark-" + juce::String(material) + ".png", darkImage);
+                save("palette-light-" + juce::String(material) + ".png", lightImage);
+            }
+        }
+
+    // Material amount may change the surface, never the base colour. Check
+    // arbitrary chromatic colours as well as the required white-on-black case.
+    for (float background : { 0.0f, 1.0f, 0.48f })
+        for (float blend : { 0.0f, 0.25f, 0.75f, 1.0f })
+            for (bool paper : { false, true })
+            {
+                auto material = p;
+                material.effects.backgroundValue = background;
+                material.effects.backgroundHue = 195.0f;
+                material.effects.backgroundSaturation = background == 0.48f ? 0.6f : 0.0f;
+                if (paper) material.effects.cutAmount = blend;
+                else material.effects.inkAmount = blend;
+                const auto noWords = renderInk(material, {}, 160, 90, 1, 0, 0, 0, "");
+                const auto expected = juce::Colour::fromHSV(material.effects.backgroundHue / 360.0f,
+                    material.effects.backgroundSaturation, background, 1.0f);
+                const auto actual = noWords.getPixelAt(80, 45);
+                require(std::abs(actual.getFloatRed() - expected.getFloatRed()) < 0.008f
+                            && std::abs(actual.getFloatGreen() - expected.getFloatGreen()) < 0.008f
+                            && std::abs(actual.getFloatBlue() - expected.getFloatBlue()) < 0.008f,
+                        "material blends leave the chosen background colour intact");
+            }
+
+    p.effects.cutAmount = 1.0f;
+    p.effects.foregroundValue = 0.0f;
+    p.effects.backgroundValue = 1.0f;
+    p.effects.cutGrain = 0.5f;
+    const auto dry = renderInk(p, {}, 640, 360, 1, 0, 0, 1, "Cut paper stage");
+    save("paper-settled.png", dry);
+    const auto arriving = renderInk(p, cue, 640, 360, 1, 0, 0, 1, "Cut paper stage");
+    save("paper-arriving.png", arriving);
+    require(differentPixels(dry, arriving) > 100, "cut-paper cue arrival moves the words into position");
+    require(differentPixels(arriving, renderInk(p, cue, 640, 360, 3, 0, 0, 999, "Cut paper stage")) == 0,
+            "cut-paper seeking/export/thread count does not change the cue pose");
+    auto held = cue;
+    held.elapsed += 0.015;
+    require(differentPixels(arriving, renderInk(p, held, 640, 360, 1, 0, 0, 1, "Cut paper stage")) == 0,
+            "cut-paper pose holds between stop-motion steps");
+    for (auto member : { &CreativeEffects::cutRoughness, &CreativeEffects::cutLayers,
+                         &CreativeEffects::cutPrint, &CreativeEffects::cutScatter, &CreativeEffects::cutGrain })
+    {
+        auto changed = p; changed.effects.*member = 0.0f;
+        require(differentPixels(dry, renderInk(changed, {}, 640, 360, 1, 0, 0, 1, "Cut paper stage")) > 25,
+                "each cut-paper surface/layout control changes the rendered stage");
+    }
+    for (auto member : { &CreativeEffects::cutArrival, &CreativeEffects::cutDirection,
+                         &CreativeEffects::cutTumble, &CreativeEffects::cutPose })
+    {
+        auto changed = p;
+        changed.effects.*member = member == &CreativeEffects::cutArrival ? 1.2f
+                               : member == &CreativeEffects::cutPose ? 0.07f : 0.0f;
+        require(differentPixels(arriving, renderInk(changed, cue, 640, 360, 1, 0, 0, 1, "Cut paper stage")) > 25,
+                "each cut-paper motion control changes the timed arrival");
+    }
+    require(differentPixels(dry, renderInk(p, {}, 640, 360, 1, 1, 1, 1, "Cut paper stage")) > 100,
+            "cut-paper audio nudge responds to the audio bands");
+    auto silent = p; silent.effects.cutAudio = 0.0f;
+    require(differentPixels(renderInk(silent), renderInk(silent, {}, 640, 360, 1, 1, 1)) == 0,
+            "zero Audio nudge disables paper audio movement");
+
+    auto clear = p; clear.opacity = 0;
+    const auto fullWeight = measureAddedLight(renderInk(clear), renderInk(p));
+    for (float quality : { 0.5f, 0.25f, 0.2f })
+    {
+        const int w = juce::roundToInt(640 * quality), h = juce::roundToInt(360 * quality);
+        const auto lowWeight = measureAddedLight(renderInk(clear, {}, w, h), renderInk(p, {}, w, h));
+        require(std::abs(fullWeight.x - lowWeight.x) < 5.0 && std::abs(fullWeight.y - lowWeight.y) < 5.0,
+                "cut-paper layout remains fixed at low preview quality");
+    }
+    save("paper-low-quality.png", renderInk(p, {}, 128, 72));
+    auto graded = p;
+    graded.effects.backgroundHue = 125.0f; graded.effects.backgroundSaturation = 0.65f;
+    graded.effects.vignetteAmount = 0.65f;
+    graded.effects.gradeSaturation = 0;
+    const auto gray = renderInk(graded);
+    require(gray.getPixelAt(12, 12).getRed() == gray.getPixelAt(12, 12).getGreen(),
+            "final grayscale grading also grades a coloured paper background/vignette");
+
+    auto shortCue = cue; shortCue.duration = 0.12; shortCue.elapsed = 0.11;
+    require(differentPixels(renderInk(clear), renderInk(p, shortCue)) > 100,
+            "short one-word cues still show the cutout before the next cue");
+}
 }
 
 int main(int argc, char* argv[])
@@ -558,6 +714,7 @@ int main(int argc, char* argv[])
     checkPreviewQualityConsistency();
     checkParameterState();
     checkInkBloom(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
+    checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

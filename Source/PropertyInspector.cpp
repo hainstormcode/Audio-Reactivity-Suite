@@ -1,6 +1,7 @@
 #include "PropertyInspector.h"
 #include "LyricLookAndFeel.h"
 #include "CreativeEffects.h"
+#include "MaterialPalette.h"
 
 PropertyInspector::PropertyInspector()
 {
@@ -14,6 +15,8 @@ PropertyInspector::PropertyInspector()
     pageSelector.addItem("Prism & echo", (int)Page::prism);
     pageSelector.addItem("Atmosphere", (int)Page::atmosphere);
     pageSelector.addItem("Ink Bloom", (int)Page::ink);
+    pageSelector.addItem("Background / foreground", (int)Page::palette);
+    pageSelector.addItem("Cut-Paper Stage", (int)Page::cutPaper);
     pageSelector.setSelectedId((int)currentPage, juce::dontSendNotification);
     pageSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
     pageSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
@@ -36,8 +39,6 @@ PropertyInspector::PropertyInspector()
     addSlider(Page::type, "line_spacing", "Line height", "Wrapped-line spacing as a multiple of the type size");
     addSlider(Page::type, "text_brightness", "Brightness", "Brightness of the lyric text; 100% is the reference level", "COLOUR");
     addSlider(Page::type, "opacity", "Opacity", "Overall lyric opacity");
-    addSlider(Page::type, "text_hue", "Hue", "Lyric colour. Raise Saturation to make the hue visible.");
-    addSlider(Page::type, "text_saturation", "Saturation", "Colour intensity; 0% keeps the lyric white");
     addSlider(Page::type, "glow", "Glow", "Audio-reactive text glow; values above 100% intensify the effect", "LIGHT");
     addSlider(Page::type, "bloom", "Bloom", "Highlight bloom around bright areas");
     addFontSelector(Page::type, "font_choice", "Typeface");
@@ -76,11 +77,16 @@ PropertyInspector::PropertyInspector()
     addSlider(Page::scene, "light_leak_hue", "Leak hue", "Light-leak colour");
     addSlider(Page::scene, "color_tint", "Scene tint", "Overall scene colour tint");
 
+    addSlider(Page::palette, "text_hue", "Hue", "Foreground hue, shared by every material. Raise Saturation to see colour.", "FOREGROUND");
+    addSlider(Page::palette, "text_saturation", "Saturation", "Foreground colour intensity. Zero gives black, grey or white, depending on Value.");
+
     for (const auto& effect : creativeEffectDefinitions)
     {
         const auto page = effect.page == CreativeEffectPage::grade ? Page::grade
                         : effect.page == CreativeEffectPage::prism ? Page::prism
-                        : effect.page == CreativeEffectPage::ink ? Page::ink : Page::atmosphere;
+                        : effect.page == CreativeEffectPage::ink ? Page::ink
+                        : effect.page == CreativeEffectPage::palette ? Page::palette
+                        : effect.page == CreativeEffectPage::cutPaper ? Page::cutPaper : Page::atmosphere;
         addSlider(page, effect.id, effect.name, effect.tooltip, effect.section);
     }
 
@@ -103,6 +109,12 @@ void PropertyInspector::paint(juce::Graphics& g)
                      descriptionHeight - 8, juce::Justification::topLeft, 2, 0.9f);
 
     int y = topPadding + selectorHeight + descriptionHeight;
+    const auto paletteValue = [this](const char* id)
+    {
+        for (const auto& entry : sliders)
+            if (entry->paramId == id) return (float)entry->slider->getValue();
+        return 0.0f;
+    };
     forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
     {
         if (section.isNotEmpty())
@@ -113,6 +125,20 @@ void PropertyInspector::paint(juce::Graphics& g)
             g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
             g.drawText(section, 9, y + 5, getWidth() - 18, sectionHeight - 6,
                        juce::Justification::centredLeft);
+            if (currentPage == Page::palette)
+            {
+                const bool background = section == "BACKGROUND";
+                const auto colour = juce::Colour::fromHSV(
+                    paletteValue(background ? "background_hue" : "text_hue") / 360.0f,
+                    paletteValue(background ? "background_saturation" : "text_saturation"),
+                    paletteValue(background ? "background_value" : "foreground_value"), 1.0f);
+                const juce::Rectangle<float> swatch((float)getWidth() - 100.0f, (float)y + 7, 20, 11);
+                g.setColour(colour); g.fillRoundedRectangle(swatch, 2.0f);
+                g.setColour(LyricTheme::border); g.drawRoundedRectangle(swatch, 2.0f, 1.0f);
+                g.setColour(LyricTheme::muted);
+                g.drawText("#" + colour.toDisplayString(false), getWidth() - 74, y + 4, 66, 17,
+                           juce::Justification::centredRight);
+            }
             y += sectionHeight;
         }
         y += rowHeight;
@@ -171,7 +197,8 @@ void PropertyInspector::addSlider(Page page, const juce::String& paramId,
     entry->slider->setDescription(tooltip);
     entry->slider->getProperties().set("hueTrack", paramId == "text_hue" || paramId == "light_leak_hue"
                                                   || paramId == "gradient_hue"
-                                                  || paramId == "ink_hue" || paramId == "ink_accent_hue");
+                                                  || paramId == "ink_hue" || paramId == "ink_accent_hue"
+                                                  || paramId == "background_hue");
     entry->slider->setSliderStyle(juce::Slider::LinearHorizontal);
     entry->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 23);
     entry->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
@@ -180,6 +207,8 @@ void PropertyInspector::addSlider(Page page, const juce::String& paramId,
     entry->slider->setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::raised);
     entry->slider->setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
     entry->slider->setTooltip(tooltip);
+    if (page == Page::palette)
+        entry->slider->onValueChange = [this] { repaint(); };
 
     addAndMakeVisible(entry->labelComponent.get());
     addAndMakeVisible(entry->slider.get());
@@ -389,7 +418,7 @@ juce::String PropertyInspector::getPageDescription() const
 {
     switch (currentPage)
     {
-        case Page::type:   return "Shape the words, add colour, then finish with Glow and Bloom.";
+        case Page::type:   return "Shape the words, then finish with Glow and Bloom. Colours live in Background / foreground.";
         case Page::react:  return "Play audio in your DAW to tune the response. Start with Intensity.";
         case Page::motion: return "Frame with Zoom and Rotation. Add Shake for movement with the beat.";
         case Page::crt:    return "Build an analogue look. Start low and layer the textures.";
@@ -397,7 +426,9 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::grade:  return "Grade the whole frame. Try muted tones for intimate tracks or vivid colour for pop.";
         case Page::prism:  return "Split colour and layer offset echoes for electronic, psychedelic or dream-pop looks.";
         case Page::atmosphere: return "Build a coloured backdrop, soften the edges or add a cinematic frame.";
-        case Page::ink: return "Raise Ink blend for pigment on paper. Timed words soak in and leave a fading stain.";
+        case Page::ink: return "Ink follows your foreground and background. Timed words soak in and leave a fading stain.";
+        case Page::palette: return "Colours shared by every effect. Value: 0% black, 100% white (at zero Saturation).";
+        case Page::cutPaper: return "Cut, layer and pose each word. Record cue timing for a stop-motion slide and tumble.";
     }
     return {};
 }

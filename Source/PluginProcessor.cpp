@@ -365,7 +365,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     {
         const juce::String group = effect.page == CreativeEffectPage::grade ? "Grade "
                                  : effect.page == CreativeEffectPage::prism ? "Prism "
-                                 : effect.page == CreativeEffectPage::ink ? "Ink " : "Atmosphere ";
+                                 : effect.page == CreativeEffectPage::ink ? "Ink "
+                                 : effect.page == CreativeEffectPage::palette
+                                     ? (juce::String(effect.id).startsWith("foreground") ? "Foreground " : "Background ")
+                                 : effect.page == CreativeEffectPage::cutPaper ? "Paper " : "Atmosphere ";
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID { effect.id, 1 }, group + effect.name,
             juce::NormalisableRange<float> { effect.minimum, effect.maximum },

@@ -200,7 +200,7 @@ struct LyricEvent {
 
 ## PluginProcessor — State and Parameters
 
-### APVTS Parameters (50 total)
+### APVTS Parameters (77 total)
 
 **Original 17 (connected to renderer):** glow (0-3), bloom (0-1), scanlines (0-1), warp (0-1), noise (0-1), chromatic (0-1), bg_brightness (0-1), text_size (30-400), text_brightness (0-2), opacity (0-1), shake (0-1), sensitivity (0-2), crt_static (0-1), static_brightness (0-1), font_choice (int 0-7), text_hue (0-360), text_saturation (0-1)
 
@@ -208,9 +208,9 @@ struct LyricEvent {
 
 **Additional effects (8):** shadow_offset_x (-20-20), shadow_offset_y (-20-20), shadow_blur (0-20), shadow_brightness (0-1), film_grain (0-1), light_leak (0-1), light_leak_hue (0-360), line_spacing (0.5-3)
 
-**Creative effects (13):** `CreativeEffects.h` is the shared registry for field names, IDs, ranges, defaults, units, pages and preset attributes. Colour grade adds exposure (-2..2 stops), contrast (0.5..2x), saturation (0..200%), and warmth (-100..100%). Prism & echo adds channel split and direction, plus spatial coloured lyric duplicates and spread. Atmosphere adds gradient amount/hue/direction, full-frame vignette, and letterbox height (0..22% per edge).
+**Creative effects (38):** `CreativeEffects.h` is the shared registry for field names, IDs, ranges, defaults, units, pages and preset attributes. The first 13 are Colour grade, Prism & echo and Atmosphere. Ink Bloom adds 10, the shared palette adds 4 (foreground Hue/Saturation retain their original IDs), and Cut-Paper Stage adds 11. All are persisted in presets/projects and attached through normal host gestures.
 
-Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDefaults.h` (48 saved visual parameters). These are also the host/slider reset defaults; no runtime preset-file access is needed. Font and preview quality are unchanged because visual presets do not store them. Existing project state still overrides startup values. Creative effect struct/registry defaults remain neutral for legacy compatibility: restoring an older project explicitly inserts neutral defaults for absent creative parameters. Old preset XML also defaults to neutral effects. New parameters remain appended after the 37 retained parameters, preserving their IDs/order.
+Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDefaults.h` (48 saved visual parameters). These are also the host/slider reset defaults; no runtime preset-file access is needed. Font and preview quality are unchanged because visual presets do not store them. Existing project state still overrides startup values. Missing material blends default off and missing palette values default to white foreground on black. Parameter order is fixed: original 37, first 13 creative controls, content_revision at 50, script_revision at 51, then Ink Bloom, palette and Cut-Paper parameters. Never insert new IDs before any shipped parameter.
 
 **Render scale (1):** render_scale (0.2-1.0, default 0.5)
 
@@ -314,8 +314,8 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ## PropertyInspector — Visual Parameters
 
-Eight focused pages contain 48 sliders and the typeface selector:
-1. **Typography:** size, brightness, opacity, hue, saturation, tracking, line height, typeface, glow and bloom
+Eleven focused pages contain 73 sliders and the typeface selector:
+1. **Typography:** size, brightness, opacity, tracking, line height, typeface, glow and bloom
 2. **Audio response:** master and band sensitivity, spectrum influence
 3. **Motion:** shake and camera zoom/rotation
 4. **CRT texture:** scanlines, curvature, noise, chromatic separation, static, film grain
@@ -323,8 +323,11 @@ Eight focused pages contain 48 sliders and the typeface selector:
 6. **Colour grade:** exposure, contrast, saturation and warmth applied to the finished frame
 7. **Prism & echo:** directional channel separation and coloured spatial text copies (not temporal trails)
 8. **Atmosphere:** coloured background gradient, edge shading and letterboxing
+9. **Ink Bloom:** cue-relative watercolor arrival, expanding translucent wash, edge bleed, two pigment tints, paper tooth, previous-word stain and audio spread
+10. **Background / foreground:** shared HSV colours with live swatches/hex readouts; foreground Hue/Saturation are the original text parameters
+11. **Cut-Paper Stage:** individual word cutouts, rough edges, layered relief, print registration, layout scatter, quantized directional slide/tumble and audio nudges
 
-The new effects are implemented in the same `renderSoftwareFrame()` path used by preview and export. They are stateless, deterministic for a given input, cached-frame aware, automatable and saved in both projects and look presets. Letterbox masks remain black after grading. Controls use grouped headings, short page guidance, and explicit percentage/multiplier/degree/EV units.
+The effects share `renderSoftwareFrame()` for preview/export. `LyricRenderContext` supplies seekable cue time and previous text. `MaterialPalette` maps contrast to the selected foreground/background; ink/paper never force their own palette. Vignette fades toward the background; letterboxing uses that colour. `MaterialGlyphField` caches cropped distance fields; Ink Bloom uses a wider margin for its wash. Cut-Paper wraps/scales words to the stage, grouping huge cues into at most 32 fragments without dropping words. Controls use grouped headings and percentage/multiplier/degree/EV/second units. See `CREATIVE_DIRECTIONS.md` for behaviour and usage.
 
 Controls carry their page metadata; no parallel section-index arrays are required. Values use percentages or degrees where appropriate; hue sliders display a colour spectrum, and double-click restores defaults. `NonScrollSlider` forwards wheel gestures to the surrounding viewport instead of accidentally changing values.
 
@@ -334,9 +337,9 @@ The typeface selector uses `ParameterAttachment` to preserve the published 0..7 
 
 ## PresetManager
 
-- 9 built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal, Afterhours, Neon Pulse, Silver Screen and Golden Hour
+- 11 built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal, Afterhours, Neon Pulse, Silver Screen, Golden Hour, Ink Bloom and Cut-Paper Stage
 - User presets stored in `~/Library/Hainstorm/LyricVST/Presets/` as XML on macOS (JUCE's `userApplicationDataDirectory` is `~/Library`)
-- Presets persist visual, reactivity, shadow, film, light-leak, line-spacing and all 13 new creative-effect values
+- Presets persist visual, reactivity, shadow, film, light-leak, line-spacing and all 38 creative/palette/material values
 
 ---
 
@@ -370,8 +373,8 @@ Configure with `LYRICVST_BUILD_TESTS=ON` and `LYRICVST_COPY_PLUGIN_AFTER_BUILD=O
 
 - `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `minimal`, `empty`, `design`, `react`, `motion`, `crt`, `scene`, `focus`, `export`, `export-custom`, `export-armed`, `timing-armed`, `presets`, and `save`
 - `LyricVSTEditorInteractions` (also registered with CTest) checks non-animated progress painting and direct value updates, clean UI text/branding, export navigation, saved preview quality, legacy font automation mapping and silent restoration, multiline lyric paste, linked selection, responsive timeline fitting, Command-Backspace, outside-click commits and native focus release, timing glow/transport-stop disarming, and safe teardown with preset overlays. Native focus checks require a macOS desktop session and window-services access; the command-line test registers itself as a UI process
-- `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass, decodes a frame from the finished video to verify monochrome grading, gradient and letterboxing, then removes its temporary output
+- `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass and verifies decoded video frames. Default checks grading/gradient/letterboxing; `--ink`, `--paper` and `--paper-dark` compare actual encoded cue frames with the shared renderer. Each removes its temporary output. All four modes are registered with CTest
 - `LyricVSTAudioAnalyzerChecks` checks calibrated band levels across 44.1/48/96 kHz, different block sizes, input levels, mono/stereo/antiphase audio, silence, and reset
-- `LyricVSTCreativeEffectsChecks` checks all 13 effects produce visible results, neutral defaults, inactive secondary controls, monochrome grading, letterbox coverage, identical cached/uncached and single/multithread rendering, and new/legacy project-state restoration
+- `LyricVSTCreativeEffectsChecks` covers registry/defaults, automation ordering, new/legacy state, visible effects, caches/threads, palette inversion, material blend colour consistency, watercolor spread over time, cut-paper pose hold/arrivals/audio, and low-quality geometry stability. Optional directory argument writes visual review PNGs
 - `LyricVSTHostUndoChecks` simulates host parameter callbacks and checks saved text vs live typing, single-gesture word split, punctuation/whitespace handling, exact timing restore, redo branches, project/legacy persistence, immediate edit-after-undo, custom font selection, slider gestures, preset callbacks and visible row refresh. It does not require or claim validation in a particular DAW.
-- Additional snapshot scenarios: `grade`, `prism`, `atmosphere`, `afterhours`, `neon`, `silver`, `golden`. Interaction tests check all eight narrow inspector layouts and value-unit round trips
+- Additional snapshot scenarios: `grade`, `prism`, `atmosphere`, `afterhours`, `neon`, `silver`, `golden`, `ink`, `palette`, `paper`. Interaction tests check all eleven narrow inspector layouts and value-unit round trips

@@ -6,6 +6,9 @@ int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
     const bool inkTest = argc > 1 && juce::String(argv[1]) == "--ink";
+    const bool paperTest = argc > 1 && juce::String(argv[1]).startsWith("--paper");
+    const bool darkPaper = argc > 1 && juce::String(argv[1]) == "--paper-dark";
+    const bool materialTest = inkTest || paperTest;
     LyricVSTAudioProcessor processor;
     constexpr double sampleRate = 44100.0;
     constexpr int blockSize = 512;
@@ -28,13 +31,16 @@ int main(int argc, char* argv[])
     setParameter("gradient_hue", 225.0f);
     setParameter("grade_saturation", 0.0f);
     setParameter("letterbox_amount", 0.2f);
-    if (inkTest)
+    if (materialTest)
     {
         lyrics.updateEventText(0, "SOAK IN");
         lyrics.addEvent(0, "INK BLOOM");
         lyrics.updateTiming(1, 0.3);
-        setParameter("ink_amount", 1.0f);
+        setParameter(inkTest ? "ink_amount" : "cut_amount", 1.0f);
         setParameter("ink_absorb", 0.3f);
+        setParameter("cut_arrival", 0.12f);
+        setParameter("background_value", darkPaper ? 0.0f : 1.0f);
+        setParameter("foreground_value", darkPaper ? 1.0f : 0.0f);
         setParameter("text_size", 180.0f);
         setParameter("grade_saturation", 1.0f);
         setParameter("letterbox_amount", 0.0f);
@@ -105,7 +111,7 @@ int main(int argc, char* argv[])
         if (juce::File(candidate).existsAsFile()) { ffmpeg = candidate; break; }
     juce::ChildProcess decoder;
     const bool started = decoder.start(juce::StringArray { ffmpeg, "-v", "error", "-i",
-        output.getFullPathName(), "-vf", inkTest ? "select=eq(n\\,4)" : "select=eq(n\\,0)",
+        output.getFullPathName(), "-vf", materialTest ? "select=eq(n\\,4)" : "select=eq(n\\,0)",
         "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1" },
         juce::ChildProcess::wantStdOut);
     juce::MemoryOutputStream frameData;
@@ -117,7 +123,7 @@ int main(int argc, char* argv[])
     const bool decoded = started && decoder.waitForProcessToFinish(5000)
         && decoder.getExitCode() == 0 && frame.isValid();
     bool effectsPresent = false;
-    if (decoded && inkTest)
+    if (decoded && materialTest)
     {
         // At 0.4s the second lyric is arriving over the first lyric's stain.
         // Compare the encoded frame with the shared renderer at the same cue
@@ -136,12 +142,13 @@ int main(int argc, char* argv[])
                 error += std::abs(a.getFloatRed() - b.getFloatRed())
                        + std::abs(a.getFloatGreen() - b.getFloatGreen())
                        + std::abs(a.getFloatBlue() - b.getFloatBlue());
-                if (a.getBrightness() < 0.7f) ++pigmentPixels;
+                if (darkPaper ? a.getBrightness() > 0.3f : a.getBrightness() < 0.7f) ++pigmentPixels;
             }
         error /= settings.width * settings.height * 3;
         effectsPresent = error < 0.035 && pigmentPixels > 8
-                      && frame.getPixelAt(5, 5).getBrightness() > 0.85f;
-        std::cout << "Encoded Ink Bloom mean colour error: " << error
+                      && (darkPaper ? frame.getPixelAt(5, 5).getBrightness() < 0.15f
+                                    : frame.getPixelAt(5, 5).getBrightness() > 0.85f);
+        std::cout << "Encoded material mean colour error: " << error
                   << "; pigment pixels: " << pigmentPixels
                   << "; paper brightness: " << frame.getPixelAt(5, 5).getBrightness() << '\n';
     }

@@ -66,6 +66,11 @@ target_sources(LyricVST PRIVATE
     Source/LyricRenderContext.h
     Source/InkBloom.cpp
     Source/InkBloom.h
+    Source/CutPaperStage.cpp
+    Source/CutPaperStage.h
+    Source/MaterialPalette.h
+    Source/MaterialMath.h
+    Source/MaterialGlyphField.h
 )
 
 # FFmpeg
@@ -204,6 +209,9 @@ if(LYRICVST_BUILD_TESTS)
     add_test(NAME LyricVSTAudioAnalyzerChecks COMMAND LyricVSTAudioAnalyzerChecks)
     add_test(NAME LyricVSTExporterSmoke COMMAND LyricVSTExporterSmoke)
     add_test(NAME LyricVSTInkExportSmoke COMMAND LyricVSTExporterSmoke --ink)
+    add_test(NAME LyricVSTPaperExportSmoke COMMAND LyricVSTExporterSmoke --paper)
+    add_test(NAME LyricVSTDarkPaperExportSmoke COMMAND LyricVSTExporterSmoke --paper-dark)
+    set_tests_properties(LyricVSTPaperExportSmoke LyricVSTDarkPaperExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTInkExportSmoke PROPERTIES TIMEOUT 40)
     add_test(NAME LyricVSTEditorInteractions COMMAND LyricVSTEditorInteractions)
     add_test(NAME LyricVSTCreativeEffectsChecks COMMAND LyricVSTCreativeEffectsChecks)

@@ -282,6 +282,22 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.effects.inkAmount = 1.0f;
         p.effects.inkBleed = 0.55f;
         p.effects.inkSeparation = 0.65f;
+        p.textHue = 218.0f; p.textSaturation = 0.76f;
+        p.effects.foregroundValue = 0.3f;
+        p.effects.backgroundHue = 40.0f;
+        p.effects.backgroundSaturation = 0.065f;
+        p.effects.backgroundValue = 0.96f;
+        builtins.push_back(p);
+    }
+    {
+        auto p = creativeBase("Cut-Paper Stage");
+        p.glow = p.bloom = 0.0f;
+        p.textSize = 142.0f;
+        p.effects.cutAmount = 1.0f;
+        p.effects.foregroundValue = 0.06f;
+        p.effects.backgroundHue = 42.0f;
+        p.effects.backgroundSaturation = 0.1f;
+        p.effects.backgroundValue = 0.98f;
         builtins.push_back(p);
     }
 

@@ -382,6 +382,42 @@ void checkGuiCommitsAndParameters()
     ink->setValueNotifyingHost(0.0f);
     require(inkSlider->getValue() == 0.0, "Host undo did not restore Ink blend in the GUI");
     ink->removeListener(&inkEdits);
+
+    for (const auto* id : { "foreground_value", "background_hue", "background_saturation",
+                            "background_value", "cut_amount", "cut_roughness", "cut_layers",
+                            "cut_print", "cut_pose", "cut_scatter", "cut_arrival", "cut_direction",
+                            "cut_tumble", "cut_grain", "cut_audio" })
+    {
+        auto* parameter = processor.getAPVTS().getParameter(id);
+        const CreativeEffectDefinition* definition = nullptr;
+        for (const auto& effect : creativeEffectDefinitions)
+            if (juce::String(id) == effect.id) definition = &effect;
+        const bool palette = definition->page == CreativeEffectPage::palette;
+        page->setSelectedId(palette ? 10 : 11, juce::sendNotificationSync);
+        // Value/Hue names repeat on the palette page; the description uniquely
+        // identifies each foreground/background attachment.
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(definition->minimum));
+        auto* control = find<juce::Slider>(editor, [&](auto& component)
+        { return component.isVisible() && component.getTitle() == definition->name
+              && component.getDescription() == definition->tooltip; });
+        {
+            require(control != nullptr, "Palette/paper control missing from undo check");
+            EditLog log; parameter->addListener(&log);
+            const juce::MouseEvent event { juce::Desktop::getInstance().getMainMouseSource(), position,
+                juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                control, control, now, position, now, 1, false };
+            control->mouseDown(event);
+            control->setValue(definition->minimum + (definition->maximum - definition->minimum) * 0.6f,
+                              juce::sendNotificationSync);
+            control->mouseUp(event);
+            require(!log.events.empty() && log.events.front() == 'b' && log.events.back() == 'e',
+                    "Palette/paper control did not communicate its gesture to the host");
+            parameter->setValueNotifyingHost(0.0f);
+            require(std::abs(control->getValue() - definition->minimum) < 0.001,
+                    "Host undo did not restore palette/paper control");
+            parameter->removeListener(&log);
+        }
+    }
 }
 }
 

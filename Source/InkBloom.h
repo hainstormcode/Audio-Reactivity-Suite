@@ -1,8 +1,11 @@
 #pragma once
 
 #include "CrtRenderer.h"
+#include "MaterialPalette.h"
 #include <array>
 #include <memory>
+
+struct MaterialGlyphField;
 
 // One immutable frame of a procedural ink material. Distance fields are cached
 // per render thread; time/audio only change how the fields are sampled.
@@ -15,9 +18,9 @@ public:
     std::array<float, 3> sample(float u, float v, float paperU, float paperV) const;
 
 private:
-    struct GlyphField;
-    std::shared_ptr<const GlyphField> current, previous;
+    std::shared_ptr<const MaterialGlyphField> current, previous;
     CreativeEffects effects;
+    MaterialPalette palette;
     std::array<float, 3> pigment, accent;
     float aspect = 1.0f, pixelWidth = 1.0f, elapsed = 0.0f, absorb = 1.0f;
     float progress = 1.0f, stain = 0.0f, bassSpread = 0.0f, trebleRoughness = 0.0f;

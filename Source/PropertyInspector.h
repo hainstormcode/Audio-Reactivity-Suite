@@ -43,7 +43,9 @@ private:
         grade,
         prism,
         atmosphere,
-        ink
+        ink,
+        palette,
+        cutPaper
     };
 
     struct SliderEntry

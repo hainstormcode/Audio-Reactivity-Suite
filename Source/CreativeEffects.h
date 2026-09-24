@@ -29,6 +29,21 @@ struct CreativeEffects
     float inkStain = 1.2f;
     float inkDirection = 0.0f;
     float inkAudio = 0.35f;
+    float foregroundValue = 1.0f;
+    float backgroundHue = 0.0f;
+    float backgroundSaturation = 0.0f;
+    float backgroundValue = 0.0f;
+    float cutAmount = 0.0f;
+    float cutRoughness = 0.4f;
+    float cutLayers = 0.45f;
+    float cutPrint = 0.25f;
+    float cutPose = 0.16f;
+    float cutScatter = 0.35f;
+    float cutArrival = 0.45f;
+    float cutDirection = 90.0f;
+    float cutTumble = 0.35f;
+    float cutGrain = 0.35f;
+    float cutAudio = 0.3f;
 
     bool operator==(const CreativeEffects&) const = default;
 };
@@ -38,7 +53,9 @@ enum class CreativeEffectPage
     grade,
     prism,
     atmosphere,
-    ink
+    ink,
+    palette,
+    cutPaper
 };
 
 enum class CreativeEffectUnit
@@ -68,7 +85,7 @@ struct CreativeEffectDefinition
 // The first 13 shipped before the two content undo parameters. New definitions
 // are appended AFTER those undo parameters by createParameterLayout().
 inline constexpr size_t originalCreativeEffectCount = 13;
-inline constexpr std::array<CreativeEffectDefinition, 23> creativeEffectDefinitions {{
+inline constexpr std::array<CreativeEffectDefinition, 38> creativeEffectDefinitions {{
     { "grade_exposure", "Exposure", "grade_exposure", CreativeEffectPage::grade, "GRADE",
       "Brighten or darken the finished image in stops. Zero keeps the original exposure.",
       -2.0f, 2.0f, 0.0f, CreativeEffectUnit::stops, &CreativeEffects::gradeExposure },
@@ -106,25 +123,25 @@ inline constexpr std::array<CreativeEffectDefinition, 23> creativeEffectDefiniti
       "Add soft shading around the edges to draw attention to the lyrics. Zero adds no extra shading.",
       0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::vignetteAmount },
     { "letterbox_amount", "Letterbox", "letterbox_amount", CreativeEffectPage::atmosphere, "",
-      "Add black bars at the top and bottom. The percentage is the height of each bar, measured against the full frame.",
+      "Frame with background-coloured bars at the top and bottom. The percentage is the height of each bar.",
       0.0f, 0.22f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::letterboxAmount },
     { "ink_amount", "Ink blend", "ink_amount", CreativeEffectPage::ink, "WET INK",
-      "Blend the existing look into pigment on warm paper. At 100%, Ink Bloom replaces the CRT surface; camera framing and final colour grading still apply. Zero switches it off.",
+      "Blend into ink using your Background / foreground colours. At 100% it replaces the CRT surface; camera framing and final grading still apply.",
       0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::inkAmount },
     { "ink_absorb", "Absorb time", "ink_absorb", CreativeEffectPage::ink, "",
       "Seconds for each timed lyric to soak into the page. Short cues finish their arrival sooner. Untimed words show the settled ink.",
       0.05f, 3.0f, 0.8f, CreativeEffectUnit::seconds, &CreativeEffects::inkAbsorb },
     { "ink_bleed", "Edge bleed", "ink_bleed", CreativeEffectPage::ink, "",
-      "Spread pigment into feathery, irregular edges. Lower values keep small type crisp.",
+      "Let pigment soak outward in a broad, faded watercolor wash with uneven edges and pooling. Lower values keep small type crisp.",
       0.0f, 1.0f, 0.45f, CreativeEffectUnit::percent, &CreativeEffects::inkBleed },
     { "ink_direction", "Arrival angle", "ink_direction", CreativeEffectPage::ink, "",
       "Direction in which a timed word soaks in: 0 degrees is left to right, 90 is top to bottom. Record cue timing to see the arrival.",
       0.0f, 360.0f, 0.0f, CreativeEffectUnit::degrees, &CreativeEffects::inkDirection },
     { "ink_hue", "Ink hue", "ink_hue", CreativeEffectPage::ink, "PIGMENT",
-      "Colour of the deep main pigment. Try indigo, bottle green or a warm sepia.",
+      "Tint the main pigment relative to the foreground hue; 218 degrees keeps its original hue. Neutral black, grey and white foregrounds remain neutral.",
       0.0f, 360.0f, 218.0f, CreativeEffectUnit::degrees, &CreativeEffects::inkHue },
     { "ink_accent_hue", "Bloom hue", "ink_accent_hue", CreativeEffectPage::ink, "",
-      "Colour carried into the wet edge. Raise Separation for two-tone pigment blooms.",
+      "Tint carried into the wet edge, relative to the foreground hue. Raise foreground Saturation and Separation for two-tone blooms. Neutral ink remains neutral.",
       0.0f, 360.0f, 325.0f, CreativeEffectUnit::degrees, &CreativeEffects::inkAccentHue },
     { "ink_separation", "Separation", "ink_separation", CreativeEffectPage::ink, "",
       "Let the second pigment travel beyond the main ink and pool along the letter edges.",
@@ -137,5 +154,50 @@ inline constexpr std::array<CreativeEffectDefinition, 23> creativeEffectDefiniti
       0.0f, 5.0f, 1.2f, CreativeEffectUnit::seconds, &CreativeEffects::inkStain },
     { "ink_audio", "Audio bloom", "ink_audio", CreativeEffectPage::ink, "",
       "Bass expands the wet pigment; treble roughens its edge. Zero keeps the ink independent of audio. Band sensitivity and Intensity also apply.",
-      0.0f, 1.0f, 0.35f, CreativeEffectUnit::percent, &CreativeEffects::inkAudio }
+      0.0f, 1.0f, 0.35f, CreativeEffectUnit::percent, &CreativeEffects::inkAudio },
+    { "foreground_value", "Value", "foreground_value", CreativeEffectPage::palette, "",
+      "Foreground colour value: 0% is black, 100% is white when Saturation is zero. This sets the colour, not the effect opacity.",
+      0.0f, 1.0f, 1.0f, CreativeEffectUnit::percent, &CreativeEffects::foregroundValue },
+    { "background_hue", "Hue", "background_hue", CreativeEffectPage::palette, "BACKGROUND",
+      "Background hue, shared by CRT, Ink Bloom and Cut-Paper Stage. Raise Saturation and Value to see colour.",
+      0.0f, 360.0f, 0.0f, CreativeEffectUnit::degrees, &CreativeEffects::backgroundHue },
+    { "background_saturation", "Saturation", "background_saturation", CreativeEffectPage::palette, "",
+      "Background colour intensity. Zero gives neutral black, grey or white, depending on Value.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::backgroundSaturation },
+    { "background_value", "Value", "background_value", CreativeEffectPage::palette, "",
+      "Background colour value: 0% is black; 100% with zero Saturation is white. Material blends never replace this colour.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::backgroundValue },
+    { "cut_amount", "Paper blend", "cut_amount", CreativeEffectPage::cutPaper, "CUTOUTS",
+      "Turn the lyrics into individually cut and posed words, using your Background / foreground palette. Layers over Ink Bloom when both are enabled.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::cutAmount },
+    { "cut_roughness", "Cut roughness", "cut_roughness", CreativeEffectPage::cutPaper, "",
+      "Roughen the cut letter edges while keeping the word readable. The cut is fixed to the paper, not shimmering noise.",
+      0.0f, 1.0f, 0.4f, CreativeEffectUnit::percent, &CreativeEffects::cutRoughness },
+    { "cut_layers", "Paper layers", "cut_layers", CreativeEffectPage::cutPaper, "",
+      "Separate layered cut edges and a soft contact shadow. Shadows adapt to light and dark backgrounds.",
+      0.0f, 1.0f, 0.45f, CreativeEffectUnit::percent, &CreativeEffects::cutLayers },
+    { "cut_print", "Print offset", "cut_print", CreativeEffectPage::cutPaper, "",
+      "Misregister a second impression of each word. It uses a related foreground colour, or a neutral tint for black and white.",
+      0.0f, 1.0f, 0.25f, CreativeEffectUnit::percent, &CreativeEffects::cutPrint },
+    { "cut_scatter", "Layout scatter", "cut_scatter", CreativeEffectPage::cutPaper, "STAGING",
+      "Shift and angle individual words into a handmade editorial layout. Zero keeps the words aligned; long lines wrap to fit.",
+      0.0f, 1.0f, 0.35f, CreativeEffectUnit::percent, &CreativeEffects::cutScatter },
+    { "cut_arrival", "Arrival time", "cut_arrival", CreativeEffectPage::cutPaper, "",
+      "Seconds for the cutouts to slide and settle into place. Short cues arrive sooner. Untimed preview text shows the settled stage.",
+      0.05f, 2.0f, 0.45f, CreativeEffectUnit::seconds, &CreativeEffects::cutArrival },
+    { "cut_direction", "Arrival angle", "cut_direction", CreativeEffectPage::cutPaper, "",
+      "Direction of travel: 0 degrees moves right, 90 moves down. The words enter from the opposite edge.",
+      0.0f, 360.0f, 90.0f, CreativeEffectUnit::degrees, &CreativeEffects::cutDirection },
+    { "cut_tumble", "Tumble", "cut_tumble", CreativeEffectPage::cutPaper, "",
+      "Rotate each word as it arrives, then pin it into its final pose. Zero gives a clean slide.",
+      0.0f, 1.0f, 0.35f, CreativeEffectUnit::percent, &CreativeEffects::cutTumble },
+    { "cut_pose", "Pose hold", "cut_pose", CreativeEffectPage::cutPaper, "TEXTURE & SOUND",
+      "Hold each stop-motion pose for this many seconds. Lower values make the arrival smoother. Cue timing and seeking stay deterministic.",
+      0.03f, 0.4f, 0.16f, CreativeEffectUnit::seconds, &CreativeEffects::cutPose },
+    { "cut_grain", "Paper grain", "cut_grain", CreativeEffectPage::cutPaper, "",
+      "Stationary paper fibres on the background and cutouts, using the shared palette rather than a fixed paper colour.",
+      0.0f, 1.0f, 0.35f, CreativeEffectUnit::percent, &CreativeEffects::cutGrain },
+    { "cut_audio", "Audio nudge", "cut_audio", CreativeEffectPage::cutPaper, "",
+      "Bass nudges the word poses; treble adds a small angular flutter. Zero keeps the stage independent of audio. Intensity and band sensitivities apply.",
+      0.0f, 1.0f, 0.3f, CreativeEffectUnit::percent, &CreativeEffects::cutAudio }
 }};

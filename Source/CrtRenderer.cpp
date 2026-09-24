@@ -1,5 +1,6 @@
 #include "CrtRenderer.h"
 #include "InkBloom.h"
+#include "CutPaperStage.h"
 #include <thread>
 
 using namespace juce::gl;
@@ -816,6 +817,15 @@ static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRad
     }, sh, numThreads);
 }
 
+juce::Font CrtRenderer::createTextFont(const CrtParams& params, float fontSize)
+{
+    auto font = params.fontChoice >= 6 && customFontExists && customFontFileGlobal.existsAsFile()
+        ? getCustomFont(customFontFileGlobal, fontSize)
+        : juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
+    font.setHorizontalScale(1.0f + params.tracking * 0.005f);
+    return font;
+}
+
 juce::Image CrtRenderer::renderTextToImage(const juce::String& text, int width, int height,
                                              const CrtParams& params)
 {
@@ -826,14 +836,7 @@ juce::Image CrtRenderer::renderTextToImage(const juce::String& text, int width, 
     if (text.isNotEmpty())
     {
         float fontSize = params.textSize * ((float)height / 700.0f);
-        juce::Font font{juce::FontOptions(fontSize)};
-        if (params.fontChoice >= 6 && customFontExists && customFontFileGlobal.existsAsFile())
-            font = getCustomFont(customFontFileGlobal, fontSize);
-        else
-            font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
-
-        font.setHorizontalScale(1.0f + params.tracking * 0.005f);
-
+        const auto font = createTextFont(params, fontSize);
         g.setFont(font);
         float tb = juce::jmax(0.1f, params.textBrightness);
         g.setColour(juce::Colours::white.withAlpha(tb));
@@ -897,8 +900,8 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     juce::Rectangle<int> bounds(0, 0, width, height);
     if (bounds.isEmpty()) return;
 
-    const bool inkOnly = params.effects.inkAmount >= 1.0f;
-    float t = (float)(params.effects.inkAmount > 0.0f && context.timed
+    const bool materialOnly = params.effects.inkAmount >= 1.0f || params.effects.cutAmount >= 1.0f;
+    float t = (float)((params.effects.inkAmount > 0.0f || params.effects.cutAmount > 0.0f) && context.timed
                        ? context.timelineTime : timeSeconds);
 
     // The preview's raster dimensions have already been reduced by this scale.
@@ -947,13 +950,13 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     && cacheText == text
                     && cacheParams == params;
 
-    bool needShadow = !inkOnly && params.shadowBrightness > 0.01f;
+    bool needShadow = !materialOnly && params.shadowBrightness > 0.01f;
     FloatRgb shadowRgb;
     FloatRgb textRgb;
 
-    if (inkOnly)
+    if (materialOnly)
     {
-        // Ink has its own cached coverage/distance field. Avoid the legacy
+        // Materials have their own cached coverage/distance fields. Avoid the legacy
         // text, shadow and light passes when the CRT contribution is zero.
     }
     else if (cacheHit)
@@ -1051,8 +1054,8 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     float bloomRadius = params.bloom * 0.03f;
     float glowMul = params.glow * 3.0f * (1.0f + specMid * params.sensitivity);
     float bloomMul = params.bloom * 3.0f * (1.0f + specTreble * params.sensitivity);
-    bool needGlow = !inkOnly && params.glow > 0.01f;
-    bool needBloom = !inkOnly && params.bloom > 0.01f;
+    bool needGlow = !materialOnly && params.glow > 0.01f;
+    bool needBloom = !materialOnly && params.bloom > 0.01f;
 
     FloatRgb glowRgb, bloomRgb;
     if (needGlow || needBloom)
@@ -1082,6 +1085,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     bool needCamZoom = std::abs(params.cameraZoom - 1.0f) > 0.01f;
 
     const auto& effects = params.effects;
+    const MaterialPalette palette(params.textHue, params.textSaturation, effects);
     const float prismAngle = juce::degreesToRadians(effects.prismAngle);
     const float prismX = std::cos(prismAngle) * effects.prismAmount * 0.045f;
     const float prismY = std::sin(prismAngle) * effects.prismAmount * 0.045f;
@@ -1100,23 +1104,24 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     const int letterboxPixels = juce::roundToInt(effects.letterboxAmount * height);
 
     std::unique_ptr<InkBloomFrame> ink;
-    if (effects.inkAmount > 0.0f)
+    std::unique_ptr<CutPaperStageFrame> cutPaper;
+    if (effects.inkAmount > 0.0f || effects.cutAmount > 0.0f)
     {
         const auto fontKey = customFontExists
             ? customFontFileGlobal.getFullPathName() + ":"
                 + juce::String(customFontFileGlobal.getLastModificationTime().toMilliseconds())
             : juce::String();
-        ink = std::make_unique<InkBloomFrame>(text, params, context, width, height,
-                                             bass, treble, fontKey);
+        if (effects.inkAmount > 0.0f && effects.cutAmount < 1.0f)
+            ink = std::make_unique<InkBloomFrame>(text, params, context, width, height,
+                                                 bass, treble, fontKey);
+        if (effects.cutAmount > 0.0f)
+            cutPaper = std::make_unique<CutPaperStageFrame>(text, params, context, width, height,
+                                                           bass, treble, fontKey);
     }
 
     juce::Image outputImg(juce::Image::ARGB, width, height, true);
     {
         juce::Image::BitmapData outBitmap(outputImg, juce::Image::BitmapData::writeOnly);
-
-        float textColorR, textColorG, textColorB;
-        hwHsv2rgb(params.textHue / 360.0f, params.textSaturation, 1.0f,
-                  textColorR, textColorG, textColorB);
 
         float shakeAmt = params.shake * specBass * params.sensitivity * 0.006f;
         float sinShake = std::sin(t * 47.0f) * shakeAmt;
@@ -1137,7 +1142,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             if (py < letterboxPixels || py >= height - letterboxPixels)
             {
                 for (int px = 0; px < width; ++px)
-                    outBitmap.setPixelColour(px, py, juce::Colours::black);
+                    outBitmap.setPixelColour(px, py, palette.backgroundColour());
                 return;
             }
             const float baseV = (float)py / (float)height + cosShake;
@@ -1163,14 +1168,14 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 }
 
                 float colorR = 0.0f, colorG = 0.0f, colorB = 0.0f;
-                if (!inkOnly)
+                if (!materialOnly)
                 {
                     float warpedU, warpedV;
                     hwCrtWarp(u, v, params.warp, warpedU, warpedV);
 
-                    if (!ink && (warpedU < 0.0f || warpedU > 1.0f || warpedV < 0.0f || warpedV > 1.0f))
+                    if (!ink && !cutPaper && (warpedU < 0.0f || warpedU > 1.0f || warpedV < 0.0f || warpedV > 1.0f))
                     {
-                        outBitmap.setPixelColour(px, py, juce::Colours::black);
+                        outBitmap.setPixelColour(px, py, palette.backgroundColour());
                         continue;
                     }
 
@@ -1298,9 +1303,9 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                         colorB += bgMask * params.bgBrightness * 3.0f;
                     }
 
-                    colorR *= finalMul * textColorR;
-                    colorG *= finalMul * textColorG;
-                    colorB *= finalMul * textColorB;
+                    colorR *= finalMul;
+                    colorG *= finalMul;
+                    colorB *= finalMul;
 
                     colorR += echoR;
                     colorG += echoG;
@@ -1366,7 +1371,10 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 
                 }
 
-                // Ink is a subtractive material on paper, not another light
+                const auto baseColour = palette.mapCoverage(colorR, colorG, colorB);
+                colorR = baseColour[0]; colorG = baseColour[1]; colorB = baseColour[2];
+
+                // Ink is pigment on the shared background, not another light
                 // added to the CRT. Keep camera framing, then grade/frame the
                 // blended material through the same path as every other look.
                 if (ink)
@@ -1375,6 +1383,25 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     colorR = colorR * (1.0f - effects.inkAmount) + inkColour[0] * effects.inkAmount;
                     colorG = colorG * (1.0f - effects.inkAmount) + inkColour[1] * effects.inkAmount;
                     colorB = colorB * (1.0f - effects.inkAmount) + inkColour[2] * effects.inkAmount;
+                }
+
+                if (cutPaper)
+                {
+                    const auto paperColour = cutPaper->sample(u, v, (float)px / width, (float)py / height);
+                    colorR = colorR * (1.0f - effects.cutAmount) + paperColour[0] * effects.cutAmount;
+                    colorG = colorG * (1.0f - effects.cutAmount) + paperColour[1] * effects.cutAmount;
+                    colorB = colorB * (1.0f - effects.cutAmount) + paperColour[2] * effects.cutAmount;
+                }
+
+                if (effects.vignetteAmount > 0.001f)
+                {
+                    const float x = (float)px / width - 0.5f;
+                    const float y = (float)py / height - 0.5f;
+                    const float edge = juce::jlimit(0.0f, 1.0f, (x * x + y * y) * 2.0f);
+                    const float shading = 1.0f - effects.vignetteAmount * edge * edge;
+                    colorR = palette.background[0] + (colorR - palette.background[0]) * shading;
+                    colorG = palette.background[1] + (colorG - palette.background[1]) * shading;
+                    colorB = palette.background[2] + (colorB - palette.background[2]) * shading;
                 }
 
                 if (needGrade)
@@ -1391,17 +1418,6 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     colorR = grade(colorR);
                     colorG = grade(colorG);
                     colorB = grade(colorB);
-                }
-
-                if (effects.vignetteAmount > 0.001f)
-                {
-                    const float x = (float)px / width - 0.5f;
-                    const float y = (float)py / height - 0.5f;
-                    const float edge = juce::jlimit(0.0f, 1.0f, (x * x + y * y) * 2.0f);
-                    const float shading = 1.0f - effects.vignetteAmount * edge * edge;
-                    colorR *= shading;
-                    colorG *= shading;
-                    colorB *= shading;
                 }
 
                 uint8_t or_ = (uint8_t)(std::clamp(colorR, 0.0f, 1.0f) * 255.0f);

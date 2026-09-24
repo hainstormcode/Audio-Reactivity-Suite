@@ -130,6 +130,7 @@ public:
 
     static juce::Image renderTextToImage(const juce::String& text, int width, int height,
                                           const CrtParams& params);
+    static juce::Font createTextFont(const CrtParams& params, float fontSize);
 
 private:
     juce::Image textImage;

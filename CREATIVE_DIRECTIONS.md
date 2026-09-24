@@ -1,7 +1,24 @@
 # Beyond CRT: proposed lyricVST visual directions
 
-Ink Bloom is implemented; the remaining directions are concepts only. Existing
-looks and rendering defaults remain unchanged when the new material is off.
+Ink Bloom and Cut-Paper Stage are implemented; the remaining directions are
+concepts only. Material blends default off. A shared Background / foreground
+page now supplies the palette for CRT and both paper materials.
+
+## Shared foreground and background
+
+In Design, choose **Background / foreground**. Each colour has Hue, Saturation
+and Value, with a live swatch and hex readout. With Saturation at zero, Value
+0% is black and 100% is white. Set foreground Value to 0% and background Value
+to 100% for black-on-white; reverse them for white-on-black. Typography Brightness
+and Opacity still control effect strength, not the base colour.
+
+Material percentages never select a different palette. White text on black
+becomes white ink or white cutouts on black. Coloured palettes work the same way.
+CRT light passes now describe foreground coverage: glow, bloom, shadows, noise,
+scanlines and echoes keep visible contrast on either a light or dark background.
+Vignette fades toward the chosen background, and letterbox bars use that colour.
+Final Colour grade can still alter the finished palette intentionally. Existing
+foreground Hue/Saturation automation IDs are retained and moved into this page.
 
 ## 1. Ink bloom
 
@@ -14,9 +31,12 @@ Controls: absorb time, edge bleed, pigment separation, paper tooth, stain hold,
 arrival direction. Bass can spread the ink; treble can roughen the wet edge.
 
 Implemented in the **Ink Bloom** Design page, with an **Ink Bloom** factory look.
-Start with that preset, or raise **Ink blend** on the new page. Main Ink hue and
-Bloom hue control the two pigments; Separation lets the accent travel into the
-wet edges. At 100% blend, paper and ink replace the CRT surface (including its
+Start with that preset, or raise **Ink blend** on the new page. The factory look
+explicitly selects navy on warm paper; the effect itself has no hard-coded
+paper or ink colour. Ink hue and Bloom hue tint a coloured foreground; neutral
+black, grey and white ink stay neutral. Ink hue 218 degrees preserves the base
+hue (the original parameter ID/range is retained). Separation lets the accent
+travel into the wet edges. At 100% blend, paper and ink replace the CRT surface (including its
 glow, shadows and background). Camera framing, Colour grade, Vignette and
 Letterbox still apply. At lower blends the existing look remains underneath.
 
@@ -28,7 +48,13 @@ all words. Set it to zero for clean transitions. Audio bloom routes bass to
 spread and treble to edge roughness, using the existing band sensitivities and
 Intensity; zero disables audio modulation.
 
-Implementation: cached glyph distance fields, seeded flow-noise displacement,
+Edge bleed now creates a broad translucent watercolor wash that grows outward
+as the cue soaks in, with soft capillary edges, uneven pigment density and faint
+tide-line pooling. It stays faded rather than expanding an opaque text outline.
+Absorb time sets the arrival and subsequent soaking speed; untimed text shows
+the fully spread wash. The same appearance works as pale ink on dark paper.
+
+Implementation: cached, cropped glyph distance fields, seeded flow-noise displacement,
 stationary paper texture, and cue-relative reveal masks. This is a deterministic
 diffusion-like material, not a fluid simulation. Preview and export share the
 same cue context and material; preview quality changes sampling, not position,
@@ -56,11 +82,25 @@ small stop-motion jumps. They slide, pin, tumble, or stack into an editorial
 layout. A different kind of tactile energy for indie, punk, hip-hop, and playful
 pop; not a distressed filter over the existing CRT image.
 
-Controls: cut roughness, paper layers, print offset, pose hold, layout density,
-entrance direction. Transients can trigger a held pose instead of constant shake.
+Implemented in **Design > Cut-Paper Stage**, with a matching factory preset.
+Raise Paper blend to replace the underlying look with individually posed word
+cutouts. Cut roughness, Paper layers and Print offset add hand-cut edges, layered
+relief/contact shadows and a misregistered second impression. Layout scatter
+offsets and angles each word; long phrases wrap and scale to fit the stage.
 
-Implementation: seeded contour masks, glyph/word transforms, shadow layers,
-quantized cue-time animation and simple deterministic layout templates.
+Record cue timing for directional slide-and-tumble arrivals. Arrival time is
+capped for short cues. Pose hold gives the movement a stop-motion cadence;
+untimed words are settled. Audio nudge applies quantized bass movement and
+treble flutter, respecting band sensitivities and Intensity. Zero disables it.
+Paper grain is stationary. These cutouts and shadows follow the shared palette,
+including black text on white or white cutouts on black. If both materials are
+enabled, Cut-Paper Stage blends over Ink Bloom; at 100% it replaces it.
+
+Implementation: cached glyph distance fields, seeded contour displacement,
+independent word transforms, layered masks and deterministic cue-time poses.
+Very large cues group adjacent words into at most 32 fragments to bound render
+cost without dropping words. This is a procedural cutout stage, not a physics
+simulation or a retained history of previous words.
 
 ## 4. Liquid chrome
 
@@ -134,7 +174,7 @@ terrain displacement and normal-based shading. No requirement for a full mesh.
 
 Start with **Ink bloom**, **Spatial verse**, and **Cut-paper stage**: they offer
 three clearly different visual languages rather than variants of one treatment.
-Ink Bloom is now shipped; this is not approval to implement the others yet.
+Ink Bloom and Cut-Paper Stage are now shipped; this is not approval to implement the others yet.
 
 The shared preview/export render context now supplies a cue index, timeline
 time, elapsed cue time, next-cue interval, and previous active word. Extend that

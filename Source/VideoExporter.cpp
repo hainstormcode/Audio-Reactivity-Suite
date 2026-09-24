@@ -671,7 +671,8 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
         juce::Graphics graphics(image);
         CrtRenderer::renderSoftwareFrame(graphics, width, height, timelineSeconds,
                                          text, crtParams, bass, mid, treble,
-                                         1.0f, maxThreads, true);
+                                         1.0f, maxThreads, true,
+                                         LyricRenderContext::atTime(events, timelineSeconds, activeIndex));
     }
 
     juce::Image::BitmapData bitmap(image, juce::Image::BitmapData::readOnly);

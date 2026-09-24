@@ -63,6 +63,9 @@ target_sources(LyricVST PRIVATE
     Source/LyricTextEditor.h
     Source/PreviewWelcome.h
     Source/CreativeEffects.h
+    Source/LyricRenderContext.h
+    Source/InkBloom.cpp
+    Source/InkBloom.h
 )
 
 # FFmpeg
@@ -200,6 +203,8 @@ if(LYRICVST_BUILD_TESTS)
     set_tests_properties(LyricVSTHostUndoChecks PROPERTIES TIMEOUT 40)
     add_test(NAME LyricVSTAudioAnalyzerChecks COMMAND LyricVSTAudioAnalyzerChecks)
     add_test(NAME LyricVSTExporterSmoke COMMAND LyricVSTExporterSmoke)
+    add_test(NAME LyricVSTInkExportSmoke COMMAND LyricVSTExporterSmoke --ink)
+    set_tests_properties(LyricVSTInkExportSmoke PROPERTIES TIMEOUT 40)
     add_test(NAME LyricVSTEditorInteractions COMMAND LyricVSTEditorInteractions)
     add_test(NAME LyricVSTCreativeEffectsChecks COMMAND LyricVSTCreativeEffectsChecks)
     set_tests_properties(LyricVSTCreativeEffectsChecks PROPERTIES TIMEOUT 40)

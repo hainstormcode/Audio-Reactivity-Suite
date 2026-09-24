@@ -4,6 +4,7 @@
 #include "LyricManager.h"
 #include "AudioAnalyzer.h"
 #include "CreativeEffects.h"
+#include "LyricRenderContext.h"
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -107,6 +108,7 @@ public:
     void timerCallback() override;
 
     void setLyricText(const juce::String& text);
+    void setLyricFrame(const juce::String& text, const LyricRenderContext& context);
     void setParams(const CrtParams& p);
     void setAudioData(float bass, float mid, float treble, float rms);
     void setPlayheadTime(double timeInSeconds);
@@ -123,7 +125,8 @@ public:
                                      float bass, float mid, float treble,
                                      float previewQuality = 1.0f,
                                      int maxThreads = 0,
-                                     bool useTextCache = false);
+                                     bool useTextCache = false,
+                                     const LyricRenderContext& context = {});
 
     static juce::Image renderTextToImage(const juce::String& text, int width, int height,
                                           const CrtParams& params);
@@ -145,6 +148,7 @@ private:
     std::atomic<float> rmsLevel{0.0f};
     std::atomic<double> playheadTime{0.0};
     juce::String currentLyricText;
+    LyricRenderContext lyricContext;
     std::atomic<bool> animationActive{false};
 
     // Cached last rendered preview frame: when idle (transport stopped and

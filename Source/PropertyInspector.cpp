@@ -13,6 +13,7 @@ PropertyInspector::PropertyInspector()
     pageSelector.addItem("Colour grade", (int)Page::grade);
     pageSelector.addItem("Prism & echo", (int)Page::prism);
     pageSelector.addItem("Atmosphere", (int)Page::atmosphere);
+    pageSelector.addItem("Ink Bloom", (int)Page::ink);
     pageSelector.setSelectedId((int)currentPage, juce::dontSendNotification);
     pageSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
     pageSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
@@ -78,7 +79,8 @@ PropertyInspector::PropertyInspector()
     for (const auto& effect : creativeEffectDefinitions)
     {
         const auto page = effect.page == CreativeEffectPage::grade ? Page::grade
-                        : effect.page == CreativeEffectPage::prism ? Page::prism : Page::atmosphere;
+                        : effect.page == CreativeEffectPage::prism ? Page::prism
+                        : effect.page == CreativeEffectPage::ink ? Page::ink : Page::atmosphere;
         addSlider(page, effect.id, effect.name, effect.tooltip, effect.section);
     }
 
@@ -168,7 +170,8 @@ void PropertyInspector::addSlider(Page page, const juce::String& paramId,
     entry->slider->setTitle(label);
     entry->slider->setDescription(tooltip);
     entry->slider->getProperties().set("hueTrack", paramId == "text_hue" || paramId == "light_leak_hue"
-                                                  || paramId == "gradient_hue");
+                                                  || paramId == "gradient_hue"
+                                                  || paramId == "ink_hue" || paramId == "ink_accent_hue");
     entry->slider->setSliderStyle(juce::Slider::LinearHorizontal);
     entry->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 23);
     entry->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
@@ -299,8 +302,9 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
                              || entry->paramId == "camera_zoom" || entry->paramId == "bg_scale"
                              || entry->paramId == "line_spacing";
         const bool stops = creative != nullptr && creative->unit == CreativeEffectUnit::stops;
+        const bool seconds = creative != nullptr && creative->unit == CreativeEffectUnit::seconds;
         const bool pixels = entry->paramId == "shadow_offset_x" || entry->paramId == "shadow_offset_y";
-        entry->slider->textFromValueFunction = [percentage, degrees, multiplier, pixels, stops](double value)
+        entry->slider->textFromValueFunction = [percentage, degrees, multiplier, pixels, stops, seconds](double value)
         {
             if (percentage) return juce::String(juce::roundToInt(value * 100.0)) + "%";
             if (degrees) return juce::String(juce::roundToInt(value)) + juce::String::charToString(0x00b0);
@@ -308,6 +312,7 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
             const auto number = juce::String(value, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
             if (multiplier) return number + "x";
             if (stops) return number + " EV";
+            if (seconds) return number + " s";
             if (pixels) return juce::String(juce::roundToInt(value)) + " px";
             return number;
         };
@@ -392,6 +397,7 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::grade:  return "Grade the whole frame. Try muted tones for intimate tracks or vivid colour for pop.";
         case Page::prism:  return "Split colour and layer offset echoes for electronic, psychedelic or dream-pop looks.";
         case Page::atmosphere: return "Build a coloured backdrop, soften the edges or add a cinematic frame.";
+        case Page::ink: return "Raise Ink blend for pigment on paper. Timed words soak in and leave a fading stain.";
     }
     return {};
 }

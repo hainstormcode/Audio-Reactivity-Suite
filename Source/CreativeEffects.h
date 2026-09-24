@@ -19,6 +19,16 @@ struct CreativeEffects
     float gradientAngle = 45.0f;
     float vignetteAmount = 0.0f;
     float letterboxAmount = 0.0f;
+    float inkAmount = 0.0f;
+    float inkAbsorb = 0.8f;
+    float inkBleed = 0.45f;
+    float inkSeparation = 0.5f;
+    float inkHue = 218.0f;
+    float inkAccentHue = 325.0f;
+    float inkPaper = 0.45f;
+    float inkStain = 1.2f;
+    float inkDirection = 0.0f;
+    float inkAudio = 0.35f;
 
     bool operator==(const CreativeEffects&) const = default;
 };
@@ -27,7 +37,8 @@ enum class CreativeEffectPage
 {
     grade,
     prism,
-    atmosphere
+    atmosphere,
+    ink
 };
 
 enum class CreativeEffectUnit
@@ -35,7 +46,8 @@ enum class CreativeEffectUnit
     percent,
     multiplier,
     degrees,
-    stops
+    stops,
+    seconds
 };
 
 struct CreativeEffectDefinition
@@ -53,7 +65,10 @@ struct CreativeEffectDefinition
     float CreativeEffects::* member;
 };
 
-inline constexpr std::array<CreativeEffectDefinition, 13> creativeEffectDefinitions {{
+// The first 13 shipped before the two content undo parameters. New definitions
+// are appended AFTER those undo parameters by createParameterLayout().
+inline constexpr size_t originalCreativeEffectCount = 13;
+inline constexpr std::array<CreativeEffectDefinition, 23> creativeEffectDefinitions {{
     { "grade_exposure", "Exposure", "grade_exposure", CreativeEffectPage::grade, "GRADE",
       "Brighten or darken the finished image in stops. Zero keeps the original exposure.",
       -2.0f, 2.0f, 0.0f, CreativeEffectUnit::stops, &CreativeEffects::gradeExposure },
@@ -92,5 +107,35 @@ inline constexpr std::array<CreativeEffectDefinition, 13> creativeEffectDefiniti
       0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::vignetteAmount },
     { "letterbox_amount", "Letterbox", "letterbox_amount", CreativeEffectPage::atmosphere, "",
       "Add black bars at the top and bottom. The percentage is the height of each bar, measured against the full frame.",
-      0.0f, 0.22f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::letterboxAmount }
+      0.0f, 0.22f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::letterboxAmount },
+    { "ink_amount", "Ink blend", "ink_amount", CreativeEffectPage::ink, "WET INK",
+      "Blend the existing look into pigment on warm paper. At 100%, Ink Bloom replaces the CRT surface; camera framing and final colour grading still apply. Zero switches it off.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::inkAmount },
+    { "ink_absorb", "Absorb time", "ink_absorb", CreativeEffectPage::ink, "",
+      "Seconds for each timed lyric to soak into the page. Short cues finish their arrival sooner. Untimed words show the settled ink.",
+      0.05f, 3.0f, 0.8f, CreativeEffectUnit::seconds, &CreativeEffects::inkAbsorb },
+    { "ink_bleed", "Edge bleed", "ink_bleed", CreativeEffectPage::ink, "",
+      "Spread pigment into feathery, irregular edges. Lower values keep small type crisp.",
+      0.0f, 1.0f, 0.45f, CreativeEffectUnit::percent, &CreativeEffects::inkBleed },
+    { "ink_direction", "Arrival angle", "ink_direction", CreativeEffectPage::ink, "",
+      "Direction in which a timed word soaks in: 0 degrees is left to right, 90 is top to bottom. Record cue timing to see the arrival.",
+      0.0f, 360.0f, 0.0f, CreativeEffectUnit::degrees, &CreativeEffects::inkDirection },
+    { "ink_hue", "Ink hue", "ink_hue", CreativeEffectPage::ink, "PIGMENT",
+      "Colour of the deep main pigment. Try indigo, bottle green or a warm sepia.",
+      0.0f, 360.0f, 218.0f, CreativeEffectUnit::degrees, &CreativeEffects::inkHue },
+    { "ink_accent_hue", "Bloom hue", "ink_accent_hue", CreativeEffectPage::ink, "",
+      "Colour carried into the wet edge. Raise Separation for two-tone pigment blooms.",
+      0.0f, 360.0f, 325.0f, CreativeEffectUnit::degrees, &CreativeEffects::inkAccentHue },
+    { "ink_separation", "Separation", "ink_separation", CreativeEffectPage::ink, "",
+      "Let the second pigment travel beyond the main ink and pool along the letter edges.",
+      0.0f, 1.0f, 0.5f, CreativeEffectUnit::percent, &CreativeEffects::inkSeparation },
+    { "ink_paper", "Paper tooth", "ink_paper", CreativeEffectPage::ink, "PAPER & SOUND",
+      "Add stationary paper fibres and uneven pigment absorption. The paper does not shimmer between frames.",
+      0.0f, 1.0f, 0.45f, CreativeEffectUnit::percent, &CreativeEffects::inkPaper },
+    { "ink_stain", "Stain hold", "ink_stain", CreativeEffectPage::ink, "",
+      "Seconds for the previous timed lyric's faint stain to fade beneath the next word. Zero leaves a clean page at every cue.",
+      0.0f, 5.0f, 1.2f, CreativeEffectUnit::seconds, &CreativeEffects::inkStain },
+    { "ink_audio", "Audio bloom", "ink_audio", CreativeEffectPage::ink, "",
+      "Bass expands the wet pigment; treble roughens its edge. Zero keeps the ink independent of audio. Band sensitivity and Intensity also apply.",
+      0.0f, 1.0f, 0.35f, CreativeEffectUnit::percent, &CreativeEffects::inkAudio }
 }};

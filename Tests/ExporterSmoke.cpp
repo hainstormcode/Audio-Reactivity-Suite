@@ -2,9 +2,10 @@
 #include <cmath>
 #include <iostream>
 
-int main()
+int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    const bool inkTest = argc > 1 && juce::String(argv[1]) == "--ink";
     LyricVSTAudioProcessor processor;
     constexpr double sampleRate = 44100.0;
     constexpr int blockSize = 512;
@@ -27,6 +28,18 @@ int main()
     setParameter("gradient_hue", 225.0f);
     setParameter("grade_saturation", 0.0f);
     setParameter("letterbox_amount", 0.2f);
+    if (inkTest)
+    {
+        lyrics.updateEventText(0, "SOAK IN");
+        lyrics.addEvent(0, "INK BLOOM");
+        lyrics.updateTiming(1, 0.3);
+        setParameter("ink_amount", 1.0f);
+        setParameter("ink_absorb", 0.3f);
+        setParameter("text_size", 180.0f);
+        setParameter("grade_saturation", 1.0f);
+        setParameter("letterbox_amount", 0.0f);
+        setParameter("vignette_amount", 0.0f);
+    }
 
     // /private/tmp is writable in the sandbox used by the automated smoke run.
     juce::File tempDirectory("/private/tmp");
@@ -92,7 +105,8 @@ int main()
         if (juce::File(candidate).existsAsFile()) { ffmpeg = candidate; break; }
     juce::ChildProcess decoder;
     const bool started = decoder.start(juce::StringArray { ffmpeg, "-v", "error", "-i",
-        output.getFullPathName(), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1" },
+        output.getFullPathName(), "-vf", inkTest ? "select=eq(n\\,4)" : "select=eq(n\\,0)",
+        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1" },
         juce::ChildProcess::wantStdOut);
     juce::MemoryOutputStream frameData;
     char chunk[4096];
@@ -103,7 +117,35 @@ int main()
     const bool decoded = started && decoder.waitForProcessToFinish(5000)
         && decoder.getExitCode() == 0 && frame.isValid();
     bool effectsPresent = false;
-    if (decoded)
+    if (decoded && inkTest)
+    {
+        // At 0.4s the second lyric is arriving over the first lyric's stain.
+        // Compare the encoded frame with the shared renderer at the same cue
+        // time, allowing only codec colour conversion/compression error.
+        juce::Image expected(juce::Image::ARGB, settings.width, settings.height, true);
+        juce::Graphics graphics(expected);
+        CrtRenderer::renderSoftwareFrame(graphics, settings.width, settings.height, 0.4,
+            "INK BLOOM", processor.getCurrentCrtParams(), 0.0f, 0.0f, 0.0f, 1.0f, 1, true,
+            LyricRenderContext::atTime(lyrics.getEvents(), 0.4, 1));
+        double error = 0.0;
+        int pigmentPixels = 0;
+        for (int y = 0; y < settings.height; ++y)
+            for (int x = 0; x < settings.width; ++x)
+            {
+                auto a = frame.getPixelAt(x, y), b = expected.getPixelAt(x, y);
+                error += std::abs(a.getFloatRed() - b.getFloatRed())
+                       + std::abs(a.getFloatGreen() - b.getFloatGreen())
+                       + std::abs(a.getFloatBlue() - b.getFloatBlue());
+                if (a.getBrightness() < 0.7f) ++pigmentPixels;
+            }
+        error /= settings.width * settings.height * 3;
+        effectsPresent = error < 0.035 && pigmentPixels > 8
+                      && frame.getPixelAt(5, 5).getBrightness() > 0.85f;
+        std::cout << "Encoded Ink Bloom mean colour error: " << error
+                  << "; pigment pixels: " << pigmentPixels
+                  << "; paper brightness: " << frame.getPixelAt(5, 5).getBrightness() << '\n';
+    }
+    else if (decoded)
     {
         const auto top = frame.getPixelAt(settings.width / 2, 4);
         const auto bottom = frame.getPixelAt(settings.width / 2, settings.height - 5);
@@ -116,7 +158,7 @@ int main()
     output.deleteFile();
     if (!effectsPresent)
     {
-        std::cerr << "Exported frame is missing monochrome grading, gradient or letterboxing\n";
+        std::cerr << "Exported frame is missing the expected creative effects\n";
         return 3;
     }
     std::cout << "Verified creative effects in the encoded video frame\n";

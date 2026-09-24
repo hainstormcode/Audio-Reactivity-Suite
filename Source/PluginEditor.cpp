@@ -1471,7 +1471,8 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         if (idx >= 0 && idx < (int)events.size())
         {
             lastLyricText = events[idx].text;
-            crtRenderer.setLyricText(events[idx].text);
+            crtRenderer.setLyricFrame(events[idx].text,
+                                      LyricRenderContext::atTime(events, currentTime, idx));
         }
         else
         {

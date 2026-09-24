@@ -274,6 +274,17 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         builtins.push_back(p);
     }
 
+    {
+        auto p = creativeBase("Ink Bloom");
+        p.glow = p.bloom = 0.0f;
+        p.textSize = 112.0f;
+        p.sensitivity = 1.0f;
+        p.effects.inkAmount = 1.0f;
+        p.effects.inkBleed = 0.55f;
+        p.effects.inkSeparation = 0.65f;
+        builtins.push_back(p);
+    }
+
     return builtins;
 }
 

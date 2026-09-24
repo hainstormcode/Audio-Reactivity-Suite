@@ -42,7 +42,8 @@ private:
         scene,
         grade,
         prism,
-        atmosphere
+        atmosphere,
+        ink
     };
 
     struct SliderEntry

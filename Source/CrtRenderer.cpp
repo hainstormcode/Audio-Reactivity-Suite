@@ -1,4 +1,5 @@
 #include "CrtRenderer.h"
+#include "InkBloom.h"
 #include <thread>
 
 using namespace juce::gl;
@@ -238,9 +239,11 @@ void CrtRenderer::renderThreadEntry()
 
         // Snapshot the current state so the render is consistent.
         juce::String text;
+        LyricRenderContext context;
         {
             juce::CriticalSection::ScopedLockType lock(textLock);
             text = currentLyricText;
+            context = lyricContext;
         }
         CrtParams p;
         {
@@ -292,7 +295,7 @@ void CrtRenderer::renderThreadEntry()
             juce::Graphics smallG(smallImg);
             renderSoftwareFrame(smallG, sw, sh, t, text, p,
                                 bass, mid, treble,
-                                scale, previewThreads);
+                                scale, previewThreads, false, context);
         }
 
         {
@@ -432,8 +435,24 @@ void CrtRenderer::setLyricText(const juce::String& text)
         if (text == currentLyricText)
             return;
         currentLyricText = text;
+        lyricContext = {};
     }
     textureNeedsUpdate = true;
+}
+
+void CrtRenderer::setLyricFrame(const juce::String& text, const LyricRenderContext& context)
+{
+    juce::CriticalSection::ScopedLockType lock(textLock);
+    if (currentLyricText == text && lyricContext == context)
+        return;
+    const bool newCue = lyricContext.cueIndex != context.cueIndex
+                    || lyricContext.timed != context.timed || currentLyricText != text;
+    // Snapshot text and cue phase together; the render worker must never see
+    // a new word with the previous word's elapsed time for one frame.
+    currentLyricText = text;
+    lyricContext = context;
+    if (newCue)
+        textureNeedsUpdate = true;
 }
 
 void CrtRenderer::setParams(const CrtParams& p)
@@ -872,12 +891,15 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                                        float bass, float mid, float treble,
                                        float previewQuality,
                                        int maxThreads,
-                                       bool useTextCache)
+                                       bool useTextCache,
+                                       const LyricRenderContext& context)
 {
     juce::Rectangle<int> bounds(0, 0, width, height);
     if (bounds.isEmpty()) return;
 
-    float t = (float)timeSeconds;
+    const bool inkOnly = params.effects.inkAmount >= 1.0f;
+    float t = (float)(params.effects.inkAmount > 0.0f && context.timed
+                       ? context.timelineTime : timeSeconds);
 
     // The preview's raster dimensions have already been reduced by this scale.
     // Quality changes the sampling budget, never the position or footprint of
@@ -925,11 +947,16 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     && cacheText == text
                     && cacheParams == params;
 
-    bool needShadow = params.shadowBrightness > 0.01f;
+    bool needShadow = !inkOnly && params.shadowBrightness > 0.01f;
     FloatRgb shadowRgb;
     FloatRgb textRgb;
 
-    if (cacheHit)
+    if (inkOnly)
+    {
+        // Ink has its own cached coverage/distance field. Avoid the legacy
+        // text, shadow and light passes when the CRT contribution is zero.
+    }
+    else if (cacheHit)
     {
         textRgb = cacheTextRgb;
         needShadow = cacheNeedShadow;
@@ -1024,8 +1051,8 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     float bloomRadius = params.bloom * 0.03f;
     float glowMul = params.glow * 3.0f * (1.0f + specMid * params.sensitivity);
     float bloomMul = params.bloom * 3.0f * (1.0f + specTreble * params.sensitivity);
-    bool needGlow = params.glow > 0.01f;
-    bool needBloom = params.bloom > 0.01f;
+    bool needGlow = !inkOnly && params.glow > 0.01f;
+    bool needBloom = !inkOnly && params.bloom > 0.01f;
 
     FloatRgb glowRgb, bloomRgb;
     if (needGlow || needBloom)
@@ -1071,6 +1098,17 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     const bool needGrade = effects.gradeExposure != 0.0f || effects.gradeContrast != 1.0f
                        || effects.gradeSaturation != 1.0f || effects.gradeWarmth != 0.0f;
     const int letterboxPixels = juce::roundToInt(effects.letterboxAmount * height);
+
+    std::unique_ptr<InkBloomFrame> ink;
+    if (effects.inkAmount > 0.0f)
+    {
+        const auto fontKey = customFontExists
+            ? customFontFileGlobal.getFullPathName() + ":"
+                + juce::String(customFontFileGlobal.getLastModificationTime().toMilliseconds())
+            : juce::String();
+        ink = std::make_unique<InkBloomFrame>(text, params, context, width, height,
+                                             bass, treble, fontKey);
+    }
 
     juce::Image outputImg(juce::Image::ARGB, width, height, true);
     {
@@ -1124,205 +1162,219 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     v = 0.5f + cu * camSin + cv * camCos;
                 }
 
-                float warpedU, warpedV;
-                hwCrtWarp(u, v, params.warp, warpedU, warpedV);
-
-                if (warpedU < 0.0f || warpedU > 1.0f || warpedV < 0.0f || warpedV > 1.0f)
+                float colorR = 0.0f, colorG = 0.0f, colorB = 0.0f;
+                if (!inkOnly)
                 {
-                    outBitmap.setPixelColour(px, py, juce::Colours::black);
-                    continue;
+                    float warpedU, warpedV;
+                    hwCrtWarp(u, v, params.warp, warpedU, warpedV);
+
+                    if (!ink && (warpedU < 0.0f || warpedU > 1.0f || warpedV < 0.0f || warpedV > 1.0f))
+                    {
+                        outBitmap.setPixelColour(px, py, juce::Colours::black);
+                        continue;
+                    }
+
+                    // Sample shadow first (behind text)
+                    if (needShadow)
+                    {
+                        float sr, sg, sb;
+                        shadowRgb.sampleBilinear(warpedU, warpedV, sr, sg, sb);
+                        colorR = sr;
+                        colorG = sg;
+                        colorB = sb;
+                    }
+                    else
+                    {
+                        colorR = colorG = colorB = 0.0f;
+                    }
+
+                    // Add main text on top
+                    float tr, tg, tb;
+                    if (needChromatic)
+                    {
+                        textRgb.sampleBilinearR(warpedU + chromaticOffset + prismX, warpedV + prismY, tr);
+                        textRgb.sampleBilinearG(warpedU, warpedV, tg);
+                        textRgb.sampleBilinearB(warpedU - chromaticOffset - prismX, warpedV - prismY, tb);
+                    }
+                    else
+                    {
+                        textRgb.sampleBilinear(warpedU, warpedV, tr, tg, tb);
+                    }
+                    // Additive blend text on top of shadow
+                    colorR += tr;
+                    colorG += tg;
+                    colorB += tb;
+
+                    // Spatial echoes need no previous-frame state, so seeking and
+                    // offline rendering always produce the same layered result.
+                    float echoR = 0.0f, echoG = 0.0f, echoB = 0.0f;
+                    if (effects.echoAmount > 0.001f)
+                    {
+                        float first, second;
+                        textRgb.sampleBilinearG(warpedU - echoOffset, warpedV - echoOffset * 0.22f, first);
+                        textRgb.sampleBilinearG(warpedU + echoOffset * 0.72f, warpedV + echoOffset * 0.16f, second);
+                        const float amount = effects.echoAmount * params.opacity * params.textBrightness;
+                        echoR = (first * 0.30f + second * 0.85f) * amount;
+                        echoG = (first * 0.65f + second * 0.25f) * amount;
+                        echoB = (first * 0.95f + second * 0.70f) * amount;
+                    }
+
+                    if (needScanlines)
+                    {
+                        float scanline = std::sin(warpedV * (float)height * 1.5f) * 0.5f + 0.5f;
+                        scanline = std::pow(scanline, scanPow);
+                        float scanMix = 1.0f - params.scanlines + params.scanlines * scanline;
+                        colorR *= scanMix;
+                        colorG *= scanMix;
+                        colorB *= scanMix;
+                        float fl = std::sin(t * 120.0f + warpedV * 200.0f) * 0.004f * params.scanlines;
+                        colorR += fl;
+                        colorG += fl;
+                        colorB += fl;
+                    }
+
+                    if (needGlow)
+                    {
+                        float gr, gg, gb;
+                        glowRgb.sampleBilinear(warpedU, warpedV, gr, gg, gb);
+                        colorR += gr * glowMul;
+                        colorG += gg * glowMul;
+                        colorB += gb * glowMul;
+                    }
+
+                    if (needBloom)
+                    {
+                        float br, bg, bb;
+                        bloomRgb.sampleBilinear(warpedU, warpedV, br, bg, bb);
+                        colorR += br * bloomMul;
+                        colorG += bg * bloomMul;
+                        colorB += bb * bloomMul;
+                    }
+
+                    if (needNoise)
+                    {
+                        float n1 = hwNoise2dQ(warpedU * (float)width * 0.5f + t * 10.0f,
+                                              warpedV * (float)height * 0.5f + t * 10.0f, noiseCell);
+                        float n2 = hwNoise2dQ(warpedU * (float)width - t * 7.0f,
+                                              warpedV * (float)height - t * 7.0f, noiseCell);
+                        float noiseVal = (n1 + n2 * 0.5f) * 0.33f;
+                        colorR = colorR * (1.0f - noiseMix) + noiseVal * noiseMix;
+                        colorG = colorG * (1.0f - noiseMix) + noiseVal * noiseMix;
+                        colorB = colorB * (1.0f - noiseMix) + noiseVal * noiseMix;
+                    }
+
+                    if (needStatic)
+                    {
+                        float csn1 = hwNoise2dQ(warpedU * (float)width * 0.3f + t * 3.0f,
+                                                warpedV * (float)height * 0.3f + t * 5.0f, noiseCell);
+                        float csn2 = hwNoise2dQ(warpedU * (float)width * 0.7f + t * 11.0f,
+                                                warpedV * (float)height * 0.7f + t * 13.0f, noiseCell);
+                        float staticColor = (csn1 + csn2 * 0.5f) * 0.5f * params.staticBrightness;
+                        float textMask = colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB);
+                        float staticMix = params.crtStatic * (1.0f - textMask * 0.8f);
+                        colorR = colorR * (1.0f - staticMix) + staticColor * staticMix;
+                        colorG = colorG * (1.0f - staticMix) + staticColor * staticMix;
+                        colorB = colorB * (1.0f - staticMix) + staticColor * staticMix;
+                    }
+
+                    float vigU = warpedU - 0.5f;
+                    float vigV = warpedV - 0.5f;
+                    float vignette = 1.0f - std::sqrt(vigU * vigU + vigV * vigV) * 1.3f;
+                    vignette = std::clamp(vignette, 0.0f, 1.0f);
+                    vignette *= vignette;
+                    colorR *= vignette;
+                    colorG *= vignette;
+                    colorB *= vignette;
+
+                    colorR *= bassMul;
+                    colorG *= bassMul;
+                    colorB *= bassMul;
+
+                    float bgMask = 1.0f - (colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB));
+                    if (bgMask > 0.01f)
+                    {
+                        colorR += bgMask * params.bgBrightness * 3.0f;
+                        colorG += bgMask * params.bgBrightness * 3.0f;
+                        colorB += bgMask * params.bgBrightness * 3.0f;
+                    }
+
+                    colorR *= finalMul * textColorR;
+                    colorG *= finalMul * textColorG;
+                    colorB *= finalMul * textColorB;
+
+                    colorR += echoR;
+                    colorG += echoG;
+                    colorB += echoB;
+
+                    if (effects.gradientAmount > 0.001f)
+                    {
+                        const float blend = juce::jlimit(0.0f, 1.0f,
+                            (warpedU - 0.5f) * gradientX + (warpedV - 0.5f) * gradientY + 0.5f);
+                        const float coverage = (1.0f - juce::jlimit(0.0f, 1.0f,
+                            juce::jmax(colorR, juce::jmax(colorG, colorB)))) * effects.gradientAmount;
+                        colorR += (backdropR1 + (backdropR2 - backdropR1) * blend) * coverage;
+                        colorG += (backdropG1 + (backdropG2 - backdropG1) * blend) * coverage;
+                        colorB += (backdropB1 + (backdropB2 - backdropB1) * blend) * coverage;
+                    }
+
+                    // Color tint: blend toward sepia/cool tint
+                    if (params.colorTint > 0.001f)
+                    {
+                        float warmR = 1.0f, warmG = 0.87f, warmB = 0.68f;
+                        float coolR = 0.68f, coolG = 0.85f, coolB = 1.0f;
+                        float tR = warmR + (coolR - warmR) * params.colorTint;
+                        float tG = warmG + (coolG - warmG) * params.colorTint;
+                        float tB = warmB + (coolB - warmB) * params.colorTint;
+                        float luma = colorR * 0.299f + colorG * 0.587f + colorB * 0.114f;
+                        float tintAmt = params.colorTint * 0.3f;
+                        colorR = colorR * (1.0f - tintAmt) + luma * tR * tintAmt;
+                        colorG = colorG * (1.0f - tintAmt) + luma * tG * tintAmt;
+                        colorB = colorB * (1.0f - tintAmt) + luma * tB * tintAmt;
+                    }
+
+                    // Light leak
+                    if (params.lightLeak > 0.001f)
+                    {
+                        float leakR, leakG, leakB;
+                        hwHsv2rgb(params.lightLeakHue / 360.0f, 0.8f, 1.0f, leakR, leakG, leakB);
+                        // Radial gradient from top-right corner
+                        float dx = warpedU - 1.0f;
+                        float dy = warpedV - 0.0f;
+                        float dist = std::sqrt(dx * dx + dy * dy);
+                        float leakMask = 1.0f - std::clamp(dist * 1.5f, 0.0f, 1.0f);
+                        leakMask *= leakMask;
+                        // Also add a smaller leak from bottom-left
+                        float dx2 = warpedU - 0.0f;
+                        float dy2 = warpedV - 1.0f;
+                        float dist2 = std::sqrt(dx2 * dx2 + dy2 * dy2);
+                        float leakMask2 = 1.0f - std::clamp(dist2 * 2.0f, 0.0f, 1.0f);
+                        leakMask2 *= leakMask2 * 0.5f;
+                        float totalLeak = (leakMask + leakMask2) * params.lightLeak;
+                        colorR += leakR * totalLeak;
+                        colorG += leakG * totalLeak;
+                        colorB += leakB * totalLeak;
+                    }
+
+                    // Film grain
+                    if (params.filmGrain > 0.001f)
+                    {
+                        float grain = (hwNoise2dQ((float)px * 0.5f + t * 100.0f, (float)py * 0.5f + t * 73.0f, noiseCell) - 0.5f) * params.filmGrain * 0.4f;
+                        colorR += grain;
+                        colorG += grain;
+                        colorB += grain;
+                    }
+
                 }
 
-                float colorR, colorG, colorB;
-
-                // Sample shadow first (behind text)
-                if (needShadow)
+                // Ink is a subtractive material on paper, not another light
+                // added to the CRT. Keep camera framing, then grade/frame the
+                // blended material through the same path as every other look.
+                if (ink)
                 {
-                    float sr, sg, sb;
-                    shadowRgb.sampleBilinear(warpedU, warpedV, sr, sg, sb);
-                    colorR = sr;
-                    colorG = sg;
-                    colorB = sb;
-                }
-                else
-                {
-                    colorR = colorG = colorB = 0.0f;
-                }
-
-                // Add main text on top
-                float tr, tg, tb;
-                if (needChromatic)
-                {
-                    textRgb.sampleBilinearR(warpedU + chromaticOffset + prismX, warpedV + prismY, tr);
-                    textRgb.sampleBilinearG(warpedU, warpedV, tg);
-                    textRgb.sampleBilinearB(warpedU - chromaticOffset - prismX, warpedV - prismY, tb);
-                }
-                else
-                {
-                    textRgb.sampleBilinear(warpedU, warpedV, tr, tg, tb);
-                }
-                // Additive blend text on top of shadow
-                colorR += tr;
-                colorG += tg;
-                colorB += tb;
-
-                // Spatial echoes need no previous-frame state, so seeking and
-                // offline rendering always produce the same layered result.
-                float echoR = 0.0f, echoG = 0.0f, echoB = 0.0f;
-                if (effects.echoAmount > 0.001f)
-                {
-                    float first, second;
-                    textRgb.sampleBilinearG(warpedU - echoOffset, warpedV - echoOffset * 0.22f, first);
-                    textRgb.sampleBilinearG(warpedU + echoOffset * 0.72f, warpedV + echoOffset * 0.16f, second);
-                    const float amount = effects.echoAmount * params.opacity * params.textBrightness;
-                    echoR = (first * 0.30f + second * 0.85f) * amount;
-                    echoG = (first * 0.65f + second * 0.25f) * amount;
-                    echoB = (first * 0.95f + second * 0.70f) * amount;
-                }
-
-                if (needScanlines)
-                {
-                    float scanline = std::sin(warpedV * (float)height * 1.5f) * 0.5f + 0.5f;
-                    scanline = std::pow(scanline, scanPow);
-                    float scanMix = 1.0f - params.scanlines + params.scanlines * scanline;
-                    colorR *= scanMix;
-                    colorG *= scanMix;
-                    colorB *= scanMix;
-                    float fl = std::sin(t * 120.0f + warpedV * 200.0f) * 0.004f * params.scanlines;
-                    colorR += fl;
-                    colorG += fl;
-                    colorB += fl;
-                }
-
-                if (needGlow)
-                {
-                    float gr, gg, gb;
-                    glowRgb.sampleBilinear(warpedU, warpedV, gr, gg, gb);
-                    colorR += gr * glowMul;
-                    colorG += gg * glowMul;
-                    colorB += gb * glowMul;
-                }
-
-                if (needBloom)
-                {
-                    float br, bg, bb;
-                    bloomRgb.sampleBilinear(warpedU, warpedV, br, bg, bb);
-                    colorR += br * bloomMul;
-                    colorG += bg * bloomMul;
-                    colorB += bb * bloomMul;
-                }
-
-                if (needNoise)
-                {
-                    float n1 = hwNoise2dQ(warpedU * (float)width * 0.5f + t * 10.0f,
-                                          warpedV * (float)height * 0.5f + t * 10.0f, noiseCell);
-                    float n2 = hwNoise2dQ(warpedU * (float)width - t * 7.0f,
-                                          warpedV * (float)height - t * 7.0f, noiseCell);
-                    float noiseVal = (n1 + n2 * 0.5f) * 0.33f;
-                    colorR = colorR * (1.0f - noiseMix) + noiseVal * noiseMix;
-                    colorG = colorG * (1.0f - noiseMix) + noiseVal * noiseMix;
-                    colorB = colorB * (1.0f - noiseMix) + noiseVal * noiseMix;
-                }
-
-                if (needStatic)
-                {
-                    float csn1 = hwNoise2dQ(warpedU * (float)width * 0.3f + t * 3.0f,
-                                            warpedV * (float)height * 0.3f + t * 5.0f, noiseCell);
-                    float csn2 = hwNoise2dQ(warpedU * (float)width * 0.7f + t * 11.0f,
-                                            warpedV * (float)height * 0.7f + t * 13.0f, noiseCell);
-                    float staticColor = (csn1 + csn2 * 0.5f) * 0.5f * params.staticBrightness;
-                    float textMask = colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB);
-                    float staticMix = params.crtStatic * (1.0f - textMask * 0.8f);
-                    colorR = colorR * (1.0f - staticMix) + staticColor * staticMix;
-                    colorG = colorG * (1.0f - staticMix) + staticColor * staticMix;
-                    colorB = colorB * (1.0f - staticMix) + staticColor * staticMix;
-                }
-
-                float vigU = warpedU - 0.5f;
-                float vigV = warpedV - 0.5f;
-                float vignette = 1.0f - std::sqrt(vigU * vigU + vigV * vigV) * 1.3f;
-                vignette = std::clamp(vignette, 0.0f, 1.0f);
-                vignette *= vignette;
-                colorR *= vignette;
-                colorG *= vignette;
-                colorB *= vignette;
-
-                colorR *= bassMul;
-                colorG *= bassMul;
-                colorB *= bassMul;
-
-                float bgMask = 1.0f - (colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB));
-                if (bgMask > 0.01f)
-                {
-                    colorR += bgMask * params.bgBrightness * 3.0f;
-                    colorG += bgMask * params.bgBrightness * 3.0f;
-                    colorB += bgMask * params.bgBrightness * 3.0f;
-                }
-
-                colorR *= finalMul * textColorR;
-                colorG *= finalMul * textColorG;
-                colorB *= finalMul * textColorB;
-
-                colorR += echoR;
-                colorG += echoG;
-                colorB += echoB;
-
-                if (effects.gradientAmount > 0.001f)
-                {
-                    const float blend = juce::jlimit(0.0f, 1.0f,
-                        (warpedU - 0.5f) * gradientX + (warpedV - 0.5f) * gradientY + 0.5f);
-                    const float coverage = (1.0f - juce::jlimit(0.0f, 1.0f,
-                        juce::jmax(colorR, juce::jmax(colorG, colorB)))) * effects.gradientAmount;
-                    colorR += (backdropR1 + (backdropR2 - backdropR1) * blend) * coverage;
-                    colorG += (backdropG1 + (backdropG2 - backdropG1) * blend) * coverage;
-                    colorB += (backdropB1 + (backdropB2 - backdropB1) * blend) * coverage;
-                }
-
-                // Color tint: blend toward sepia/cool tint
-                if (params.colorTint > 0.001f)
-                {
-                    float warmR = 1.0f, warmG = 0.87f, warmB = 0.68f;
-                    float coolR = 0.68f, coolG = 0.85f, coolB = 1.0f;
-                    float tR = warmR + (coolR - warmR) * params.colorTint;
-                    float tG = warmG + (coolG - warmG) * params.colorTint;
-                    float tB = warmB + (coolB - warmB) * params.colorTint;
-                    float luma = colorR * 0.299f + colorG * 0.587f + colorB * 0.114f;
-                    float tintAmt = params.colorTint * 0.3f;
-                    colorR = colorR * (1.0f - tintAmt) + luma * tR * tintAmt;
-                    colorG = colorG * (1.0f - tintAmt) + luma * tG * tintAmt;
-                    colorB = colorB * (1.0f - tintAmt) + luma * tB * tintAmt;
-                }
-
-                // Light leak
-                if (params.lightLeak > 0.001f)
-                {
-                    float leakR, leakG, leakB;
-                    hwHsv2rgb(params.lightLeakHue / 360.0f, 0.8f, 1.0f, leakR, leakG, leakB);
-                    // Radial gradient from top-right corner
-                    float dx = warpedU - 1.0f;
-                    float dy = warpedV - 0.0f;
-                    float dist = std::sqrt(dx * dx + dy * dy);
-                    float leakMask = 1.0f - std::clamp(dist * 1.5f, 0.0f, 1.0f);
-                    leakMask *= leakMask;
-                    // Also add a smaller leak from bottom-left
-                    float dx2 = warpedU - 0.0f;
-                    float dy2 = warpedV - 1.0f;
-                    float dist2 = std::sqrt(dx2 * dx2 + dy2 * dy2);
-                    float leakMask2 = 1.0f - std::clamp(dist2 * 2.0f, 0.0f, 1.0f);
-                    leakMask2 *= leakMask2 * 0.5f;
-                    float totalLeak = (leakMask + leakMask2) * params.lightLeak;
-                    colorR += leakR * totalLeak;
-                    colorG += leakG * totalLeak;
-                    colorB += leakB * totalLeak;
-                }
-
-                // Film grain
-                if (params.filmGrain > 0.001f)
-                {
-                    float grain = (hwNoise2dQ((float)px * 0.5f + t * 100.0f, (float)py * 0.5f + t * 73.0f, noiseCell) - 0.5f) * params.filmGrain * 0.4f;
-                    colorR += grain;
-                    colorG += grain;
-                    colorB += grain;
+                    const auto inkColour = ink->sample(u, v, (float)px / width, (float)py / height);
+                    colorR = colorR * (1.0f - effects.inkAmount) + inkColour[0] * effects.inkAmount;
+                    colorG = colorG * (1.0f - effects.inkAmount) + inkColour[1] * effects.inkAmount;
+                    colorB = colorB * (1.0f - effects.inkAmount) + inkColour[2] * effects.inkAmount;
                 }
 
                 if (needGrade)

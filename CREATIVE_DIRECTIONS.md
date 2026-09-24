@@ -1,7 +1,7 @@
 # Beyond CRT: proposed lyricVST visual directions
 
-Concepts only; none of these effects are implemented by this document. Existing
-looks and rendering defaults should remain unchanged when a new page is added.
+Ink Bloom is implemented; the remaining directions are concepts only. Existing
+looks and rendering defaults remain unchanged when the new material is off.
 
 ## 1. Ink bloom
 
@@ -13,9 +13,27 @@ for acoustic, soul, jazz, and ambient tracks.
 Controls: absorb time, edge bleed, pigment separation, paper tooth, stain hold,
 arrival direction. Bass can spread the ink; treble can roughen the wet edge.
 
-Implementation: glyph coverage/distance fields, seeded flow-noise displacement,
-layered paper texture, and cue-relative reveal masks. Start with a deterministic
-diffusion-like appearance rather than an expensive full fluid simulation.
+Implemented in the **Ink Bloom** Design page, with an **Ink Bloom** factory look.
+Start with that preset, or raise **Ink blend** on the new page. Main Ink hue and
+Bloom hue control the two pigments; Separation lets the accent travel into the
+wet edges. At 100% blend, paper and ink replace the CRT surface (including its
+glow, shadows and background). Camera framing, Colour grade, Vignette and
+Letterbox still apply. At lower blends the existing look remains underneath.
+
+Record cue timing to animate each arrival. Absorb time is capped at 65% of the
+next-cue interval so one-word cues can still resolve. Untimed text and preset
+thumbnails show settled ink; stopped playback holds the current cue's phase.
+Stain hold fades only the immediately previous active lyric, not a history of
+all words. Set it to zero for clean transitions. Audio bloom routes bass to
+spread and treble to edge roughness, using the existing band sensitivities and
+Intensity; zero disables audio modulation.
+
+Implementation: cached glyph distance fields, seeded flow-noise displacement,
+stationary paper texture, and cue-relative reveal masks. This is a deterministic
+diffusion-like material, not a fluid simulation. Preview and export share the
+same cue context and material; preview quality changes sampling, not position,
+spread or timing. New automation parameters follow all previously shipped IDs
+and indices, and use the existing host gesture and preset/state paths.
 
 ## 2. Spatial verse
 
@@ -116,13 +134,13 @@ terrain displacement and normal-based shading. No requirement for a full mesh.
 
 Start with **Ink bloom**, **Spatial verse**, and **Cut-paper stage**: they offer
 three clearly different visual languages rather than variants of one treatment.
-This is a proposed order, not approval to implement them yet.
+Ink Bloom is now shipped; this is not approval to implement the others yet.
 
-Before cue-based effects, extend the shared preview/export render context with
-stable cue identity, cue start/duration, elapsed cue time, and neighbouring words.
-Use that common context for entrances, exits, persistence and stagger. Define
-seekable behaviour for untimed preview text. Randomness must be seeded; export
-and preview must not rely on different frame histories.
+The shared preview/export render context now supplies a cue index, timeline
+time, elapsed cue time, next-cue interval, and previous active word. Extend that
+context for any additional neighbours needed by future styles. Use it for
+entrances, exits, persistence and stagger. Randomness must remain seeded;
+export and preview must not rely on different frame histories.
 
 New settings should have neutral/off defaults for existing projects, append
 stable automation IDs, use existing host gesture attachments, and serialize into

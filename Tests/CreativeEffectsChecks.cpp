@@ -109,6 +109,10 @@ void checkNeutralDefaults()
     secondaryOnly.effects.echoSpread = 0.91f;
     secondaryOnly.effects.gradientHue = 16.0f;
     secondaryOnly.effects.gradientAngle = 191.0f;
+    secondaryOnly.effects.inkAbsorb = 2.2f;
+    secondaryOnly.effects.inkBleed = 1.0f;
+    secondaryOnly.effects.inkHue = 44.0f;
+    secondaryOnly.effects.inkPaper = 1.0f;
     require(differentPixels(render(baseline), render(secondaryOnly)) == 0,
             "secondary controls are neutral while their amount is zero");
 }
@@ -359,9 +363,13 @@ void checkParameterState()
         if (parameter == nullptr)
             continue;
 
+        const int expectedIndex = index < (int)originalCreativeEffectCount ? 37 + index : 39 + index;
+        require(parameter->getParameterIndex() == expectedIndex,
+                "existing automation indices stay stable and ink is appended: " + id);
+
         // Distinct, interior fractional values catch swapped fields as well as
         // accidental integer truncation, clamping, and normalized/raw mixups.
-        const float fraction = 0.17f + 0.047f * static_cast<float>(index++);
+        const float fraction = 0.17f + 0.029f * static_cast<float>(index++);
         const float raw = definition.minimum
                         + (definition.maximum - definition.minimum) * fraction;
         expected.*(definition.member) = raw;
@@ -413,9 +421,135 @@ void checkParameterState()
                     std::string("legacy project resets new effect: ") + definition.id);
     }
 }
+
+juce::Image renderInk(const CrtParams& p, const LyricRenderContext& context = {},
+                       int width = 640, int height = 360, int threads = 1,
+                       float bass = 0.0f, float treble = 0.0f,
+                       double wallTime = 1.25, const juce::String& text = "Ink bloom")
+{
+    juce::Image image(juce::Image::ARGB, width, height, true);
+    juce::Graphics g(image);
+    CrtRenderer::renderSoftwareFrame(g, width, height, wallTime, text, p, bass, 0.0f, treble,
+                                    (float)width / 640.0f, threads, true, context);
+    return image;
 }
 
-int main()
+void checkInkBloom(const juce::String& galleryDirectory)
+{
+    auto p = cleanParams();
+    p.effects.inkAmount = 1.0f;
+    p.textBrightness = 1.0f;
+    p.sensitivity = 1.0f;
+    p.effects.inkAudio = 1.0f;
+    const auto dry = renderInk(p);
+    require(dry.getPixelAt(5, 5).getBrightness() > 0.85f, "Ink Bloom provides a paper surface");
+    require(differentPixels(dry, renderInk(p, {}, 640, 360, 3, 0, 0, 72.5)) == 0,
+            "paper and untimed ink are stationary across wall time and render threads");
+
+    LyricRenderContext cue;
+    cue.timed = true;
+    cue.cueIndex = 2;
+    const auto blank = renderInk(p, cue);
+    require(differentPixels(blank, dry) > 100, "a timed cue starts without the new word");
+    require(differentPixels(blank, renderInk(p, {}, 640, 360, 1, 0, 0, 0, "")) == 0,
+            "cue start contains only paper, not a ghost of the unrevealed text");
+    cue.elapsed = 0.3;
+    const auto arrival = renderInk(p, cue);
+    require(differentPixels(arrival, blank) > 100 && differentPixels(arrival, dry) > 100,
+            "cue-relative ink arrival is distinct from both clear paper and settled type");
+    require(differentPixels(arrival, renderInk(p, cue, 640, 360, 3, 0, 0, 999.0)) == 0,
+            "seeking/parallel export reproduces the exact ink frame without frame history");
+    auto changed = p;
+    changed.effects.inkDirection = 180.0f;
+    require(differentPixels(arrival, renderInk(changed, cue)) > 100, "arrival direction changes the reveal");
+    changed = p;
+    changed.effects.inkAbsorb = 2.5f;
+    require(differentPixels(arrival, renderInk(changed, cue)) > 100, "absorb time changes cue-relative progress");
+
+    cue.elapsed = 0.12;
+    cue.duration = 0.15;
+    require(differentPixels(blank, renderInk(p, cue)) > 100, "short cues still resolve into readable ink");
+    cue.duration = 0.0;
+    cue.elapsed = 0.3;
+    cue.previousText = "a fading memory";
+    const auto stained = renderInk(p, cue);
+    auto noStain = p;
+    noStain.effects.inkStain = 0.0f;
+    require(differentPixels(stained, renderInk(noStain, cue)) > 100, "previous cue leaves a faint stain");
+    cue.elapsed = 6.0;
+    require(differentPixels(renderInk(p, cue), renderInk(noStain, cue)) == 0,
+            "previous stain disappears after its hold time");
+
+    for (auto member : { &CreativeEffects::inkBleed, &CreativeEffects::inkPaper,
+                         &CreativeEffects::inkSeparation, &CreativeEffects::inkHue,
+                         &CreativeEffects::inkAccentHue })
+    {
+        changed = p;
+        changed.effects.*member = 0.0f;
+        require(differentPixels(dry, renderInk(changed)) > 100,
+                "each ink material control visibly changes its output");
+    }
+    require(differentPixels(dry, renderInk(p, {}, 640, 360, 1, 1, 0)) > 100,
+            "bass expands wet pigment");
+    require(differentPixels(dry, renderInk(p, {}, 640, 360, 1, 0, 1)) > 100,
+            "treble roughens ink edges");
+    changed = p;
+    changed.effects.inkAudio = 0.0f;
+    require(differentPixels(renderInk(changed), renderInk(changed, {}, 640, 360, 2, 1, 1)) == 0,
+            "zero Audio bloom disables the ink's audio modulation");
+    changed = p;
+    changed.opacity = 0.0f;
+    require(differentPixels(blank, renderInk(changed)) == 0, "opacity can hide ink without hiding the paper");
+
+    const auto fullWeight = measureAddedLight(blank, dry);
+    for (const float quality : { 0.5f, 0.25f, 0.2f })
+    {
+        const int w = juce::roundToInt(640 * quality), h = juce::roundToInt(360 * quality);
+        LyricRenderContext start; start.timed = true;
+        const auto lowWeight = measureAddedLight(renderInk(p, start, w, h), renderInk(p, {}, w, h));
+        require(std::abs(fullWeight.x - lowWeight.x) < 5.0
+                    && std::abs(fullWeight.y - lowWeight.y) < 5.0,
+                "ink stays centred at reduced preview quality");
+        require(std::abs(fullWeight.spreadY - lowWeight.spreadY) < 3.0,
+                "ink footprint stays consistent at reduced preview quality");
+    }
+
+    const std::vector<LyricEvent> events { { "one", 0.0, 0.0, 0 },
+                                         { "one", 1.0, 0.0, 1 }, { "next", 1.2, 0.0, 2 } };
+    auto first = LyricRenderContext::atTime(events, 0.3, 0);
+    auto repeat = LyricRenderContext::atTime(events, 1.0, 1);
+    require(first.timed && first.elapsed == 0.3 && first.duration == 1.0,
+            "preview/export context contains cue-relative time and duration");
+    require(repeat.cueIndex == 1 && repeat.elapsed == 0.0 && repeat.previousText == "one",
+            "consecutive identical words start separate cue animations");
+    require(!LyricRenderContext::atTime(events, -1.0, -1).timed,
+            "before the first cue there is no timed arrival");
+    require(!LyricRenderContext::atTime({ { "untimed", -1.0, 0.0, 0 } }, 1.0, 0).timed,
+            "untimed text is fully settled");
+
+    if (galleryDirectory.isNotEmpty())
+    {
+        const juce::File directory(galleryDirectory);
+        directory.createDirectory();
+        const auto save = [&](const char* name, const juce::Image& image)
+        {
+            auto stream = directory.getChildFile(name).createOutputStream();
+            require(stream != nullptr, "create ink review image");
+            if (stream)
+            {
+                stream->setPosition(0); stream->truncate();
+                require(juce::PNGImageFormat().writeImageToStream(image, *stream), "write ink review image");
+            }
+        };
+        save("ink-settled.png", dry);
+        save("ink-arriving.png", arrival);
+        save("ink-stain.png", stained);
+        save("ink-low-quality.png", renderInk(p, {}, 128, 72));
+    }
+}
+}
+
+int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
     checkNeutralDefaults();
@@ -423,6 +557,7 @@ int main()
     checkDeterministicRendering();
     checkPreviewQualityConsistency();
     checkParameterState();
+    checkInkBloom(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

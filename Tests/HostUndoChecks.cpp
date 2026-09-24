@@ -352,11 +352,36 @@ void checkGuiCommitsAndParameters()
     require(std::abs(slider->getValue() - glow->convertFrom0to1(before)) < 0.001,
             "Host parameter undo did not update the GUI");
     parameterEdits.events.clear();
-    auto* presets = find<juce::ComboBox>(editor, [](auto& combo) { return combo.getNumItems() > 8; });
+    auto* presets = find<juce::ComboBox>(editor, [](auto& combo)
+    { return combo.getNumItems() > 8 && combo.getItemText(0) == "Classic CRT"; });
     require(presets != nullptr, "Preset selector was not found");
     presets->setSelectedItemIndex(0, juce::sendNotificationSync);
     parameterEdits.requireOneEdit();
     glow->removeListener(&parameterEdits);
+
+    auto* ink = processor.getAPVTS().getParameter("ink_amount");
+    auto* inkSlider = find<juce::Slider>(editor, [](auto& component)
+    { return component.getTitle() == "Ink blend"; });
+    require(inkSlider != nullptr, "Ink blend slider was not found");
+    auto* page = find<juce::ComboBox>(editor, [](auto& combo)
+    { return combo.getTitle() == "Design section"; });
+    page->setSelectedId(9, juce::sendNotificationSync);
+    EditLog inkEdits;
+    ink->addListener(&inkEdits);
+    const juce::MouseEvent inkMouse { juce::Desktop::getInstance().getMainMouseSource(), position,
+        juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        inkSlider, inkSlider, now, position, now, 1, false };
+    inkSlider->mouseDown(inkMouse);
+    inkSlider->setValue(0.65, juce::sendNotificationSync);
+    inkSlider->mouseUp(inkMouse);
+    require(inkEdits.events.size() >= 3 && inkEdits.events.front() == 'b'
+                && inkEdits.events.back() == 'e'
+                && std::count(inkEdits.events.begin(), inkEdits.events.end(), 'b') == 1
+                && std::count(inkEdits.events.begin(), inkEdits.events.end(), 'e') == 1,
+            "Ink slider drag did not use one host gesture");
+    ink->setValueNotifyingHost(0.0f);
+    require(inkSlider->getValue() == 0.0, "Host undo did not restore Ink blend in the GUI");
+    ink->removeListener(&inkEdits);
 }
 }
 

@@ -361,15 +361,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"line_spacing", 1}, "Line Spacing", 0.5f, 3.0f, startupDefaultValue("line_spacing", 1.2f)));
 
     // Append new effects so all retained parameter IDs and indices stay stable.
-    for (const auto& effect : creativeEffectDefinitions)
+    const auto appendCreativeParameter = [&params](const CreativeEffectDefinition& effect)
     {
         const juce::String group = effect.page == CreativeEffectPage::grade ? "Grade "
-                                 : effect.page == CreativeEffectPage::prism ? "Prism " : "Atmosphere ";
+                                 : effect.page == CreativeEffectPage::prism ? "Prism "
+                                 : effect.page == CreativeEffectPage::ink ? "Ink " : "Atmosphere ";
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID { effect.id, 1 }, group + effect.name,
             juce::NormalisableRange<float> { effect.minimum, effect.maximum },
             startupDefaultValue(effect.id, effect.defaultValue)));
-    }
+    };
+    for (size_t i = 0; i < originalCreativeEffectCount; ++i)
+        appendCreativeParameter(creativeEffectDefinitions[i]);
 
     // Appended, never inserted among existing automation IDs. Discrete values
     // select persisted content snapshots for host undo/redo, not live typing.
@@ -377,6 +380,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
         juce::ParameterID { "content_revision", 1 }, "Content edit", 0, maximumContentRevision, 0));
     params.push_back(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID { "script_revision", 1 }, "Script edit", 0, maximumContentRevision, 0));
+    for (size_t i = originalCreativeEffectCount; i < creativeEffectDefinitions.size(); ++i)
+        appendCreativeParameter(creativeEffectDefinitions[i]);
     return { params.begin(), params.end() };
 }
 

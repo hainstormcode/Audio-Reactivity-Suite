@@ -188,7 +188,12 @@ void LyricManager::syncToState()
     if (next.isEquivalentTo(state))
         return;
     if (!editChanged && onEditBegin)
-        onEditBegin();
+    {
+        bool scriptChanged = next.getNumChildren() != state.getNumChildren();
+        for (int i = 0; !scriptChanged && i < next.getNumChildren(); ++i)
+            scriptChanged = next.getChild(i).getProperty("text") != state.getChild(i).getProperty("text");
+        onEditBegin(scriptChanged);
+    }
     editChanged = true;
     state = next;
     stateVersion.fetch_add(1);

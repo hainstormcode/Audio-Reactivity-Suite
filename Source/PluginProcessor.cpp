@@ -18,12 +18,15 @@ juce::ValueTree restoreParameterTree(const juce::XmlElement& xml)
             parameter.setProperty("value", effect.defaultValue, nullptr);
             state.appendChild(parameter, nullptr);
         }
-    if (!state.getChildWithProperty("id", "content_revision").isValid())
+    for (const auto* id : { "content_revision", "script_revision" })
     {
-        juce::ValueTree revision("PARAM");
-        revision.setProperty("id", "content_revision", nullptr);
-        revision.setProperty("value", 0, nullptr);
-        state.appendChild(revision, nullptr);
+        if (!state.getChildWithProperty("id", id).isValid())
+        {
+            juce::ValueTree revision("PARAM");
+            revision.setProperty("id", id, nullptr);
+            revision.setProperty("value", 0, nullptr);
+            state.appendChild(revision, nullptr);
+        }
     }
     return state;
 }
@@ -36,8 +39,9 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
 {
     contentHistory.emplace(0, captureContent());
     parameters.addParameterListener("content_revision", this);
+    parameters.addParameterListener("script_revision", this);
     lyricManager.onBeforeEdit = [this] { applyPendingContentEdit(); };
-    lyricManager.onEditBegin = [this] { beginContentEdit(); };
+    lyricManager.onEditBegin = [this](bool scriptChanged) { beginContentEdit(scriptChanged); };
     lyricManager.onEditEnd = [this] { endContentEdit(); };
     startTimerHz(30); // Host undo also works while the editor is closed.
 }
@@ -46,7 +50,9 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
 {
     stopTimer();
     parameters.removeParameterListener("content_revision", this);
-    lyricManager.onBeforeEdit = lyricManager.onEditBegin = lyricManager.onEditEnd = nullptr;
+    parameters.removeParameterListener("script_revision", this);
+    lyricManager.onBeforeEdit = lyricManager.onEditEnd = nullptr;
+    lyricManager.onEditBegin = nullptr;
 }
 
 juce::ValueTree LyricVSTAudioProcessor::captureContent() const
@@ -57,16 +63,30 @@ juce::ValueTree LyricVSTAudioProcessor::captureContent() const
     return content;
 }
 
-void LyricVSTAudioProcessor::beginContentEdit()
+int LyricVSTAudioProcessor::readContentRevision() const
+{
+    return juce::roundToInt(juce::jmax(parameters.getRawParameterValue("content_revision")->load(),
+                                      parameters.getRawParameterValue("script_revision")->load()));
+}
+
+void LyricVSTAudioProcessor::beginContentEdit(bool scriptEdit)
 {
     publishingContent.store(true);
-    parameters.getParameter("content_revision")->beginChangeGesture();
+    // Some hosts merge adjacent edits to the same parameter even when each
+    // has its own begin/end gesture. Alternate ONLY script commits between
+    // two real revision channels, preserving all ordinary parameter gestures.
+    const bool useScriptChannel = scriptEdit
+        && parameters.getRawParameterValue("content_revision")->load()
+             > parameters.getRawParameterValue("script_revision")->load();
+    activeContentParameter = parameters.getParameter(useScriptChannel ? "script_revision" : "content_revision");
+    activeContentParameter->beginChangeGesture();
 }
 
 void LyricVSTAudioProcessor::endContentEdit()
 {
     const juce::ScopedLock lock(contentLock);
-    auto* parameter = parameters.getParameter("content_revision");
+    auto* parameter = activeContentParameter;
+    jassert(parameter != nullptr);
     if (nextContentRevision <= maximumContentRevision)
     {
         currentContentRevision = nextContentRevision++;
@@ -74,16 +94,24 @@ void LyricVSTAudioProcessor::endContentEdit()
         parameter->setValueNotifyingHost(parameter->convertTo0to1((float)currentContentRevision));
     }
     parameter->endChangeGesture();
+    activeContentParameter = nullptr;
     publishingContent.store(false);
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
 }
 
-void LyricVSTAudioProcessor::parameterChanged(const juce::String&, float value)
+void LyricVSTAudioProcessor::parameterChanged(const juce::String& id, float value)
 {
     // Host callbacks may arrive on the audio thread. Never parse XML, lock a
     // journal, mutate script widgets, or echo a gesture back from this callback.
     if (!publishingContent.load())
-        requestedContentRevision.store(juce::roundToInt(value));
+    {
+        // Undoing one channel exposes the previous revision in the other.
+        // Use the callback's value because APVTS may still be updating its raw
+        // value. The highest live revision always names the current snapshot.
+        const auto other = parameters.getRawParameterValue(
+            id == "content_revision" ? "script_revision" : "content_revision")->load();
+        requestedContentRevision.store(juce::roundToInt(juce::jmax(value, other)));
+    }
 }
 
 void LyricVSTAudioProcessor::applyPendingContentEdit()
@@ -112,7 +140,7 @@ void LyricVSTAudioProcessor::setCustomFontPath(const juce::String& path)
 void LyricVSTAudioProcessor::restoreContentHistory(const juce::XmlElement* xml)
 {
     contentHistory.clear();
-    currentContentRevision = juce::roundToInt(parameters.getRawParameterValue("content_revision")->load());
+    currentContentRevision = readContentRevision();
     nextContentRevision = currentContentRevision + 1;
     if (xml != nullptr)
     {
@@ -347,6 +375,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     // select persisted content snapshots for host undo/redo, not live typing.
     params.push_back(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID { "content_revision", 1 }, "Content edit", 0, maximumContentRevision, 0));
+    params.push_back(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID { "script_revision", 1 }, "Script edit", 0, maximumContentRevision, 0));
     return { params.begin(), params.end() };
 }
 

@@ -244,10 +244,12 @@ void checkPublishedParameters(LyricVSTAudioProcessor& processor)
         "film_grain", "light_leak", "light_leak_hue", "line_spacing"
     };
     const auto& parameters = processor.getParameters();
-    require(parameters.size() == (int)(expectedIDs.size() + creativeEffectDefinitions.size() + 1),
+    require(parameters.size() == (int)(expectedIDs.size() + creativeEffectDefinitions.size() + 2),
             "The processor's retained and new creative parameters are incomplete");
-    require(processor.getAPVTS().getParameter("content_revision")->getParameterIndex() == parameters.size() - 1,
+    require(processor.getAPVTS().getParameter("content_revision")->getParameterIndex() == 50,
             "Content edit parameter was not appended after existing parameters");
+    require(processor.getAPVTS().getParameter("script_revision")->getParameterIndex() == 51,
+            "Script edit parameter was not appended after the existing content parameter");
     for (int index = 0; index < (int)expectedIDs.size(); ++index)
     {
         auto* parameter = dynamic_cast<juce::AudioProcessorParameterWithID*>(parameters[index]);

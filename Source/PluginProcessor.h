@@ -70,7 +70,9 @@ private:
     std::atomic<bool> publishingContent { false };
     int currentContentRevision = 0;
     int nextContentRevision = 1;
-    void beginContentEdit();
+    juce::RangedAudioParameter* activeContentParameter = nullptr;
+    void beginContentEdit(bool scriptEdit = false);
+    int readContentRevision() const;
     void endContentEdit();
     juce::ValueTree captureContent() const;
     void restoreContentHistory(const juce::XmlElement* history);

@@ -30,6 +30,170 @@ Type* find(juce::Component& root, Predicate predicate)
     return nullptr;
 }
 
+float currentRevision(LyricVSTAudioProcessor& processor)
+{
+    return juce::jmax(processor.getAPVTS().getParameter("content_revision")->getValue(),
+                     processor.getAPVTS().getParameter("script_revision")->getValue());
+}
+
+void selectRevision(LyricVSTAudioProcessor& processor, float value)
+{
+    processor.getAPVTS().getParameter("content_revision")->setValueNotifyingHost(value);
+    processor.getAPVTS().getParameter("script_revision")->setValueNotifyingHost(0.0f);
+}
+
+// Deliberately emulate the host policy that caused the report: adjacent
+// gestures on one parameter merge until a different parameter is edited.
+struct MergingHost final : juce::AudioProcessorParameter::Listener
+{
+    struct Edit { int index; float before, after; };
+    LyricVSTAudioProcessor& processor;
+    std::vector<Edit> history;
+    size_t cursor = 0;
+    float before = 0.0f;
+    bool restoring = false;
+    explicit MergingHost(LyricVSTAudioProcessor& p) : processor(p)
+    {
+        for (auto* parameter : processor.getParameters()) parameter->addListener(this);
+    }
+    ~MergingHost() override
+    {
+        for (auto* parameter : processor.getParameters()) parameter->removeListener(this);
+    }
+    void parameterValueChanged(int, float) override {}
+    void parameterGestureChanged(int index, bool starting) override
+    {
+        if (restoring) throw std::runtime_error("Undo echoed a gesture to the host");
+        const float value = processor.getParameters()[index]->getValue();
+        if (starting) { before = value; return; }
+        if (before == value) return;
+        history.resize(cursor);
+        if (!history.empty() && history.back().index == index)
+            history.back().after = value;
+        else
+            history.push_back({ index, before, value });
+        cursor = history.size();
+    }
+    void undo()
+    {
+        require(cursor > 0, "Host undo stack is empty");
+        const auto& edit = history[--cursor];
+        restoring = true;
+        processor.getParameters()[edit.index]->setValueNotifyingHost(edit.before);
+        processor.applyPendingContentEdit();
+        restoring = false;
+    }
+    void redo()
+    {
+        require(cursor < history.size(), "Host redo stack is empty");
+        const auto& edit = history[cursor++];
+        restoring = true;
+        processor.getParameters()[edit.index]->setValueNotifyingHost(edit.after);
+        processor.applyPendingContentEdit();
+        restoring = false;
+    }
+};
+
+void checkConsecutiveScriptCommits()
+{
+    LyricVSTAudioProcessor processor;
+    LyricVSTAudioProcessorEditor editor(processor);
+    MergingHost host(processor);
+    auto& manager = processor.getLyricManager();
+    auto* script = find<LyricLineEditorComponent>(editor, [](auto&) { return true; });
+    std::vector<float> visualBefore;
+    for (int index = 0; index < 50; ++index) visualBefore.push_back(processor.getParameters()[index]->getValue());
+    const auto append = [&](const juce::String& text)
+    {
+        auto* field = find<juce::TextEditor>(*script, [](auto& candidate) { return candidate.getTitle() == "New lyric lines"; });
+        require(field != nullptr, "New lyric field not found");
+        field->setText(text, false);
+        script->commitPendingText();
+    };
+    append("first addition");
+    append("second addition");
+    juce::MemoryBlock twoLaneState;
+    processor.getStateInformation(twoLaneState);
+    LyricVSTAudioProcessor reloaded;
+    reloaded.setStateInformation(twoLaneState.getData(), (int)twoLaneState.getSize());
+    require(reloaded.getLyricManager().getNumEvents() == 2, "Reload lost the active second revision channel");
+    auto* reloadChannel = reloaded.getAPVTS().getParameter("script_revision");
+    const auto reloadAfter = reloadChannel->getValue();
+    reloadChannel->setValueNotifyingHost(0.0f);
+    reloaded.applyPendingContentEdit();
+    require(reloaded.getLyricManager().getNumEvents() == 1, "Reloaded undo skipped the first script addition");
+    reloadChannel->setValueNotifyingHost(reloadAfter);
+    reloaded.applyPendingContentEdit();
+    require(reloaded.getLyricManager().getNumEvents() == 2, "Reloaded redo failed on second revision channel");
+    append("third addition");
+    require(host.history.size() == 3, "Consecutive script commits merged into one host undo point");
+    host.undo();
+    require(manager.getNumEvents() == 2 && manager.getEvents().back().text == "second addition",
+            "Undo did not remove only the most recent text addition");
+    host.undo();
+    require(manager.getNumEvents() == 1 && manager.getEvents()[0].text == "first addition", "Second undo lost the first saved addition");
+    host.undo();
+    require(manager.getNumEvents() == 0, "Third undo did not reach the blank script");
+    host.redo(); host.redo(); host.redo();
+    require(manager.getNumEvents() == 3, "Redo failed across alternating script channels");
+    host.undo();
+    editor.timerCallback();
+    append("new branch");
+    host.undo();
+    require(manager.getNumEvents() == 2, "Undo on a new script branch restored the wrong revision");
+    host.redo();
+    require(manager.getEvents().back().text == "new branch", "Redo restored the abandoned branch");
+    editor.timerCallback();
+    const auto savedCount = host.history.size();
+    for (const auto* text : { "first saved replacement", "second saved replacement" })
+    {
+        auto* field = find<juce::TextEditor>(*script, [&](auto& candidate)
+        {
+            return candidate.getText() == manager.getEvents()[0].text;
+        });
+        require(field != nullptr, "Existing lyric row missing");
+        field->setText(text, false);
+        script->commitPendingText();
+    }
+    require(host.history.size() == savedCount + 2, "Consecutive saved edits to one row merged");
+    host.undo();
+    require(manager.getEvents()[0].text == "first saved replacement", "Undo skipped the previous saved text in one row");
+    host.redo();
+    for (int index = 0; index < 50; ++index)
+        require(processor.getParameters()[index]->getValue() == visualBefore[(size_t)index],
+                "Script undo changed a visual parameter");
+
+    // Ordinary parameter gestures deliberately keep their existing host merge
+    // policy. The script fix must not impose new boundaries on those edits.
+    auto* glow = processor.getAPVTS().getParameter("glow");
+    const auto count = host.history.size();
+    for (float value : { 0.4f, 0.8f })
+    {
+        glow->beginChangeGesture(); glow->setValueNotifyingHost(value); glow->endChangeGesture();
+    }
+    require(host.history.size() == count + 1, "The script fix changed ordinary parameter undo grouping");
+    const auto beforeParameterUndo = manager.state.createCopy();
+    host.undo();
+    require(manager.state.isEquivalentTo(beforeParameterUndo), "Parameter undo unexpectedly altered the script");
+
+    editor.timerCallback();
+    append("paste line one\npaste line two");
+    append("next paste one\nnext paste two");
+    require(manager.getNumEvents() == 7, "Pasted script was not committed");
+    host.undo();
+    require(manager.getNumEvents() == 5, "Consecutive pastes merged their host undo points");
+    host.undo();
+    require(manager.getNumEvents() == 3, "One paste was split into multiple undo points");
+    EditLog scriptOnly;
+    auto* scriptChannel = processor.getAPVTS().getParameter("script_revision");
+    scriptChannel->addListener(&scriptOnly);
+    manager.updateTiming(0, 1.0);
+    manager.updateTiming(0, 2.0);
+    processor.setCustomFontPath("/private/tmp/unchanged-undo-route.ttf");
+    require(scriptOnly.events.empty(), "Script-only boundary fix altered timing or font-path edit routing");
+    scriptChannel->removeListener(&scriptOnly);
+}
+
 void checkContentHistory()
 {
     LyricVSTAudioProcessor processor;
@@ -38,10 +202,12 @@ void checkContentHistory()
     require(revision != nullptr, "Missing host-visible content revision");
     EditLog edits;
     revision->addListener(&edits);
+    auto* scriptRevision = processor.getAPVTS().getParameter("script_revision");
+    scriptRevision->addListener(&edits);
     const auto selectRevision = [&](float value)
     {
         // The wrapper delivers host parameter edits without GUI gestures.
-        revision->setValueNotifyingHost(value);
+        ::selectRevision(processor, value);
         edits.events.clear();
         processor.applyPendingContentEdit();
         require(edits.events.empty(), "Restoring a host edit echoed it back to the host");
@@ -55,10 +221,10 @@ void checkContentHistory()
     }
     edits.requireOneEdit();
     const auto original = manager.state.createCopy();
-    const float originalRevision = revision->getValue();
+    const float originalRevision = currentRevision(processor);
     require(manager.splitWords(), "Multi-word script was not split");
     edits.requireOneEdit();
-    const float splitRevision = revision->getValue();
+    const float splitRevision = currentRevision(processor);
     require(manager.getNumEvents() == 4 && manager.getEvents()[0].text == "Hello,"
                 && manager.getEvents()[2].text == "world!", "Split lost words or punctuation");
     require(manager.getEvents()[0].startTime < 0.0 && manager.getEvents()[3].startTime == 5.0,
@@ -69,12 +235,12 @@ void checkContentHistory()
     require(manager.state.isEquivalentTo(original), "Host undo failed to restore script and timing");
     selectRevision(splitRevision);
     require(manager.state.isEquivalentTo(split), "Host redo failed to restore split script");
-    revision->setValueNotifyingHost(originalRevision);
+    ::selectRevision(processor, originalRevision);
     edits.events.clear(); // Start a fresh edit before the undo timer gets a turn.
     manager.updateEventText(0, "a different branch");
     require(manager.getNumEvents() == 2, "Fresh edit raced ahead of pending host undo");
     edits.requireOneEdit();
-    const float branchRevision = revision->getValue();
+    const float branchRevision = currentRevision(processor);
     require(branchRevision != splitRevision, "Editing after undo reused a prior revision ID");
     selectRevision(splitRevision);
     require(manager.state.isEquivalentTo(split), "A later edit overwrote the older redo branch");
@@ -84,39 +250,43 @@ void checkContentHistory()
     LyricVSTAudioProcessor loaded;
     loaded.setStateInformation(saved.getData(), (int)saved.getSize());
     auto* loadedRevision = loaded.getAPVTS().getParameter("content_revision");
-    loadedRevision->setValueNotifyingHost(originalRevision);
+    ::selectRevision(loaded, originalRevision);
     loaded.applyPendingContentEdit();
     require(loaded.getLyricManager().state.isEquivalentTo(original), "Project reload lost content undo snapshots");
-    loadedRevision->setValueNotifyingHost(branchRevision);
+    ::selectRevision(loaded, branchRevision);
     loaded.applyPendingContentEdit();
     require(loaded.getLyricManager().getEvents()[0].text == "a different branch", "Project reload lost branched history");
 
     auto legacy = juce::AudioProcessor::getXmlFromBinary(saved.getData(), (int)saved.getSize());
     legacy->removeChildElement(legacy->getChildByName("ContentHistory"), true);
     auto* legacyParameters = legacy->getChildByName("PARAMETERS");
-    for (auto* child = legacyParameters->getFirstChildElement(); child != nullptr; child = child->getNextElement())
-        if (child->getStringAttribute("id") == "content_revision")
+    for (auto* child = legacyParameters->getFirstChildElement(); child != nullptr;)
+    {
+        auto* next = child->getNextElement();
+        if (child->getStringAttribute("id") == "content_revision" || child->getStringAttribute("id") == "script_revision")
         {
             legacyParameters->removeChildElement(child, true);
-            break;
         }
+        child = next;
+    }
     juce::MemoryBlock legacyData;
     juce::AudioProcessor::copyXmlToBinary(*legacy, legacyData);
     loaded.setStateInformation(legacyData.getData(), (int)legacyData.getSize());
     require(loadedRevision->getValue() == 0.0f && loaded.getLyricManager().state.isEquivalentTo(split),
             "Legacy project did not seed a fresh history from its own script");
     loaded.getLyricManager().updateEventText(0, "legacy edit");
-    loadedRevision->setValueNotifyingHost(0.0f);
+    ::selectRevision(loaded, 0.0f);
     loaded.applyPendingContentEdit();
     require(loaded.getLyricManager().state.isEquivalentTo(split), "Undo after loading a legacy project restored unrelated history");
 
-    const float beforeFont = revision->getValue();
+    const float beforeFont = currentRevision(processor);
     processor.setCustomFontPath("/private/tmp/example-font.ttf");
     edits.requireOneEdit();
     selectRevision(beforeFont);
     require(processor.getAPVTS().state.getProperty("custom_font_path").toString().isEmpty(),
             "Host undo failed to restore custom font selection");
     revision->removeListener(&edits);
+    scriptRevision->removeListener(&edits);
 }
 
 void checkGuiCommitsAndParameters()
@@ -130,6 +300,8 @@ void checkGuiCommitsAndParameters()
     auto* revision = processor.getAPVTS().getParameter("content_revision");
     EditLog edits;
     revision->addListener(&edits);
+    auto* scriptRevision = processor.getAPVTS().getParameter("script_revision");
+    scriptRevision->addListener(&edits);
     require(row != nullptr, "Script field was not found");
     for (const auto* text : { "first keystrokes", "finished saved line" })
     {
@@ -142,18 +314,19 @@ void checkGuiCommitsAndParameters()
     edits.requireOneEdit();
     script->commitPendingText();
     require(edits.events.empty(), "Saving unchanged text generated a second undo step");
-    const float beforeSplit = revision->getValue();
+    const float beforeSplit = currentRevision(processor);
     auto* split = find<juce::TextButton>(*script, [](auto& button) { return button.getButtonText() == "Split words"; });
     require(split != nullptr && split->isVisible(), "Split words button was not found");
     split->onClick();
     edits.requireOneEdit();
     require(manager.getNumEvents() == 3, "Word split button did not split the saved line");
-    revision->setValueNotifyingHost(beforeSplit);
+    ::selectRevision(processor, beforeSplit);
     edits.events.clear();
     processor.applyPendingContentEdit(); // processor timer may run before the editor timer
     editor.timerCallback();
     require(script->getNumEventRows() == 1, "Host undo left stale split rows in the open editor");
     revision->removeListener(&edits);
+    scriptRevision->removeListener(&edits);
 
     auto* glow = processor.getAPVTS().getParameter("glow");
     EditLog parameterEdits;
@@ -193,6 +366,7 @@ int main()
     try
     {
         checkContentHistory();
+        checkConsecutiveScriptCommits();
         checkGuiCommitsAndParameters();
         std::cout << "Host gestures, script commit grouping, split/undo/redo, branches, persistence and parameter undo passed\n";
         return 0;

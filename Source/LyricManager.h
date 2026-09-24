@@ -34,7 +34,8 @@ public:
         ~ScopedEdit() { owner.endEdit(); }
         LyricManager& owner;
     };
-    std::function<void()> onBeforeEdit, onEditBegin, onEditEnd;
+    std::function<void()> onBeforeEdit, onEditEnd;
+    std::function<void(bool scriptChanged)> onEditBegin;
     int getFirstUnassignedIndex() const;
     
     const std::vector<LyricEvent>& getEvents() const { return events; }

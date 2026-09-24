@@ -732,14 +732,30 @@ private:
         processor.setPlayHead(nullptr);
         std::cout << "Passed: timing glow, initial arm, playback stop, missing transport, and rearming\n";
 
-        closeEditorWithOverlay("Library", false);
-        createEditor();
-        closeEditorWithOverlay("Save as", true);
-        // The Save overlay dismissal queues work. Drain it after its editor has gone.
+        auto* library = findComponent<juce::TextButton>(*editor, [](auto& button)
+        {
+            return button.getButtonText() == "Library";
+        });
+        require(library != nullptr, "Library button is missing");
+        library->onClick();
+        auto* list = findComponent<juce::ListBox>(*editor, [](auto&) { return true; });
+        require(list != nullptr, "Preset library did not open");
+        list->getParentComponent()->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
         schedule([this]
         {
-            std::cout << "Passed: editor shutdown with open and dismissing preset overlays\n";
-            finish(0);
+            editor->timerCallback();
+            auto* renderer = findComponent<CrtRenderer>(*editor, [](auto&) { return true; });
+            require(renderer != nullptr && renderer->isVisible(),
+                    "Preview did not return after closing the preset library");
+            closeEditorWithOverlay("Library", false);
+            createEditor();
+            closeEditorWithOverlay("Save as", true);
+            // Drain the queued dismissal after its editor has gone.
+            schedule([this]
+            {
+                std::cout << "Passed: hover help, modal visibility, restoration, and safe teardown\n";
+                finish(0);
+            });
         });
     }
 
@@ -763,9 +779,44 @@ private:
         require(overlay != nullptr && overlay->getParentComponent() == editor.get(),
                 "Preset library is not owned by an editor overlay");
         checkComponentUiText(*overlay);
+        auto* renderer = findComponent<CrtRenderer>(*editor, [](auto&) { return true; });
+        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
+        require(renderer != nullptr && welcome != nullptr, "Preview components are missing");
+        for (int refresh = 0; refresh < 3; ++refresh)
+        {
+            editor->timerCallback();
+            editor->resized();
+            require(!renderer->isVisible() && !welcome->isVisible(),
+                    "Editor refresh restored the native preview over the preset dialog");
+        }
+        require(overlay->getBounds() == editor->getLocalBounds(),
+                "Preset overlay does not cover the resized editor");
+        require(findComponent<juce::TooltipWindow>(*editor, [](auto&) { return true; }) == nullptr,
+                "Floating tooltip windows are still enabled");
+        juce::Component scope, outside, child;
+        juce::TextButton control;
+        scope.addChildComponent(control);
+        control.addChildComponent(child);
+        control.setTooltip("Helpful description");
+        HoverHelp help;
+        scope.addChildComponent(help);
+        help.setDefaultText("Default help");
+        help.updateFor(&child);
+        require(help.getDescription() == "Helpful description", "Hover help did not update its text");
+        help.updateFor(nullptr);
+        require(help.getDescription() == "Default help", "Hover help retained stale control text");
+        require(HoverHelp::textFor(&child, scope) == "Helpful description",
+                "Hover help cannot resolve a control through its child component");
+        require(HoverHelp::textFor(&outside, scope).isEmpty()
+                    && HoverHelp::textFor(nullptr, scope).isEmpty(),
+                "Hover help includes unrelated windows");
         if (queueDismissal)
+        {
             require(overlay->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),
                     "Preset overlay did not handle Escape");
+            editor->timerCallback();
+            require(!renderer->isVisible(), "Preview appeared during deferred modal dismissal");
+        }
 
         editor.reset();
         require(overlay == nullptr, "Preset overlay survived its editor's destruction");

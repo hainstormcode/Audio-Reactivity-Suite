@@ -5,6 +5,7 @@
 #include "VideoExporter.h"
 #include "CrtRenderer.h"
 #include "LyricTextEditor.h"
+#include "HoverHelp.h"
 
 #include <memory>
 
@@ -65,7 +66,7 @@ private:
     juce::Label stateLabel;
     juce::Label stateDetailLabel;
     juce::Label settingsSummary;
-    juce::Label qualityHint;
+    HoverHelp qualityHint;
 
     juce::ComboBox resolutionBox;
     juce::Label resolutionLabel;

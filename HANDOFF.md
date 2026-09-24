@@ -221,6 +221,9 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ## PluginEditor — UI Layout and Flow
 
+- Hover descriptions use `HoverHelp`, a small fixed text area beneath the preview instead of floating tooltip windows. Child controls inherit their nearest tooltip; unrelated windows are excluded. Preset dialogs have their own help area below the still preview, and export uses its settings hint area.
+- Preview visibility is centralized and excludes the entire lifetime of a preset overlay, including deferred dismissal, timer refreshes, and resizing. This prevents the native preview surface from covering Library or Save as; closing the dialog restores the preview.
+
 ### Layout
 - Default size: 1280x820, resizable from 760x620 to 3280x2340; editor size is restored from project state
 - `LyricLookAndFeel` and the shared `LyricTheme` palette provide charcoal surfaces, lavender accents, restrained borders, consistent rounded controls, and visible keyboard focus

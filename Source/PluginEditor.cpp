@@ -309,6 +309,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // Status
     addAndMakeVisible(statusLabel);
+    addAndMakeVisible(hoverHelp);
+    hoverHelp.setDefaultText("Hover over a control to learn what it does.");
     statusLabel.setText("Add lyrics to begin",
                        juce::dontSendNotification);
     statusLabel.setJustificationType(juce::Justification::centredLeft);
@@ -458,6 +460,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             }
             buildFlatList();
 
+            addAndMakeVisible(hoverHelp);
             if (saveMode)
             {
                 addAndMakeVisible(nameEditor);
@@ -771,6 +774,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             previewBounds = juce::Rectangle<int>(detail.getX(), detail.getY() + (saveMode ? 121 : 92),
                                                  detail.getWidth(), previewHeight);
             const int actionY = panel.getBottom() - 50;
+            hoverHelp.setBounds(detail.getX(), previewBounds.getBottom() + 30, detail.getWidth(), 46);
             if (saveMode)
             {
                 nameEditor.setBounds(detail.getX(), detail.getY() + 24, detail.getWidth(), 42);
@@ -782,7 +786,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
                 closeBtn.setBounds(panel.getRight() - 98, panel.getY() + 24, 72, 32);
                 presetSourceLabel.setBounds(detail.withHeight(16));
                 presetNameLabel.setBounds(detail.getX(), detail.getY() + 25, detail.getWidth(), 54);
-                createdLabel.setBounds(detail.getX(), previewBounds.getBottom() + 39, detail.getWidth(), 22);
+                createdLabel.setBounds(detail.getX(), previewBounds.getBottom() + 78, detail.getWidth(), 22);
                 openInFinderBtn.setBounds(panel.getRight() - 288, actionY, 124, 34);
                 loadPresetBtn.setBounds(panel.getRight() - 154, actionY, 128, 34);
                 placeholderLabel.setBounds(detail);
@@ -898,6 +902,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
         bool confirmationPending = false;
         juce::Image previewImage;
         juce::Rectangle<int> previewBounds;
+        HoverHelp hoverHelp;
 
         juce::Rectangle<int> getPanelBounds() const
         {
@@ -1031,7 +1036,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
     presetOverlay = std::move(dialogOwner);
     dialog->setBounds(getLocalBounds());
     dialog->setWantsKeyboardFocus(true);
-    crtRenderer.setVisible(false);
+    updatePreviewVisibility();
     addAndMakeVisible(dialog);
     dialog->toFront(true);
     dialog->focusInitialControl();
@@ -1117,6 +1122,9 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
 void LyricVSTAudioProcessorEditor::resized()
 {
     auto bounds = getLocalBounds();
+    if (presetOverlay != nullptr)
+        presetOverlay->setBounds(bounds);
+    hoverHelp.setVisible(!showExportPanel && presetOverlay == nullptr);
     const auto regions = makeEditorRegions(bounds, compactDesignPage);
     scriptTabButton.setVisible(!previewFullscreen && !showExportPanel && regions.compact);
     designTabButton.setVisible(!previewFullscreen && !showExportPanel && regions.compact);
@@ -1127,6 +1135,7 @@ void LyricVSTAudioProcessorEditor::resized()
         fullscreenButton.setVisible(true);
         crtRenderer.setBounds(fitSixteenByNine(bounds.reduced(24, 54)));
         previewWelcome.setBounds(crtRenderer.getBounds());
+        hoverHelp.setBounds(24, getHeight() - 50, getWidth() - 48, 44);
         fullscreenButton.setBounds(bounds.getWidth() - 112, 14, 96, 32);
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
@@ -1235,6 +1244,7 @@ void LyricVSTAudioProcessorEditor::resized()
 
     auto previewContent = cardContent(regions.previewCard, 10);
     auto meterBounds = previewContent.removeFromBottom(22);
+    hoverHelp.setBounds(previewContent.removeFromBottom(46));
     previewContent.removeFromBottom(7);
     const auto stageBounds = fitSixteenByNine(previewContent);
     crtRenderer.setBounds(stageBounds);
@@ -1267,8 +1277,12 @@ void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
 void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
 {
     const bool empty = processor.getLyricManager().getEvents().empty();
-    crtRenderer.setVisible(!showExportPanel && !empty);
-    previewWelcome.setVisible(!showExportPanel && empty);
+    // Native preview surfaces must stay hidden for the entire overlay lifetime,
+    // including timer refreshes and its deferred dismissal.
+    const bool unobstructed = !showExportPanel && presetOverlay == nullptr;
+    crtRenderer.setVisible(unobstructed && !empty);
+    previewWelcome.setVisible(unobstructed && empty);
+    hoverHelp.setVisible(unobstructed);
 }
 
 void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)

@@ -100,9 +100,9 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     configureLabel(settingsSummary, {}, 11.0f, LyricTheme::muted,
                    juce::Justification::centredRight);
     settingsSummary.setTitle("Output video summary");
-    configureLabel(qualityHint,
-                   "Higher resolution and frame rate take longer to render. Preview quality does not affect export.",
-                   11.0f, LyricTheme::muted);
+    addAndMakeVisible(qualityHint);
+    qualityHint.setDefaultText(
+        "Higher resolution and frame rate take longer to render. Preview quality does not affect export.");
 
     auto configureFieldLabel = [&configureLabel](juce::Label& label, const juce::String& text)
     {

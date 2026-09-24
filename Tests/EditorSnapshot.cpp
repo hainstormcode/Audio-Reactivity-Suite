@@ -136,6 +136,10 @@ int main(int argc, char* argv[])
     editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f);
     juce::Thread::sleep(500);
     editor.timerCallback();
+    if (scenario == "hover")
+        for (auto* child : editor.getChildren())
+            if (auto* help = dynamic_cast<HoverHelp*>(child))
+                help->setDefaultText("Choose which part of the look to edit. All sections affect the same preview.");
     const auto image = editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f);
 
     auto stream = output.createOutputStream();

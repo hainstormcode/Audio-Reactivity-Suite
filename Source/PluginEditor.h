@@ -9,6 +9,7 @@
 #include "LyricLineEditor.h"
 #include "LyricLookAndFeel.h"
 #include "PreviewWelcome.h"
+#include "HoverHelp.h"
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
 {
@@ -45,7 +46,7 @@ public:
 private:
     LyricVSTAudioProcessor& processor;
     LyricLookAndFeel lookAndFeel;
-    juce::TooltipWindow tooltipWindow{this, 700};
+    HoverHelp hoverHelp;
 
     // Top panel: CRT preview + lyrics input
     LyricLineEditorComponent lyricEditor;
@@ -155,7 +156,6 @@ private:
     void openPresetDialog(bool saveMode);
     void setTimingArmed(bool armed);
     void updatePreviewVisibility();
-    void showCrt() { crtRenderer.setVisible(true); }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessorEditor)
 };

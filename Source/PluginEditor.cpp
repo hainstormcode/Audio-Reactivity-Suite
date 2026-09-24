@@ -201,7 +201,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
             lastLyricText = events.empty() ? juce::String{}
                 : events[juce::jlimit(0, (int)events.size() - 1, selected)].text;
             crtRenderer.setLyricText(lastLyricText.isEmpty() && events.empty()
-                                       ? "LyricVST" : lastLyricText);
+                                       ? "lyricVST" : lastLyricText);
         }
         repaint();
     };
@@ -671,7 +671,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             }
             else
             {
-                createdLabel.setText("Included with LyricVST", juce::dontSendNotification);
+                createdLabel.setText("Included with lyricVST", juce::dontSendNotification);
                 createdLabel.setVisible(true);
                 openInFinderBtn.setVisible(false);
             }
@@ -1059,7 +1059,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(LyricTheme::text);
     g.setFont(juce::FontOptions(17.5f, juce::Font::bold));
-    g.drawText("LYRIC//VST", 47, 11, 150, 22, juce::Justification::centredLeft, false);
+    g.drawText("lyricVST", 47, 11, 150, 22, juce::Justification::centredLeft, false);
     g.setColour(LyricTheme::muted);
     g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
     g.drawText("HAINSTORM", 47, 33, 150, 16,
@@ -1478,7 +1478,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         else if (!events.empty())
             crtRenderer.setLyricText(events[0].text);
         else
-            crtRenderer.setLyricText("LyricVST");
+            crtRenderer.setLyricText("lyricVST");
     }
 
     if (exportPanel.isExportActive())

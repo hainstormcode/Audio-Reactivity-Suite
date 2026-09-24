@@ -29,11 +29,11 @@ juce_add_plugin(LyricVST
     PLUGIN_MANUFACTURER_CODE "HAIN"
     PLUGIN_CODE "LYV2"
     FORMATS VST3 AU
-    # The visible name is independent of the V2 bundle filename/ID, so the
-    # original LyricVST installation and existing V2 projects remain intact.
-    PLUGIN_NAME "LyricVST"
-    DESCRIPTION "LyricVST"
-    PRODUCT_NAME "LyricVSTv2"
+    # Keep the existing V2 identity for saved DAW projects; the shipping name
+    # no longer needs a suffix now that the original plugin has been retired.
+    PLUGIN_NAME "lyricVST"
+    DESCRIPTION "lyricVST"
+    PRODUCT_NAME "lyricVST"
 )
 
 target_sources(LyricVST PRIVATE

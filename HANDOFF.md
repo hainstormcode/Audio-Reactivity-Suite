@@ -1,4 +1,4 @@
-# LyricVST — Full Handoff Document
+# lyricVST — Full Handoff Document
 
 ## Project Overview
 A JUCE-based VST3/AU plugin that displays lyric text on a CRT-styled preview with audio-reactive visuals, allows recording timing via down arrow during playback, and renders a matching video during the DAW's own offline audio bounce. Built with C++20, JUCE 8.0.6, and FFmpeg on macOS.
@@ -33,15 +33,15 @@ lyric_vst/
 - **CMake 3.22+**, policy CMP0177 NEW, `LANGUAGES C CXX`, C++20
 - **JUCE 8.0.6** via `FetchContent` (JUCE 7 did not compile on macOS 26)
 - **Plugin formats:** VST3 + AU
-- **Shipping product:** `LyricVSTv2` by Hainstorm (`com.hainstorm.LyricVSTv2`, plugin code `LYV2`), intentionally distinct from the original `LyricVST`
-- **Visible branding:** `PLUGIN_NAME` is `LyricVST`, with the `LYRIC//VST` wordmark. The V2 bundle filename/ID and `LYV2` plugin code remain separate to protect the original plugin and retain V2 project compatibility; new export filenames use `LyricVST_...`
+- **Shipping product:** `lyricVST` by Hainstorm. The original V1 plugin is retired; both its VST3 and AU bundles were moved to Trash at the user's request.
+- **Visible branding:** `PLUGIN_NAME`, `PRODUCT_NAME`, description, wordmark, and generated `lyricVST_...` export filenames all use `lyricVST`. Internal bundle ID `com.hainstorm.LyricVSTv2`, plugin code `LYV2`, serialized state tags, source/build target names, and the existing `Hainstorm/LyricVST/Presets` directory deliberately remain stable for compatibility. Do not change them to the retired V1 identity.
 - **Plugin identity:** Company "Hainstorm" (HAIN), Plugin "LYV2"
 - `EDITOR_WANTS_KEYBOARD_FOCUS TRUE`, `NEEDS_MIDI_INPUT TRUE`, `COPY_PLUGIN_AFTER_BUILD TRUE`
 - `LYRICVST_COPY_PLUGIN_AFTER_BUILD` can be set OFF for sandboxed/CI builds; it defaults ON for normal local installation
 - **FFmpeg linking:** `pkg-config` for libavcodec, libavformat, libswscale, libavutil. `find_library` resolves full paths. Linked to all format targets via foreach loop.
 - **JUCE modules:** `juce_audio_utils`, `juce_audio_processors`, `juce_gui_extra`, `juce_dsp`, `juce_opengl`
 - **Compile defs:** `JUCE_WEB_BROWSER=0`, `JUCE_USE_CURL=0`, `JUCE_VST3_CAN_REPLACE_VST2=0`
-- Installed to: `~/Library/Audio/Plug-Ins/VST3/LyricVSTv2.vst3` and `~/Library/Audio/Plug-Ins/Components/LyricVSTv2.component`; the original `LyricVST` bundles are not replaced
+- Installed to: `~/Library/Audio/Plug-Ins/VST3/lyricVST.vst3` and `~/Library/Audio/Plug-Ins/Components/lyricVST.component`. Retire any previously installed `LyricVSTv2.vst3` when installing the renamed bundle to avoid duplicate plugin identities. Old V1 sessions are not automatically migrated to V2.
 
 ---
 

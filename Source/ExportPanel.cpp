@@ -176,7 +176,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     configureEditor(outputPath);
     outputPath.setTitle("Video destination");
     outputPath.setTextToShowWhenEmpty("Choose where to save the finished video", LyricTheme::subtle);
-    outputPath.setTooltip("LyricVST writes the finished video to this location after the DAW bounce.");
+    outputPath.setTooltip("lyricVST writes the finished video to this location after the DAW bounce.");
 
     auto configureSlider = [this](juce::Slider& slider, double minimum,
                                   double maximum, double interval, double initial)
@@ -809,7 +809,7 @@ juce::String ExportPanel::createTimestampedOutputPath(const juce::String& extens
     const auto now = juce::Time::getCurrentTime();
     const auto milliseconds = juce::String(now.toMilliseconds() % 1000).paddedLeft('0', 3);
     const auto timestamp = now.formatted("%Y-%m-%d_%H-%M-%S") + "_" + milliseconds;
-    auto output = desktop.getChildFile("LyricVST_" + timestamp + extension);
+    auto output = desktop.getChildFile("lyricVST_" + timestamp + extension);
     if (output.exists())
         output = output.getNonexistentSibling(true);
     return output.getFullPathName();

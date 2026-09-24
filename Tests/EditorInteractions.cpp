@@ -38,7 +38,7 @@ void requireCleanUiText(const juce::String& text, const char* field)
             throw std::runtime_error(std::string("Mojibake in ") + field + ": "
                                      + text.toStdString());
 
-    if (text.contains("LyricVSTv2"))
+    if (text.contains("LyricVST") || text.contains("LYRIC//VST"))
         throw std::runtime_error(std::string("Old display branding in ") + field + ": "
                                  + text.toStdString());
 }
@@ -204,6 +204,7 @@ void checkStaticExportProgress()
 
 void checkPublishedParameters(LyricVSTAudioProcessor& processor)
 {
+    require(processor.getName() == "lyricVST", "The host-facing plugin name is incorrect");
     // New controls must not silently shift the IDs/order of existing DAW automation.
     constexpr std::array<const char*, 37> expectedIDs {
         "glow", "bloom", "scanlines", "warp", "noise", "chromatic",
@@ -495,7 +496,7 @@ private:
         require(destination != nullptr, "Video destination field was not found");
         // Check only the generated basename; the user's directory is not UI copy.
         const auto filename = juce::File(destination->getText()).getFileName();
-        require(filename.startsWith("LyricVST_"), "Generated video uses old display branding");
+        require(filename.startsWith("lyricVST_"), "Generated video uses old display branding");
         requireCleanUiText(filename, "generated video filename");
 
         auto* backButton = findComponent<juce::TextButton>(*panel, [](auto& button)
@@ -827,7 +828,7 @@ private:
 class EditorChecksApplication final : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override { return "LyricVST UI checks"; }
+    const juce::String getApplicationName() override { return "lyricVST UI checks"; }
     const juce::String getApplicationVersion() override { return "1.0"; }
     bool moreThanOneInstanceAllowed() override { return true; }
 

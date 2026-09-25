@@ -9,6 +9,7 @@ int main(int argc, char* argv[])
     const bool paperTest = argc > 1 && juce::String(argv[1]).startsWith("--paper");
     const bool darkPaper = argc > 1 && juce::String(argv[1]) == "--paper-dark";
     const bool materialTest = inkTest || paperTest;
+    const bool blendTest = argc > 1 && juce::String(argv[1]).startsWith("--blend");
     LyricVSTAudioProcessor processor;
     constexpr double sampleRate = 44100.0;
     constexpr int blockSize = 512;
@@ -47,6 +48,20 @@ int main(int argc, char* argv[])
         setParameter("vignette_amount", 0.0f);
     }
 
+    if (blendTest)
+    {
+        PresetBlendBank bank;
+        bank.slots.resize(2);
+        for (auto& slot : bank.slots) { slot.live = false; slot.look = processor.getRawCrtParams(); }
+        bank.slots[1].look.effects.backgroundValue = 1.0f;
+        bank.slots[1].look.effects.foregroundValue = 0.0f;
+        bank.slots[1].look.textSize = 260.0f;
+        bank.slots[0].transition = juce::String(argv[1]) == "--blend-swipe" ? PresetTransition::swipe
+                                : juce::String(argv[1]) == "--blend-crt" ? PresetTransition::crt : PresetTransition::blend;
+        processor.setBlendBank(std::move(bank));
+    }
+    CrtParams expectedBlend;
+
     // /private/tmp is writable in the sandbox used by the automated smoke run.
     juce::File tempDirectory("/private/tmp");
     auto output = tempDirectory.getNonexistentChildFile("lyricvst_export_smoke", ".mp4", false);
@@ -74,6 +89,13 @@ int main(int argc, char* argv[])
     const double phaseStep = juce::MathConstants<double>::twoPi * 110.0 / sampleRate;
     for (int block = 0; block < 44; ++block)
     {
+        if (blendTest)
+        {
+            setParameter("preset_blend", (float)block / 43.0f);
+            if ((double)block * blockSize / sampleRate <= 0.4
+                && (double)(block + 1) * blockSize / sampleRate > 0.4)
+                expectedBlend = processor.getCurrentCrtParams();
+        }
         for (int sample = 0; sample < blockSize; ++sample)
         {
             const float value = (float)(std::sin(phase) * 0.15);
@@ -111,7 +133,7 @@ int main(int argc, char* argv[])
         if (juce::File(candidate).existsAsFile()) { ffmpeg = candidate; break; }
     juce::ChildProcess decoder;
     const bool started = decoder.start(juce::StringArray { ffmpeg, "-v", "error", "-i",
-        output.getFullPathName(), "-vf", materialTest ? "select=eq(n\\,4)" : "select=eq(n\\,0)",
+        output.getFullPathName(), "-vf", materialTest || blendTest ? "select=eq(n\\,4)" : "select=eq(n\\,0)",
         "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1" },
         juce::ChildProcess::wantStdOut);
     juce::MemoryOutputStream frameData;
@@ -123,7 +145,7 @@ int main(int argc, char* argv[])
     const bool decoded = started && decoder.waitForProcessToFinish(5000)
         && decoder.getExitCode() == 0 && frame.isValid();
     bool effectsPresent = false;
-    if (decoded && materialTest)
+    if (decoded && (materialTest || blendTest))
     {
         // At 0.4s the second lyric is arriving over the first lyric's stain.
         // Compare the encoded frame with the shared renderer at the same cue
@@ -131,8 +153,9 @@ int main(int argc, char* argv[])
         juce::Image expected(juce::Image::ARGB, settings.width, settings.height, true);
         juce::Graphics graphics(expected);
         CrtRenderer::renderSoftwareFrame(graphics, settings.width, settings.height, 0.4,
-            "INK BLOOM", processor.getCurrentCrtParams(), 0.0f, 0.0f, 0.0f, 1.0f, 1, true,
-            LyricRenderContext::atTime(lyrics.getEvents(), 0.4, 1));
+            blendTest ? "OFFLINE EXPORT" : "INK BLOOM", blendTest ? expectedBlend : processor.getCurrentCrtParams(),
+            0.0f, 0.0f, 0.0f, 1.0f, 1, true,
+            LyricRenderContext::atTime(lyrics.getEvents(), 0.4, blendTest ? 0 : 1));
         double error = 0.0;
         int pigmentPixels = 0;
         for (int y = 0; y < settings.height; ++y)
@@ -145,7 +168,7 @@ int main(int argc, char* argv[])
                 if (darkPaper ? a.getBrightness() > 0.3f : a.getBrightness() < 0.7f) ++pigmentPixels;
             }
         error /= settings.width * settings.height * 3;
-        effectsPresent = error < 0.035 && pigmentPixels > 8
+        effectsPresent = blendTest ? error < 0.04 : error < 0.035 && pigmentPixels > 8
                       && (darkPaper ? frame.getPixelAt(5, 5).getBrightness() < 0.15f
                                     : frame.getPixelAt(5, 5).getBrightness() > 0.85f);
         std::cout << "Encoded material mean colour error: " << error

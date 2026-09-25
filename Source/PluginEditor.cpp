@@ -5,6 +5,7 @@
 namespace
 {
 constexpr int toolbarHeight = 64;
+constexpr int blendBarHeight = 48;
 constexpr int footerHeight = 34;
 constexpr int cardHeaderHeight = 42;
 constexpr int outerMargin = 14;
@@ -26,6 +27,7 @@ EditorRegions makeEditorRegions(juce::Rectangle<int> bounds, bool showDesign = f
     EditorRegions regions;
     regions.compact = bounds.getWidth() < 1100;
     regions.toolbar = bounds.removeFromTop(toolbarHeight);
+    bounds.removeFromTop(blendBarHeight);
     regions.footer = bounds.removeFromBottom(footerHeight);
 
     auto body = bounds.reduced(outerMargin, 11);
@@ -259,7 +261,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     {
         setTimingArmed(false);
         showExportPanel = true;
-        exportPanel.setExportData(getCurrentCrtParams(), processor.getAudioSampleRate());
+        exportPanel.setExportData(processor.getCurrentCrtParams(), processor.getAudioSampleRate());
         exportPanel.setProcessor(&processor);
         resized();
         repaint();
@@ -314,6 +316,12 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addAndMakeVisible(statusLabel);
     addAndMakeVisible(hoverHelp);
     hoverHelp.setDefaultText("Hover over a control to learn what it does.");
+    addAndMakeVisible(blendBar);
+    blendBar.onSlotWarning = [this](bool warn)
+    {
+        hoverHelp.setWarningText(warn ? "6+ blend slots: many preset slots can significantly increase CPU usage and lag, especially with heavy effects and transitions. Use fewer slots if playback slows." : "");
+    };
+    blendBar.onSlotWarning(processor.getBlendBank()->slots.size() >= 6);
     statusLabel.setText("Add lyrics to begin",
                        juce::dontSendNotification);
     statusLabel.setJustificationType(juce::Justification::centredLeft);
@@ -1130,6 +1138,8 @@ void LyricVSTAudioProcessorEditor::resized()
         presetOverlay->setBounds(bounds);
     hoverHelp.setVisible(!showExportPanel && presetOverlay == nullptr);
     const auto regions = makeEditorRegions(bounds, compactDesignPage);
+    blendBar.setVisible(!previewFullscreen && !showExportPanel);
+    blendBar.setBounds(14, toolbarHeight + 6, getWidth() - 28, blendBarHeight - 10);
     scriptTabButton.setVisible(!previewFullscreen && !showExportPanel && regions.compact);
     designTabButton.setVisible(!previewFullscreen && !showExportPanel && regions.compact);
 
@@ -1399,7 +1409,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     {
         exportPanelAutoShown = true;
         showExportPanel = true;
-        exportPanel.setExportData(getCurrentCrtParams(), processor.getAudioSampleRate());
+        exportPanel.setExportData(processor.getCurrentCrtParams(), processor.getAudioSampleRate());
         exportPanel.setProcessor(&processor);
         resized();
         repaint();
@@ -1409,7 +1419,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     // the DAW bounce begins, parameter automation is sampled per audio block
     // directly by the processor.
     if (showExportPanel)
-        exportPanel.updateCrtParams(getCurrentCrtParams());
+        exportPanel.updateCrtParams(processor.getCurrentCrtParams());
 
     // Timing shortcuts are intentionally scoped to an explicit timing mode.
     // This prevents changing a menu/slider with an arrow key from recording a
@@ -1680,7 +1690,7 @@ CrtParams LyricVSTAudioProcessorEditor::getCurrentCrtParams()
 
 void LyricVSTAudioProcessorEditor::updateCrtParams()
 {
-    crtRenderer.setParams(getCurrentCrtParams());
+    crtRenderer.setParams(processor.getCurrentCrtParams());
 }
 
 void LyricVSTAudioProcessorEditor::refreshPresetList()

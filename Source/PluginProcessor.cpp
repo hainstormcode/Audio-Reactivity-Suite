@@ -18,7 +18,7 @@ juce::ValueTree restoreParameterTree(const juce::XmlElement& xml)
             parameter.setProperty("value", effect.defaultValue, nullptr);
             state.appendChild(parameter, nullptr);
         }
-    for (const auto* id : { "content_revision", "script_revision" })
+    for (const auto* id : { "content_revision", "script_revision", "preset_blend" })
     {
         if (!state.getChildWithProperty("id", id).isValid())
         {
@@ -60,6 +60,7 @@ juce::ValueTree LyricVSTAudioProcessor::captureContent() const
     juce::ValueTree content("Content");
     content.addChild(lyricManager.state.createCopy(), -1, nullptr);
     content.setProperty("custom_font_path", parameters.state.getProperty("custom_font_path"), nullptr);
+    content.appendChild(PresetBlend::toState(*getBlendBank()), nullptr);
     return content;
 }
 
@@ -126,6 +127,24 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
     lyricManager.state = entry->second.getChildWithName(LyricManager::StateId).createCopy();
     lyricManager.syncFromState();
     parameters.state.setProperty("custom_font_path", entry->second.getProperty("custom_font_path"), nullptr);
+    restoreBlendBank(entry->second.getChildWithName("PresetBlend"));
+}
+
+void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
+{
+    std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(PresetBlend::fromState(state, parameters)));
+}
+
+void LyricVSTAudioProcessor::setBlendBank(PresetBlendBank bank)
+{
+    applyPendingContentEdit();
+    // Round-trip through validation; only immutable, non-recursive looks can
+    // enter the render thread or the offline export's audio-block history.
+    const auto state = PresetBlend::toState(bank);
+    if (state.isEquivalentTo(PresetBlend::toState(*getBlendBank()))) return;
+    beginContentEdit();
+    restoreBlendBank(state);
+    endContentEdit();
 }
 
 void LyricVSTAudioProcessor::setCustomFontPath(const juce::String& path)
@@ -235,6 +254,7 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 
     auto lyricsXml = lyricManager.state.createXml();
     wrapper->addChildElement(lyricsXml.release());
+    wrapper->addChildElement(PresetBlend::toState(*getBlendBank()).createXml().release());
 
     juce::ValueTree history("ContentHistory");
     for (const auto& [revision, snapshot] : contentHistory)
@@ -264,6 +284,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
         if (wrapper != nullptr && wrapper->hasTagName(parameters.state.getType()))
         {
             parameters.replaceState(restoreParameterTree(*wrapper));
+            restoreBlendBank({});
             auto lyricsState = parameters.state.getChildWithName(LyricManager::StateId);
             if (lyricsState.isValid())
             {
@@ -287,6 +308,8 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
     }
 
     lyricManager.stateVersion.fetch_add(1);
+    const auto* blendXml = wrapper->getChildByName("PresetBlend");
+    restoreBlendBank(blendXml != nullptr ? juce::ValueTree::fromXml(*blendXml) : juce::ValueTree{});
     restoreContentHistory(wrapper->getChildByName("ContentHistory"));
 }
 
@@ -385,6 +408,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
         juce::ParameterID { "script_revision", 1 }, "Script edit", 0, maximumContentRevision, 0));
     for (size_t i = originalCreativeEffectCount; i < creativeEffectDefinitions.size(); ++i)
         appendCreativeParameter(creativeEffectDefinitions[i]);
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID { "preset_blend", 1 }, "Blend",
+        juce::NormalisableRange<float> { 0.0f, 1.0f }, 0.0f));
     return { params.begin(), params.end() };
 }
 
@@ -395,6 +421,14 @@ bool LyricVSTAudioProcessor::armDawExport(const VideoExporter::ExportSettings& s
 }
 
 CrtParams LyricVSTAudioProcessor::getCurrentCrtParams() const
+{
+    auto result = getRawCrtParams();
+    result.blendBank = getBlendBank();
+    result.blendPosition = parameters.getRawParameterValue("preset_blend")->load();
+    return result;
+}
+
+CrtParams LyricVSTAudioProcessor::getRawCrtParams() const
 {
     auto value = [this](const char* id, float fallback)
     {

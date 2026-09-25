@@ -47,7 +47,7 @@ lyric_vst/
 
 ## CrtRenderer — The Rendering Engine
 
-### CrtParams (36 original fields plus 13 creative-effect values)
+### CrtParams (36 original fields, 38 creative values, and blend recipe)
 ```cpp
 struct CrtParams {
     // Original 17
@@ -71,6 +71,8 @@ struct CrtParams {
     float lightLeak, lightLeakHue;
     float lineSpacing;
     CreativeEffects effects;
+    std::shared_ptr<const PresetBlendBank> blendBank;
+    float blendPosition;
 };
 ```
 
@@ -200,7 +202,7 @@ struct LyricEvent {
 
 ## PluginProcessor — State and Parameters
 
-### APVTS Parameters (77 total)
+### APVTS Parameters (78 total)
 
 **Original 17 (connected to renderer):** glow (0-3), bloom (0-1), scanlines (0-1), warp (0-1), noise (0-1), chromatic (0-1), bg_brightness (0-1), text_size (30-400), text_brightness (0-2), opacity (0-1), shake (0-1), sensitivity (0-2), crt_static (0-1), static_brightness (0-1), font_choice (int 0-7), text_hue (0-360), text_saturation (0-1)
 
@@ -211,6 +213,19 @@ struct LyricEvent {
 **Creative effects (38):** `CreativeEffects.h` is the shared registry for field names, IDs, ranges, defaults, units, pages and preset attributes. The first 13 are Colour grade, Prism & echo and Atmosphere. Ink Bloom adds 10, the shared palette adds 4 (foreground Hue/Saturation retain their original IDs), and Cut-Paper Stage adds 11. All are persisted in presets/projects and attached through normal host gestures.
 
 Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDefaults.h` (48 saved visual parameters). These are also the host/slider reset defaults; no runtime preset-file access is needed. Font and preview quality are unchanged because visual presets do not store them. Existing project state still overrides startup values. Missing material blends default off and missing palette values default to white foreground on black. Parameter order is fixed: original 37, first 13 creative controls, content_revision at 50, script_revision at 51, then Ink Bloom, palette and Cut-Paper parameters. Never insert new IDs before any shipped parameter.
+
+**Preset Blend (index 77):** `preset_blend`, continuous 0–1, default 0, host name **Blend**. All previous parameter IDs/indices are unchanged.
+
+### Preset blending
+
+- `PresetBlendBar.h` adds a 48px strip below the command bar. Three slots by default, expandable up to 32 with horizontal scrolling. Click a slot for factory/user presets, **Capture Live look**, **Use Live look**, or removal (minimum three through the UI).
+- Default slots follow the Live look, preserving `defaultIdea` and existing Design/automation behaviour. Assigned presets/captured looks are independent snapshots. Design controls and the main preset picker edit the Live look, not frozen slots; use a Live look slot to combine ordinary automation with blending. Preview quality is never part of a preset snapshot. Built-in font choice is captured; custom font file is still project-wide.
+- Slot positions are evenly spaced: `i / (slotCount - 1)`. Configure the bank before writing automation; adding/removing slots repositions existing automation. Active neighbours are highlighted. Transition dots select **Blend**, **Weighted swipe**, or **CRT channel**.
+- Blend uses continuous floating-point interpolation across every numeric visual field, shortest-path circular hue/angle interpolation, and quintic easing near slot anchors. Different fonts dissolve while numeric settings interpolate. No timer-based smoothing, so scrubbing/seeking is deterministic.
+- Weighted swipe pushes both fully rendered looks horizontally using a weighted ease-in/out. CRT channel tears the outgoing/incoming scene through a fully opaque static interval; the static uses timeline-seeded noise. Transition effects still run between identical looks.
+- `CrtParams` carries an immutable bank and position. Preview and offline export share the same resolver/compositor; the processor captures automation every offline audio block even without an editor. Only active neighbours are rendered (one scene for ordinary Blend/CRT, up to two for swipe/font dissolve), never every slot.
+- `PresetBlend` state is embedded in the project and content journal, independent of files on disk. Slot edits report content gestures; undo/redo recalls bank configuration without changing numeric parameter undo or script grouping. Blend itself uses a standard SliderAttachment. Legacy state restores three Live look slots and Blend=0.
+- Six or more slots show a red CPU/lag warning in the below-preview help area, with an initial eight-second priority display. Normal hover hints resume afterward; the warning remains the fallback until fewer than six slots are present. Heavy active effects and two-scene transitions, rather than dormant slot count alone, dominate rendering cost.
 
 **Render scale (1):** render_scale (0.2-1.0, default 0.5)
 
@@ -373,8 +388,9 @@ Configure with `LYRICVST_BUILD_TESTS=ON` and `LYRICVST_COPY_PLUGIN_AFTER_BUILD=O
 
 - `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `minimal`, `empty`, `design`, `react`, `motion`, `crt`, `scene`, `focus`, `export`, `export-custom`, `export-armed`, `timing-armed`, `presets`, and `save`
 - `LyricVSTEditorInteractions` (also registered with CTest) checks non-animated progress painting and direct value updates, clean UI text/branding, export navigation, saved preview quality, legacy font automation mapping and silent restoration, multiline lyric paste, linked selection, responsive timeline fitting, Command-Backspace, outside-click commits and native focus release, timing glow/transport-stop disarming, and safe teardown with preset overlays. Native focus checks require a macOS desktop session and window-services access; the command-line test registers itself as a UI process
-- `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass and verifies decoded video frames. Default checks grading/gradient/letterboxing; `--ink`, `--paper` and `--paper-dark` compare actual encoded cue frames with the shared renderer. Each removes its temporary output. All four modes are registered with CTest
+- `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass and verifies decoded video frames. Default checks grading/gradient/letterboxing; `--ink`, `--paper` and `--paper-dark` compare actual encoded cue frames with the shared renderer. `--blend`, `--blend-swipe`, and `--blend-crt` automate Blend per offline block and compare the later encoded frame with its captured recipe (not the arm-time or final value). Each removes its temporary output. All seven modes are registered with CTest
 - `LyricVSTAudioAnalyzerChecks` checks calibrated band levels across 44.1/48/96 kHz, different block sizes, input levels, mono/stereo/antiphase audio, silence, and reset
 - `LyricVSTCreativeEffectsChecks` covers registry/defaults, automation ordering, new/legacy state, visible effects, caches/threads, palette inversion, material blend colour consistency, watercolor spread over time, cut-paper pose hold/arrivals/audio, and low-quality geometry stability. Optional directory argument writes visual review PNGs
 - `LyricVSTHostUndoChecks` simulates host parameter callbacks and checks saved text vs live typing, single-gesture word split, punctuation/whitespace handling, exact timing restore, redo branches, project/legacy persistence, immediate edit-after-undo, custom font selection, slider gestures, preset callbacks and visible row refresh. It does not require or claim validation in a particular DAW.
-- Additional snapshot scenarios: `grade`, `prism`, `atmosphere`, `afterhours`, `neon`, `silver`, `golden`, `ink`, `palette`, `paper`. Interaction tests check all eleven narrow inspector layouts and value-unit round trips
+- `LyricVSTPresetBlendChecks` covers continuous host gestures/automation, stable index 77, default slots, interpolation/hue wrap, immutable export snapshots, bank undo/redo, project and legacy restore, deterministic transitions/exact endpoints, identical-look CRT static, additional slot dots, the sixth-slot warning, safety limit, and compact layout. Optional directory argument writes transition review PNGs. The complete CTest suite now has 12 tests.
+- Additional snapshot scenarios: `grade`, `prism`, `atmosphere`, `afterhours`, `neon`, `silver`, `golden`, `ink`, `palette`, `paper`, `blend`, `blend-warning`. Interaction tests check all eleven narrow inspector layouts and value-unit round trips

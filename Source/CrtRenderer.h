@@ -9,6 +9,8 @@
 #include <mutex>
 #include <condition_variable>
 
+struct PresetBlendBank;
+
 struct CrtParams
 {
     float glow = 0.5f;
@@ -48,6 +50,10 @@ struct CrtParams
     float lightLeakHue = 30.0f;
     float lineSpacing = 1.2f;
     CreativeEffects effects;
+    // Immutable recipe travels with offline audio-block snapshots. Endpoints
+    // never contain another recipe, so rendering cannot recurse indefinitely.
+    std::shared_ptr<const PresetBlendBank> blendBank;
+    float blendPosition = 0.0f;
 
     bool operator==(const CrtParams& o) const
     {
@@ -87,7 +93,8 @@ struct CrtParams
             && lightLeak == o.lightLeak
             && lightLeakHue == o.lightLeakHue
             && lineSpacing == o.lineSpacing
-            && effects == o.effects;
+            && effects == o.effects
+            && blendBank == o.blendBank && blendPosition == o.blendPosition;
     }
 };
 

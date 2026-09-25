@@ -4,6 +4,7 @@
 #include "LyricManager.h"
 #include "AudioAnalyzer.h"
 #include "VideoExporter.h"
+#include "PresetBlend.h"
 #include <map>
 
 class LyricVSTAudioProcessor : public juce::AudioProcessor,
@@ -51,6 +52,9 @@ public:
     VideoExporter& getExporter() { return exporter; }
 
     CrtParams getCurrentCrtParams() const;
+    CrtParams getRawCrtParams() const;
+    std::shared_ptr<const PresetBlendBank> getBlendBank() const { return std::atomic_load(&blendBank); }
+    void setBlendBank(PresetBlendBank bank);
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     // Non-numeric content is represented to the host by an append-only edit
@@ -64,6 +68,8 @@ private:
     AudioAnalyzer analyzer;
     VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
+    std::shared_ptr<const PresetBlendBank> blendBank = std::make_shared<const PresetBlendBank>();
+    void restoreBlendBank(const juce::ValueTree& state);
     juce::CriticalSection contentLock;
     std::map<int, juce::ValueTree> contentHistory;
     std::atomic<int> requestedContentRevision { -1 };

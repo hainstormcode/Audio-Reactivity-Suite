@@ -23,6 +23,8 @@ public:
     void updateFor(juce::Component* target)
     {
         auto text = getParentComponent() != nullptr ? textFor(target, *getParentComponent()) : juce::String();
+        if (warningText.isNotEmpty() && (text.isEmpty() || juce::Time::getMillisecondCounterHiRes() < warningUntil))
+            text = warningText;
         if (text.isEmpty())
             text = defaultText;
         if (text != currentText)
@@ -31,6 +33,14 @@ public:
             setDescription(text);
             repaint();
         }
+    }
+
+    void setWarningText(juce::String text)
+    {
+        if (warningText == text) return;
+        warningText = std::move(text);
+        warningUntil = juce::Time::getMillisecondCounterHiRes() + 8000.0;
+        updateFor(nullptr);
     }
 
     static juce::String textFor(juce::Component* target, juce::Component& scope)
@@ -50,7 +60,8 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.setColour(LyricTheme::muted);
+        g.setColour(warningText.isNotEmpty() && currentText == warningText
+                        ? juce::Colour(0xffff777e) : LyricTheme::muted);
         g.setFont(juce::FontOptions(11.5f));
         g.drawFittedText(currentText, getLocalBounds().reduced(2, 2),
                          juce::Justification::centredLeft, 3, 1.0f);
@@ -64,5 +75,6 @@ private:
         updateFor(juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse());
     }
 
-    juce::String currentText, defaultText;
+    juce::String currentText, defaultText, warningText;
+    double warningUntil = 0.0;
 };

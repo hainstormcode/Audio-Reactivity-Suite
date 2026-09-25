@@ -10,6 +10,7 @@
 #include "LyricLookAndFeel.h"
 #include "PreviewWelcome.h"
 #include "HoverHelp.h"
+#include "PresetBlendBar.h"
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
 {
@@ -80,6 +81,7 @@ private:
 
     // Presets
     PresetManager presetManager;
+    PresetBlendBar blendBar { processor, presetManager };
     juce::ComboBox presetSelector;
     juce::TextButton savePresetButton{"Save"};
     juce::TextButton loadPresetButton{"Load"};

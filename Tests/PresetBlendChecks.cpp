@@ -1,0 +1,199 @@
+#include "../Source/PluginEditor.h"
+#include <iostream>
+#include <stdexcept>
+
+namespace
+{
+void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
+bool close(float a, float b) { return std::abs(a - b) < 0.0001f; }
+template <typename T> T* find(juce::Component& root, const juce::String& title)
+{
+    if (auto* value = dynamic_cast<T*>(&root); value != nullptr && value->getTitle() == title) return value;
+    for (auto* child : root.getChildren()) if (auto* value = find<T>(*child, title)) return value;
+    return nullptr;
+}
+struct Listener : juce::AudioProcessorParameter::Listener
+{
+    int begins = 0, ends = 0, changes = 0;
+    void parameterValueChanged(int, float) override { ++changes; }
+    void parameterGestureChanged(int, bool starting) override { starting ? ++begins : ++ends; }
+};
+juce::Image render(CrtParams params)
+{
+    juce::Image image(juce::Image::ARGB, 256, 144, true);
+    juce::Graphics g(image);
+    LyricRenderContext context;
+    context.timed = true; context.elapsed = 1.0; context.timelineTime = 1.0; context.duration = 4.0;
+    CrtRenderer::renderSoftwareFrame(g, 256, 144, 1.0, "CHORUS", params, 0, 0, 0, 1.0, 1, false, context);
+    return image;
+}
+double difference(const juce::Image& a, const juce::Image& b)
+{
+    double total = 0;
+    for (int y = 0; y < a.getHeight(); ++y)
+        for (int x = 0; x < a.getWidth(); ++x)
+        {
+            const auto p = a.getPixelAt(x,y), q = b.getPixelAt(x,y);
+            total += std::abs(p.getFloatRed() - q.getFloatRed())
+                   + std::abs(p.getFloatGreen() - q.getFloatGreen())
+                   + std::abs(p.getFloatBlue() - q.getFloatBlue());
+        }
+    return total / (a.getWidth() * a.getHeight() * 3);
+}
+void save(const juce::File& directory, const juce::String& name, const juce::Image& image)
+{
+    if (directory == juce::File{}) return;
+    directory.createDirectory();
+    juce::FileOutputStream output(directory.getChildFile(name + ".png"));
+    juce::PNGImageFormat{}.writeImageToStream(image, output);
+}
+}
+
+int main(int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    try
+    {
+        LyricVSTAudioProcessor processor;
+        auto& apvts = processor.getAPVTS();
+        auto* blend = apvts.getParameter("preset_blend");
+        require(blend != nullptr && blend->getParameterIndex() == 77 && blend->isAutomatable(), "Blend must append an automatable parameter at index 77");
+        require(blend->getNumSteps() > 10000, "Blend must not quantise intermediate values");
+        require(processor.getBlendBank()->slots.size() == 3, "Expected three default slots");
+        const auto initial = processor.getRawCrtParams();
+        for (float position : {0.0f, 0.17f, 0.5f, 0.89f, 1.0f})
+        {
+            blend->setValueNotifyingHost(position);
+            const auto segment = PresetBlend::resolve(processor.getCurrentCrtParams());
+            require(segment.first == initial && segment.second == initial, "Unassigned slots must preserve the live/default look");
+        }
+
+        auto factory = PresetManager::getBuiltInPresets();
+        PresetBlendBank bank;
+        for (size_t i = 0; i < bank.slots.size(); ++i)
+        {
+            bank.slots[i].live = false;
+            bank.slots[i].name = factory[i].name;
+            bank.slots[i].look = PresetBlend::fromPreset(factory[i], (int)i);
+        }
+        bank.slots[0].look.textHue = 350;
+        bank.slots[1].look.textHue = 10;
+        bank.slots[0].look.effects.backgroundHue = 350;
+        bank.slots[1].look.effects.backgroundHue = 10;
+        processor.setBlendBank(bank);
+        blend->setValueNotifyingHost(0.125f);
+        auto segment = PresetBlend::resolve(processor.getCurrentCrtParams());
+        require(close(segment.fraction, 0.25f), "Wrong position within first pair");
+        const auto halfway = PresetBlend::interpolate(segment.first, segment.second, 0.5f);
+        require(close(halfway.textHue, 0) && close(halfway.effects.backgroundHue, 0), "Hue must take the short route across zero");
+        for (const auto& field : PresetBlend::fields)
+            if (!field.circular)
+                require(close(halfway.*(field.member), (segment.first.*(field.member) + segment.second.*(field.member)) * 0.5f), "A numeric preset field failed interpolation");
+        require(processor.getRawCrtParams() == initial, "Blending must not overwrite ordinary automation parameters");
+
+        const auto frozen = processor.getCurrentCrtParams();
+        bank.slots[0].transition = PresetTransition::swipe;
+        bank.slots[1].transition = PresetTransition::crt;
+        processor.setBlendBank(bank);
+        require(PresetBlend::resolve(frozen).transition == PresetTransition::blend, "Offline snapshots must retain their immutable transition bank");
+        auto* content = apvts.getParameter("content_revision");
+        const auto after = content->getValue();
+        content->setValueNotifyingHost(content->convertTo0to1(1));
+        processor.applyPendingContentEdit();
+        require(processor.getBlendBank()->slots[0].transition == PresetTransition::blend, "Host content undo did not restore transition configuration");
+        content->setValueNotifyingHost(after);
+        processor.applyPendingContentEdit();
+        require(processor.getBlendBank()->slots[1].transition == PresetTransition::crt, "Host redo lost transition configuration");
+
+        juce::MemoryBlock state;
+        processor.getStateInformation(state);
+        LyricVSTAudioProcessor restored;
+        restored.setStateInformation(state.getData(), (int)state.getSize());
+        require(PresetBlend::toState(*restored.getBlendBank()).isEquivalentTo(PresetBlend::toState(*processor.getBlendBank())), "Project reload lost slot snapshots or transitions");
+        require(close(restored.getAPVTS().getRawParameterValue("preset_blend")->load(), 0.125f), "Project reload lost automation position");
+        // Old projects cannot inherit a previously loaded bank or automation.
+        auto oldState = processor.getAPVTS().copyState();
+        oldState.removeChild(oldState.getChildWithProperty("id", "preset_blend"), nullptr);
+        juce::MemoryBlock legacy;
+        auto xml = oldState.createXml();
+        juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
+        restored.setStateInformation(legacy.getData(), (int)legacy.getSize());
+        require(restored.getBlendBank()->slots[0].live && restored.getBlendBank()->slots.size() == 3
+                && restored.getAPVTS().getRawParameterValue("preset_blend")->load() == 0, "Legacy restore retained blend state");
+
+        // Endpoint identity, deterministic scrubbing and meaningful midpoint.
+        const juce::File gallery = argc > 1 ? juce::File(argv[1]) : juce::File{};
+        CrtParams plain;
+        plain.textSize = 200; plain.glow = plain.bloom = plain.noise = plain.warp = plain.scanlines = plain.chromatic = 0;
+        plain.shadowBrightness = plain.bgBrightness = plain.sensitivity = 0;
+        bank.slots.resize(2);
+        bank.slots[0].look = plain;
+        bank.slots[1].look = plain;
+        bank.slots[1].look.textHue = 210;
+        bank.slots[1].look.textSaturation = 0.8f;
+        bank.slots[1].look.textSize = 100;
+        bank.slots[1].look.effects.backgroundValue = 1;
+        const auto a = render(bank.slots[0].look), b = render(bank.slots[1].look);
+        for (auto mode : { PresetTransition::blend, PresetTransition::swipe, PresetTransition::crt })
+        {
+            bank.slots[0].transition = mode;
+            CrtParams recipe;
+            recipe.blendBank = std::make_shared<const PresetBlendBank>(bank);
+            require(difference(render(recipe), a) == 0, "Transition start is not exact");
+            recipe.blendPosition = 1;
+            require(difference(render(recipe), b) == 0, "Transition end is not exact");
+            recipe.blendPosition = 0.5f;
+            const auto middle = render(recipe);
+            require(difference(middle, a) > 0.02 && difference(middle, b) > 0.02, "Transition midpoint did not change the scene");
+            require(difference(middle, render(recipe)) == 0, "Seeking must reproduce a deterministic transition");
+            save(gallery, PresetBlend::transitionName(mode), middle);
+            recipe.blendPosition = 0.0001f;
+            require(difference(render(recipe), a) < 0.003, "Transition pops away from its start");
+            recipe.blendPosition = 0.9999f;
+            require(difference(render(recipe), b) < 0.003, "Transition pops into its end");
+        }
+
+        bank.slots[1].look = bank.slots[0].look;
+        bank.slots[0].transition = PresetTransition::crt;
+        CrtParams sameLookChannel;
+        sameLookChannel.blendBank = std::make_shared<const PresetBlendBank>(bank);
+        sameLookChannel.blendPosition = 0.5f;
+        require(difference(render(sameLookChannel), a) > 0.1, "CRT static must work even between identical looks");
+
+        LyricVSTAudioProcessor uiProcessor;
+        LyricVSTAudioProcessorEditor editor(uiProcessor);
+        auto* slider = find<juce::Slider>(editor, "Blend");
+        auto* add = find<juce::TextButton>(editor, "Add blend slot");
+        HoverHelp* help = nullptr;
+        for (auto* child : editor.getChildren())
+            if (auto* candidate = dynamic_cast<HoverHelp*>(child)) help = candidate;
+        require(slider && add && help, "Blend controls are missing");
+        auto* uiBlend = uiProcessor.getAPVTS().getParameter("preset_blend");
+        Listener listener;
+        uiBlend->addListener(&listener);
+        const auto now = juce::Time::getCurrentTime();
+        const juce::MouseEvent mouse(juce::Desktop::getInstance().getMainMouseSource(), { 30.0f, 12.0f },
+            juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            slider, slider, now, { 30.0f, 12.0f }, now, 1, false);
+        slider->mouseDown(mouse);
+        slider->setValue(0.312345, juce::sendNotificationSync);
+        slider->mouseUp(mouse);
+        require(listener.begins == 1 && listener.ends == 1 && listener.changes > 0
+                && close(uiBlend->getValue(), 0.312345f), "Blend slider did not report gesture/value to host");
+        uiBlend->setValueNotifyingHost(0.812345f);
+        require(close((float)slider->getValue(), 0.812345f), "Host automation did not update Blend slider");
+        uiBlend->removeListener(&listener);
+        add->onClick(); add->onClick();
+        require(!help->getDescription().contains("6+"), "CPU warning arrived before sixth slot");
+        add->onClick();
+        require(uiProcessor.getBlendBank()->slots.size() == 6 && help->getDescription().contains("CPU"), "Sixth slot must show CPU warning under preview");
+        require(find<juce::Button>(editor, "Transition 5") != nullptr, "Additional slots need transition dots");
+        for (int i = 6; i < PresetBlendBank::maximumSlots; ++i) add->onClick();
+        require(!add->isEnabled(), "Slot safety limit not enforced");
+        editor.setSize(760, 620);
+        require(slider->getWidth() > 50 && add->getRight() <= add->getParentWidth(), "Blend controls overflow compact editor");
+        std::cout << "Preset blend state, interpolation, host automation, transitions and UI checks passed\n";
+        return 0;
+    }
+    catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+}

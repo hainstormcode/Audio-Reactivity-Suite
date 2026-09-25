@@ -71,6 +71,8 @@ target_sources(LyricVST PRIVATE
     Source/MaterialPalette.h
     Source/MaterialMath.h
     Source/MaterialGlyphField.h
+    Source/PresetBlend.h
+    Source/PresetBlendBar.h
 )
 
 # FFmpeg
@@ -197,6 +199,14 @@ if(LYRICVST_BUILD_TESTS)
     target_compile_features(LyricVSTCreativeEffectsChecks PRIVATE cxx_std_20)
 
     enable_testing()
+    add_executable(LyricVSTPresetBlendChecks Tests/PresetBlendChecks.cpp)
+    target_include_directories(LyricVSTPresetBlendChecks PRIVATE
+        ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS} ${SWSCALE_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS})
+    target_link_libraries(LyricVSTPresetBlendChecks PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+    target_compile_features(LyricVSTPresetBlendChecks PRIVATE cxx_std_20)
+    add_test(NAME LyricVSTPresetBlendChecks COMMAND LyricVSTPresetBlendChecks)
+    set_tests_properties(LyricVSTPresetBlendChecks PROPERTIES TIMEOUT 40)
     add_executable(LyricVSTHostUndoChecks Tests/HostUndoChecks.cpp)
     target_include_directories(LyricVSTHostUndoChecks PRIVATE
         ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}
@@ -211,6 +221,10 @@ if(LYRICVST_BUILD_TESTS)
     add_test(NAME LyricVSTInkExportSmoke COMMAND LyricVSTExporterSmoke --ink)
     add_test(NAME LyricVSTPaperExportSmoke COMMAND LyricVSTExporterSmoke --paper)
     add_test(NAME LyricVSTDarkPaperExportSmoke COMMAND LyricVSTExporterSmoke --paper-dark)
+    add_test(NAME LyricVSTBlendExportSmoke COMMAND LyricVSTExporterSmoke --blend)
+    add_test(NAME LyricVSTSwipeExportSmoke COMMAND LyricVSTExporterSmoke --blend-swipe)
+    add_test(NAME LyricVSTChannelExportSmoke COMMAND LyricVSTExporterSmoke --blend-crt)
+    set_tests_properties(LyricVSTBlendExportSmoke LyricVSTSwipeExportSmoke LyricVSTChannelExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTPaperExportSmoke LyricVSTDarkPaperExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTInkExportSmoke PROPERTIES TIMEOUT 40)
     add_test(NAME LyricVSTEditorInteractions COMMAND LyricVSTEditorInteractions)

@@ -244,7 +244,7 @@ void checkPublishedParameters(LyricVSTAudioProcessor& processor)
         "film_grain", "light_leak", "light_leak_hue", "line_spacing"
     };
     const auto& parameters = processor.getParameters();
-    require(parameters.size() == (int)(expectedIDs.size() + creativeEffectDefinitions.size() + 2),
+    require(parameters.size() == (int)(expectedIDs.size() + creativeEffectDefinitions.size() + 3),
             "The processor's retained and new creative parameters are incomplete");
     require(processor.getAPVTS().getParameter("content_revision")->getParameterIndex() == 50,
             "Content edit parameter was not appended after existing parameters");

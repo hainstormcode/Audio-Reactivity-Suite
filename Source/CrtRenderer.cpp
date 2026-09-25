@@ -1,4 +1,5 @@
 #include "CrtRenderer.h"
+#include "PresetBlend.h"
 #include "InkBloom.h"
 #include "CutPaperStage.h"
 #include <thread>
@@ -899,6 +900,93 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 {
     juce::Rectangle<int> bounds(0, 0, width, height);
     if (bounds.isEmpty()) return;
+
+    if (params.blendBank != nullptr)
+    {
+        const auto segment = PresetBlend::resolve(params);
+        const float position = segment.fraction;
+        // Ease both ends so automation can park on a verse/chorus slot without
+        // a hard velocity change. No time-based smoothing: seeking is exact.
+        const float eased = position * position * position * (position * (position * 6.0f - 15.0f) + 10.0f);
+        const auto render = [&](juce::Graphics& target, const CrtParams& look)
+        {
+            renderSoftwareFrame(target, width, height, context.timed ? context.timelineTime : timeSeconds, text, look,
+                                bass, mid, treble, previewQuality, maxThreads, useTextCache, context);
+        };
+        if (position <= 0.0f || position >= 1.0f
+            || (segment.transition == PresetTransition::blend && segment.first == segment.second))
+        {
+            render(g, position >= 1.0f ? segment.second : segment.first);
+            return;
+        }
+        if (segment.transition == PresetTransition::blend && segment.first.fontChoice == segment.second.fontChoice)
+        {
+            render(g, PresetBlend::interpolate(segment.first, segment.second, eased));
+            return;
+        }
+
+        juce::Image first(juce::Image::ARGB, width, height, true);
+        juce::Image second(juce::Image::ARGB, width, height, true);
+        auto firstLook = segment.first, secondLook = segment.second;
+        if (segment.transition == PresetTransition::blend)
+        {
+            // Fonts cannot interpolate numerically; dissolve glyphs while all
+            // numeric settings still move continuously between the two looks.
+            firstLook = secondLook = PresetBlend::interpolate(segment.first, segment.second, eased);
+            firstLook.fontChoice = segment.first.fontChoice;
+            secondLook.fontChoice = segment.second.fontChoice;
+        }
+        if (segment.transition != PresetTransition::crt || position < 0.5f)
+        { juce::Graphics target(first); render(target, firstLook); }
+        if (segment.transition != PresetTransition::crt || position >= 0.5f)
+        { juce::Graphics target(second); render(target, secondLook); }
+        if (segment.transition == PresetTransition::swipe)
+        {
+            // A weighted push: accelerate, carry through, then gently settle.
+            const int displacement = juce::roundToInt(eased * (float)width);
+            g.drawImageAt(first, -displacement, 0);
+            g.drawImageAt(second, width - displacement, 0);
+        }
+        else if (segment.transition == PresetTransition::blend)
+        {
+            g.drawImageAt(first, 0, 0);
+            const juce::Graphics::ScopedSaveState save(g);
+            g.setOpacity(eased);
+            g.drawImageAt(second, 0, 0);
+        }
+        else
+        {
+            // At the centre there is a full static channel, not a ghosted
+            // crossfade. Noise/tearing are seeded from song time so preview,
+            // export and a seek back to the same frame agree.
+            const double timeline = context.timed ? context.timelineTime : timeSeconds;
+            const auto tick = (uint32_t)std::fmod(std::abs(timeline) * 30.0, 4294967295.0);
+            const float envelope = std::sin(position * juce::MathConstants<float>::pi);
+            const float staticMix = juce::jlimit(0.0f, 1.0f, (envelope - 0.12f) / 0.83f);
+            const auto hash = [](uint32_t v) { v ^= v >> 16; v *= 0x7feb352dU; v ^= v >> 15;
+                                               v *= 0x846ca68bU; return v ^ (v >> 16); };
+            const auto& source = position < 0.5f ? first : second;
+            const juce::Image::BitmapData sourcePixels(source, juce::Image::BitmapData::readOnly);
+            juce::Image channel(juce::Image::ARGB, width, height, true);
+            juce::Image::BitmapData pixels(channel, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < height; ++y)
+            {
+                const int referenceY = y * 720 / height;
+                const int shift = juce::roundToInt(((int)(hash((uint32_t)(referenceY / 14) ^ tick) % 101) - 50)
+                                                       * envelope * width / 1000.0f);
+                for (int x = 0; x < width; ++x)
+                {
+                    const auto seed = hash((uint32_t)(x * 1280 / width) + (uint32_t)referenceY * 1280U + tick * 1664525U);
+                    const float noise = (float)(seed & 255U) / 255.0f;
+                    const auto colour = juce::Colour::fromFloatRGBA(noise, noise, noise, 1.0f);
+                    pixels.setPixelColour(x, y, sourcePixels.getPixelColour((x + shift + width) % width, y)
+                                                    .interpolatedWith(colour, staticMix));
+                }
+            }
+            g.drawImageAt(channel, 0, 0);
+        }
+        return;
+    }
 
     const bool materialOnly = params.effects.inkAmount >= 1.0f || params.effects.cutAmount >= 1.0f;
     float t = (float)((params.effects.inkAmount > 0.0f || params.effects.cutAmount > 0.0f) && context.timed

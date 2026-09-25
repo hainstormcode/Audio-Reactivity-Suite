@@ -65,6 +65,26 @@ int main(int argc, char* argv[])
         }
     }
 
+    if (scenario.startsWith("blend"))
+    {
+        PresetBlendBank bank;
+        const auto factory = PresetManager::getBuiltInPresets();
+        const juce::StringArray names { "Soft Minimal", "Neon Pulse", "Ink Bloom" };
+        for (size_t i = 0; i < bank.slots.size(); ++i)
+            for (const auto& preset : factory)
+                if (preset.name == names[(int)i])
+                {
+                    bank.slots[i].live = false;
+                    bank.slots[i].name = preset.name;
+                    bank.slots[i].look = PresetBlend::fromPreset(preset, 0);
+                }
+        bank.slots[0].transition = PresetTransition::swipe;
+        bank.slots[1].transition = PresetTransition::crt;
+        if (scenario == "blend-warning") bank.slots.resize(6);
+        processor.setBlendBank(std::move(bank));
+        processor.getAPVTS().getParameter("preset_blend")->setValueNotifyingHost(0.35f);
+    }
+
     LyricVSTAudioProcessorEditor editor(processor);
     editor.setSize(width, height);
     editor.resized();

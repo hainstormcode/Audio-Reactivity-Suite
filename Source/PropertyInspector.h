@@ -24,6 +24,9 @@ public:
 
     void attachToParameters(juce::AudioProcessorValueTreeState& apvts);
     void detachFromParameters();
+    // Shows values that changed without a host parameter change (the
+    // processor's look layer after entering a snapshot). Nothing is sent.
+    void showValues(const std::function<float(const juce::String&)>& valueFor);
 
     int getContentHeight() const;
 

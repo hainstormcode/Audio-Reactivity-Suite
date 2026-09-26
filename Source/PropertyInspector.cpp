@@ -373,6 +373,21 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
     }
 }
 
+void PropertyInspector::showValues(const std::function<float(const juce::String&)>& valueFor)
+{
+    for (auto& entry : sliders)
+        if (const float value = valueFor(entry->paramId); std::isfinite(value))
+            entry->slider->setValue(value, juce::dontSendNotification);
+    for (auto& entry : fontEntries)
+    {
+        if (!std::isfinite(valueFor(entry->paramId))) continue;
+        entry->rawValue = juce::jlimit(0, 7, juce::roundToInt(valueFor(entry->paramId)));
+        entry->combo->setSelectedId(entry->rawValue >= 6 ? 7 : entry->rawValue + 1,
+                                    juce::dontSendNotification);
+    }
+    repaint();
+}
+
 void PropertyInspector::detachFromParameters()
 {
     for (auto& entry : sliders)

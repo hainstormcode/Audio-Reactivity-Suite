@@ -118,7 +118,12 @@ int main(int argc, char** argv)
         processor.getStateInformation(state);
         LyricVSTAudioProcessor restored;
         restored.setStateInformation(state.getData(), (int)state.getSize());
-        require(PresetBlend::toState(*restored.getBlendBank()).isEquivalentTo(PresetBlend::toState(*processor.getBlendBank())), "Project reload lost slot snapshots or transitions");
+        // The entered snapshot's look is the look layer; that is what a project saves.
+        auto expectedBank = *processor.getBlendBank();
+        expectedBank.slots[(size_t)expectedBank.activeSlot].look = processor.getRawCrtParams();
+        expectedBank.slots[(size_t)expectedBank.activeSlot].look.customFont.reset();
+        require(PresetBlend::toState(*restored.getBlendBank()).isEquivalentTo(PresetBlend::toState(expectedBank)), "Project reload lost slot snapshots or transitions");
+        require(restored.getRawCrtParams() == processor.getRawCrtParams(), "Project reload lost the edited look layer");
         require(close(restored.getAPVTS().getRawParameterValue("preset_blend")->load(), 0.125f), "Project reload lost automation position");
         // Old projects cannot inherit a previously loaded bank or automation.
         auto oldState = processor.getAPVTS().copyState();
@@ -192,36 +197,64 @@ int main(int argc, char** argv)
         uiBlend->setValueNotifyingHost(0.812345f);
         require(close((float)slider->getValue(), 0.812345f), "Host automation did not update Blend slider");
         uiBlend->removeListener(&listener);
-        // Entering a snapshot leaves the previous parameters in the snapshot it
-        // left and loads the entered snapshot's (default) look, without moving Blend.
+        // Entering a snapshot stores the edited look in the snapshot it left and
+        // loads the entered snapshot into the look layer. Neither entering nor
+        // Blend moving between snapshots reports anything to the host.
+        struct HostEdits final : juce::AudioProcessorParameter::Listener
+        {
+            int count = 0;
+            void parameterValueChanged(int, float) override { ++count; }
+            void parameterGestureChanged(int, bool) override { ++count; }
+        } hostEdits;
+        for (auto* parameter : uiProcessor.getParameters())
+            if (parameter != uiBlend) parameter->addListener(&hostEdits);
         uiBlend->setValueNotifyingHost(0.0f);
         uiProcessor.followBlendHome();
         require(uiProcessor.getHomeSnapshot() == 0 && uiProcessor.getBlendBank()->activeSlot == 0, "Blend at 0 must be home at snapshot 1");
         auto* glow = uiProcessor.getAPVTS().getParameter("glow");
-        const float defaultGlow = glow->getValue();
-        glow->setValueNotifyingHost(0.9f);
-        const float editedGlow = uiProcessor.getRawCrtParams().glow;
+        const auto layerGlow = [&] { return uiProcessor.getRawCrtParams().glow; };
+        const float defaultGlow = layerGlow();
+        glow->setValueNotifyingHost(0.9f); // A real host edit reaches the layer.
+        const float editedGlow = layerGlow();
+        require(close(editedGlow, glow->convertFrom0to1(0.9f)), "Host parameter edits must reach the look layer");
+        hostEdits.count = 0;
         uiProcessor.enterBlendSlot(1);
-        require(uiProcessor.getBlendBank()->activeSlot == 1 && close(glow->getValue(), defaultGlow)
+        require(uiProcessor.getBlendBank()->activeSlot == 1 && close(layerGlow(), defaultGlow)
                 && close(uiProcessor.getBlendBank()->slots[0].look.glow, editedGlow)
                 && uiBlend->getValue() == 0.0f, "Entering a snapshot must swap looks without moving Blend");
+        require(hostEdits.count == 0 && close(glow->getValue(), 0.9f),
+                "Entering a snapshot must not report parameter values or gestures to the host");
         require(uiProcessor.getPreviewCrtParams().blendBank == nullptr, "Preview must show a non-home snapshot alone");
         uiProcessor.followBlendHome();
         require(uiProcessor.getBlendBank()->activeSlot == 1, "Snapshot left without Blend moving");
         glow->setValueNotifyingHost(0.4f);
+        hostEdits.count = 0;
         uiBlend->setValueNotifyingHost(0.45f); // Nearest snapshot 2: the entered one becomes home.
         uiProcessor.followBlendHome();
-        require(uiProcessor.getBlendBank()->activeSlot == 1 && close(glow->getValue(), 0.4f)
+        require(uiProcessor.getBlendBank()->activeSlot == 1 && close(layerGlow(), glow->convertFrom0to1(0.4f))
                 && uiProcessor.getPreviewCrtParams().blendBank != nullptr, "The snapshot nearest Blend must be home");
         uiBlend->setValueNotifyingHost(1.0f);
         uiProcessor.followBlendHome();
-        require(uiProcessor.getBlendBank()->activeSlot == 2 && close(glow->getValue(), defaultGlow)
+        require(uiProcessor.getBlendBank()->activeSlot == 2 && close(layerGlow(), defaultGlow)
                 && close(uiProcessor.getBlendBank()->slots[1].look.glow, glow->convertFrom0to1(0.4f)),
                 "Moving Blend must enter the nearest snapshot, keeping the edits of the one left");
         uiBlend->setValueNotifyingHost(0.0f);
         uiProcessor.followBlendHome();
-        require(uiProcessor.getBlendBank()->activeSlot == 0 && close(glow->getValue(), 0.9f)
+        require(uiProcessor.getBlendBank()->activeSlot == 0 && close(layerGlow(), editedGlow)
                 && uiProcessor.getBlendBank()->slots[0].name == "Custom look", "Returning home did not restore its look");
+        require(hostEdits.count == 0, "Blend moving between snapshots must not write parameters, gestures or undo steps");
+        // Design shows the entered snapshot's values (from the layer), silently.
+        auto* glowSlider = find<juce::Slider>(editor, "Glow");
+        require(glowSlider != nullptr, "Glow slider not found");
+        uiProcessor.enterBlendSlot(2);
+        editor.timerCallback();
+        require(close((float)glowSlider->getValue(), defaultGlow) && hostEdits.count == 0,
+                "Design must show the entered snapshot without reporting to the host");
+        uiProcessor.enterBlendSlot(0);
+        editor.timerCallback();
+        require(close((float)glowSlider->getValue(), editedGlow), "Design did not show the home snapshot again");
+        for (auto* parameter : uiProcessor.getParameters())
+            if (parameter != uiBlend) parameter->removeListener(&hostEdits);
         add->onClick(); add->onClick();
         require(!help->getDescription().contains("6+"), "CPU warning arrived before sixth slot");
         add->onClick();

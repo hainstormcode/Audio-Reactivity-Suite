@@ -1288,6 +1288,12 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
     processor.applyPendingContentEdit();
+    if (const int layerVersion = processor.getLayerVersion(); layerVersion != lastLayerVersion)
+    {
+        // A snapshot was entered silently: show its values without telling the host.
+        lastLayerVersion = layerVersion;
+        inspector.showValues([this](const juce::String& id) { return processor.getLayerValue(id); });
+    }
     // Check if LyricManager state changed (e.g. from setStateInformation)
     int currentVersion = processor.getLyricManager().stateVersion.load();
     if (currentVersion != lastSeenStateVersion)
@@ -1583,4 +1589,9 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
         setParam(field.id, preset.*(field.presetMember));
     for (const auto& effect : creativeEffectDefinitions)
         setParam(effect.id, preset.effects.*(effect.member));
+    // A host value may already equal the preset's while the layer (the entered
+    // snapshot) differs; make sure the whole preset reaches the edited look.
+    auto look = processor.getRawCrtParams();
+    PresetBlend::applyPreset(look, preset);
+    processor.loadLayer(look);
 }

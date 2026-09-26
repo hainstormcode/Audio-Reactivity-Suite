@@ -43,7 +43,21 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
         rawEffects.emplace_back(effect.member, parameters.getRawParameterValue(effect.id));
     rawFontChoice = parameters.getRawParameterValue("font_choice");
     rawBlend = parameters.getRawParameterValue("preset_blend");
-    defaultLook = getRawCrtParams();
+    for (const auto& field : PresetBlend::fields)
+    {
+        layerFields.emplace_back(field.member, std::make_unique<std::atomic<float>>(0.0f));
+        layerById[field.id] = layerFields.back().second.get();
+    }
+    for (const auto& effect : creativeEffectDefinitions)
+    {
+        layerEffects.emplace_back(effect.member, std::make_unique<std::atomic<float>>(0.0f));
+        layerById[effect.id] = layerEffects.back().second.get();
+    }
+    layerById["font_choice"] = &layerFontChoice;
+    defaultLook = readHostLook();
+    loadLayer(defaultLook);
+    for (const auto& [id, value] : layerById)
+        parameters.addParameterListener(id, this);
     restoreBlendBank({});
     contentHistory.emplace(0, captureContent());
     parameters.addParameterListener("content_revision", this);
@@ -59,6 +73,8 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
     stopTimer();
     parameters.removeParameterListener("content_revision", this);
     parameters.removeParameterListener("script_revision", this);
+    for (const auto& [id, value] : layerById)
+        parameters.removeParameterListener(id, this);
     lyricManager.onBeforeEdit = lyricManager.onEditEnd = nullptr;
     lyricManager.onEditBegin = nullptr;
 }
@@ -108,6 +124,11 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& id, float valu
 {
     // Host callbacks may arrive on the audio thread. Never parse XML, lock a
     // journal, mutate script widgets, or echo a gesture back from this callback.
+    if (const auto layer = layerById.find(id); layer != layerById.end())
+    {
+        layer->second->store(value); // A real parameter change edits the entered snapshot.
+        return;
+    }
     if (!publishingContent.load())
     {
         // Undoing one channel exposes the previous revision in the other.
@@ -159,6 +180,7 @@ void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
         if (slot.legacyLive)
         {
             slot.look = getRawCrtParams();
+            slot.look.customFont.reset();
             if (slot.name == "Live look") slot.name = "Custom look";
         }
         else if (slot.pendingDefault) slot.look = defaultLook;
@@ -170,23 +192,20 @@ void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
         blendAtEnter = blend->load();
 }
 
-void LyricVSTAudioProcessor::applyLook(const CrtParams& look)
+void LyricVSTAudioProcessor::loadLayer(const CrtParams& look)
 {
-    const auto set = [this](const char* id, float value)
-    {
-        auto* parameter = parameters.getParameter(id);
-        if (parameter == nullptr) return;
-        const auto normalized = parameter->convertTo0to1(value);
-        if (parameter->getValue() == normalized) return;
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost(normalized);
-        parameter->endChangeGesture();
-    };
-    for (const auto& field : PresetBlend::fields)
-        set(field.id, look.*(field.member));
-    for (const auto& effect : creativeEffectDefinitions)
-        set(effect.id, look.effects.*(effect.member));
-    set("font_choice", (float)look.fontChoice);
+    for (auto& [member, value] : layerFields)
+        value->store(look.*member);
+    for (auto& [member, value] : layerEffects)
+        value->store(look.effects.*member);
+    layerFontChoice.store((float)look.fontChoice);
+    ++layerVersion;
+}
+
+float LyricVSTAudioProcessor::getLayerValue(const juce::String& parameterID) const
+{
+    const auto found = layerById.find(parameterID);
+    return found != layerById.end() ? found->second->load() : std::numeric_limits<float>::quiet_NaN();
 }
 
 void LyricVSTAudioProcessor::enterBlendSlot(int index)
@@ -196,6 +215,7 @@ void LyricVSTAudioProcessor::enterBlendSlot(int index)
     if (index < 0 || index >= (int)bank.slots.size() || index == bank.activeSlot) return;
     auto& previous = bank.slots[(size_t)bank.activeSlot];
     previous.look = getRawCrtParams();
+    previous.look.customFont.reset(); // Stored looks take the project font when rendered.
     if (previous.name == "Default" && !(previous.look == defaultLook)) previous.name = "Custom look";
     bank.activeSlot = index;
     const auto look = bank.slots[(size_t)index].look;
@@ -204,7 +224,7 @@ void LyricVSTAudioProcessor::enterBlendSlot(int index)
     // enters whichever snapshot is then nearest.
     blendAtEnter = parameters.getRawParameterValue("preset_blend")->load();
     setBlendBank(std::move(bank), false);
-    applyLook(look);
+    loadLayer(look); // Silent: nothing is reported to the host.
 }
 
 void LyricVSTAudioProcessor::removeSnapshot(int index)
@@ -223,7 +243,7 @@ void LyricVSTAudioProcessor::removeSnapshot(int index)
     }
     const auto look = bank.slots[(size_t)bank.activeSlot].look;
     setBlendBank(std::move(bank));
-    if (entered) applyLook(look);
+    if (entered) loadLayer(look);
 }
 
 int LyricVSTAudioProcessor::getHomeSnapshot() const
@@ -402,7 +422,16 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 
     auto lyricsXml = lyricManager.state.createXml();
     wrapper->addChildElement(lyricsXml.release());
-    wrapper->addChildElement(blendBankState.createXml().release());
+    {
+        // The entered snapshot's look lives in the layer; save it into the bank.
+        auto bank = *getBlendBank();
+        auto& entered = bank.slots[(size_t)bank.activeSlot].look;
+        entered = getRawCrtParams();
+        entered.customFont.reset();
+        auto bankState = PresetBlend::toState(bank);
+        bankState.setProperty("layer", true, nullptr);
+        wrapper->addChildElement(bankState.createXml().release());
+    }
 
     // Revisions share unchanged lyric and bank trees, so each distinct tree
     // is written once and entries refer to it by id.
@@ -448,6 +477,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
         if (wrapper != nullptr && wrapper->hasTagName(parameters.state.getType()))
         {
             parameters.replaceState(restoreParameterTree(*wrapper));
+            loadLayer(readHostLook());
             restoreBlendBank({});
             auto lyricsState = parameters.state.getChildWithName(LyricManager::StateId);
             if (lyricsState.isValid())
@@ -473,7 +503,16 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
 
     lyricManager.stateVersion.fetch_add(1);
     const auto* blendXml = wrapper->getChildByName("PresetBlend");
-    restoreBlendBank(blendXml != nullptr ? juce::ValueTree::fromXml(*blendXml) : juce::ValueTree{});
+    const auto blendState = blendXml != nullptr ? juce::ValueTree::fromXml(*blendXml) : juce::ValueTree{};
+    loadLayer(readHostLook());
+    restoreBlendBank(blendState);
+    // Newer projects store the edited look in the entered snapshot; older
+    // ones kept it in the host parameters (loaded above).
+    if (blendState.getProperty("layer", false))
+    {
+        const auto bank = getBlendBank();
+        loadLayer(bank->slots[(size_t)bank->activeSlot].look);
+    }
     restoreContentHistory(wrapper->getChildByName("ContentHistory"));
 }
 
@@ -596,6 +635,18 @@ CrtParams LyricVSTAudioProcessor::getCurrentCrtParams() const
 }
 
 CrtParams LyricVSTAudioProcessor::getRawCrtParams() const
+{
+    CrtParams result;
+    for (const auto& [member, value] : layerFields)
+        result.*member = value->load();
+    result.fontChoice = (int)std::lround(layerFontChoice.load());
+    for (const auto& [member, value] : layerEffects)
+        result.effects.*member = value->load();
+    result.customFont = getCustomFont();
+    return result;
+}
+
+CrtParams LyricVSTAudioProcessor::readHostLook() const
 {
     CrtParams result;
     for (const auto& [member, value] : rawFields)

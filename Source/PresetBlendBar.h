@@ -236,7 +236,7 @@ private:
                 else return;
                 const auto look = slot.look;
                 processor.setBlendBank(std::move(edited));
-                if (entered) processor.applyLook(look);
+                if (entered) processor.loadLayer(look); // Silent, like entering.
             });
     }
 

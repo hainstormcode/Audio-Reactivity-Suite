@@ -94,6 +94,7 @@ private:
     bool wasDownArrowDown = false;
     bool wasDeleteDown = false;
     int lastSeenStateVersion = 0;
+    int lastLayerVersion = -1; // Look layer reloads shown in Design.
     // Previous/next cue details for the preview depend only on the active cue
     // and the script; only elapsed/timeline time change between frames.
     int contextCueIndex = -2;

@@ -32,14 +32,28 @@ juce::juce_wchar randomCharacter(float pick, float symbolPick, float symbols, bo
     return upper ? c : juce::CharacterFunctions::toLowerCase(c);
 }
 
-// Melisma: how wide the held letters are at this moment (1 = unstretched).
-float heldStretch(const CreativeEffects& e, const LyricRenderContext& c)
+// Melisma: when word `index` of `count` is reached, in seconds into the cue.
+// No speech recognition: words are assumed to arrive evenly, with the last
+// word (the held one) taking a larger share of the line the fewer words
+// there are. Without a known cue length, about a third of a second a word.
+float wordArrival(const LyricRenderContext& c, int index, int count)
+{
+    if (count <= 1 || index <= 0) return 0.0f;
+    const float lastShare = juce::jlimit(0.22f, 0.6f, 1.6f / ((float)count + 0.6f));
+    const float span = c.duration > 0.0 ? (float)c.duration : 0.35f * (float)count + 1.5f;
+    return span * (1.0f - lastShare) * (float)juce::jmin(index, count - 1) / (float)(count - 1);
+}
+
+// Melisma: how wide the held letters are at this moment (1 = unstretched),
+// for a word reached `arrival` seconds into the cue.
+float heldStretch(const CreativeEffects& e, const LyricRenderContext& c, float arrival)
 {
     if (e.melAmount <= 0.0f || !c.timed) return 1.0f;
     const float elapsed = (float)c.elapsed;
-    const float held = elapsed - e.melOnset;
+    const float start = arrival + e.melOnset;
+    const float held = elapsed - start;
     if (held <= 0.0f) return 1.0f;
-    const float span = c.duration > 0.0 ? juce::jmax(0.25f, (float)c.duration - e.melOnset) : 2.0f;
+    const float span = c.duration > 0.0 ? juce::jmax(0.25f, (float)c.duration - start) : 2.0f;
     float amount = (e.melStretch - 1.0f) * e.melAmount * smooth(0.0f, 1.0f, held / span);
     if (c.duration > 0.0 && e.melRelease > 0.0f)
     {
@@ -69,19 +83,25 @@ std::vector<Letter> lettersOf(juce::GlyphArrangement& arrangement)
 
 // --- Melisma: which letters hold the note, and how wide they are.
 std::vector<float> stretchOf(const std::vector<Letter>& letters, float fontHeight,
-                             const CreativeEffects& e, const LyricRenderContext& c, bool lastWord)
+                             const Frame& frame, bool lastWord)
 {
+    const auto& e = frame.params.effects;
+    const auto& c = frame.context;
     const int count = (int)letters.size();
     std::vector<float> stretch((size_t)count, 1.0f);
     if (letters.empty()) return stretch;
     const int lastWordIndex = letters.back().space ? letters.back().word - 1 : letters.back().word;
-    if (const float held = heldStretch(e, c); held != 1.0f)
+    const int cueWords = frame.cueWords > 0 ? frame.cueWords : frame.wordOffset + lastWordIndex + 1;
+    if (e.melAmount > 0.0f && c.timed)
     {
         const int target = (int)std::lround(e.melTarget);
         const bool everyWord = e.melWord >= 0.5f;
         for (int w = 0; w <= lastWordIndex; ++w)
         {
             if (!everyWord && (!lastWord || w != lastWordIndex)) continue;
+            // The held word only stretches once the singer gets to it.
+            const float held = heldStretch(e, c, wordArrival(c, frame.wordOffset + w, cueWords));
+            if (held == 1.0f) continue;
             std::vector<int> members, vowels;
             for (int i = 0; i < count; ++i)
                 if (!letters[(size_t)i].space && letters[(size_t)i].word == w)
@@ -112,6 +132,13 @@ std::vector<float> stretchOf(const std::vector<Letter>& letters, float fontHeigh
 }
 }
 
+int wordsIn(const juce::String& text)
+{
+    auto words = juce::StringArray::fromTokens(text, " \t\r\n", "");
+    words.removeEmptyStrings();
+    return words.size();
+}
+
 bool active(const CrtParams& params)
 {
     const auto& e = params.effects;
@@ -126,11 +153,11 @@ bool reshapes(const CrtParams& params)
 
 float heldExtraWidth(const juce::String& line, const juce::Font& font, const Frame& frame, bool lastWord)
 {
-    if (heldStretch(frame.params.effects, frame.context) == 1.0f) return 0.0f;
+    if (frame.params.effects.melAmount <= 0.0f || !frame.context.timed) return 0.0f;
     juce::GlyphArrangement arrangement;
     arrangement.addLineOfText(font, line, 0.0f, 0.0f);
     const auto letters = lettersOf(arrangement);
-    const auto stretch = stretchOf(letters, font.getHeight(), frame.params.effects, frame.context, lastWord);
+    const auto stretch = stretchOf(letters, font.getHeight(), frame, lastWord);
     float extra = 0.0f;
     for (size_t i = 0; i < letters.size(); ++i)
         extra += letters[i].width * (stretch[i] - 1.0f);
@@ -156,7 +183,7 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
     const float baseline = box.getY() + (box.getHeight() - fontHeight) * 0.5f + ascent;
     const float elapsed = (float)c.elapsed;
     const int cue = c.cueIndex;
-    const auto stretch = stretchOf(letters, fontHeight, e, c, lastWord);
+    const auto stretch = stretchOf(letters, fontHeight, frame, lastWord);
 
     // Letter cells after stretching, re-centred like drawText.
     std::vector<float> cellLeft((size_t)count);
@@ -308,8 +335,33 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
         const int copies = held > 1.05f ? juce::jmax(1, juce::roundToInt(held / widen)) : 1;
         const auto drawHeld = [&](juce::Colour ink)
         {
-            if (copies <= 1) { drawCharacter(character, ink, held, 0.0f); return; }
             const float span = letter.width * held;
+            // Ribbon: the held letter smears across the whole stretch, a
+            // translucent trail between (and joining) its written-out copies.
+            if (e.melRibbon > 0.0f && held > 1.02f)
+            {
+                constexpr int trail = 14;
+                const float from = -span * 0.5f + letter.width * widen * 0.5f;
+                const float to = span * 0.5f - letter.width * widen * 0.5f;
+                // Copies overlap more on a short stretch: keep the trail's
+                // total density about the same instead of piling up solid.
+                const float step = juce::jmax(0.001f, (to - from) / (float)(trail - 1));
+                const float overlap = juce::jmax(1.0f, letter.width * widen / step);
+                for (int k = 0; k < trail; ++k)
+                {
+                    const float t = (float)k / (float)(trail - 1);
+                    const float x = from + (to - from) * t;
+                    const float ripple = std::sin(2.0f * pi * 5.5f * elapsed - t * 5.0f) * e.melVibrato * fontHeight * 0.03f;
+                    const juce::Graphics::ScopedSaveState save(letterG);
+                    letterG.addTransform(juce::AffineTransform::scale(widen * scale, scaleY * scale)
+                                       .translated(x * scale, ripple).rotated(angle)
+                                       .translated(centreX, baseline + lift).followedBy(toImage));
+                    letterG.setFont(letterFont);
+                    letterG.setColour(ink.withMultipliedAlpha(e.melRibbon * (0.5f + 0.5f * std::sin(t * pi)) * 1.1f / overlap));
+                    letterG.drawSingleLineText(juce::String::charToString(character), 0, 0, juce::Justification::horizontallyCentred);
+                }
+            }
+            if (copies <= 1) { drawCharacter(character, ink, held, 0.0f); return; }
             const float step = span / (float)copies;
             for (int k = 0; k < copies; ++k)
             {
@@ -323,13 +375,6 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
                 letterG.setColour(ink);
                 letterG.drawSingleLineText(juce::String::charToString(character), 0, 0, juce::Justification::horizontallyCentred);
             }
-            if (e.melRibbon > 0.0f)
-                for (int k = 1; k <= 5; ++k)
-                {
-                    const float t = (float)k / 6.0f;
-                    drawCharacter(character, ink.withMultipliedAlpha(e.melRibbon * 0.25f * (1.0f - t)),
-                                  widen + (held - widen) * t, 0.0f);
-                }
         };
 
         const auto ink = knockout ? juce::Colours::black : colour;

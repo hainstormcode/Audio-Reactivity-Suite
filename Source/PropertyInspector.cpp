@@ -754,7 +754,7 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::cutPaper: return "Cut, layer and pose each word. Record cue timing for a stop-motion slide and tumble.";
         case Page::combine: return "Make the styles act on each other. All mixes are continuous, so snapshots blend between them.";
         case Page::creativeHub: return "Pick an effect to edit it. A lit dot means the effect is active in this look.";
-        case Page::repetition: return "Repeated lines evolve each time they return. Single-word repeats are ignored unless enabled.";
+        case Page::repetition: return "Repeated lines evolve each time they return, counted from the script (earlier lines do not need to have played). Single-word repeats are ignored unless enabled.";
         case Page::melisma: return "Held notes stretch the sung word. Record cue timing: a long cue on a short word holds the note.";
         case Page::beat: return "Pulse any control on the DAW's beat. Choose a target, depth, rate and pulse curve.";
         case Page::decode: return "Letters cycle through characters and resolve as the line arrives. Record cue timing to see it.";

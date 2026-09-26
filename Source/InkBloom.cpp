@@ -12,6 +12,7 @@ InkBloomFrame::InkBloomFrame(const juce::String& text, const CrtParams& params,
                              float bass, float treble, const juce::String& fontKey,
                              const juce::Image* styledMask)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
+      light(params, bass, treble),
       pigment(palette.shiftedPigment(effects.inkHue - 218.0f)),
       accent(palette.shiftedPigment(effects.inkAccentHue - 218.0f))
 {
@@ -143,6 +144,13 @@ std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float
         deposit(accent, ghost(-prismX, -prismY, pixelWidth * 1.5f) * juce::jmin(1.0f, effects.prismAmount * 1.4f)
                             * 0.5f * settled);
 
+    // Typography Glow and Bloom: pigment halos hugging the letters, soaking
+    // in with them. Glow in the main pigment, bloom wider in the accent.
+    if (light.any() && reveal > 0.0f)
+    {
+        deposit(accent, light.bloom(rawDistance) * reveal * 0.8f);
+        deposit(pigment, light.glow(rawDistance) * reveal);
+    }
     if (rawDistance > 190.0f * typeScale) return finish();
     const float fine = noise(gx * 0.37f + seed, gy * 0.37f);
     // Capillary spread grows after the pigment lands, rather than shrinking

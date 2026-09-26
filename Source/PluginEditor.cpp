@@ -1457,7 +1457,12 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     }
     wasDeleteDown = isDeleteNow;
 
-    if (isPlaying && !events.empty())
+    // Stopped or scrubbing, the preview still shows the cue under the
+    // playhead with its full context (Repetition reads the whole script, so a
+    // chorus counts as repeated even if its earlier times were not played).
+    const int stoppedIndex = !isPlaying && hasTransportPosition
+        ? processor.getLyricManager().getActiveLyricIndex(currentTime) : -1;
+    if ((isPlaying || stoppedIndex >= 0) && !events.empty())
     {
         int idx = processor.getLyricManager().getActiveLyricIndex(currentTime);
         if (idx >= 0 && idx < (int)events.size())

@@ -256,7 +256,9 @@ void checkMaterialCompatibility()
             look.effects.*member = 1.0f;
             if (member == &CreativeEffects::decAmount) look.effects.decTime = 3.0f; // Still resolving.
             if (member == &CreativeEffects::melAmount) look.effects.melOnset = 0.1f;
-            require(differentPixels(plain, frame(look, 1.6)) > 40,
+            // Melisma waits until the last word is reached (late in the line).
+            const double at = member == &CreativeEffects::melAmount ? 2.6 : 1.6;
+            require(differentPixels(at == 1.6 ? plain : frame(material, at), frame(look, at)) > 40,
                     name + " at 100% shows " + effectName);
         }
         // Vines grow from where this material puts the letters: they change
@@ -274,6 +276,35 @@ void checkMaterialCompatibility()
     both.effects.inkAmount = 1.0f;
     require(differentPixels(frame(paperOnly, 1.6), frame(both, 1.6)) > 40,
             "Watercolor paints under Cut-Paper at 100%");
+}
+
+void checkMelismaTiming()
+{
+    // The held (last) word only stretches once the singer is estimated to
+    // reach it: words arrive evenly, the last one taking the longest share.
+    LyricRenderContext cue;
+    cue.timed = true; cue.cueIndex = 1; cue.duration = 4.0;
+    const auto frame = [&](const CrtParams& p, double elapsed)
+    {
+        auto context = cue;
+        context.elapsed = elapsed; context.timelineTime = 10.0 + elapsed;
+        juce::Image image(juce::Image::ARGB, 320, 180, true);
+        juce::Graphics g(image);
+        CrtRenderer::renderSoftwareFrame(g, 320, 180, 10.0 + elapsed, "we could hold the night", p,
+                                         0.2f, 0.2f, 0.2f, 1.0f, 2, false, context);
+        return image;
+    };
+    auto plain = cleanParams();
+    plain.textSize = 90.0f;
+    auto melisma = plain;
+    melisma.effects.melAmount = 1.0f; melisma.effects.melOnset = 0.1f; melisma.effects.melVibrato = 0.0f;
+    require(differentPixels(frame(plain, 1.2), frame(melisma, 1.2)) == 0,
+            "Melisma does not stretch the last word before it is sung");
+    require(differentPixels(frame(plain, 3.6), frame(melisma, 3.6)) > 20,
+            "Melisma stretches the last word once it is reached");
+    auto ribbon = melisma;
+    ribbon.effects.melRibbon = 1.0f;
+    require(differentPixels(frame(melisma, 3.6), frame(ribbon, 3.6)) > 20, "Melisma ribbon is visible");
 }
 
 void checkBackgroundControls()
@@ -711,6 +742,9 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
             dark.effects.vignetteAmount = 0.4f;
             if (material == 1) dark.effects.inkAmount = blend;
             if (material == 2) dark.effects.cutAmount = blend;
+            // Paper glow is the exception: light paper lifts its cutouts
+            // (a soft shadow) instead of glowing darker. Checked below.
+            if (material == 2) dark.glow = dark.bloom = 0.0f;
             auto light = dark;
             light.effects.foregroundValue = 0.0f;
             light.effects.backgroundValue = 1.0f;
@@ -725,7 +759,15 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
                                              std::abs(a.getGreen() + b.getGreen() - 255),
                                              std::abs(a.getBlue() + b.getBlue() - 255));
                 }
-            require(largestError <= 2, "CRT/material effects preserve their contrast with an inverted palette");
+            require(largestError <= 2, "CRT/material effects preserve their contrast with an inverted palette ("
+                                           + std::to_string(material) + ", " + std::to_string(blend) + ")");
+            if (material == 2 && blend == 1.0f)
+            {
+                auto lifted = light;
+                lifted.glow = 0.6f;
+                require(differentPixels(lightImage, renderInk(lifted, cue)) > 50,
+                        "Glow lifts cutouts off light paper");
+            }
             if (blend == 1.0f)
             {
                 save("palette-dark-" + juce::String(material) + ".png", darkImage);
@@ -1106,6 +1148,7 @@ int main(int argc, char* argv[])
     checkStyleCombiner();
     checkBackgroundControls();
     checkMaterialCompatibility();
+    checkMelismaTiming();
     checkRepetition();
     checkBeatChoreography();
     checkLetterEffects();

@@ -16,7 +16,14 @@ struct Frame
     const CrtParams& params;
     const LyricRenderContext& context;
     float bass = 0.0f, treble = 0.0f;
+    // Where this drawn line starts within the cue's words, and how many words
+    // the cue has (0: this line is the whole cue). Melisma estimates when each
+    // word is sung from its place in the line.
+    int wordOffset = 0, cueWords = 0;
 };
+
+// Words in a piece of text, as Melisma counts them.
+int wordsIn(const juce::String& text);
 
 // An outline of one drawn letter, in image coordinates (for Living Letters).
 struct LetterShape

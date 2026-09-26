@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include <cmath>
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -29,36 +30,60 @@ inline float noise(float x, float y)
     return (a + (b - a) * fx) * (1.0f - fy) + (c + (d - c) * fx) * fy;
 }
 
-// Two-pass chamfer distance transform. All distances use reference-paper
-// pixels, never preview pixels, so lowering quality cannot shift the pigment.
+// Exact Euclidean distance transform (Felzenszwalb & Huttenlocher) of seed
+// distances: each output is the distance to the nearest seed plus that
+// seed's own value, so fractional coverage seeds keep sub-pixel edges. Exact
+// distances keep soft halos free of the rays a chamfer metric leaves. All
+// distances use reference-paper pixels, never preview pixels, so lowering
+// quality cannot shift the pigment.
 inline void distanceTransform(std::vector<float>& field, int w, int h)
 {
-    constexpr float diagonal = 1.41421356f;
+    constexpr double none = 1.0e20; // No seed: parabolas this high never win.
+    const auto pass = [](const double* f, double* d, int n, std::vector<int>& v, std::vector<double>& z)
+    {
+        // Lower envelope of the parabolas (q - r)^2 + f(r).
+        int k = 0;
+        v[0] = 0; z[0] = -none; z[1] = none;
+        for (int q = 1; q < n; ++q)
+        {
+            double s = ((f[q] + (double)q * q) - (f[v[(size_t)k]] + (double)v[(size_t)k] * v[(size_t)k]))
+                     / (2.0 * (q - v[(size_t)k]));
+            while (s <= z[(size_t)k])
+            {
+                --k;
+                s = ((f[q] + (double)q * q) - (f[v[(size_t)k]] + (double)v[(size_t)k] * v[(size_t)k]))
+                  / (2.0 * (q - v[(size_t)k]));
+            }
+            ++k;
+            v[(size_t)k] = q; z[(size_t)k] = s; z[(size_t)k + 1] = none;
+        }
+        k = 0;
+        for (int q = 0; q < n; ++q)
+        {
+            while (z[(size_t)k + 1] < (double)q) ++k;
+            const int r = v[(size_t)k];
+            d[q] = (double)(q - r) * (q - r) + f[r];
+        }
+    };
+    const int longest = std::max(w, h);
+    std::vector<int> v((size_t)longest + 1);
+    std::vector<double> z((size_t)longest + 2), f((size_t)longest), d((size_t)longest);
+    std::vector<double> squared(field.size());
+    for (size_t i = 0; i < field.size(); ++i)
+        squared[i] = field[i] >= 9999.0f ? none : (double)field[i] * field[i];
+    for (int x = 0; x < w; ++x)
+    {
+        for (int y = 0; y < h; ++y) f[(size_t)y] = squared[(size_t)y * w + x];
+        pass(f.data(), d.data(), h, v, z);
+        for (int y = 0; y < h; ++y) squared[(size_t)y * w + x] = d[(size_t)y];
+    }
     for (int y = 0; y < h; ++y)
+    {
+        const double* row = squared.data() + (size_t)y * w;
+        std::copy(row, row + w, f.begin());
+        pass(f.data(), d.data(), w, v, z);
         for (int x = 0; x < w; ++x)
-        {
-            const auto i = (size_t)y * w + x;
-            auto& d = field[i];
-            if (x > 0) d = std::min(d, field[i - 1] + 1.0f);
-            if (y > 0)
-            {
-                d = std::min(d, field[i - w] + 1.0f);
-                if (x > 0) d = std::min(d, field[i - w - 1] + diagonal);
-                if (x + 1 < w) d = std::min(d, field[i - w + 1] + diagonal);
-            }
-        }
-    for (int y = h - 1; y >= 0; --y)
-        for (int x = w - 1; x >= 0; --x)
-        {
-            const auto i = (size_t)y * w + x;
-            auto& d = field[i];
-            if (x + 1 < w) d = std::min(d, field[i + 1] + 1.0f);
-            if (y + 1 < h)
-            {
-                d = std::min(d, field[i + w] + 1.0f);
-                if (x > 0) d = std::min(d, field[i + w - 1] + diagonal);
-                if (x + 1 < w) d = std::min(d, field[i + w + 1] + diagonal);
-            }
-        }
+            field[(size_t)y * w + x] = d[(size_t)x] >= none * 0.5 ? 10000.0f : (float)std::sqrt(d[(size_t)x]);
+    }
 }
 }

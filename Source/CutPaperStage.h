@@ -4,6 +4,7 @@
 #include "MaterialPalette.h"
 #include "StyleLayout.h"
 #include "LetterStyle.h"
+#include "MaterialLight.h"
 #include <memory>
 
 // Independently posed, layered word cutouts. Layout and stop-motion poses are
@@ -18,7 +19,8 @@ public:
     // `letters`, each word is cut from the letters as Melisma, Decode and
     // Ransom draw them.
     CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height,
-                       const LetterStyle::Frame* letters = nullptr, const LetterStyle::Frame* leaving = nullptr);
+                       const LetterStyle::Frame* letters = nullptr, const LetterStyle::Frame* leaving = nullptr,
+                       float bass = 0.0f, float treble = 0.0f);
     // `layers` adds visualizations beneath and vines above, as card cutouts.
     // `page`, when given, is what the cutouts are glued onto instead of the
     // plain sheet (Watercolor painting on it).
@@ -32,6 +34,7 @@ public:
 private:
     CreativeEffects effects;
     MaterialPalette palette;
+    MaterialLight light; // Typography Glow and Bloom, as an aura around the cutouts.
     MaterialColour accent;
     std::vector<PosedWord> words;
     std::vector<std::shared_ptr<const MaterialGlyphField>> styled; // Per word, or null.
@@ -41,6 +44,9 @@ private:
     juce::Point<float> shadow;
 
     void prepare(const CrtParams& params, int width, int height);
+    // Distance (stage units) from the stage point to the nearest cutout edge,
+    // looking no farther than `reach` beyond each word.
+    float nearestEdge(float x, float y, float reach) const;
     void layCard(MaterialColour& colour, const std::array<float, 3>& art,
                  const std::array<float, 3>& shadowArt, float paperU, float paperV) const;
 };

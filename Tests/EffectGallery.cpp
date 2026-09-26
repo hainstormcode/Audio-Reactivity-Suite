@@ -40,6 +40,7 @@ std::vector<Effect> effects()
         { "mix", "Paper 40%", [](CrtParams& p) { p.effects.cutAmount = juce::jmax(p.effects.cutAmount, 0.4f); } },
         { "rep", "Repetition", [](CrtParams& p) { p.effects.repAmount = 1.0f; } },
         { "mel", "Melisma", [](CrtParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; } },
+        { "ribbon", "Melisma ribbon", [](CrtParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; p.effects.melRibbon = 1.0f; } },
         { "beat", "Beat", [](CrtParams& p)
           {
               p.effects.beat1Target = (float)targetIndex("text_size"); p.effects.beat1Depth = 0.15f;
@@ -141,7 +142,7 @@ int main(int argc, char* argv[])
         for (const auto& id : juce::StringArray::fromTokens(only, "+", ""))
             for (const auto& effect : list)
                 if (id == effect.id) effect.apply(look);
-        for (const double elapsed : { 0.2, 0.45, 0.9, 1.7, 2.8 })
+        for (const double elapsed : { 0.2, 0.45, 0.9, 1.7, 2.3, 2.6, 2.8 })
         {
             juce::Image frame(juce::Image::ARGB, 1280, 720, true);
             {

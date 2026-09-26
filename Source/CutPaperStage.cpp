@@ -10,24 +10,25 @@ CutPaperStageFrame::CutPaperStageFrame(const juce::String& text, const CrtParams
                                      const LyricRenderContext& context, int width, int height,
                                      float bass, float treble, const juce::String& fontKey)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
-      accent(palette.shiftedPigment(48.0f))
+      light(params, bass, treble), accent(palette.shiftedPigment(48.0f))
 {
     words = PosedLayout::stage(text, params, context, width, height, bass, treble, fontKey).words;
     prepare(params, width, height);
 }
 
 CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height,
-                                       const LetterStyle::Frame* letters, const LetterStyle::Frame* leaving)
+                                       const LetterStyle::Frame* letters, const LetterStyle::Frame* leaving,
+                                       float bass, float treble)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
-      accent(palette.shiftedPigment(48.0f)), words(layout.words)
+      light(params, bass, treble), accent(palette.shiftedPigment(48.0f)), words(layout.words)
 {
     prepare(params, width, height);
     if (letters == nullptr || !LetterStyle::reshapes(params)) return;
     // Each word is drawn on its own glyph raster, centred like its plain
     // field, so the staged pose places the styled letters exactly.
-    int lastPiece = -1;
+    int lastPiece = -1, lastLeavingPiece = -1;
     for (const auto& word : words)
-        if (!word.outgoing) lastPiece = juce::jmax(lastPiece, word.piece);
+        (word.outgoing ? lastLeavingPiece : lastPiece) = juce::jmax(word.outgoing ? lastLeavingPiece : lastPiece, word.piece);
     struct Cached { uint64_t key; std::shared_ptr<const MaterialGlyphField> field; };
     static thread_local std::vector<Cached> cache;
     const auto fieldFor = [&](const juce::Image& mask, float size, bool solid)
@@ -35,7 +36,7 @@ CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const CrtParam
         const auto key = MaterialGlyphField::fingerprint(mask) ^ (solid ? 0x9e3779b97f4a7c15ull : 0ull);
         for (const auto& entry : cache)
             if (entry.key == key) return entry.field;
-        auto field = std::make_shared<const MaterialGlyphField>(mask, size, 48, solid);
+        auto field = std::make_shared<const MaterialGlyphField>(mask, size, solid ? 48 : 160, solid);
         cache.insert(cache.begin(), { key, field });
         if (cache.size() > 64) cache.pop_back();
         return field;
@@ -60,9 +61,12 @@ CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const CrtParam
         {
             juce::Graphics g(mask);
             g.fillAll(juce::Colours::black);
+            auto wordFrame = word.outgoing && leaving != nullptr ? *leaving : *letters;
+            wordFrame.wordOffset = word.piece;
+            wordFrame.cueWords = (word.outgoing ? lastLeavingPiece : lastPiece) + 1;
             LetterStyle::drawLine(g, word.text, CrtRenderer::createTextFont(params, glyph.textSize),
                                   { 0.0f, 0.0f, (float)glyph.width, 700.0f }, {}, juce::Colours::white,
-                                  word.outgoing && leaving != nullptr ? *leaving : *letters,
+                                  wordFrame,
                                   word.outgoing && leaving == nullptr ? word.piece + 1000 : word.piece,
                                   !word.outgoing && word.piece == lastPiece, nullptr,
                                   scrapGraphics ? &*scrapGraphics : nullptr);
@@ -105,6 +109,35 @@ void CutPaperStageFrame::layCard(MaterialColour& colour, const std::array<float,
     palette.paint(colour, art, (1.0f - grain * effects.cutGrain * 0.13f) * opacity);
 }
 
+float CutPaperStageFrame::nearestEdge(float x, float y, float reach) const
+{
+    float nearest = 10000.0f;
+    for (size_t index = 0; index < words.size(); ++index)
+    {
+        const auto& word = words[index];
+        const float dx = x - word.x, dy = y - word.y;
+        const float radius = word.radius + reach;
+        if (word.alpha == 0.0f || std::abs(dx) > radius || std::abs(dy) > radius) continue;
+        const auto* field = index < styled.size() && styled[index] ? styled[index].get() : word.glyph.get();
+        const float localX = (dx * word.cosine + dy * word.sine) / word.scale;
+        const float localY = (-dx * word.sine + dy * word.cosine) / word.scale;
+        const float d = field->sample((word.glyph->left + word.glyph->right) * 0.5f + localX / word.glyph->width,
+                                      (word.glyph->top + word.glyph->bottom) * 0.5f + localY / 700.0f);
+        // Fields end a margin beyond the ink; farther out, the distance to
+        // the ink box (never nearer than the margin).
+        float outside = d * word.scale;
+        if (d >= 9999.0f)
+        {
+            const float halfW = (word.glyph->right - word.glyph->left) * word.glyph->width * 0.5f;
+            const float halfH = (word.glyph->bottom - word.glyph->top) * 350.0f;
+            const float bx = juce::jmax(0.0f, std::abs(localX) - halfW), by = juce::jmax(0.0f, std::abs(localY) - halfH);
+            outside = juce::jmax((float)field->padding, std::sqrt(bx * bx + by * by)) * word.scale;
+        }
+        nearest = juce::jmin(nearest, outside + (1.0f - word.alpha) * reach);
+    }
+    return nearest;
+}
+
 MaterialColour CutPaperStageFrame::sheet(float paperU, float paperV) const
 {
     const float fibre = noise(paperU * aspect * 700.0f * 0.32f, paperV * 700.0f * 0.075f);
@@ -116,22 +149,37 @@ MaterialColour CutPaperStageFrame::sample(float u, float v, float paperU, float 
 {
     auto colour = page != nullptr ? *page : sheet(paperU, paperV);
     const float x = (u - 0.5f) * aspect * 700.0f, y = (v - 0.5f) * 700.0f;
+    const bool needEdge = light.any() || (layers != nullptr && layers->hasUnder);
+    const float nearest = needEdge ? nearestEdge(x, y, juce::jmax(light.reach(), 12.0f * typeScale)) : 10000.0f;
+    // Typography Glow and Bloom: an aura spilling from behind the cutouts,
+    // in the foreground's colour (light on dark paper, a soft shadow on light
+    // paper); bloom reaches wider with the accent tint.
+    if (light.any())
+    {
+        const auto luma = [](const MaterialColour& c) { return c[0] * 0.2126f + c[1] * 0.7152f + c[2] * 0.0722f; };
+        if (luma(palette.background) <= luma(palette.foreground))
+        {
+            // Dark paper: the cutouts are backlit.
+            colour = mixMaterial(colour, mixMaterial(palette.foreground, accent, 0.5f),
+                                 juce::jlimit(0.0f, 1.0f, light.bloom(nearest) * 0.8f * opacity));
+            colour = mixMaterial(colour, palette.foreground, juce::jlimit(0.0f, 1.0f, light.glow(nearest) * opacity));
+        }
+        else
+        {
+            // Light paper cannot glow brighter: the cutouts lift off the page
+            // instead, casting a softer, farther shadow as Glow rises; Bloom
+            // adds a faint wide shade around them.
+            const float lift = light.glowRadius;
+            const float shadowEdge = nearestEdge(x - lift * 0.35f, y - lift * 0.5f, light.reach());
+            colour = mixMaterial(colour, mixMaterial(palette.background, palette.foreground, 0.5f),
+                                 juce::jlimit(0.0f, 1.0f, light.bloom(nearest) * 0.3f * opacity));
+            colour = mixMaterial(colour, mixMaterial(palette.background, palette.foreground, 0.6f),
+                                 juce::jlimit(0.0f, 1.0f, light.glow(shadowEdge) * 0.65f * opacity));
+        }
+    }
     if (layers != nullptr && layers->hasUnder)
     {
         // Visualization card is trimmed a little way back from the words.
-        float nearest = 10000.0f;
-        for (size_t index = 0; index < words.size(); ++index)
-        {
-            const auto& word = words[index];
-            const float dx = x - word.x, dy = y - word.y;
-            if (word.alpha == 0.0f || std::abs(dx) > word.radius || std::abs(dy) > word.radius) continue;
-            const auto* field = index < styled.size() && styled[index] ? styled[index].get() : word.glyph.get();
-            const float localX = (dx * word.cosine + dy * word.sine) / word.scale;
-            const float localY = (-dx * word.sine + dy * word.cosine) / word.scale;
-            nearest = juce::jmin(nearest, field->sample((word.glyph->left + word.glyph->right) * 0.5f + localX / word.glyph->width,
-                                                       (word.glyph->top + word.glyph->bottom) * 0.5f + localY / 700.0f)
-                                              * word.scale);
-        }
         const float clear = smooth(3.0f * typeScale, 10.0f * typeScale, nearest);
         auto trimmed = layers->under, trimmedShadow = layers->underShadow;
         for (auto* channel : { &trimmed, &trimmedShadow })

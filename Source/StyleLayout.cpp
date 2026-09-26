@@ -61,7 +61,8 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
         glyphParams.textSize *= juce::jmin(1.0f, 3900.0f / juce::jmax(1.0f, measuredWidth));
         const int glyphWidth = juce::jmax(fieldWidth,
             (int)std::ceil(juce::jmin(3900.0f, measuredWidth)) + 128);
-        auto field = std::make_shared<MaterialGlyphField>(word, glyphParams, glyphWidth, fontKey);
+        // A wide margin: glow and bloom halos read distances well past the ink.
+        auto field = std::make_shared<MaterialGlyphField>(word, glyphParams, glyphWidth, fontKey, 160);
         cache.insert(cache.begin(), { word, fontKey, params.textSize, params.tracking, params.lineSpacing,
                                       params.fontChoice, fieldWidth, field });
         if (cache.size() > 32) cache.pop_back();
@@ -110,7 +111,10 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
             if (holding)
             {
                 if (!textFont) textFont = CrtRenderer::createTextFont(params, params.textSize);
-                word.width += LetterStyle::heldExtraWidth(piece, *textFont, letters,
+                auto wordFrame = letters;
+                wordFrame.wordOffset = word.piece;
+                wordFrame.cueWords = pieces.size();
+                word.width += LetterStyle::heldExtraWidth(piece, *textFont, wordFrame,
                                                           word.piece == pieces.size() - 1);
             }
             if (rowWidths.back() > 0.0f && rowWidths.back() + gap + word.width > availableWidth)

@@ -229,7 +229,8 @@ void CrtRenderer::setLyricFrame(const juce::String& text, const LyricRenderConte
     // a new word with the previous word's elapsed time for one frame.
     currentLyricText = text;
     lyricContext = context;
-    if (newCue)
+    // Stopped, a scrub within the cue must redraw too (no animation ticks).
+    if (newCue || !animationActive.load())
         textureNeedsUpdate = true;
 }
 
@@ -881,9 +882,9 @@ static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce
                             std::vector<LetterStyle::LetterShape>* leavingShapes = nullptr)
 {
     const bool letters = LetterStyle::active(params);
-    int lastPiece = -1;
+    int lastPiece = -1, lastLeavingPiece = -1;
     for (const auto& word : layout.words)
-        if (!word.outgoing) lastPiece = juce::jmax(lastPiece, word.piece);
+        (word.outgoing ? lastLeavingPiece : lastPiece) = juce::jmax(word.outgoing ? lastLeavingPiece : lastPiece, word.piece);
     const float amount = juce::jlimit(0.0f, 1.0f, params.effects.layoutPose);
     const float unit = (float)height / 700.0f;
     const float fontSize = params.textSize * unit;
@@ -958,10 +959,13 @@ static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce
         {
             // Leaving words keep their own cue's letters (a resolved Decode
             // stays resolved, Ransom keeps its fonts) and carry their vines.
+            auto wordFrame = word.outgoing && leaving != nullptr ? *leaving : frame;
+            wordFrame.wordOffset = word.piece;
+            wordFrame.cueWords = (word.outgoing ? lastLeavingPiece : lastPiece) + 1;
             LetterStyle::drawLine(g, word.text, CrtRenderer::createTextFont(params, glyph.textSize),
                                   { 0.0f, 0.0f, glyphWidth, 700.0f }, toImage,
                                   juce::Colours::white.withAlpha(alpha * wordAlpha),
-                                  word.outgoing && leaving != nullptr ? *leaving : frame,
+                                  wordFrame,
                                   word.outgoing && leaving == nullptr ? word.piece + 1000 : word.piece,
                                   !word.outgoing && word.piece == lastPiece,
                                   word.outgoing ? leavingShapes : shapes, matte);
@@ -991,10 +995,15 @@ static void drawStyledLyrics(juce::Graphics& g, int width, int height, const juc
     {
         const float lineH = fontSize * params.lineSpacing;
         const float startY = (float)height * 0.5f - lineH * (float)lines.size() * 0.5f;
+        auto lineFrame = frame;
+        lineFrame.cueWords = LetterStyle::wordsIn(text);
         for (int i = 0; i < lines.size(); ++i)
+        {
             LetterStyle::drawLine(g, lines[i], font,
                                   { 0.0f, (float)(int)(startY + (float)i * lineH), (float)width, (float)(int)lineH },
-                                  {}, colour, frame, i, i == lines.size() - 1, shapes, matte);
+                                  {}, colour, lineFrame, i, i == lines.size() - 1, shapes, matte);
+            lineFrame.wordOffset += LetterStyle::wordsIn(lines[i]);
+        }
     }
     else
         LetterStyle::drawLine(g, text, font, { 0.0f, 0.0f, (float)width, (float)height }, {}, colour, frame, 0, true,
@@ -1091,10 +1100,9 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     const bool visualize = context.audio != nullptr && AudioVisual::active(params.effects);
     useTextCache = useTextCache && !posedText && !styledLetters && !visualize;
 
-    // Glow stains ink: ink reads the CRT glow, so the text/glow passes run
-    // even when ink fully replaces the CRT surface.
-    const float glowStain = effects.inkAmount > 0.0f && effects.cutAmount < 1.0f ? effects.inkGlowStain : 0.0f;
-    const bool needTextLayer = !materialOnly || (glowStain > 0.0f && params.glow > 0.01f);
+    // Materials lay their own glow and bloom (MaterialLight), so the CRT
+    // text/glow passes only run when the CRT surface shows.
+    const bool needTextLayer = !materialOnly;
     // Thread-local caches never keep a typeface alive: compare the look
     // without its font pointer, plus the font's key.
     auto cacheKey = params;
@@ -1319,16 +1327,6 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
         computeGlowFloat(small, vizKeepOut, 0.0045f, numThreads);
     }
 
-    // Glow stains ink: a smooth halo of the lyric light, blurred at low
-    // resolution so the glow's sparse taps never show up as stripes.
-    FloatRgb stainField;
-    if (glowStain > 0.0f && params.glow > 0.01f && textRgb.w > 0)
-    {
-        FloatRgb small;
-        downsampleBox(textRgb, small, juce::jmax(2, height / 30)); // ~1 tap per pixel
-        computeGlowFloat(small, stainField, glowRadius, numThreads);
-    }
-
     // Camera transform precomputes
     float camAngle = params.cameraRotation * 3.14159265f / 180.0f;
     float camCos = std::cos(camAngle);
@@ -1394,7 +1392,8 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                                                  styledMask ? &*styledMask : nullptr);
         }
         if (effects.cutAmount > 0.0f)
-            cutPaper = std::make_unique<CutPaperStageFrame>(*posedLayout, params, width, height, &letterFrame, &leavingFrame);
+            cutPaper = std::make_unique<CutPaperStageFrame>(*posedLayout, params, width, height, &letterFrame, &leavingFrame,
+                                                            bass, treble);
 
         const auto soften = [&](const FloatRgb& sharp, FloatRgb& soft, float radius)
         {
@@ -1815,17 +1814,6 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 {
                     inkColour = ink->sample(materialU, materialV, paperU, paperV,
                                                  inkLayers.hasUnder || inkLayers.hasOver ? &inkLayers : nullptr);
-                    if (stainField.w > 0)
-                    {
-                        // Glow stains Watercolor: the lyric light soaks into
-                        // the paper as a translucent pigment halo.
-                        float gr, gg, gb;
-                        stainField.sampleBilinear(materialU, materialV, gr, gg, gb);
-                        const float light = juce::jmax(gr, juce::jmax(gg, gb))
-                                          / juce::jmax(0.1f, params.textBrightness);
-                        const float halo = juce::jlimit(0.0f, 1.0f, light * params.glow * 1.6f);
-                        inkColour = ink->depositPigment(inkColour, halo * glowStain * 0.55f);
-                    }
                     colorR = colorR * (1.0f - effects.inkAmount) + inkColour[0] * effects.inkAmount;
                     colorG = colorG * (1.0f - effects.inkAmount) + inkColour[1] * effects.inkAmount;
                     colorB = colorB * (1.0f - effects.inkAmount) + inkColour[2] * effects.inkAmount;

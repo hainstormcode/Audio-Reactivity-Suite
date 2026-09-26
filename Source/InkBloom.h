@@ -2,6 +2,7 @@
 
 #include "CrtRenderer.h"
 #include "MaterialPalette.h"
+#include "MaterialLight.h"
 #include <array>
 #include <memory>
 
@@ -36,6 +37,7 @@ private:
     std::shared_ptr<const MaterialGlyphField> current, previous;
     CreativeEffects effects;
     MaterialPalette palette;
+    MaterialLight light; // Typography Glow and Bloom, as pigment halos.
     std::array<float, 3> pigment, accent;
     float aspect = 1.0f, pixelWidth = 1.0f, elapsed = 0.0f, absorb = 1.0f;
     float progress = 1.0f, stain = 0.0f, bassSpread = 0.0f, trebleRoughness = 0.0f;

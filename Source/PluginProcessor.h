@@ -57,7 +57,10 @@ public:
     // Undoable edits (adding/removing snapshots, presets) create a content
     // revision; transitions and entering snapshots do not.
     void setBlendBank(PresetBlendBank bank, bool undoable = true);
-    void leaveTemporarySnapshotIfBlendMoved();
+    // Home is the snapshot nearest Blend. When Blend moves, the nearest
+    // snapshot is entered (keeping the edits of the one being left).
+    int getHomeSnapshot() const;
+    void followBlendHome();
     CrtParams getPreviewCrtParams() const;
     // Store the live parameters in the entered slot, then load another slot's
     // look into the parameters so Design edits that slot.
@@ -98,7 +101,7 @@ private:
     void timerCallback() override
     {
         applyPendingContentEdit();
-        leaveTemporarySnapshotIfBlendMoved();
+        followBlendHome();
     }
 
     int lastLyricIndex = -1;

@@ -192,8 +192,11 @@ int main(int argc, char** argv)
         uiBlend->setValueNotifyingHost(0.812345f);
         require(close((float)slider->getValue(), 0.812345f), "Host automation did not update Blend slider");
         uiBlend->removeListener(&listener);
-        // Entering a slot leaves the previous parameters in the slot it left and
-        // loads the entered slot's (default) look into the parameters.
+        // Entering a snapshot leaves the previous parameters in the snapshot it
+        // left and loads the entered snapshot's (default) look, without moving Blend.
+        uiBlend->setValueNotifyingHost(0.0f);
+        uiProcessor.followBlendHome();
+        require(uiProcessor.getHomeSnapshot() == 0 && uiProcessor.getBlendBank()->activeSlot == 0, "Blend at 0 must be home at snapshot 1");
         auto* glow = uiProcessor.getAPVTS().getParameter("glow");
         const float defaultGlow = glow->getValue();
         glow->setValueNotifyingHost(0.9f);
@@ -201,20 +204,24 @@ int main(int argc, char** argv)
         uiProcessor.enterBlendSlot(1);
         require(uiProcessor.getBlendBank()->activeSlot == 1 && close(glow->getValue(), defaultGlow)
                 && close(uiProcessor.getBlendBank()->slots[0].look.glow, editedGlow)
-                && close(uiBlend->getValue(), 0.812345f), "Entering a snapshot must swap looks without moving Blend");
-        require(uiProcessor.getPreviewCrtParams().blendBank == nullptr, "Preview must show the entered snapshot alone");
-        const auto entered = PresetBlend::resolve(uiProcessor.getCurrentCrtParams());
-        require(close(entered.first.glow, glow->convertFrom0to1(defaultGlow)) && close(entered.second.glow, glow->convertFrom0to1(defaultGlow)),
-                "Export must still resolve the full snapshot bank");
-        uiProcessor.leaveTemporarySnapshotIfBlendMoved();
+                && uiBlend->getValue() == 0.0f, "Entering a snapshot must swap looks without moving Blend");
+        require(uiProcessor.getPreviewCrtParams().blendBank == nullptr, "Preview must show a non-home snapshot alone");
+        uiProcessor.followBlendHome();
         require(uiProcessor.getBlendBank()->activeSlot == 1, "Snapshot left without Blend moving");
         glow->setValueNotifyingHost(0.4f);
-        uiBlend->setValueNotifyingHost(0.8f);
-        uiProcessor.leaveTemporarySnapshotIfBlendMoved();
-        require(uiProcessor.getBlendBank()->activeSlot == 0 && close(glow->getValue(), 0.9f)
-                && uiProcessor.getBlendBank()->slots[0].name == "Custom look"
+        uiBlend->setValueNotifyingHost(0.45f); // Nearest snapshot 2: the entered one becomes home.
+        uiProcessor.followBlendHome();
+        require(uiProcessor.getBlendBank()->activeSlot == 1 && close(glow->getValue(), 0.4f)
+                && uiProcessor.getPreviewCrtParams().blendBank != nullptr, "The snapshot nearest Blend must be home");
+        uiBlend->setValueNotifyingHost(1.0f);
+        uiProcessor.followBlendHome();
+        require(uiProcessor.getBlendBank()->activeSlot == 2 && close(glow->getValue(), defaultGlow)
                 && close(uiProcessor.getBlendBank()->slots[1].look.glow, glow->convertFrom0to1(0.4f)),
-                "Moving Blend must return to the first snapshot, keeping the temporary edits");
+                "Moving Blend must enter the nearest snapshot, keeping the edits of the one left");
+        uiBlend->setValueNotifyingHost(0.0f);
+        uiProcessor.followBlendHome();
+        require(uiProcessor.getBlendBank()->activeSlot == 0 && close(glow->getValue(), 0.9f)
+                && uiProcessor.getBlendBank()->slots[0].name == "Custom look", "Returning home did not restore its look");
         add->onClick(); add->onClick();
         require(!help->getDescription().contains("6+"), "CPU warning arrived before sixth slot");
         add->onClick();

@@ -88,7 +88,7 @@ private:
             juce::TextButton::paintButton(g, over, down);
             if (!entered) return;
             auto bounds = getLocalBounds().toFloat().reduced(1.0f);
-            // A non-first snapshot is only a temporary edit: its selection blinks.
+            // A snapshot other than home is only a temporary edit: it blinks.
             const bool lit = !temporary || juce::Time::getMillisecondCounter() % 900 < 520;
             if (temporary)
             {
@@ -138,11 +138,10 @@ private:
                 auto button = std::make_unique<SlotButton>(juce::String((int)i + 1) + "  " + bank->slots[i].name);
                 const bool entered = (int)i == bank->activeSlot;
                 button->entered = entered;
-                button->temporary = entered && i > 0;
+                button->temporary = false; // Updated every tick in sync().
                 button->setTitle("Snapshot " + juce::String((int)i + 1) + (entered ? " (editing)" : ""));
                 button->setTooltip("Snapshot " + juce::String((int)i + 1) + ": " + bank->slots[i].name
-                    + (entered && i > 0 ? ". Editing temporarily: the preview shows this snapshot; moving Blend returns to snapshot 1."
-                       : entered ? ". Editing: Design changes this snapshot's look."
+                    + (entered ? ". Editing: Design changes this snapshot's look. Unless it is nearest Blend, the edit is temporary: moving Blend enters the nearest snapshot."
                                  : ". Click to edit this snapshot; the one you leave keeps its settings.")
                     + " Right-click for presets, reset or removal.");
                 button->onClick = [this, i] { processor.enterBlendSlot((int)i); };
@@ -166,12 +165,15 @@ private:
         }
         const float position = processor.getAPVTS().getRawParameterValue("preset_blend")->load()
                                * (float)(buttons.size() - 1);
+        const int home = processor.getHomeSnapshot();
         for (size_t i = 0; i < buttons.size(); ++i)
         {
             const float weight = juce::jmax(0.0f, 1.0f - std::abs(position - (float)i));
             buttons[i]->setColour(juce::TextButton::buttonColourId,
                                   LyricTheme::raised.interpolatedWith(LyricTheme::accent, weight * 0.23f));
-            if (buttons[i]->temporary) buttons[i]->repaint(); // Blink.
+            const bool temporary = buttons[i]->entered && (int)i != home;
+            if (temporary != buttons[i]->temporary) { buttons[i]->temporary = temporary; buttons[i]->repaint(); }
+            if (temporary) buttons[i]->repaint(); // Blink.
         }
     }
 

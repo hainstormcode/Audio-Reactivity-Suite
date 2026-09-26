@@ -188,26 +188,35 @@ void LyricVSTAudioProcessor::enterBlendSlot(int index)
     if (previous.name == "Default" && !(previous.look == defaultLook)) previous.name = "Custom look";
     bank.activeSlot = index;
     const auto look = bank.slots[(size_t)index].look;
-    // Entering never touches Blend or its automation. A non-first snapshot is
-    // a temporary edit: any Blend movement returns to the first snapshot.
+    // Entering never touches Blend or its automation. A snapshot other than
+    // home (the one nearest Blend) is a temporary edit: any Blend movement
+    // enters whichever snapshot is then nearest.
     blendAtEnter = parameters.getRawParameterValue("preset_blend")->load();
     setBlendBank(std::move(bank), false);
     applyLook(look);
 }
 
-void LyricVSTAudioProcessor::leaveTemporarySnapshotIfBlendMoved()
+int LyricVSTAudioProcessor::getHomeSnapshot() const
 {
-    const auto bank = getBlendBank();
-    if (bank->activeSlot == 0) return;
-    if (parameters.getRawParameterValue("preset_blend")->load() == blendAtEnter) return;
-    enterBlendSlot(0);
+    const auto count = (int)getBlendBank()->slots.size();
+    const float blend = parameters.getRawParameterValue("preset_blend")->load();
+    return juce::jlimit(0, count - 1, juce::roundToInt(blend * (float)(count - 1)));
+}
+
+void LyricVSTAudioProcessor::followBlendHome()
+{
+    const float blend = parameters.getRawParameterValue("preset_blend")->load();
+    if (blend == blendAtEnter) return;
+    blendAtEnter = blend;
+    const int home = getHomeSnapshot();
+    if (getBlendBank()->activeSlot != home) enterBlendSlot(home);
 }
 
 CrtParams LyricVSTAudioProcessor::getPreviewCrtParams() const
 {
-    // While a non-first snapshot is entered, the preview shows that snapshot
-    // alone so its edits are visible. Export and automation use the full bank.
-    if (getBlendBank()->activeSlot != 0) return getRawCrtParams();
+    // While a snapshot other than home is entered, the preview shows it alone
+    // so its edits are visible. Export and automation use the full bank.
+    if (getBlendBank()->activeSlot != getHomeSnapshot()) return getRawCrtParams();
     return getCurrentCrtParams();
 }
 

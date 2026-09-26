@@ -21,7 +21,7 @@ public:
         slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
         slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
-        slider.setTooltip("Automate Blend in your DAW to travel through the slots from left to right. Dots choose how each pair transitions. Live look follows Design; preset slots are stored snapshots.");
+        slider.setTooltip("Automate Blend in your DAW to travel through the slots from left to right. Dots choose how each pair transitions. Click a slot to enter it: Design then edits that slot's look.");
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             processor.getAPVTS(), "preset_blend", slider);
         addAndMakeVisible(viewport);
@@ -30,12 +30,12 @@ public:
         viewport.setScrollBarThickness(5);
         addAndMakeVisible(add);
         add.setTitle("Add blend slot");
-        add.setTooltip("Add a preset slot. Slots are spaced evenly across Blend; adding or removing one changes existing automation's scene positions. Scroll the strip to reach more slots.");
+        add.setTooltip("Add a slot with the default look. Slots are spaced evenly across Blend; adding or removing one changes existing automation's scene positions. Scroll the strip to reach more slots.");
         add.onClick = [this]
         {
             auto bank = *processor.getBlendBank();
             if (bank.slots.size() >= PresetBlendBank::maximumSlots) return;
-            bank.slots.emplace_back();
+            bank.slots.emplace_back().look = processor.getDefaultLook();
             processor.setBlendBank(std::move(bank));
             sync();
             viewport.setViewPosition(strip.getWidth(), 0);
@@ -68,6 +68,29 @@ public:
     }
 
 private:
+    // Left click enters the slot; right click (or Ctrl-click) opens its menu.
+    class SlotButton final : public juce::TextButton
+    {
+    public:
+        using juce::TextButton::TextButton;
+        std::function<void()> onMenu;
+        bool entered = false;
+        void clicked(const juce::ModifierKeys& modifiers) override
+        {
+            if (modifiers.isPopupMenu()) { if (onMenu) onMenu(); }
+            else if (onClick) onClick();
+        }
+        void paintButton(juce::Graphics& g, bool over, bool down) override
+        {
+            juce::TextButton::paintButton(g, over, down);
+            if (!entered) return;
+            auto bounds = getLocalBounds().toFloat().reduced(1.0f);
+            g.setColour(LyricTheme::accent);
+            g.drawRoundedRectangle(bounds, juce::jmin(7.0f, bounds.getHeight() * 0.24f), 1.5f);
+            g.fillRoundedRectangle(juce::Rectangle<float>(18.0f, 2.0f).withCentre({ bounds.getCentreX(), bounds.getBottom() - 3.0f }), 1.0f);
+        }
+    };
+
     class TransitionDot final : public juce::Button
     {
     public:
@@ -102,11 +125,16 @@ private:
             buttons.clear(); dots.clear();
             for (size_t i = 0; i < bank->slots.size(); ++i)
             {
-                auto button = std::make_unique<juce::TextButton>(juce::String((int)i + 1) + "  " + bank->slots[i].name);
-                button->setTitle("Blend slot " + juce::String((int)i + 1));
+                auto button = std::make_unique<SlotButton>(juce::String((int)i + 1) + "  " + bank->slots[i].name);
+                const bool entered = (int)i == bank->activeSlot;
+                button->entered = entered;
+                button->setTitle("Blend slot " + juce::String((int)i + 1) + (entered ? " (editing)" : ""));
                 button->setTooltip("Slot " + juce::String((int)i + 1) + ": " + bank->slots[i].name
-                    + ". Click to choose a preset, capture the Live look, or remove this slot. Design edits only affect Live look slots.");
-                button->onClick = [this, i] { slotMenu(i); };
+                    + (entered ? ". Editing: Design changes this slot's look."
+                               : ". Click to enter and edit this look; the slot you leave keeps its settings.")
+                    + " Right-click for presets, reset or removal.");
+                button->onClick = [this, i] { processor.enterBlendSlot((int)i); };
+                button->onMenu = [this, i] { slotMenu(i); };
                 strip.addAndMakeVisible(*button);
                 buttons.push_back(std::move(button));
                 if (i + 1 < bank->slots.size())
@@ -137,6 +165,7 @@ private:
     void transitionMenu(size_t index)
     {
         juce::PopupMenu menu;
+        menu.setLookAndFeel(&getLookAndFeel());
         const auto bank = processor.getBlendBank();
         for (int i = 0; i < 3; ++i)
             menu.addItem(i + 1, PresetBlend::transitionName((PresetTransition)i), true,
@@ -157,36 +186,49 @@ private:
         const auto bank = processor.getBlendBank();
         const auto available = presets.getPresets();
         juce::PopupMenu menu, factory, user;
-        menu.addItem(1, "Use Live look", true, bank->slots[index].live);
-        menu.addItem(2, "Capture Live look");
+        menu.setLookAndFeel(&getLookAndFeel());
         for (size_t i = 0; i < available.size(); ++i)
             (available[i].isFactory ? factory : user).addItem(100 + (int)i, available[i].name);
         menu.addSubMenu("Factory presets", factory);
         menu.addSubMenu("Your presets", user, user.getNumItems() > 0);
+        menu.addItem(1, "Reset to default look");
         menu.addSeparator();
-        menu.addItem(3, "Remove slot", bank->slots.size() > 3);
+        menu.addItem(2, "Remove slot", bank->slots.size() > 3);
         const juce::Component::SafePointer<PresetBlendBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(buttons[index].get()),
             [safe, index, available, bank](int choice)
             {
                 if (safe == nullptr || choice == 0 || safe->processor.getBlendBank() != bank) return;
+                auto& processor = safe->processor;
                 auto edited = *bank;
                 auto& slot = edited.slots[index];
-                if (choice == 1) { slot.live = true; slot.name = "Live look"; }
+                const bool entered = (int)index == edited.activeSlot;
+                if (choice == 1) { slot.name = "Default"; slot.look = processor.getDefaultLook(); }
                 else if (choice == 2)
                 {
-                    slot.live = false; slot.name = "Captured look";
-                    slot.look = safe->processor.getRawCrtParams();
+                    edited.slots.erase(edited.slots.begin() + (int)index);
+                    if ((int)index < edited.activeSlot) --edited.activeSlot;
+                    else if (entered)
+                    {
+                        // The neighbour becomes the entered slot; load its look.
+                        edited.activeSlot = juce::jmin((int)index, (int)edited.slots.size() - 1);
+                        processor.setBlendBank(std::move(edited));
+                        const auto current = processor.getBlendBank();
+                        processor.applyLook(current->slots[(size_t)current->activeSlot].look);
+                        return;
+                    }
                 }
-                else if (choice == 3) edited.slots.erase(edited.slots.begin() + (int)index);
                 else if (choice >= 100 && (size_t)(choice - 100) < available.size())
                 {
                     const auto& preset = available[(size_t)(choice - 100)];
-                    slot.live = false; slot.name = preset.name;
-                    slot.look = PresetBlend::fromPreset(preset, safe->processor.getRawCrtParams().fontChoice);
+                    slot.name = preset.name;
+                    slot.look = PresetBlend::fromPreset(preset, entered ? processor.getRawCrtParams().fontChoice
+                                                                        : slot.look.fontChoice);
                 }
                 else return;
-                safe->processor.setBlendBank(std::move(edited));
+                const auto look = choice == 2 ? CrtParams {} : slot.look; // slot may be erased.
+                processor.setBlendBank(std::move(edited));
+                if (entered && choice != 2) processor.applyLook(look);
             });
     }
 
@@ -197,7 +239,7 @@ private:
     juce::Component strip;
     juce::Viewport viewport;
     juce::TextButton add { "+" };
-    std::vector<std::unique_ptr<juce::TextButton>> buttons;
+    std::vector<std::unique_ptr<SlotButton>> buttons;
     std::vector<std::unique_ptr<TransitionDot>> dots;
     std::shared_ptr<const PresetBlendBank> lastBank;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;

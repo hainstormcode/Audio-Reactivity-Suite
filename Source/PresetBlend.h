@@ -7,16 +7,24 @@ enum class PresetTransition { blend, swipe, crt };
 
 struct PresetBlendSlot
 {
-    juce::String name { "Live look" };
-    bool live = true;
+    juce::String name { "Default" };
     CrtParams look;
     PresetTransition transition = PresetTransition::blend; // To the next slot.
+    // Restore-time placeholders, resolved by the processor before the bank is
+    // published: legacy "Live look" slots snapshot the current parameters and
+    // new slots take the plugin's default look.
+    bool legacyLive = false;
+    bool pendingDefault = true;
 };
 
+// Every slot owns a complete look. The entered slot is the one Design edits:
+// it renders from the live parameters, which are written back into the slot
+// when another slot is entered.
 struct PresetBlendBank
 {
     static constexpr int maximumSlots = 32;
     std::vector<PresetBlendSlot> slots = std::vector<PresetBlendSlot>(3);
+    int activeSlot = 0;
 };
 
 namespace PresetBlend
@@ -127,8 +135,9 @@ inline Segment resolve(const CrtParams& recipe)
     const float normalized = std::isfinite(recipe.blendPosition) ? juce::jlimit(0.0f, 1.0f, recipe.blendPosition) : 0.0f;
     const float position = normalized * (float)(slots.size() - 1);
     const auto index = juce::jmin((size_t)position, slots.size() - 2);
-    result.first = slots[index].live ? live : slots[index].look;
-    result.second = slots[index + 1].live ? live : slots[index + 1].look;
+    const auto active = (size_t)recipe.blendBank->activeSlot;
+    result.first = index == active ? live : slots[index].look;
+    result.second = index + 1 == active ? live : slots[index + 1].look;
     result.first.blendBank.reset();
     result.second.blendBank.reset();
     result.first.blendPosition = result.second.blendPosition = 0.0f;
@@ -140,11 +149,13 @@ inline Segment resolve(const CrtParams& recipe)
 inline juce::ValueTree toState(const PresetBlendBank& bank)
 {
     juce::ValueTree state("PresetBlend");
+    state.setProperty("active", bank.activeSlot, nullptr);
     for (const auto& slot : bank.slots)
     {
         juce::ValueTree child("Slot");
         child.setProperty("name", slot.name, nullptr);
-        child.setProperty("live", slot.live, nullptr);
+        if (slot.legacyLive) child.setProperty("live", true, nullptr);
+        if (slot.pendingDefault) child.setProperty("pending_default", true, nullptr);
         child.setProperty("transition", (int)slot.transition, nullptr);
         child.setProperty("font_choice", slot.look.fontChoice, nullptr);
         for (const auto& field : fields)
@@ -161,13 +172,15 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
 {
     PresetBlendBank bank;
     if (!state.hasType("PresetBlend") || state.getNumChildren() < 2) return bank;
+    const bool legacy = !state.hasProperty("active");
     bank.slots.clear();
     for (const auto& child : state)
     {
         if (!child.hasType("Slot") || bank.slots.size() >= PresetBlendBank::maximumSlots) continue;
         PresetBlendSlot slot;
-        slot.name = child.getProperty("name", "Live look").toString().substring(0, 160);
-        slot.live = child.getProperty("live", true);
+        slot.name = child.getProperty("name", "Default").toString().substring(0, 160);
+        slot.legacyLive = child.getProperty("live", legacy);
+        slot.pendingDefault = child.getProperty("pending_default", false);
         slot.transition = (PresetTransition)juce::jlimit(0, 2, (int)child.getProperty("transition", 0));
         slot.look.fontChoice = juce::jlimit(0, 7, (int)child.getProperty("font_choice", 0));
         const auto read = [&](const char* id, float fallback)
@@ -186,6 +199,15 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
         bank.slots.push_back(std::move(slot));
     }
     if (bank.slots.size() < 2) return {};
+    if (legacy)
+    {
+        // Legacy banks followed the parameters in every Live look slot. Enter
+        // the first one so the current parameters stay visible and editable.
+        const auto live = std::find_if(bank.slots.begin(), bank.slots.end(),
+                                       [](const auto& slot) { return slot.legacyLive; });
+        bank.activeSlot = live != bank.slots.end() ? (int)(live - bank.slots.begin()) : 0;
+    }
+    else bank.activeSlot = juce::jlimit(0, (int)bank.slots.size() - 1, (int)state.getProperty("active", 0));
     return bank;
 }
 }

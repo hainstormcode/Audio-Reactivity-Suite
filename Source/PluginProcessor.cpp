@@ -37,6 +37,8 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    defaultLook = getRawCrtParams();
+    restoreBlendBank({});
     contentHistory.emplace(0, captureContent());
     parameters.addParameterListener("content_revision", this);
     parameters.addParameterListener("script_revision", this);
@@ -132,7 +134,62 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
 
 void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
 {
-    std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(PresetBlend::fromState(state, parameters)));
+    auto bank = PresetBlend::fromState(state, parameters);
+    for (auto& slot : bank.slots)
+    {
+        if (slot.legacyLive)
+        {
+            slot.look = getRawCrtParams();
+            if (slot.name == "Live look") slot.name = "Custom look";
+        }
+        else if (slot.pendingDefault) slot.look = defaultLook;
+        slot.legacyLive = slot.pendingDefault = false;
+    }
+    std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(std::move(bank)));
+}
+
+void LyricVSTAudioProcessor::applyLook(const CrtParams& look)
+{
+    const auto set = [this](const char* id, float value)
+    {
+        auto* parameter = parameters.getParameter(id);
+        if (parameter == nullptr) return;
+        const auto normalized = parameter->convertTo0to1(value);
+        if (parameter->getValue() == normalized) return;
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(normalized);
+        parameter->endChangeGesture();
+    };
+    for (const auto& field : PresetBlend::fields)
+        set(field.id, look.*(field.member));
+    for (const auto& effect : creativeEffectDefinitions)
+        set(effect.id, look.effects.*(effect.member));
+    set("font_choice", (float)look.fontChoice);
+}
+
+void LyricVSTAudioProcessor::enterBlendSlot(int index)
+{
+    applyPendingContentEdit();
+    auto bank = *getBlendBank();
+    if (index < 0 || index >= (int)bank.slots.size() || index == bank.activeSlot) return;
+    auto& previous = bank.slots[(size_t)bank.activeSlot];
+    previous.look = getRawCrtParams();
+    if (previous.name == "Default" && !(previous.look == defaultLook)) previous.name = "Custom look";
+    bank.activeSlot = index;
+    const auto look = bank.slots[(size_t)index].look;
+    setBlendBank(std::move(bank));
+    applyLook(look);
+    // Park Blend on the entered slot so the preview shows the look being edited.
+    if (auto* blend = parameters.getParameter("preset_blend"))
+    {
+        const float target = (float)index / (float)juce::jmax(1, (int)getBlendBank()->slots.size() - 1);
+        if (blend->getValue() != target)
+        {
+            blend->beginChangeGesture();
+            blend->setValueNotifyingHost(target);
+            blend->endChangeGesture();
+        }
+    }
 }
 
 void LyricVSTAudioProcessor::setBlendBank(PresetBlendBank bank)

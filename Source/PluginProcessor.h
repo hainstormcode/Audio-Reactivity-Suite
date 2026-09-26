@@ -55,6 +55,12 @@ public:
     CrtParams getRawCrtParams() const;
     std::shared_ptr<const PresetBlendBank> getBlendBank() const { return std::atomic_load(&blendBank); }
     void setBlendBank(PresetBlendBank bank);
+    // Store the live parameters in the entered slot, then load another slot's
+    // look into the parameters so Design edits that slot.
+    void enterBlendSlot(int index);
+    // Writes a complete look to the host-visible parameters as gestures.
+    void applyLook(const CrtParams& look);
+    const CrtParams& getDefaultLook() const { return defaultLook; }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     // Non-numeric content is represented to the host by an append-only edit
@@ -68,7 +74,8 @@ private:
     AudioAnalyzer analyzer;
     VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
-    std::shared_ptr<const PresetBlendBank> blendBank = std::make_shared<const PresetBlendBank>();
+    std::shared_ptr<const PresetBlendBank> blendBank;
+    CrtParams defaultLook;
     void restoreBlendBank(const juce::ValueTree& state);
     juce::CriticalSection contentLock;
     std::map<int, juce::ValueTree> contentHistory;

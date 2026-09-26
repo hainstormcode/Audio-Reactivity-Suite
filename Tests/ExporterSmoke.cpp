@@ -52,7 +52,7 @@ int main(int argc, char* argv[])
     {
         PresetBlendBank bank;
         bank.slots.resize(2);
-        for (auto& slot : bank.slots) { slot.live = false; slot.look = processor.getRawCrtParams(); }
+        for (auto& slot : bank.slots) { slot.pendingDefault = false; slot.look = processor.getRawCrtParams(); }
         bank.slots[1].look.effects.backgroundValue = 1.0f;
         bank.slots[1].look.effects.foregroundValue = 0.0f;
         bank.slots[1].look.textSize = 260.0f;

@@ -29,7 +29,7 @@ class LyricLookAndFeel final : public juce::LookAndFeel_V4
 public:
     LyricLookAndFeel()
     {
-        setColour(juce::PopupMenu::backgroundColourId, LyricTheme::raised);
+        setColour(juce::PopupMenu::backgroundColourId, LyricTheme::panel.withAlpha(0.99f)); // Non-opaque: rounded corners.
         setColour(juce::PopupMenu::textColourId, LyricTheme::text);
         setColour(juce::PopupMenu::headerTextColourId, LyricTheme::muted);
         setColour(juce::PopupMenu::highlightedBackgroundColourId, LyricTheme::accent.withAlpha(0.24f));
@@ -95,6 +95,76 @@ public:
     juce::Font getPopupMenuFont() override
     {
         return juce::Font(juce::FontOptions(12.5f));
+    }
+
+    // Menus float over the editor as their own windows, so they carry the
+    // same panel/border/accent language rather than JUCE's stock grey.
+    int getPopupMenuBorderSize() override { return 5; }
+
+    void drawPopupMenuBackground(juce::Graphics& g, int width, int height) override
+    {
+        auto bounds = juce::Rectangle<float>(0.0f, 0.0f, (float)width, (float)height);
+        g.setColour(LyricTheme::panel);
+        g.fillRoundedRectangle(bounds, 8.0f);
+        g.setColour(LyricTheme::border);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 8.0f, 1.0f);
+    }
+
+    void getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator, int,
+                                   int& idealWidth, int& idealHeight) override
+    {
+        if (isSeparator) { idealWidth = 40; idealHeight = 11; return; }
+        idealHeight = 28;
+        idealWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(getPopupMenuFont(), text)) + 62;
+    }
+
+    void drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int>& area,
+                           bool isSeparator, bool isActive, bool isHighlighted, bool isTicked,
+                           bool hasSubMenu, const juce::String& text, const juce::String& shortcutKeyText,
+                           const juce::Drawable* icon, const juce::Colour* textColour) override
+    {
+        juce::ignoreUnused(icon);
+        if (isSeparator)
+        {
+            g.setColour(LyricTheme::borderSoft.brighter(0.25f));
+            g.fillRect(area.reduced(12, 0).withSizeKeepingCentre(area.getWidth() - 24, 1));
+            return;
+        }
+        auto row = area.toFloat().reduced(1.0f, 1.0f);
+        if (isHighlighted && isActive)
+        {
+            g.setColour(LyricTheme::accent.withAlpha(0.2f));
+            g.fillRoundedRectangle(row, 5.0f);
+        }
+        auto content = area.reduced(12, 0);
+        auto mark = content.removeFromLeft(16).toFloat();
+        if (isTicked)
+        {
+            g.setColour(LyricTheme::accent);
+            g.fillEllipse(juce::Rectangle<float>(6.0f, 6.0f).withCentre(mark.getCentre()));
+        }
+        content.removeFromLeft(6);
+        if (hasSubMenu)
+        {
+            const auto arrow = content.removeFromRight(14).toFloat().getCentre();
+            juce::Path chevron;
+            chevron.startNewSubPath(arrow.x - 2.0f, arrow.y - 4.0f);
+            chevron.lineTo(arrow.x + 2.0f, arrow.y);
+            chevron.lineTo(arrow.x - 2.0f, arrow.y + 4.0f);
+            g.setColour(isHighlighted ? LyricTheme::text : LyricTheme::muted);
+            g.strokePath(chevron, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved,
+                                                       juce::PathStrokeType::rounded));
+        }
+        auto colour = textColour != nullptr ? *textColour : LyricTheme::text;
+        if (!isActive) colour = LyricTheme::subtle;
+        g.setColour(colour);
+        g.setFont(getPopupMenuFont());
+        g.drawFittedText(text, content, juce::Justification::centredLeft, 1);
+        if (shortcutKeyText.isNotEmpty())
+        {
+            g.setColour(LyricTheme::subtle);
+            g.drawText(shortcutKeyText, content, juce::Justification::centredRight, true);
+        }
     }
 
     void fillTextEditorBackground(juce::Graphics& g, int width, int height,

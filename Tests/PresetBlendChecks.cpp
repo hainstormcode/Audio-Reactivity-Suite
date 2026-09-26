@@ -70,9 +70,10 @@ int main(int argc, char** argv)
 
         auto factory = PresetManager::getBuiltInPresets();
         PresetBlendBank bank;
+        bank.activeSlot = 2; // Slots 0/1 are stored looks; slot 2 is edited by Design.
         for (size_t i = 0; i < bank.slots.size(); ++i)
         {
-            bank.slots[i].live = false;
+            bank.slots[i].pendingDefault = false;
             bank.slots[i].name = factory[i].name;
             bank.slots[i].look = PresetBlend::fromPreset(factory[i], (int)i);
         }
@@ -118,7 +119,7 @@ int main(int argc, char** argv)
         auto xml = oldState.createXml();
         juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
         restored.setStateInformation(legacy.getData(), (int)legacy.getSize());
-        require(restored.getBlendBank()->slots[0].live && restored.getBlendBank()->slots.size() == 3
+        require(restored.getBlendBank()->activeSlot == 0 && restored.getBlendBank()->slots.size() == 3
                 && restored.getAPVTS().getRawParameterValue("preset_blend")->load() == 0, "Legacy restore retained blend state");
 
         // Endpoint identity, deterministic scrubbing and meaningful midpoint.
@@ -126,7 +127,7 @@ int main(int argc, char** argv)
         CrtParams plain;
         plain.textSize = 200; plain.glow = plain.bloom = plain.noise = plain.warp = plain.scanlines = plain.chromatic = 0;
         plain.shadowBrightness = plain.bgBrightness = plain.sensitivity = 0;
-        bank.slots.resize(2);
+        bank.slots.resize(2); // activeSlot stays 2: neither render recipe endpoint is live.
         bank.slots[0].look = plain;
         bank.slots[1].look = plain;
         bank.slots[1].look.textHue = 210;
@@ -183,6 +184,23 @@ int main(int argc, char** argv)
         uiBlend->setValueNotifyingHost(0.812345f);
         require(close((float)slider->getValue(), 0.812345f), "Host automation did not update Blend slider");
         uiBlend->removeListener(&listener);
+        // Entering a slot leaves the previous parameters in the slot it left and
+        // loads the entered slot's (default) look into the parameters.
+        auto* glow = uiProcessor.getAPVTS().getParameter("glow");
+        const float defaultGlow = glow->getValue();
+        glow->setValueNotifyingHost(0.9f);
+        const float editedGlow = uiProcessor.getRawCrtParams().glow;
+        uiProcessor.enterBlendSlot(1);
+        require(uiProcessor.getBlendBank()->activeSlot == 1 && close(glow->getValue(), defaultGlow)
+                && close(uiProcessor.getBlendBank()->slots[0].look.glow, editedGlow)
+                && close(uiBlend->getValue(), 0.5f), "Entering a slot did not swap looks");
+        uiBlend->setValueNotifyingHost(0.25f);
+        const auto entered = PresetBlend::resolve(uiProcessor.getCurrentCrtParams());
+        require(close(entered.first.glow, editedGlow) && close(entered.second.glow, glow->convertFrom0to1(defaultGlow)),
+                "Left slot must render its stored look beside the entered live look");
+        uiProcessor.enterBlendSlot(0);
+        require(close(glow->getValue(), 0.9f) && uiProcessor.getBlendBank()->slots[0].name == "Custom look",
+                "Re-entering a slot did not restore its look");
         add->onClick(); add->onClick();
         require(!help->getDescription().contains("6+"), "CPU warning arrived before sixth slot");
         add->onClick();

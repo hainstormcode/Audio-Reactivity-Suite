@@ -15,7 +15,7 @@ PropertyInspector::PropertyInspector()
     pageSelector.addItem("Prism & echo", (int)Page::prism);
     pageSelector.addItem("Atmosphere", (int)Page::atmosphere);
     pageSelector.addItem("Ink Bloom", (int)Page::ink);
-    pageSelector.addItem("Background / foreground", (int)Page::palette);
+    pageSelector.addItem("Background / Foreground", (int)Page::palette);
     pageSelector.addItem("Cut-Paper Stage", (int)Page::cutPaper);
     pageSelector.setSelectedId((int)currentPage, juce::dontSendNotification);
     pageSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
@@ -418,7 +418,7 @@ juce::String PropertyInspector::getPageDescription() const
 {
     switch (currentPage)
     {
-        case Page::type:   return "Shape the words, then finish with Glow and Bloom. Colours live in Background / foreground.";
+        case Page::type:   return "Shape the words, then finish with Glow and Bloom. Colours live in Background / Foreground.";
         case Page::react:  return "Play audio in your DAW to tune the response. Start with Intensity.";
         case Page::motion: return "Frame with Zoom and Rotation. Add Shake for movement with the beat.";
         case Page::crt:    return "Build an analogue look. Start low and layer the textures.";

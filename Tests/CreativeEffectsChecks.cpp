@@ -702,6 +702,23 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
     auto shortCue = cue; shortCue.duration = 0.12; shortCue.elapsed = 0.11;
     require(differentPixels(renderInk(clear), renderInk(p, shortCue)) > 100,
             "short one-word cues still show the cutout before the next cue");
+
+    // The outgoing cue carries on in the arrival direction and is gone once
+    // the incoming words settle.
+    LyricRenderContext advancing;
+    advancing.timed = true; advancing.cueIndex = 1; advancing.duration = 4.0;
+    advancing.previousCueIndex = 0; advancing.previousDuration = 3.0;
+    advancing.previousText = "Leaving words";
+    auto fresh = advancing; fresh.previousText = {}; fresh.previousCueIndex = -1;
+    advancing.elapsed = fresh.elapsed = 0.2;
+    const auto leaving = renderInk(p, advancing, 640, 360, 1, 0, 0, 1, "Cut paper stage");
+    save("paper-leaving.png", leaving);
+    require(differentPixels(leaving, renderInk(p, fresh, 640, 360, 1, 0, 0, 1, "Cut paper stage")) > 100,
+            "the previous cut-paper cue flies off while the next cue arrives");
+    advancing.elapsed = fresh.elapsed = 0.6;
+    require(differentPixels(renderInk(p, advancing, 640, 360, 1, 0, 0, 1, "Cut paper stage"),
+                            renderInk(p, fresh, 640, 360, 1, 0, 0, 1, "Cut paper stage")) == 0,
+            "the previous cut-paper cue has left once the next cue settles");
 }
 }
 

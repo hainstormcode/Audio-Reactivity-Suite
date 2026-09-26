@@ -13,6 +13,8 @@ struct LyricRenderContext
     double timelineTime = 0.0;
     double duration = 0.0;
     juce::String previousText;
+    int previousCueIndex = -1;
+    double previousDuration = 0.0; // How long the previous cue was on screen.
 
     bool operator==(const LyricRenderContext&) const = default;
 
@@ -36,7 +38,11 @@ struct LyricRenderContext
         {
             const auto& event = events[(size_t)i];
             if (event.startTime >= 0.0 && event.startTime < active.startTime)
+            {
                 context.previousText = event.text;
+                context.previousCueIndex = i;
+                context.previousDuration = active.startTime - event.startTime;
+            }
             if (i > activeIndex && event.startTime > active.startTime)
                 next = juce::jmin(next, event.startTime);
         }

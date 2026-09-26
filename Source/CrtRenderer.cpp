@@ -936,9 +936,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             firstLook.fontChoice = segment.first.fontChoice;
             secondLook.fontChoice = segment.second.fontChoice;
         }
-        if (segment.transition != PresetTransition::crt || position < 0.5f)
         { juce::Graphics target(first); render(target, firstLook); }
-        if (segment.transition != PresetTransition::crt || position >= 0.5f)
         { juce::Graphics target(second); render(target, secondLook); }
         if (segment.transition == PresetTransition::swipe)
         {
@@ -956,31 +954,48 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         }
         else
         {
-            // At the centre there is a full static channel, not a ghosted
-            // crossfade. Noise/tearing are seeded from song time so preview,
+            // The two looks crossfade underneath a detuned channel: faint snow
+            // over the whole frame, with fully opaque static only in glitched
+            // horizontal bars. Everything is seeded from song time so preview,
             // export and a seek back to the same frame agree.
             const double timeline = context.timed ? context.timelineTime : timeSeconds;
             const auto tick = (uint32_t)std::fmod(std::abs(timeline) * 30.0, 4294967295.0);
             const float envelope = std::sin(position * juce::MathConstants<float>::pi);
-            const float staticMix = juce::jlimit(0.0f, 1.0f, (envelope - 0.12f) / 0.83f);
+            const float snow = 0.16f * juce::jmin(1.0f, envelope * 4.0f);
+            const float barChance = 0.34f * envelope * std::sqrt(envelope);
             const auto hash = [](uint32_t v) { v ^= v >> 16; v *= 0x7feb352dU; v ^= v >> 15;
                                                v *= 0x846ca68bU; return v ^ (v >> 16); };
-            const auto& source = position < 0.5f ? first : second;
-            const juce::Image::BitmapData sourcePixels(source, juce::Image::BitmapData::readOnly);
+            const juce::Image::BitmapData firstPixels(first, juce::Image::BitmapData::readOnly);
+            const juce::Image::BitmapData secondPixels(second, juce::Image::BitmapData::readOnly);
             juce::Image channel(juce::Image::ARGB, width, height, true);
             juce::Image::BitmapData pixels(channel, juce::Image::BitmapData::writeOnly);
             for (int y = 0; y < height; ++y)
             {
                 const int referenceY = y * 720 / height;
+                // Bars are built from uneven row bands; neighbouring hits merge
+                // into thicker tears. Some only cover part of the scanline.
+                const uint32_t band = (uint32_t)(referenceY / (18 + (int)(hash(tick * 7919U) % 30U)));
+                const auto barSeed = hash(band * 2654435761U ^ tick);
+                const bool bar = (float)(barSeed % 1000U) / 1000.0f < barChance;
+                const int barStart = bar && (barSeed & 0x10000U) ? (int)((barSeed >> 20) % (uint32_t)width) : 0;
+                const int barEnd = bar ? ((barSeed & 0x20000U) ? juce::jmin(width, barStart + width / 3
+                                              + (int)((barSeed >> 8) % (uint32_t)juce::jmax(1, width / 2))) : width) : 0;
                 const int shift = juce::roundToInt(((int)(hash((uint32_t)(referenceY / 14) ^ tick) % 101) - 50)
-                                                       * envelope * width / 1000.0f);
+                                                       * envelope * width / (bar ? 400.0f : 1000.0f));
                 for (int x = 0; x < width; ++x)
                 {
                     const auto seed = hash((uint32_t)(x * 1280 / width) + (uint32_t)referenceY * 1280U + tick * 1664525U);
                     const float noise = (float)(seed & 255U) / 255.0f;
                     const auto colour = juce::Colour::fromFloatRGBA(noise, noise, noise, 1.0f);
-                    pixels.setPixelColour(x, y, sourcePixels.getPixelColour((x + shift + width) % width, y)
-                                                    .interpolatedWith(colour, staticMix));
+                    if (x >= barStart && x < barEnd)
+                    {
+                        pixels.setPixelColour(x, y, colour);
+                        continue;
+                    }
+                    const int sourceX = (x + shift + width) % width;
+                    const auto scene = firstPixels.getPixelColour(sourceX, y)
+                                           .interpolatedWith(secondPixels.getPixelColour(sourceX, y), eased);
+                    pixels.setPixelColour(x, y, scene.interpolatedWith(colour, snow));
                 }
             }
             g.drawImageAt(channel, 0, 0);

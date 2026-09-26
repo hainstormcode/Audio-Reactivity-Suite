@@ -40,72 +40,105 @@ CutPaperStageFrame::CutPaperStageFrame(const juce::String& text, const CrtParams
         return field;
     };
 
-    auto tokens = juce::StringArray::fromTokens(text, " \t\r\n", "");
-    tokens.removeEmptyStrings();
-    // Bound per-pixel work for huge pasted cues without dropping any words:
-    // beyond 32 pieces, adjacent words share a paper fragment.
-    const int groupSize = juce::jmax(1, (tokens.size() + 31) / 32);
-    juce::StringArray pieces;
-    for (int i = 0; i < tokens.size(); i += groupSize)
-        pieces.add(tokens.joinIntoString(" ", i, juce::jmin(groupSize, tokens.size() - i)));
-
-    const float availableWidth = aspect * 700.0f * 0.80f;
-    const float gap = params.textSize * 0.32f;
-    const float lineHeight = params.textSize * juce::jmax(1.25f, params.lineSpacing);
-    std::vector<float> rowWidths { 0.0f };
-    for (const auto& piece : pieces)
-    {
-        Word word;
-        word.glyph = getField(piece);
-        word.width = (word.glyph->right - word.glyph->left) * word.glyph->width;
-        if (rowWidths.back() > 0.0f && rowWidths.back() + gap + word.width > availableWidth)
-            rowWidths.push_back(0.0f);
-        word.row = (int)rowWidths.size() - 1;
-        word.x = rowWidths.back() + (rowWidths.back() > 0.0f ? gap : 0.0f) + word.width * 0.5f;
-        rowWidths.back() = word.x + word.width * 0.5f;
-        words.push_back(word);
-    }
-    const float widest = *std::max_element(rowWidths.begin(), rowWidths.end());
-    const float layoutScale = juce::jmin(1.0f, availableWidth / juce::jmax(1.0f, widest),
-                                         440.0f / juce::jmax(1.0f, lineHeight * rowWidths.size()));
-    float arrival = effects.cutArrival;
-    if (context.duration > 0.0) arrival = juce::jmin(arrival, (float)context.duration * 0.65f);
-    arrival = juce::jmax(0.005f, arrival);
-    const float hold = juce::jmin(effects.cutPose, arrival / 3.0f);
-    const float poseTime = context.timed ? std::floor((float)context.elapsed / hold) * hold : 0.0f;
-    const int poseIndex = context.timed ? (int)std::floor(context.elapsed / hold) : 0;
-    const float progress = !context.timed || context.elapsed >= arrival ? 1.0f : poseTime / arrival;
     const float dx = std::cos(juce::degreesToRadians(effects.cutDirection));
     const float dy = std::sin(juce::degreesToRadians(effects.cutDirection));
     const float bassPose = std::round(juce::jlimit(0.0f, 1.0f,
         bass * params.bassSens * params.sensitivity) * 4.0f) * 0.25f * effects.cutAudio;
     const float highPose = std::round(juce::jlimit(0.0f, 1.0f,
         treble * params.trebleSens * params.sensitivity) * 4.0f) * 0.25f * effects.cutAudio;
-    for (size_t i = 0; i < words.size(); ++i)
+    const auto arrivalFor = [&](double duration)
     {
-        auto& word = words[i];
-        const int seed = context.cueIndex * 73 + (int)i * 31;
-        word.seed = (float)seed;
-        const float stagger = words.size() > 1 ? (float)i / (words.size() - 1) * 0.25f : 0.0f;
-        const float phase = smooth(stagger, 1.0f, progress);
-        const float remaining = (1.0f - phase) * (1.0f - phase);
-        word.alpha = smooth(0.0f, 0.16f, phase);
-        word.x = (word.x - rowWidths[(size_t)word.row] * 0.5f) * layoutScale;
-        word.y = (word.row - ((float)rowWidths.size() - 1.0f) * 0.5f) * lineHeight * layoutScale;
-        word.x += (hash(seed, 4) - 0.5f) * effects.cutScatter * params.textSize * 0.20f * layoutScale;
-        word.y += (hash(seed, 9) - 0.5f) * effects.cutScatter * params.textSize * 0.32f * layoutScale;
-        word.x += (hash(seed, poseIndex + 101) - 0.5f) * (effects.cutScatter * 3.0f + bassPose * 16.0f);
-        word.y += (hash(seed, poseIndex + 217) - 0.5f) * (effects.cutScatter * 3.0f + bassPose * 16.0f);
-        word.x -= dx * remaining * (aspect * 700.0f + word.width);
-        word.y -= dy * remaining * (700.0f + params.textSize);
-        const float angle = juce::degreesToRadians(
-            (hash(seed, 17) - 0.5f) * (effects.cutScatter * 16.0f + effects.cutTumble * 140.0f * remaining)
-            + (hash(seed, poseIndex + 311) - 0.5f) * highPose * 10.0f);
-        word.cosine = std::cos(angle); word.sine = std::sin(angle);
-        word.scale = layoutScale;
-        const float glyphHeight = (word.glyph->bottom - word.glyph->top) * 700.0f;
-        word.radius = std::hypot(word.width, glyphHeight) * 0.5f * layoutScale + 45.0f;
+        float arrival = effects.cutArrival;
+        if (duration > 0.0) arrival = juce::jmin(arrival, (float)duration * 0.65f);
+        return juce::jmax(0.005f, arrival);
+    };
+
+    // Stage one cue. An exiting cue keeps its settled layout and stop-motion
+    // poses, then carries on in the arrival direction until it leaves frame.
+    const auto stageCue = [&](const juce::String& cueText, int cueIndex, bool timed,
+                              double elapsed, double duration, float exitProgress)
+    {
+        auto tokens = juce::StringArray::fromTokens(cueText, " \t\r\n", "");
+        tokens.removeEmptyStrings();
+        if (tokens.isEmpty()) return;
+        // Bound per-pixel work for huge pasted cues without dropping any words:
+        // beyond 32 pieces, adjacent words share a paper fragment.
+        const int groupSize = juce::jmax(1, (tokens.size() + 31) / 32);
+        juce::StringArray pieces;
+        for (int i = 0; i < tokens.size(); i += groupSize)
+            pieces.add(tokens.joinIntoString(" ", i, juce::jmin(groupSize, tokens.size() - i)));
+
+        const float availableWidth = aspect * 700.0f * 0.80f;
+        const float gap = params.textSize * 0.32f;
+        const float lineHeight = params.textSize * juce::jmax(1.25f, params.lineSpacing);
+        std::vector<float> rowWidths { 0.0f };
+        std::vector<Word> staged;
+        for (const auto& piece : pieces)
+        {
+            Word word;
+            word.glyph = getField(piece);
+            word.width = (word.glyph->right - word.glyph->left) * word.glyph->width;
+            if (rowWidths.back() > 0.0f && rowWidths.back() + gap + word.width > availableWidth)
+                rowWidths.push_back(0.0f);
+            word.row = (int)rowWidths.size() - 1;
+            word.x = rowWidths.back() + (rowWidths.back() > 0.0f ? gap : 0.0f) + word.width * 0.5f;
+            rowWidths.back() = word.x + word.width * 0.5f;
+            staged.push_back(word);
+        }
+        const float widest = *std::max_element(rowWidths.begin(), rowWidths.end());
+        const float layoutScale = juce::jmin(1.0f, availableWidth / juce::jmax(1.0f, widest),
+                                             440.0f / juce::jmax(1.0f, lineHeight * rowWidths.size()));
+        const float arrival = arrivalFor(duration);
+        const float hold = juce::jmin(effects.cutPose, arrival / 3.0f);
+        const float poseTime = timed ? std::floor((float)elapsed / hold) * hold : 0.0f;
+        const int poseIndex = timed ? (int)std::floor(elapsed / hold) : 0;
+        const float progress = !timed || elapsed >= arrival ? 1.0f : poseTime / arrival;
+        for (size_t i = 0; i < staged.size(); ++i)
+        {
+            auto& word = staged[i];
+            const int seed = cueIndex * 73 + (int)i * 31;
+            word.seed = (float)seed;
+            const float stagger = staged.size() > 1 ? (float)i / (staged.size() - 1) * 0.25f : 0.0f;
+            const float phase = smooth(stagger, 1.0f, progress);
+            const float remaining = (1.0f - phase) * (1.0f - phase);
+            // Leaving accelerates away, mirroring the arrival's settle.
+            const float leave = exitProgress > 0.0f ? smooth(stagger, 1.0f, exitProgress) : 0.0f;
+            const float departed = leave * leave;
+            if (departed >= 1.0f) continue;
+            word.alpha = smooth(0.0f, 0.16f, phase);
+            word.x = (word.x - rowWidths[(size_t)word.row] * 0.5f) * layoutScale;
+            word.y = (word.row - ((float)rowWidths.size() - 1.0f) * 0.5f) * lineHeight * layoutScale;
+            word.x += (hash(seed, 4) - 0.5f) * effects.cutScatter * params.textSize * 0.20f * layoutScale;
+            word.y += (hash(seed, 9) - 0.5f) * effects.cutScatter * params.textSize * 0.32f * layoutScale;
+            word.x += (hash(seed, poseIndex + 101) - 0.5f) * (effects.cutScatter * 3.0f + bassPose * 16.0f);
+            word.y += (hash(seed, poseIndex + 217) - 0.5f) * (effects.cutScatter * 3.0f + bassPose * 16.0f);
+            word.x += dx * (departed - remaining) * (aspect * 700.0f + word.width);
+            word.y += dy * (departed - remaining) * (700.0f + params.textSize);
+            const float angle = juce::degreesToRadians(
+                (hash(seed, 17) - 0.5f) * (effects.cutScatter * 16.0f
+                                           + effects.cutTumble * 140.0f * (remaining + departed))
+                + (hash(seed, poseIndex + 311) - 0.5f) * highPose * 10.0f);
+            word.cosine = std::cos(angle); word.sine = std::sin(angle);
+            word.scale = layoutScale;
+            const float glyphHeight = (word.glyph->bottom - word.glyph->top) * 700.0f;
+            word.radius = std::hypot(word.width, glyphHeight) * 0.5f * layoutScale + 45.0f;
+            words.push_back(word);
+        }
+    };
+
+    if (context.timed && context.previousCueIndex >= 0 && context.previousText.isNotEmpty())
+    {
+        // The outgoing cue leaves on the incoming cue's stop-motion clock and
+        // is gone by the time the new words settle. Drawn underneath them.
+        const float exitTime = arrivalFor(context.duration);
+        const float hold = juce::jmin(effects.cutPose, exitTime / 3.0f);
+        const float exitProgress = juce::jmax(0.001f,
+            std::floor((float)context.elapsed / hold) * hold / exitTime);
+        if (exitProgress < 1.0f)
+            stageCue(context.previousText, context.previousCueIndex, true,
+                     context.previousDuration + context.elapsed, context.previousDuration, exitProgress);
     }
+    stageCue(text, context.cueIndex, context.timed, context.elapsed, context.duration, 0.0f);
 }
 
 MaterialColour CutPaperStageFrame::sample(float u, float v, float paperU, float paperV) const

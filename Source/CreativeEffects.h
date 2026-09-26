@@ -489,7 +489,7 @@ inline constexpr auto creativeEffectDefinitions = std::to_array<CreativeEffectDe
       "Leaves along the tendrils.",
       0.0f, 1.0f, 0.5f, CreativeEffectUnit::percent, &CreativeEffects::livLeaves },
     { "liv_bloom", "Bloom", "liv_bloom", CreativeEffectPage::living, "",
-      "Flowers open at the tendril tips once grown; the bass makes them swell.",
+      "Retired: tendril-tip flowers were removed. Kept for saved projects and automation.",
       0.0f, 1.0f, 0.4f, CreativeEffectUnit::percent, &CreativeEffects::livBloom },
     { "liv_hue", "Vine hue", "liv_hue", CreativeEffectPage::living, "COLOUR & TIME",
       "Colour of the tendrils (raise Vine colour to see it).",

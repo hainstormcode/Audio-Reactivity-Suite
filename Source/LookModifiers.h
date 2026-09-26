@@ -91,7 +91,7 @@ inline const std::vector<Target>& targets()
 
 // Controls removed from the editor. Their host parameters and target indices
 // stay for automation/project compatibility, but they no longer do anything.
-inline bool retired(const juce::String& id) { return id == "bg_brightness"; }
+inline bool retired(const juce::String& id) { return id == "bg_brightness" || id == "liv_bloom"; }
 
 inline const Target* targetById(const char* id)
 {

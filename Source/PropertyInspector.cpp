@@ -219,6 +219,7 @@ PropertyInspector::PropertyInspector()
                         : effect.page == CreativeEffectPage::ransom ? Page::ransom
                         : effect.page == CreativeEffectPage::living ? Page::living
                         : effect.page == CreativeEffectPage::audioViz ? Page::audioViz : Page::atmosphere;
+        if (LookModifiers::retired(effect.id)) continue;
         if (effect.unit == CreativeEffectUnit::choice || effect.unit == CreativeEffectUnit::toggle)
             addChoice(page, effect);
         else
@@ -759,7 +760,7 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::beat: return "Pulse any control on the DAW's beat. Choose a target, depth, rate and pulse curve.";
         case Page::decode: return "Letters cycle through characters and resolve as the line arrives. Record cue timing to see it.";
         case Page::ransom: return "Letters break out into mismatched cutout type. Chaos decides how many letters rebel.";
-        case Page::living: return "Tendrils grow from the letters while a line holds, blooming on the bass.";
+        case Page::living: return "Tendrils grow from the letters while a line holds.";
         case Page::audioViz: return "Draw the audio into the scene: oscilloscope, colour-coded waveform and loudness art.";
     }
     return {};

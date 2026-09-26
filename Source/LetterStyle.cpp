@@ -347,14 +347,11 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
         juce::Colour::fromHSV(e.livHue / 360.0f, 0.75f, 1.0f, 1.0f), e.livColour).withAlpha(alpha);
     const auto leafColour = juce::Colours::white.interpolatedWith(
         juce::Colour::fromHSV(std::fmod(e.livHue + 15.0f, 360.0f) / 360.0f, 0.65f, 0.9f, 1.0f), e.livColour).withAlpha(alpha);
-    const auto bloomColour = juce::Colours::white.interpolatedWith(
-        juce::Colour::fromHSV(std::fmod(e.livHue + 180.0f, 360.0f) / 360.0f, 0.55f, 1.0f, 1.0f), e.livColour).withAlpha(alpha);
     const float segment = fontHeight * (0.035f + 0.08f * e.livReach);
     const float thickness = fontHeight * 0.022f;
     constexpr int segments = 12;
 
-    // One tendril: a curling polyline revealed by growth, with leaves, forks
-    // and a flower at the tip once fully grown.
+    // One tendril: a curling polyline revealed by growth, with leaves and forks.
     std::function<void(juce::Point<float>, float, int, float, int)> grow;
     grow = [&](juce::Point<float> point, float heading, int seed, float visible, int depth)
     {
@@ -387,19 +384,6 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
                      (visible - 1.0f) * 0.5f, 1);
             tip = next;
             visible -= 1.0f;
-        }
-        if (visible > -0.5f && e.livBloom > 0.0f && depth == 0)
-        {
-            const float radius = fontHeight * 0.03f * e.livBloom * (0.6f + frame.bass * 1.2f);
-            g.setColour(bloomColour);
-            for (int petal = 0; petal < 5; ++petal)
-            {
-                const float a = (float)petal * 2.0f * pi / 5.0f + hash(seed, 150) * pi;
-                g.fillEllipse(juce::Rectangle<float>(radius * 1.2f, radius * 1.2f)
-                                  .withCentre(tip + juce::Point<float>(std::cos(a), std::sin(a)) * radius));
-            }
-            g.setColour(vineColour);
-            g.fillEllipse(juce::Rectangle<float>(radius * 0.8f, radius * 0.8f).withCentre(tip));
         }
     };
 

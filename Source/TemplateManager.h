@@ -29,6 +29,9 @@ public:
     juce::ValueTree capture(const LyricVSTAudioProcessor& processor, const juce::String& name) const;
     bool saveTemplate(const LyricVSTAudioProcessor& processor, const juce::String& name);
     bool deleteTemplate(const juce::String& name);
+    // The name of your saved template that saving `name` would replace (the
+    // disk ignores case), or empty when the name is free.
+    juce::String findSavedTemplateName(const juce::String& name) const;
     // Applies a template (factory or yours). Returns a short status message.
     juce::String loadTemplate(LyricVSTAudioProcessor& processor, const juce::String& name);
     juce::String applyTemplate(LyricVSTAudioProcessor& processor, const juce::ValueTree& tree);

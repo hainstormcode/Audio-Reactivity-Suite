@@ -1,4 +1,5 @@
 #include "InkBloom.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -8,7 +9,8 @@ using namespace MaterialMath;
 
 InkBloomFrame::InkBloomFrame(const juce::String& text, const CrtParams& params,
                              const LyricRenderContext& context, int width, int height,
-                             float bass, float treble, const juce::String& fontKey)
+                             float bass, float treble, const juce::String& fontKey,
+                             const juce::Image* styledMask)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
       pigment(palette.shiftedPigment(effects.inkHue - 218.0f)),
       accent(palette.shiftedPigment(effects.inkAccentHue - 218.0f))
@@ -18,7 +20,7 @@ InkBloomFrame::InkBloomFrame(const juce::String& text, const CrtParams& params,
     opacity = params.opacity * juce::jlimit(0.0f, 1.0f, params.textBrightness);
     typeScale = juce::jlimit(0.35f, 2.5f, params.textSize / 100.0f);
     // A stable reference raster makes quality changes affect only sampling.
-    const int fieldWidth = juce::jlimit(1, 4096, juce::roundToInt(aspect * 700.0f));
+    const int fieldWidth = referenceWidth(width, height);
     static thread_local std::array<std::shared_ptr<MaterialGlyphField>, 2> cache;
     auto getField = [&](const juce::String& value)
     {
@@ -29,7 +31,23 @@ InkBloomFrame::InkBloomFrame(const juce::String& text, const CrtParams& params,
         cache[0] = field;
         return field;
     };
-    current = getField(text);
+    if (styledMask != nullptr && styledMask->getWidth() == fieldWidth && styledMask->getHeight() == 700)
+    {
+        // Letter effects animate, so their fields are keyed by what was drawn.
+        struct Styled { uint64_t key; std::shared_ptr<const MaterialGlyphField> field; };
+        static thread_local std::array<Styled, 4> styled {};
+        const auto key = MaterialGlyphField::fingerprint(*styledMask);
+        for (const auto& entry : styled)
+            if (entry.field && entry.key == key) current = entry.field;
+        if (!current)
+        {
+            current = std::make_shared<MaterialGlyphField>(*styledMask, params.textSize, 512);
+            std::rotate(styled.rbegin(), styled.rbegin() + 1, styled.rend());
+            styled[0] = { key, current };
+        }
+    }
+    else
+        current = getField(text);
     timed = context.timed;
     elapsed = (float)context.elapsed;
     absorb = juce::jmax(0.01f, effects.inkAbsorb);
@@ -47,11 +65,16 @@ InkBloomFrame::InkBloomFrame(const juce::String& text, const CrtParams& params,
     directionY = std::sin(juce::degreesToRadians(effects.inkDirection));
     bassSpread = juce::jlimit(0.0f, 1.0f, bass * params.bassSens * params.sensitivity)
                * effects.inkAudio;
+    const float prismAngle = juce::degreesToRadians(effects.prismAngle);
+    prismX = std::cos(prismAngle) * effects.prismAmount * 0.045f;
+    prismY = std::sin(prismAngle) * effects.prismAmount * 0.045f;
+    echoOffset = effects.echoSpread * 0.12f;
     trebleRoughness = juce::jlimit(0.0f, 1.0f, treble * params.trebleSens * params.sensitivity)
                     * effects.inkAudio;
 }
 
-std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float paperV) const
+std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float paperV,
+                                           const MaterialLayers* layers) const
 {
     // Stationary, smoothly filtered fibres on a fixed paper coordinate system.
     const float x = paperU * aspect * 700.0f, y = paperV * 700.0f;
@@ -69,10 +92,18 @@ std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float
         deposit(pigment, (1.0f - smooth(-1.0f, 4.0f * typeScale, previous->sample(u, v))) * stain);
 
     const float rawDistance = current->sample(u, v);
-    if (rawDistance > 190.0f * typeScale) return colour;
+    // Visualizations are painted first, so the lyric soaks in over them, and
+    // the brush lifts a little way from the letters (no strikethrough).
+    if (layers != nullptr && layers->hasUnder)
+    {
+        const float clear = smooth(3.0f * typeScale, 12.0f * typeScale, rawDistance);
+        palette.paint(colour, layers->underSoft, (0.18f + 0.3f * effects.inkBleed) * opacity * clear);
+        palette.paint(colour, layers->under, 0.85f * opacity * clear);
+    }
+    // Where the arrival front has reached (0 before, 1 after), anywhere on
+    // the page: the letters soak in behind it, and so does what grows on them.
     const float gx = u * aspect * 700.0f, gy = v * 700.0f;
     const float flow = noise(gx * 0.075f + seed, gy * 0.075f + 29.0f);
-    const float fine = noise(gx * 0.37f + seed, gy * 0.37f);
     const float halfX = (current->right - current->left) * 0.5f * aspect;
     const float halfY = (current->bottom - current->top) * 0.5f;
     const float projectionRange = juce::jmax(0.001f,
@@ -83,6 +114,36 @@ std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float
     const float front = progress * 1.5f - 0.25f;
     const float reveal = progress >= 1.0f ? 1.0f : progress <= 0.0f ? 0.0f
         : smooth(-0.14f, 0.14f, front - projection + (flow - 0.5f) * 0.12f);
+    // Vines are the last, finer strokes, with a small wet halo.
+    const auto finish = [&]
+    {
+        if (layers != nullptr && layers->hasOver && reveal > 0.0f)
+        {
+            palette.paint(colour, layers->overSoft, (0.6f + 0.8f * effects.inkBleed) * opacity * reveal);
+            palette.paint(colour, layers->over, 0.9f * opacity * reveal);
+        }
+        return colour;
+    };
+
+    // Prism & echo: the plate slips. A second pigment prints off-register
+    // and faint washes repeat the word, like a lifted or doubled print.
+    const float settled = timed ? smooth(0.0f, absorb, elapsed) : 1.0f;
+    const auto ghost = [&](float du, float dv, float softness)
+    {
+        return 1.0f - smooth(-softness, softness * 2.0f, current->sample(u + du, v + dv));
+    };
+    if (effects.echoAmount > 0.001f)
+    {
+        const float soft = 2.5f * typeScale * (1.0f + effects.inkBleed);
+        deposit(accent, ghost(-echoOffset, -echoOffset * 0.22f, soft) * effects.echoAmount * 0.3f * settled);
+        deposit(pigment, ghost(echoOffset * 0.72f, echoOffset * 0.16f, soft) * effects.echoAmount * 0.22f * settled);
+    }
+    if (effects.prismAmount > 0.001f)
+        deposit(accent, ghost(-prismX, -prismY, pixelWidth * 1.5f) * juce::jmin(1.0f, effects.prismAmount * 1.4f)
+                            * 0.5f * settled);
+
+    if (rawDistance > 190.0f * typeScale) return finish();
+    const float fine = noise(gx * 0.37f + seed, gy * 0.37f);
     // Capillary spread grows after the pigment lands, rather than shrinking
     // back into a crisp letter as it dries. The expanding wash gets thinner.
     const float soaked = timed ? smooth(0.0f, absorb * 1.8f,
@@ -118,5 +179,5 @@ std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float
                             + halo * (0.16f + wet * 0.07f)
                             + core * (0.68f + pools * 0.12f)
                             + pooledEdge * effects.inkBleed * 0.12f) * absorption);
-    return colour;
+    return finish();
 }

@@ -38,11 +38,12 @@ void PresetManager::savePreset(const VisualPreset& preset)
 
     toXml(preset)->writeTo(file);
 
-    // Add to list if not already there
+    // Add to list if not already there. The file system ignores case, so a
+    // differently-cased user preset was just replaced on disk too.
     bool found = false;
     for (auto& p : presets)
     {
-        if (p.name == preset.name)
+        if (p.name == preset.name || (!p.isFactory && p.name.equalsIgnoreCase(preset.name)))
         {
             p = preset;
             found = true;
@@ -217,7 +218,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
     }
 
     {
-        auto p = creativeBase("Ink Bloom");
+        auto p = creativeBase("Watercolor");
         p.glow = p.bloom = 0.0f;
         p.textSize = 112.0f;
         p.sensitivity = 1.0f;

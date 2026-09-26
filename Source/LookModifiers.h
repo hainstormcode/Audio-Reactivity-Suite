@@ -69,7 +69,7 @@ inline const std::vector<Target>& targets()
         for (const auto& effect : creativeEffectDefinitions)
         {
             if (isSteppedUnit(effect.unit) || effect.page == CreativeEffectPage::beat) continue;
-            const juce::String group = effect.page == CreativeEffectPage::ink ? "Ink: "
+            const juce::String group = effect.page == CreativeEffectPage::ink ? "Watercolor: "
                                      : effect.page == CreativeEffectPage::cutPaper ? "Paper: "
                                      : effect.page == CreativeEffectPage::grade ? "Grade: "
                                      : effect.page == CreativeEffectPage::palette ? "Palette: "

@@ -61,8 +61,10 @@ std::vector<TemplateManager::Entry> TemplateManager::getTemplates() const
 const VisualPreset* TemplateManager::findPreset(const juce::String& name, bool factory) const
 {
     const VisualPreset* fallback = nullptr;
+    // The factory "Ink Bloom" preset is now "Watercolor"; old templates link the old name.
+    const auto wanted = factory && name == "Ink Bloom" ? juce::String("Watercolor") : name;
     for (const auto& preset : presets.getPresets())
-        if (preset.name == name)
+        if (preset.name == wanted)
         {
             if (preset.isFactory == factory) return &preset;
             fallback = &preset;
@@ -118,6 +120,17 @@ bool TemplateManager::saveTemplate(const LyricVSTAudioProcessor& processor, cons
     directory.createDirectory();
     const auto xml = capture(processor, clean).createXml();
     return xml != nullptr && xml->writeTo(directory.getChildFile(clean + fileExtension));
+}
+
+juce::String TemplateManager::findSavedTemplateName(const juce::String& name) const
+{
+    const auto clean = juce::File::createLegalFileName(name.trim());
+    if (clean.isEmpty()) return {};
+    for (const auto& file : getTemplateDirectory().findChildFiles(juce::File::findFiles, false,
+                                                                   juce::String("*") + fileExtension))
+        if (file.getFileNameWithoutExtension().equalsIgnoreCase(clean))
+            return file.getFileNameWithoutExtension();
+    return {};
 }
 
 bool TemplateManager::deleteTemplate(const juce::String& name)

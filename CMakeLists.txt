@@ -208,6 +208,15 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
     target_compile_features(LyricVSTCreativeEffectsChecks PRIVATE cxx_std_20)
 
+    # Visual review tool (not a test): contact sheets of every effect pair.
+    add_executable(LyricVSTEffectGallery Tests/EffectGallery.cpp)
+    target_include_directories(LyricVSTEffectGallery PRIVATE
+        ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS})
+    target_link_libraries(LyricVSTEffectGallery PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+    target_compile_features(LyricVSTEffectGallery PRIVATE cxx_std_20)
+
     enable_testing()
     add_executable(LyricVSTPresetBlendChecks Tests/PresetBlendChecks.cpp)
     target_include_directories(LyricVSTPresetBlendChecks PRIVATE

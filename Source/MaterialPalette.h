@@ -48,8 +48,66 @@ struct MaterialPalette
         return materialColour(juce::Colour::fromHSV(h, saturation, value, 1.0f));
     }
 
+    // The colour a piece of coloured artwork (vines, visualizations) takes in
+    // this palette: its own hue and saturation at the foreground's value, so
+    // a green vine stays green on light paper instead of flipping to magenta
+    // the way per-channel coverage mapping would. Neutral artwork is exactly
+    // the foreground. `c` is normalised so its strongest channel is 1.
+    MaterialColour dyeFor(const std::array<float, 3>& c) const
+    {
+        float h = 0.0f, s = 0.0f, v = 0.0f;
+        juce::Colour::fromFloatRGBA(c[0], c[1], c[2], 1.0f).getHSB(h, s, v);
+        if (s < 0.01f) return foreground;
+        // Near-black ink on light paper would hide the hue: lift it to mid.
+        const float background = juce::jmax(this->background[0], this->background[1], this->background[2]);
+        const float shade = background > value ? juce::jmax(value, 0.42f) : value;
+        const auto tinted = materialColour(juce::Colour::fromHSV(h, s, shade, 1.0f));
+        const auto grey = materialColour(juce::Colour::fromHSV(0.0f, 0.0f, shade, 1.0f));
+        return { tinted[0] + (foreground[0] - grey[0]) * (1.0f - s),
+                 tinted[1] + (foreground[1] - grey[1]) * (1.0f - s),
+                 tinted[2] + (foreground[2] - grey[2]) * (1.0f - s) };
+    }
+
+    // Coverage that mapCoverage turns into dyeFor's colour at the same density,
+    // for artwork composited through the CRT's coverage pipeline.
+    std::array<float, 3> coverageFor(const std::array<float, 3>& rgb) const
+    {
+        const float m = juce::jmax(rgb[0], rgb[1], rgb[2]);
+        if (m <= 0.002f) return rgb;
+        const auto dye = dyeFor({ rgb[0] / m, rgb[1] / m, rgb[2] / m });
+        std::array<float, 3> result;
+        for (int k = 0; k < 3; ++k)
+        {
+            const float span = foreground[(size_t)k] - background[(size_t)k];
+            result[(size_t)k] = std::abs(span) < 0.04f ? m
+                : juce::jlimit(0.0f, 1.5f, m * (dye[(size_t)k] - background[(size_t)k]) / span);
+        }
+        return result;
+    }
+
+    // Lays coverage-RGB artwork (visualizations, vines) onto a material: its
+    // colour is dyeFor's, its density the strongest channel.
+    void paint(MaterialColour& colour, const std::array<float, 3>& rgb, float density) const
+    {
+        const float m = juce::jmax(rgb[0], rgb[1], rgb[2]);
+        if (m <= 0.002f || density <= 0.0f) return;
+        const auto dye = dyeFor({ rgb[0] / m, rgb[1] / m, rgb[2] / m });
+        colour = mixMaterial(colour, dye, juce::jlimit(0.0f, 1.0f, m * density));
+    }
+
     juce::Colour backgroundColour() const
     {
         return juce::Colour::fromFloatRGBA(background[0], background[1], background[2], 1.0f);
     }
+};
+
+// Extra artwork sampled at one pixel for a material to lay in its own way:
+// `under` sits beneath the lyric (audio visualizations), `over` on top of it
+// (Living Letters vines). `soft` copies are blurred (a wet wash); `shadow`
+// copies are sampled at the material's shadow offset (a lifted paper card).
+struct MaterialLayers
+{
+    std::array<float, 3> under {}, underSoft {}, underShadow {};
+    std::array<float, 3> over {}, overSoft {}, overShadow {};
+    bool hasUnder = false, hasOver = false;
 };

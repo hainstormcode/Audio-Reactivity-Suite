@@ -1,6 +1,7 @@
 #include "StyleLayout.h"
 #include "MaterialGlyphField.h"
 #include "MaterialMath.h"
+#include "LetterStyle.h"
 #include <optional>
 
 using namespace MaterialMath;
@@ -93,6 +94,9 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
         const float lineHeight = params.textSize * juce::jmax(1.25f, params.lineSpacing);
         std::vector<float> rowWidths { 0.0f };
         std::vector<PosedWord> staged;
+        // Melisma widens a held word; its neighbours make room for it.
+        const bool holding = exitProgress <= 0.0f && effects.melAmount > 0.0f;
+        const LetterStyle::Frame letters { params, context, bass, treble };
         for (const auto& piece : pieces)
         {
             PosedWord word;
@@ -101,6 +105,12 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
             word.outgoing = exitProgress > 0.0f;
             word.glyph = getField(piece);
             word.width = (word.glyph->right - word.glyph->left) * word.glyph->width;
+            if (holding)
+            {
+                if (!textFont) textFont = CrtRenderer::createTextFont(params, params.textSize);
+                word.width += LetterStyle::heldExtraWidth(piece, *textFont, letters,
+                                                          word.piece == pieces.size() - 1);
+            }
             if (rowWidths.back() > 0.0f && rowWidths.back() + gap + word.width > availableWidth)
                 rowWidths.push_back(0.0f);
             word.row = (int)rowWidths.size() - 1;

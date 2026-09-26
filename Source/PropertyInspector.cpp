@@ -119,7 +119,7 @@ PropertyInspector::PropertyInspector()
     // list shows which ones are active in the current look.
     creativeItems = {
         { Page::crt, "CRT texture", "Scanlines, curvature, noise and static", { "scanlines", "warp", "noise", "crt_static", "chromatic" } },
-        { Page::ink, "Ink Bloom", "Watercolour ink that soaks into paper", { "ink_amount" } },
+        { Page::ink, "Watercolor", "Wet paint that soaks into paper", { "ink_amount" } },
         { Page::cutPaper, "Cut-Paper Stage", "Posed paper cutouts with stop-motion", { "cut_amount" } },
         { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" } },
         { Page::combine, "Style mix", "Make the styles act on each other", { "layout_pose", "signal_over_materials", "ink_glow_stain" } },
@@ -750,7 +750,7 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::grade:  return "Grade the whole frame. Try muted tones for intimate tracks or vivid colour for pop.";
         case Page::prism:  return "Split colour and layer offset echoes for electronic, psychedelic or dream-pop looks.";
         case Page::atmosphere: return "Build a coloured backdrop, soften the edges or add a cinematic frame.";
-        case Page::ink: return "Ink follows your foreground and background. Timed words soak in and leave a fading stain.";
+        case Page::ink: return "Paint follows your foreground and background. Timed words soak in and leave a fading stain.";
         case Page::palette: return "Colours shared by every effect. Value: 0% black, 100% white (at zero Saturation).";
         case Page::cutPaper: return "Cut, layer and pose each word. Record cue timing for a stop-motion slide and tumble.";
         case Page::combine: return "Make the styles act on each other. All mixes are continuous, so snapshots blend between them.";

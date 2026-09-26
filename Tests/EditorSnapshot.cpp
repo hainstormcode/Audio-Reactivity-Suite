@@ -27,7 +27,7 @@ int main(int argc, char* argv[])
     const int height = parseDimension(argc > 3 ? argv[3] : nullptr, defaultHeight);
     const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
     const juce::StringArray designPages { "Typography", "Audio response", "Motion",
-                                          "CRT texture", "Scene & light", "Colour grade", "Prism & echo", "Atmosphere", "Ink Bloom", "Background / Foreground", "Cut-Paper Stage", "Style mix" };
+                                          "CRT texture", "Scene & light", "Colour grade", "Prism & echo", "Atmosphere", "Watercolor", "Background / Foreground", "Cut-Paper Stage", "Style mix" };
     // Scenario -> inspector page ID (see PropertyInspector::showPage).
     const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene", "grade", "prism", "atmosphere", "ink", "palette", "paper",
                                             "mix", "repetition", "melisma", "beat", "decode", "ransom", "living", "audioviz" };
@@ -71,7 +71,7 @@ int main(int argc, char* argv[])
     {
         PresetBlendBank bank;
         const auto factory = PresetManager::getBuiltInPresets();
-        const juce::StringArray names { "Soft Minimal", "Neon Pulse", "Ink Bloom" };
+        const juce::StringArray names { "Soft Minimal", "Neon Pulse", "Watercolor" };
         for (size_t i = 0; i < bank.slots.size(); ++i)
             for (const auto& preset : factory)
                 if (preset.name == names[(int)i])
@@ -114,7 +114,7 @@ int main(int argc, char* argv[])
     }
 
     const juce::StringArray styleScenarios { "minimal", "afterhours", "neon", "silver", "golden", "ink", "paper", "palette" };
-    const juce::StringArray styleNames { "Soft Minimal", "Afterhours", "Neon Pulse", "Silver Screen", "Golden Hour", "Ink Bloom", "Cut-Paper Stage", "Cut-Paper Stage" };
+    const juce::StringArray styleNames { "Soft Minimal", "Afterhours", "Neon Pulse", "Silver Screen", "Golden Hour", "Watercolor", "Cut-Paper Stage", "Cut-Paper Stage" };
     const int style = styleScenarios.indexOf(scenario);
     if (style >= 0)
     {

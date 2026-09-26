@@ -343,7 +343,7 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     checkUnit(6, "Warmth", -0.6, "-60%", "40", 0.4);
     checkUnit(7, "Echo", 0.4, "40%", "50", 0.5);
     checkUnit(9, "Absorb time", 0.8, "0.8 s", "1.25 s", 1.25);
-    checkUnit(9, "Ink blend", 0.4, "40%", "75", 0.75);
+    checkUnit(9, "Watercolor blend", 0.4, "40%", "75", 0.75);
     checkUnit(10, "Value", 0.6, "60%", "25", 0.25);
     checkUnit(11, "Pose hold", 0.16, "0.16 s", "0.25 s", 0.25);
     checkUnit(8, "Letterbox", 0.12, "12%", "18", 0.18);
@@ -351,12 +351,12 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     // Creative Effects: the menu entry opens the list; a row opens its page
     // with a back link; the back link and the menu entry both return.
     page->setSelectedId(100, juce::sendNotificationSync);
-    auto* inkRow = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Creative effect: Ink Bloom"; });
-    require(inkRow != nullptr && inkRow->isVisible(), "Creative Effects list does not show Ink Bloom");
+    auto* inkRow = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Creative effect: Watercolor"; });
+    require(inkRow != nullptr && inkRow->isVisible(), "Creative Effects list does not show Watercolor");
     inkRow->onClick();
     auto* back = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Back to Creative Effects"; });
     require(inspector.getPageId() == 9 && back != nullptr && back->isVisible() && !inkRow->isVisible()
-                && page->getText().contains("Ink Bloom"),
+                && page->getText().contains("Watercolor"),
             "Opening an effect must show its controls, a back link and a breadcrumb");
     back->onClick();
     require(inspector.getPageId() == 100 && inkRow->isVisible() && !back->isVisible(), "Back link did not return to the list");

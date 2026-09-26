@@ -28,16 +28,24 @@ struct LetterShape
 
 // True when any letter-level effect changes the text in this look.
 bool active(const CrtParams& params);
+// True when the letters themselves change shape or character (Melisma,
+// Decode, Ransom), not only grow vines. Materials then use drawn letters.
+bool reshapes(const CrtParams& params);
 
 // Draws one line (or one posed word) centred in `box` like Graphics::drawText
 // would, applying letter effects. `toImage` maps the box into the image (for
 // posed words); `seed` distinguishes lines/words within a cue; `lastWord` marks
 // the line/word that ends the cue (Melisma's "Last word"). Letter outlines are
-// appended to `shapes` when it is not null.
+// appended to `shapes` when it is not null. With `matte`, paper behind the
+// letters (Ransom scraps, split-flap tiles) is drawn there instead of `g`.
 void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& font,
               juce::Rectangle<float> box, const juce::AffineTransform& toImage,
               juce::Colour colour, const Frame& frame, int seed, bool lastWord,
-              std::vector<LetterShape>* shapes);
+              std::vector<LetterShape>* shapes, juce::Graphics* matte = nullptr);
+
+// How much wider Melisma makes this line right now (font units), so layouts
+// can make room for a held word.
+float heldExtraWidth(const juce::String& line, const juce::Font& font, const Frame& frame, bool lastWord);
 
 // Living Letters: tendrils grown from the letter outlines.
 void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float fontHeight,

@@ -3,6 +3,7 @@
 #include "CrtRenderer.h"
 #include "MaterialPalette.h"
 #include "StyleLayout.h"
+#include "LetterStyle.h"
 #include <memory>
 
 // Independently posed, layered word cutouts. Layout and stop-motion poses are
@@ -13,14 +14,29 @@ public:
     CutPaperStageFrame(const juce::String& text, const CrtParams& params,
                       const LyricRenderContext& context, int width, int height,
                       float bass, float treble, const juce::String& fontKey);
-    // Draws an already staged layout (shared with the posed CRT text).
-    CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height);
-    MaterialColour sample(float u, float v, float paperU, float paperV) const;
+    // Draws an already staged layout (shared with the posed CRT text). With
+    // `letters`, each word is cut from the letters as Melisma, Decode and
+    // Ransom draw them.
+    CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height,
+                       const LetterStyle::Frame* letters = nullptr, const LetterStyle::Frame* leaving = nullptr);
+    // `layers` adds visualizations beneath and vines above, as card cutouts.
+    MaterialColour sample(float u, float v, float paperU, float paperV,
+                          const MaterialLayers* layers = nullptr) const;
+    // Where a lifted card's shadow falls, in UV (for sampling `*Shadow` layers).
+    juce::Point<float> shadowOffset() const { return shadow; }
 
 private:
     CreativeEffects effects;
     MaterialPalette palette;
     MaterialColour accent;
     std::vector<PosedWord> words;
+    std::vector<std::shared_ptr<const MaterialGlyphField>> styled; // Per word, or null.
+    std::vector<std::shared_ptr<const MaterialGlyphField>> scraps; // Ransom scraps per word, or null.
     float aspect = 1, pixelWidth = 1, opacity = 1, typeScale = 1;
+    float prismX = 0, prismY = 0, echoX = 0, echoY = 0;
+    juce::Point<float> shadow;
+
+    void prepare(const CrtParams& params, int width, int height);
+    void layCard(MaterialColour& colour, const std::array<float, 3>& art,
+                 const std::array<float, 3>& shadowArt, float paperU, float paperV) const;
 };

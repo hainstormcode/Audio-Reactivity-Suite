@@ -408,7 +408,7 @@ void checkGuiCommitsAndParameters()
 
     auto* ink = processor.getAPVTS().getParameter("ink_amount");
     auto* inkSlider = find<juce::Slider>(editor, [](auto& component)
-    { return component.getTitle() == "Ink blend"; });
+    { return component.getTitle() == "Watercolor blend"; });
     require(inkSlider != nullptr, "Ink blend slider was not found");
     auto* inspector = find<PropertyInspector>(editor, [](auto&) { return true; });
     require(inspector != nullptr, "Design inspector was not found");

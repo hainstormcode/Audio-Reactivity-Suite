@@ -370,6 +370,17 @@ struct FloatRgb {
     void sampleBilinearB(float u, float v, float& out) const { out = channel(b, tapAt(u, v)); }
 };
 
+// Coloured artwork keeps its hue in any palette (see MaterialPalette::dyeFor).
+static void keepArtworkHue(FloatRgb& layer, const MaterialPalette& palette)
+{
+    for (size_t i = 0; i < layer.r.size(); ++i)
+    {
+        if (layer.r[i] == layer.g[i] && layer.g[i] == layer.b[i]) continue; // Neutral: unchanged.
+        const auto mapped = palette.coverageFor({ layer.r[i], layer.g[i], layer.b[i] });
+        layer.r[i] = mapped[0]; layer.g[i] = mapped[1]; layer.b[i] = mapped[2];
+    }
+}
+
 static void textImageToFloatRgb(const juce::Image& img, FloatRgb& out)
 {
     int w = img.getWidth(), h = img.getHeight();
@@ -877,7 +888,9 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 // words smoothly between the two layouts. Outgoing words fade in with amount.
 static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce::String& text,
                             const CrtParams& params, const PosedLayout& layout, float alpha,
-                            const LetterStyle::Frame& frame, std::vector<LetterStyle::LetterShape>* shapes)
+                            const LetterStyle::Frame& frame, std::vector<LetterStyle::LetterShape>* shapes,
+                            juce::Graphics* matte = nullptr, const LetterStyle::Frame* leaving = nullptr,
+                            std::vector<LetterStyle::LetterShape>* leavingShapes = nullptr)
 {
     const bool letters = LetterStyle::active(params);
     int lastPiece = -1;
@@ -955,11 +968,15 @@ static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce
                                  .scaled(scale).rotated(angle).translated(centre);
         if (letters)
         {
+            // Leaving words keep their own cue's letters (a resolved Decode
+            // stays resolved, Ransom keeps its fonts) and carry their vines.
             LetterStyle::drawLine(g, word.text, CrtRenderer::createTextFont(params, glyph.textSize),
                                   { 0.0f, 0.0f, glyphWidth, 700.0f }, toImage,
-                                  juce::Colours::white.withAlpha(alpha * wordAlpha), frame,
-                                  word.piece + (word.outgoing ? 1000 : 0),
-                                  !word.outgoing && word.piece == lastPiece, word.outgoing ? nullptr : shapes);
+                                  juce::Colours::white.withAlpha(alpha * wordAlpha),
+                                  word.outgoing && leaving != nullptr ? *leaving : frame,
+                                  word.outgoing && leaving == nullptr ? word.piece + 1000 : word.piece,
+                                  !word.outgoing && word.piece == lastPiece,
+                                  word.outgoing ? leavingShapes : shapes, matte);
             continue;
         }
         const juce::Graphics::ScopedSaveState save(g);
@@ -975,7 +992,7 @@ static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce
 // letter with the letter effects of LetterStyle.
 static void drawStyledLyrics(juce::Graphics& g, int width, int height, const juce::String& text,
                              const CrtParams& params, float alpha, const LetterStyle::Frame& frame,
-                             std::vector<LetterStyle::LetterShape>* shapes)
+                             std::vector<LetterStyle::LetterShape>* shapes, juce::Graphics* matte = nullptr)
 {
     if (text.isEmpty()) return;
     const float fontSize = params.textSize * ((float)height / 700.0f);
@@ -989,10 +1006,11 @@ static void drawStyledLyrics(juce::Graphics& g, int width, int height, const juc
         for (int i = 0; i < lines.size(); ++i)
             LetterStyle::drawLine(g, lines[i], font,
                                   { 0.0f, (float)(int)(startY + (float)i * lineH), (float)width, (float)(int)lineH },
-                                  {}, colour, frame, i, i == lines.size() - 1, shapes);
+                                  {}, colour, frame, i, i == lines.size() - 1, shapes, matte);
     }
     else
-        LetterStyle::drawLine(g, text, font, { 0.0f, 0.0f, (float)width, (float)height }, {}, colour, frame, 0, true, shapes);
+        LetterStyle::drawLine(g, text, font, { 0.0f, 0.0f, (float)width, (float)height }, {}, colour, frame, 0, true,
+                              shapes, matte);
 }
 
 // Renders one look (no blend bank) to a new opaque image.
@@ -1066,6 +1084,14 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     // Letter effects animate with cue time and beat, too.
     const bool styledLetters = LetterStyle::active(params);
     const LetterStyle::Frame letterFrame { params, context, bass, treble };
+    // The previous cue, as its words leave a posed stage.
+    auto leavingContext = context;
+    leavingContext.cueIndex = context.previousCueIndex;
+    leavingContext.elapsed = context.previousDuration + context.elapsed;
+    leavingContext.duration = context.previousDuration;
+    leavingContext.previousText = {};
+    leavingContext.previousCueIndex = -1;
+    const LetterStyle::Frame leavingFrame { params, leavingContext, bass, treble };
     const bool visualize = context.audio != nullptr && AudioVisual::active(params.effects);
     useTextCache = useTextCache && !posedText && !styledLetters && !visualize;
 
@@ -1089,6 +1115,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     FloatRgb shadowRgb;
     FloatRgb textRgb;
     FloatRgb growthRgb;
+    FloatRgb vizRgb;
 
     if (!needTextLayer)
     {
@@ -1118,7 +1145,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     params.shadowOffsetX * quality, params.shadowOffsetY * quality));
                 if (posedText && posedLayout)
                     drawPosedLyrics(sg, width, height, text, params, *posedLayout, params.shadowBrightness,
-                                    letterFrame, nullptr);
+                                    letterFrame, nullptr, nullptr, &leavingFrame);
                 else if (styledLetters)
                     drawStyledLyrics(sg, width, height, text, params, params.shadowBrightness, letterFrame, nullptr);
                 else if (text.isNotEmpty())
@@ -1175,27 +1202,54 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             juce::Graphics tg(textImg);
             tg.fillAll(juce::Colours::black);
             const float textAlpha = juce::jmax(0.1f, params.textBrightness);
-            // Audio visualizations sit in the lyric light layer, behind the words.
+            // Audio visualizations are light behind the words, in their own
+            // layer: their large shapes (the loudness sun) feed only a little
+            // glow, so a glow push never swallows the lyric.
             if (visualize)
-                AudioVisual::draw(tg, width, height, params.effects, *context.audio, textAlpha);
-            std::vector<LetterStyle::LetterShape> shapes;
+            {
+                juce::Image vizImg(juce::Image::ARGB, width, height, true);
+                juce::Graphics vg(vizImg);
+                vg.fillAll(juce::Colours::black);
+                AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha);
+                textImageToFloatRgb(vizImg, vizRgb);
+                keepArtworkHue(vizRgb, MaterialPalette(params.textHue, params.textSaturation, params.effects));
+            }
+            std::vector<LetterStyle::LetterShape> shapes, leavingShapes;
             auto* growth = params.effects.livAmount > 0.0f ? &shapes : nullptr;
+            // Unlit layer: Living Letters vines and letter paper (Ransom
+            // scraps, split-flap tiles). Warped with the tube but kept out of
+            // glow/bloom/echo/chromatic, which smeared them into unreadable
+            // blobs. Knockout letters are cut out of their scraps there.
+            const bool paperLetters = params.effects.ranChaos > 0.0f
+                                   || (params.effects.decAmount > 0.0f && params.effects.decFlap > 0.0f);
+            std::optional<juce::Image> unlitImg;
+            std::optional<juce::Graphics> unlit;
+            if (growth != nullptr || paperLetters)
+            {
+                unlitImg = juce::Image(juce::Image::ARGB, width, height, true);
+                unlit.emplace(*unlitImg);
+                unlit->fillAll(juce::Colours::black);
+            }
+            auto* matte = paperLetters ? &*unlit : nullptr;
             if (posedText && posedLayout)
-                drawPosedLyrics(tg, width, height, text, params, *posedLayout, textAlpha, letterFrame, growth);
+                drawPosedLyrics(tg, width, height, text, params, *posedLayout, textAlpha, letterFrame, growth, matte,
+                                &leavingFrame, growth != nullptr ? &leavingShapes : nullptr);
             else if (styledLetters)
-                drawStyledLyrics(tg, width, height, text, params, textAlpha, letterFrame, growth);
+                drawStyledLyrics(tg, width, height, text, params, textAlpha, letterFrame, growth, matte);
             else
                 drawPlainLyrics(tg, text, width, height, params);
-            if (growth != nullptr)
+            if (unlit)
             {
-                // Living Letters vines get their own layer: warped with the
-                // tube but kept out of glow/bloom/echo/chromatic, which smeared
-                // them (and their bass-pulsed flowers) into unreadable blobs.
-                juce::Image growthImg(juce::Image::ARGB, width, height, true);
-                juce::Graphics gg(growthImg);
-                gg.fillAll(juce::Colours::black);
-                LetterStyle::drawGrowth(gg, shapes, params.textSize * ((float)height / 700.0f), textAlpha, letterFrame);
-                textImageToFloatRgb(growthImg, growthRgb);
+                if (growth != nullptr)
+                {
+                    const float fontHeight = params.textSize * ((float)height / 700.0f);
+                    LetterStyle::drawGrowth(*unlit, shapes, fontHeight, textAlpha, letterFrame);
+                    LetterStyle::drawGrowth(*unlit, leavingShapes, fontHeight,
+                                            textAlpha * juce::jlimit(0.0f, 1.0f, params.effects.layoutPose), leavingFrame);
+                }
+                unlit.reset();
+                textImageToFloatRgb(*unlitImg, growthRgb);
+                keepArtworkHue(growthRgb, MaterialPalette(params.textHue, params.textSaturation, params.effects));
             }
         }
         else
@@ -1228,21 +1282,45 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     FloatRgb glowRgb, bloomRgb;
     if (needGlow || needBloom)
     {
+        // Visualizations add a quarter of their light to the glow source.
+        FloatRgb litWithViz;
+        const FloatRgb* lightSource = &textRgb;
+        if (vizRgb.w == textRgb.w && vizRgb.h == textRgb.h && vizRgb.w > 0)
+        {
+            litWithViz = textRgb;
+            for (size_t i = 0; i < litWithViz.r.size(); ++i)
+            {
+                litWithViz.r[i] += vizRgb.r[i] * 0.25f;
+                litWithViz.g[i] += vizRgb.g[i] * 0.25f;
+                litWithViz.b[i] += vizRgb.b[i] * 0.25f;
+            }
+            lightSource = &litWithViz;
+        }
         if (preview && blurDown > 1)
         {
             // Cheap preview: blur a downsampled copy, then bilinear-upsample when
             // sampled in the main loop. Radii are normalized UV distances, not
             // pixels, so downsampling must not divide them a second time.
             FloatRgb smallTextRgb;
-            downsampleBox(textRgb, smallTextRgb, blurDown);
+            downsampleBox(*lightSource, smallTextRgb, blurDown);
             if (needGlow)   computeGlowFloat(smallTextRgb, glowRgb, glowRadius, numThreads);
             if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius, numThreads);
         }
         else
         {
-            if (needGlow)   computeGlowFloat(textRgb, glowRgb, glowRadius, numThreads);
-            if (needBloom) computeBloomFloat(textRgb, bloomRgb, bloomRadius, numThreads);
+            if (needGlow)   computeGlowFloat(*lightSource, glowRgb, glowRadius, numThreads);
+            if (needBloom) computeBloomFloat(*lightSource, bloomRgb, bloomRadius, numThreads);
         }
+    }
+
+    // Visualizations part around the words: a soft margin of the lyric
+    // keeps a scope trace from reading as a strikethrough.
+    FloatRgb vizKeepOut;
+    if (vizRgb.w > 0 && textRgb.w > 0)
+    {
+        FloatRgb small;
+        downsampleBox(textRgb, small, juce::jmax(1, height / 180));
+        computeGlowFloat(small, vizKeepOut, 0.0045f, numThreads);
     }
 
     // Glow stains ink: a smooth halo of the lyric light, blurred at low
@@ -1282,13 +1360,94 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
 
     std::unique_ptr<InkBloomFrame> ink;
     std::unique_ptr<CutPaperStageFrame> cutPaper;
+    // Materials take part in the letter effects too: Watercolor soaks into
+    // the drawn letters, Cut-Paper cuts them out, and both lay the audio
+    // visualizations (beneath) and Living Letters vines (above) in their own
+    // medium. Layers are coverage-RGB at output size, like the text layer.
+    FloatRgb materialUnder, materialUnderSoft, inkOver, inkOverSoft, paperOver;
     if (effects.inkAmount > 0.0f || effects.cutAmount > 0.0f)
     {
-        if (effects.inkAmount > 0.0f && effects.cutAmount < 1.0f)
+        const bool inkOn = effects.inkAmount > 0.0f && effects.cutAmount < 1.0f;
+        if (inkOn)
+        {
+            // The paint follows the lyric as the CRT layer draws it: letter
+            // effects and Style mix > Posed layout.
+            std::optional<juce::Image> styledMask;
+            if (LetterStyle::reshapes(params) || (posedText && posedLayout))
+            {
+                const int referenceWidth = InkBloomFrame::referenceWidth(width, height);
+                styledMask = juce::Image(juce::Image::ARGB, referenceWidth, 700, true);
+                juce::Graphics mg(*styledMask);
+                mg.fillAll(juce::Colours::black);
+                if (posedText && posedLayout)
+                    drawPosedLyrics(mg, referenceWidth, 700, text, params, *posedLayout, 1.0f, letterFrame,
+                                    nullptr, nullptr, &leavingFrame);
+                else
+                    drawStyledLyrics(mg, referenceWidth, 700, text, params, 1.0f, letterFrame, nullptr);
+            }
             ink = std::make_unique<InkBloomFrame>(text, params, context, width, height,
-                                                 bass, treble, materialFontKey);
+                                                 bass, treble, materialFontKey,
+                                                 styledMask ? &*styledMask : nullptr);
+        }
         if (effects.cutAmount > 0.0f)
-            cutPaper = std::make_unique<CutPaperStageFrame>(*posedLayout, params, width, height);
+            cutPaper = std::make_unique<CutPaperStageFrame>(*posedLayout, params, width, height, &letterFrame, &leavingFrame);
+
+        const auto soften = [&](const FloatRgb& sharp, FloatRgb& soft, float radius)
+        {
+            FloatRgb small;
+            downsampleBox(sharp, small, juce::jmax(1, height / 240));
+            computeGlowFloat(small, soft, radius, numThreads);
+        };
+        const auto layer = [&](const std::function<void(juce::Graphics&)>& draw, FloatRgb& out)
+        {
+            juce::Image image(juce::Image::ARGB, width, height, true);
+            juce::Graphics lg(image);
+            lg.fillAll(juce::Colours::black);
+            draw(lg);
+            textImageToFloatRgb(image, out);
+        };
+        if (visualize)
+        {
+            layer([&](juce::Graphics& lg) { AudioVisual::draw(lg, width, height, effects, *context.audio, 1.0f); },
+                  materialUnder);
+            if (ink) soften(materialUnder, materialUnderSoft, 0.004f + 0.006f * effects.inkBleed);
+        }
+        if (effects.livAmount > 0.0f)
+        {
+            // Vines grow from wherever each material places the letters.
+            const float fontHeight = params.textSize * ((float)height / 700.0f);
+            juce::Image scratch(juce::Image::ARGB, 1, 1, true);
+            juce::Graphics sg(scratch);
+            if (ink)
+            {
+                std::vector<LetterStyle::LetterShape> shapes, leavingShapes;
+                if (posedText && posedLayout)
+                    drawPosedLyrics(sg, width, height, text, params, *posedLayout, 1.0f, letterFrame, &shapes,
+                                    nullptr, &leavingFrame, &leavingShapes);
+                else
+                    drawStyledLyrics(sg, width, height, text, params, 1.0f, letterFrame, &shapes);
+                layer([&](juce::Graphics& lg)
+                {
+                    LetterStyle::drawGrowth(lg, shapes, fontHeight, 1.0f, letterFrame);
+                    LetterStyle::drawGrowth(lg, leavingShapes, fontHeight,
+                                            juce::jlimit(0.0f, 1.0f, effects.layoutPose), leavingFrame);
+                }, inkOver);
+                soften(inkOver, inkOverSoft, 0.003f + 0.004f * effects.inkBleed);
+            }
+            if (cutPaper)
+            {
+                auto posed = params;
+                posed.effects.layoutPose = 1.0f;
+                std::vector<LetterStyle::LetterShape> shapes, leavingShapes;
+                drawPosedLyrics(sg, width, height, text, posed, *posedLayout, 1.0f, letterFrame, &shapes,
+                                nullptr, &leavingFrame, &leavingShapes);
+                layer([&](juce::Graphics& lg)
+                {
+                    LetterStyle::drawGrowth(lg, shapes, fontHeight, 1.0f, letterFrame);
+                    LetterStyle::drawGrowth(lg, leavingShapes, fontHeight, 1.0f, leavingFrame);
+                }, paperOver);
+            }
+        }
     }
 
     juce::Image outputImg(juce::Image::ARGB, width, height, true);
@@ -1417,6 +1576,22 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     colorR += tr;
                     colorG += tg;
                     colorB += tb;
+                    if (vizRgb.w > 0)
+                    {
+                        float vr, vg, vb;
+                        vizRgb.sampleBilinear(warpedU, warpedV, vr, vg, vb);
+                        float keep = 1.0f;
+                        if (vizKeepOut.w > 0)
+                        {
+                            float kr, kg, kb;
+                            vizKeepOut.sampleBilinear(warpedU, warpedV, kr, kg, kb);
+                            const float near = juce::jmax(kr, kg, kb) / juce::jmax(0.1f, params.textBrightness);
+                            keep = 1.0f - 0.9f * juce::jlimit(0.0f, 1.0f, near * 3.0f);
+                        }
+                        colorR += vr * keep;
+                        colorG += vg * keep;
+                        colorB += vb * keep;
+                    }
 
                     // Spatial echoes need no previous-frame state, so seeking and
                     // offline rendering always produce the same layered result.
@@ -1606,9 +1781,35 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     paperV += (tubeV - v) * signal;
                 }
 
+                MaterialLayers inkLayers, paperLayers;
+                const auto sampleInto = [](const FloatRgb& layer, float lu, float lv, std::array<float, 3>& out)
+                {
+                    if (layer.w > 0) layer.sampleBilinear(lu, lv, out[0], out[1], out[2]);
+                };
                 if (ink)
                 {
-                    auto inkColour = ink->sample(materialU, materialV, paperU, paperV);
+                    inkLayers.hasUnder = materialUnder.w > 0;
+                    inkLayers.hasOver = inkOver.w > 0;
+                    sampleInto(materialUnder, materialU, materialV, inkLayers.under);
+                    sampleInto(materialUnderSoft, materialU, materialV, inkLayers.underSoft);
+                    sampleInto(inkOver, materialU, materialV, inkLayers.over);
+                    sampleInto(inkOverSoft, materialU, materialV, inkLayers.overSoft);
+                }
+                if (cutPaper)
+                {
+                    const auto offset = cutPaper->shadowOffset();
+                    paperLayers.hasUnder = materialUnder.w > 0;
+                    paperLayers.hasOver = paperOver.w > 0;
+                    sampleInto(materialUnder, materialU, materialV, paperLayers.under);
+                    sampleInto(materialUnder, materialU - offset.x, materialV - offset.y, paperLayers.underShadow);
+                    sampleInto(paperOver, materialU, materialV, paperLayers.over);
+                    sampleInto(paperOver, materialU - offset.x, materialV - offset.y, paperLayers.overShadow);
+                }
+
+                if (ink)
+                {
+                    auto inkColour = ink->sample(materialU, materialV, paperU, paperV,
+                                                 inkLayers.hasUnder || inkLayers.hasOver ? &inkLayers : nullptr);
                     if (stainField.w > 0)
                     {
                         // Style mix > Glow stains ink: the lyric light soaks into
@@ -1627,7 +1828,8 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
 
                 if (cutPaper)
                 {
-                    const auto paperColour = cutPaper->sample(materialU, materialV, paperU, paperV);
+                    const auto paperColour = cutPaper->sample(materialU, materialV, paperU, paperV,
+                        paperLayers.hasUnder || paperLayers.hasOver ? &paperLayers : nullptr);
                     colorR = colorR * (1.0f - effects.cutAmount) + paperColour[0] * effects.cutAmount;
                     colorG = colorG * (1.0f - effects.cutAmount) + paperColour[1] * effects.cutAmount;
                     colorB = colorB * (1.0f - effects.cutAmount) + paperColour[2] * effects.cutAmount;

@@ -12,10 +12,20 @@ struct MaterialGlyphField;
 class InkBloomFrame
 {
 public:
+    // `styledMask`, when given, is the lyric as the letter effects drew it
+    // (Melisma, Decode, Ransom), on the reference raster of referenceWidth()
+    // by 700; the paint then soaks into those letters instead of plain type.
     InkBloomFrame(const juce::String& text, const CrtParams& params,
                   const LyricRenderContext& context, int width, int height,
-                  float bass, float treble, const juce::String& fontKey);
-    std::array<float, 3> sample(float u, float v, float paperU, float paperV) const;
+                  float bass, float treble, const juce::String& fontKey,
+                  const juce::Image* styledMask = nullptr);
+    static int referenceWidth(int width, int height)
+    {
+        return juce::jlimit(1, 4096, juce::roundToInt((float)width / (float)height * 700.0f));
+    }
+    // `layers` adds visualizations beneath and vines above, painted wet.
+    std::array<float, 3> sample(float u, float v, float paperU, float paperV,
+                                const MaterialLayers* layers = nullptr) const;
     // Deposits the main pigment by coverage (Style mix > Glow stains ink).
     std::array<float, 3> depositPigment(const std::array<float, 3>& colour, float coverage) const
     {
@@ -31,5 +41,7 @@ private:
     float progress = 1.0f, stain = 0.0f, bassSpread = 0.0f, trebleRoughness = 0.0f;
     float directionX = 1.0f, directionY = 0.0f, seed = 0.0f, opacity = 1.0f;
     float typeScale = 1.0f;
+    // Prism & echo as misregistered pigment and faint repeated washes (UV).
+    float prismX = 0.0f, prismY = 0.0f, echoOffset = 0.0f;
     bool timed = false;
 };

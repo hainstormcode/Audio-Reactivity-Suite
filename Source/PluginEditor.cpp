@@ -830,10 +830,12 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
                 }
                 if (name.isNotEmpty())
                 {
+                    // Preset files share one folder on a case-insensitive
+                    // disk: "my look" would replace "My Look" too.
                     bool exists = false;
                     for (const auto& p : editor->presetManager.getPresets())
                     {
-                        if (p.name == name) { exists = true; break; }
+                        if (p.name.equalsIgnoreCase(name)) { exists = true; break; }
                     }
 
                     if (exists)
@@ -1686,9 +1688,20 @@ void LyricVSTAudioProcessorEditor::promptSaveTemplate()
         if (safe == nullptr || result != 1) return;
         const auto name = window->getTextEditorContents("name").trim();
         if (name.isEmpty()) return;
-        safe->hoverHelp.showNotice(safe->templates.saveTemplate(safe->processor, name)
-                                       ? "Saved template \"" + juce::File::createLegalFileName(name) + "\""
-                                       : "Could not save that template");
+        const auto save = [safe, name]
+        {
+            if (safe == nullptr) return;
+            safe->hoverHelp.showNotice(safe->templates.saveTemplate(safe->processor, name)
+                                           ? "Saved template \"" + juce::File::createLegalFileName(name) + "\""
+                                           : "Could not save that template");
+        };
+        const auto existing = safe->templates.findSavedTemplateName(name);
+        if (existing.isEmpty()) { save(); return; }
+        juce::NativeMessageBox::showOkCancelBox(
+            juce::AlertWindow::WarningIcon, "Overwrite Template?",
+            "A template named \"" + existing + "\" already exists.\nDo you want to overwrite it?",
+            safe.getComponent(),
+            juce::ModalCallbackFunction::create([save](int choice) { if (choice == 1) save(); }));
     }), true);
 }
 
@@ -1793,7 +1806,7 @@ void LyricVSTAudioProcessorEditor::startTour()
           "or raise Saturation for colour.",
           region(2), showDesign(10) },
         { "5. Creative Effects",
-          "Bigger ideas live here: CRT texture, Ink Bloom, Cut-Paper, Melisma, Decode, Ransom, Living Letters, beat choreography "
+          "Bigger ideas live here: CRT texture, Watercolor, Cut-Paper, Melisma, Decode, Ransom, Living Letters, beat choreography "
           "and audio visualization. A lit dot means the effect is on in this look. Click one to open it; the back arrow returns here.",
           region(2), showDesign(100) },
         { "6. Snapshots",

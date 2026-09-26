@@ -50,46 +50,31 @@ float heldStretch(const CreativeEffects& e, const LyricRenderContext& c)
     }
     return juce::jmax(0.6f, 1.0f + amount);
 }
-}
 
-bool active(const CrtParams& params)
+struct Letter { juce::juce_wchar character; float left, width; bool space; int word; };
+
+std::vector<Letter> lettersOf(juce::GlyphArrangement& arrangement)
 {
-    const auto& e = params.effects;
-    return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f || e.livAmount > 0.0f;
-}
-
-void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& font,
-              juce::Rectangle<float> box, const juce::AffineTransform& toImage,
-              juce::Colour colour, const Frame& frame, int seed, bool lastWord,
-              std::vector<LetterShape>* shapes)
-{
-    const auto& p = frame.params;
-    const auto& e = p.effects;
-    const auto& c = frame.context;
-    juce::GlyphArrangement arrangement;
-    arrangement.addLineOfText(font, line, 0.0f, 0.0f);
-    const int count = arrangement.getNumGlyphs();
-    if (count == 0) return;
-
-    struct Letter { juce::juce_wchar character; float left, width; bool space; int word; };
     std::vector<Letter> letters;
     int word = 0;
-    for (int i = 0; i < count; ++i)
+    for (int i = 0; i < arrangement.getNumGlyphs(); ++i)
     {
         const auto& glyph = arrangement.getGlyph(i);
         const bool space = glyph.isWhitespace();
         if (space && i > 0 && !letters.back().space) ++word;
         letters.push_back({ glyph.getCharacter(), glyph.getLeft(), glyph.getRight() - glyph.getLeft(), space, word });
     }
-    const int lastWordIndex = letters.back().space ? word - 1 : word;
-    const float fontHeight = font.getHeight();
-    const float ascent = font.getAscent();
-    const float baseline = box.getY() + (box.getHeight() - fontHeight) * 0.5f + ascent;
-    const float elapsed = (float)c.elapsed;
-    const int cue = c.cueIndex;
+    return letters;
+}
 
-    // --- Melisma: which letters hold the note, and how wide they are.
+// --- Melisma: which letters hold the note, and how wide they are.
+std::vector<float> stretchOf(const std::vector<Letter>& letters, float fontHeight,
+                             const CreativeEffects& e, const LyricRenderContext& c, bool lastWord)
+{
+    const int count = (int)letters.size();
     std::vector<float> stretch((size_t)count, 1.0f);
+    if (letters.empty()) return stretch;
+    const int lastWordIndex = letters.back().space ? letters.back().word - 1 : letters.back().word;
     if (const float held = heldStretch(e, c); held != 1.0f)
     {
         const int target = (int)std::lround(e.melTarget);
@@ -123,6 +108,55 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
             }
         }
     }
+    return stretch;
+}
+}
+
+bool active(const CrtParams& params)
+{
+    const auto& e = params.effects;
+    return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f || e.livAmount > 0.0f;
+}
+
+bool reshapes(const CrtParams& params)
+{
+    const auto& e = params.effects;
+    return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f;
+}
+
+float heldExtraWidth(const juce::String& line, const juce::Font& font, const Frame& frame, bool lastWord)
+{
+    if (heldStretch(frame.params.effects, frame.context) == 1.0f) return 0.0f;
+    juce::GlyphArrangement arrangement;
+    arrangement.addLineOfText(font, line, 0.0f, 0.0f);
+    const auto letters = lettersOf(arrangement);
+    const auto stretch = stretchOf(letters, font.getHeight(), frame.params.effects, frame.context, lastWord);
+    float extra = 0.0f;
+    for (size_t i = 0; i < letters.size(); ++i)
+        extra += letters[i].width * (stretch[i] - 1.0f);
+    return extra;
+}
+
+void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& font,
+              juce::Rectangle<float> box, const juce::AffineTransform& toImage,
+              juce::Colour colour, const Frame& frame, int seed, bool lastWord,
+              std::vector<LetterShape>* shapes, juce::Graphics* matte)
+{
+    const auto& p = frame.params;
+    const auto& e = p.effects;
+    const auto& c = frame.context;
+    juce::GlyphArrangement arrangement;
+    arrangement.addLineOfText(font, line, 0.0f, 0.0f);
+    const int count = arrangement.getNumGlyphs();
+    if (count == 0) return;
+
+    const auto letters = lettersOf(arrangement);
+    const float fontHeight = font.getHeight();
+    const float ascent = font.getAscent();
+    const float baseline = box.getY() + (box.getHeight() - fontHeight) * 0.5f + ascent;
+    const float elapsed = (float)c.elapsed;
+    const int cue = c.cueIndex;
+    const auto stretch = stretchOf(letters, fontHeight, e, c, lastWord);
 
     // Letter cells after stretching, re-centred like drawText.
     std::vector<float> cellLeft((size_t)count);
@@ -224,13 +258,17 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
             return juce::AffineTransform::scale(widthScale * scale, scaleY * scale)
                        .rotated(angle).translated(centreX, baseline + lift).followedBy(toImage);
         };
+        // With a matte layer, paper (scraps, split-flap tiles) is drawn there,
+        // away from the lyric light's glow; knockout letters are cut from it.
+        juce::Graphics& paperG = matte != nullptr ? *matte : g;
+        juce::Graphics& letterG = knockout && matte != nullptr ? *matte : g;
         const auto drawCharacter = [&](juce::juce_wchar ch, juce::Colour ink, float widthScale, float offsetY)
         {
-            const juce::Graphics::ScopedSaveState save(g);
-            g.addTransform(placement(widthScale));
-            g.setFont(letterFont);
-            g.setColour(ink);
-            g.drawSingleLineText(juce::String::charToString(ch), 0, juce::roundToInt(offsetY),
+            const juce::Graphics::ScopedSaveState save(letterG);
+            letterG.addTransform(placement(widthScale));
+            letterG.setFont(letterFont);
+            letterG.setColour(ink);
+            letterG.drawSingleLineText(juce::String::charToString(ch), 0, juce::roundToInt(offsetY),
                                  juce::Justification::horizontallyCentred);
         };
         const juce::Rectangle<float> cell(-letter.width * 0.58f, -ascent * 1.02f, letter.width * 1.16f, fontHeight * 1.04f);
@@ -238,8 +276,8 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
         // Ransom scrap behind the letter.
         if (scrap)
         {
-            const juce::Graphics::ScopedSaveState save(g);
-            g.addTransform(placement(held));
+            const juce::Graphics::ScopedSaveState save(paperG);
+            paperG.addTransform(placement(held));
             juce::Path paper;
             const auto jitter = [&](int k) { return (hash(letterSeed, 300 + k) - 0.5f) * 0.14f * fontHeight; };
             paper.startNewSubPath(cell.getX() + jitter(0), cell.getY() + jitter(1));
@@ -247,19 +285,19 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
             paper.lineTo(cell.getRight() + jitter(4), cell.getBottom() + jitter(5));
             paper.lineTo(cell.getX() + jitter(6), cell.getBottom() + jitter(7));
             paper.closeSubPath();
-            g.setColour(knockout ? colour.withMultipliedAlpha(0.95f) : colour.withMultipliedAlpha(scrapShade));
-            g.fillPath(paper);
+            paperG.setColour(knockout ? colour.withMultipliedAlpha(0.95f) : colour.withMultipliedAlpha(scrapShade));
+            paperG.fillPath(paper);
         }
 
         // Decode split-flap tile, folding while it flips.
         if (decodes && e.decFlap > 0.0f)
         {
-            const juce::Graphics::ScopedSaveState save(g);
-            g.addTransform(placement(held));
-            g.setColour(colour.withMultipliedAlpha(0.2f * e.decFlap));
-            g.fillRoundedRectangle(cell, fontHeight * 0.06f);
-            g.setColour(juce::Colours::black.withAlpha(0.8f * e.decFlap));
-            g.fillRect(cell.getX(), cell.getCentreY() - fontHeight * 0.012f, cell.getWidth(), fontHeight * 0.024f);
+            const juce::Graphics::ScopedSaveState save(paperG);
+            paperG.addTransform(placement(held));
+            paperG.setColour(colour.withMultipliedAlpha(0.2f * e.decFlap));
+            paperG.fillRoundedRectangle(cell, fontHeight * 0.06f);
+            paperG.setColour(juce::Colours::black.withAlpha(0.8f * e.decFlap));
+            paperG.fillRect(cell.getX(), cell.getCentreY() - fontHeight * 0.012f, cell.getWidth(), fontHeight * 0.024f);
             if (decoding) scaleY *= 1.0f - e.decFlap * 0.85f * std::sin(pi * flipPhase);
         }
 
@@ -277,13 +315,13 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
             {
                 const float x = -span * 0.5f + step * ((float)k + 0.5f);
                 const float ripple = std::sin(2.0f * pi * 5.5f * elapsed - (float)k * 0.9f) * e.melVibrato * fontHeight * 0.03f;
-                const juce::Graphics::ScopedSaveState save(g);
-                g.addTransform(juce::AffineTransform::scale(widen * scale, scaleY * scale)
+                const juce::Graphics::ScopedSaveState save(letterG);
+                letterG.addTransform(juce::AffineTransform::scale(widen * scale, scaleY * scale)
                                    .translated(x * scale, ripple).rotated(angle)
                                    .translated(centreX, baseline + lift).followedBy(toImage));
-                g.setFont(letterFont);
-                g.setColour(ink);
-                g.drawSingleLineText(juce::String::charToString(character), 0, 0, juce::Justification::horizontallyCentred);
+                letterG.setFont(letterFont);
+                letterG.setColour(ink);
+                letterG.drawSingleLineText(juce::String::charToString(character), 0, 0, juce::Justification::horizontallyCentred);
             }
             if (e.melRibbon > 0.0f)
                 for (int k = 1; k <= 5; ++k)
@@ -298,14 +336,14 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
         if (decoding && e.decReel > 0.0f)
         {
             // Reel: the strip rolls up through the letter cell.
-            const juce::Graphics::ScopedSaveState save(g);
-            g.addTransform(placement(held));
-            g.reduceClipRegion(cell.toNearestInt());
+            const juce::Graphics::ScopedSaveState save(letterG);
+            letterG.addTransform(placement(held));
+            letterG.reduceClipRegion(cell.toNearestInt());
             const int roll = juce::roundToInt(flipPhase * fontHeight * e.decReel);
-            g.setFont(letterFont);
-            g.setColour(ink);
-            g.drawSingleLineText(juce::String::charToString(character), 0, roll, juce::Justification::horizontallyCentred);
-            g.drawSingleLineText(juce::String::charToString(nextCharacter), 0, roll - juce::roundToInt(fontHeight),
+            letterG.setFont(letterFont);
+            letterG.setColour(ink);
+            letterG.drawSingleLineText(juce::String::charToString(character), 0, roll, juce::Justification::horizontallyCentred);
+            letterG.drawSingleLineText(juce::String::charToString(nextCharacter), 0, roll - juce::roundToInt(fontHeight),
                                  juce::Justification::horizontallyCentred);
         }
         else

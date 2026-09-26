@@ -9,7 +9,7 @@ struct MaterialGlyphField;
 // active cue, and of the outgoing cue while it flies off, on a stage 700 units
 // tall centred on the frame. Everything is an analytic function of cue time,
 // so seeking and export repeat exactly. Cut-Paper Stage draws these words as
-// paper; the CRT text layer can draw them too (Style mix > Posed layout).
+// paper; the CRT text layer can draw them too (automatically, with Cut-Paper).
 struct PosedWord
 {
     std::shared_ptr<const MaterialGlyphField> glyph; // Cached field; also gives ink bounds.

@@ -122,7 +122,6 @@ PropertyInspector::PropertyInspector()
         { Page::ink, "Watercolor", "Wet paint that soaks into paper", { "ink_amount" } },
         { Page::cutPaper, "Cut-Paper Stage", "Posed paper cutouts with stop-motion", { "cut_amount" } },
         { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" } },
-        { Page::combine, "Style mix", "Make the styles act on each other", { "layout_pose", "signal_over_materials", "ink_glow_stain" } },
         { Page::repetition, "Repetition", "Repeated lines evolve each time they return", { "rep_amount" } },
         { Page::melisma, "Melisma", "Held notes stretch the sung word", { "mel_amount" } },
         { Page::beat, "Beat choreography", "Pulse any control on the song's beat", { "beat1_target", "beat2_target", "beat3_target", "beat4_target" } },

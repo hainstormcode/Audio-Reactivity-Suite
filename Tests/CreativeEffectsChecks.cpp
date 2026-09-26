@@ -884,8 +884,9 @@ void checkCustomFontsPerInstance()
 }
 
 
-// Style mix: the combiner controls change the look only when raised, move
-// words continuously, and stay deterministic for seeking/export.
+// Effects combine automatically (no Style mix controls): Cut-Paper poses the
+// CRT lyric in step with its paper, the CRT texture reaches the materials,
+// and glow stains Watercolor. The retired controls change nothing.
 void checkStyleCombiner()
 {
     LyricVSTAudioProcessor processor;
@@ -901,27 +902,28 @@ void checkStyleCombiner()
         return image;
     };
     const auto plain = frame(base);
-    auto half = base; half.effects.layoutPose = 0.5f;
-    auto full = base; full.effects.layoutPose = 1.0f;
-    const auto halfFrame = frame(half), fullFrame = frame(full);
-    require(differentPixels(plain, fullFrame) > 200, "Posed layout moves the CRT lyrics");
-    require(differentPixels(halfFrame, plain) > 50 && differentPixels(halfFrame, fullFrame) > 50,
-            "Posed layout interpolates words between the centred line and their poses");
-    require(differentPixels(fullFrame, frame(full)) == 0, "posed CRT lyrics are deterministic");
+    auto retired = base;
+    retired.effects.layoutPose = 1.0f; retired.effects.signalOverMaterials = 1.0f; retired.effects.inkGlowStain = 1.0f;
+    require(differentPixels(plain, frame(retired)) == 0, "retired Style mix controls change nothing");
+
+    // A little Cut-Paper already moves the CRT lyric toward the paper poses.
+    auto lightPaper = base; lightPaper.effects.cutAmount = 0.02f;
+    auto noPaperCrt = base; noPaperCrt.effects.cutAmount = 0.0f;
+    require(differentPixels(frame(noPaperCrt), frame(lightPaper)) > 100,
+            "Cut-Paper poses the CRT lyric in step with its paper");
+    require(differentPixels(frame(lightPaper), frame(lightPaper)) == 0, "posed CRT lyrics are deterministic");
 
     auto paper = base;
-    paper.effects.cutAmount = 1.0f; paper.warp = 0.8f; paper.scanlines = 0.8f;
-    auto tube = paper; tube.effects.signalOverMaterials = 1.0f;
-    require(differentPixels(frame(paper), frame(tube)) > 200, "CRT over materials shows paper through the tube");
+    paper.effects.cutAmount = 1.0f; paper.warp = 0.0f; paper.scanlines = 0.0f;
+    paper.noise = 0.0f; paper.crtStatic = 0.0f;
+    auto tube = paper; tube.warp = 0.8f; tube.scanlines = 0.8f;
+    require(differentPixels(frame(paper), frame(tube)) > 200, "CRT texture shows on Cut-Paper");
 
     auto ink = base;
-    ink.effects.inkAmount = 1.0f; ink.glow = 1.0f;
+    ink.effects.inkAmount = 1.0f; ink.glow = 0.0f;
     ink.effects.backgroundValue = 1.0f; ink.effects.foregroundValue = 0.0f;
-    auto stained = ink; stained.effects.inkGlowStain = 1.0f;
-    require(differentPixels(frame(ink), frame(stained)) > 200, "Glow stains ink adds a pigment halo");
-
-    auto mixed = PresetBlend::interpolate(base, full, 0.5f);
-    require(std::abs(mixed.effects.layoutPose - 0.5f) < 0.0001f, "snapshots blend the combiner controls");
+    auto glowing = ink; glowing.glow = 1.0f;
+    require(differentPixels(frame(ink), frame(glowing)) > 200, "Glow stains Watercolor");
 }
 
 

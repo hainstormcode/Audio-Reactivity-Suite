@@ -37,7 +37,7 @@ std::vector<Effect> effects()
         { "water", "Watercolor", [](CrtParams& p) { p.effects.inkAmount = 1.0f; } },
         { "paper", "Cut-Paper", [](CrtParams& p) { p.effects.cutAmount = 1.0f; } },
         { "prism", "Prism & echo", [](CrtParams& p) { p.effects.prismAmount = 0.5f; p.effects.echoAmount = 0.5f; } },
-        { "mix", "Style mix", [](CrtParams& p) { p.effects.layoutPose = 1.0f; p.effects.signalOverMaterials = 0.7f; p.effects.inkGlowStain = 1.0f; } },
+        { "mix", "Paper 40%", [](CrtParams& p) { p.effects.cutAmount = juce::jmax(p.effects.cutAmount, 0.4f); } },
         { "rep", "Repetition", [](CrtParams& p) { p.effects.repAmount = 1.0f; } },
         { "mel", "Melisma", [](CrtParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; } },
         { "beat", "Beat", [](CrtParams& p)

@@ -870,7 +870,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 bounds.toFloat());
 }
 
-// Style mix > Posed layout. Draws the lyric layer with each word moved from
+// Posed layout (automatic with Cut-Paper). Draws the lyric layer with each word moved from
 // its place in the centred CRT line (amount 0) to its Cut-Paper stage pose
 // (amount 1): position, angle and size interpolate, so snapshots can blend
 // words smoothly between the two layouts. Outgoing words fade in with amount.
@@ -1015,6 +1015,14 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     // numbers for this frame only; host parameters are never touched.
     CrtParams params = lookParams;
     LookModifiers::apply(params, context);
+    // Effects combine automatically as soon as they are both on (the old
+    // Style mix controls are retired): Cut-Paper poses the CRT lyric in step
+    // with its paper, so partial blends line up; the CRT texture reaches the
+    // materials, in the amounts its own controls set; and the lyric glow
+    // stains Watercolor, in proportion to Glow.
+    params.effects.layoutPose = juce::jlimit(0.0f, 1.0f, params.effects.cutAmount);
+    params.effects.signalOverMaterials = 1.0f;
+    params.effects.inkGlowStain = 1.0f;
     const bool materialOnly = params.effects.inkAmount >= 1.0f || params.effects.cutAmount >= 1.0f;
     float t = (float)((params.effects.inkAmount > 0.0f || params.effects.cutAmount > 0.0f) && context.timed
                        ? context.timelineTime : timeSeconds);
@@ -1363,7 +1371,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
         if (effects.inkAmount > 0.0f)
         {
             // The paint follows the lyric as the CRT layer draws it: letter
-            // effects and Style mix > Posed layout.
+            // effects and the posed layout.
             std::optional<juce::Image> styledMask;
             if (LetterStyle::reshapes(params) || inkPosed)
             {
@@ -1763,7 +1771,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 // Ink is pigment on the shared background, not another light
                 // added to the CRT. Keep camera framing, then grade/frame the
                 // blended material through the same path as every other look.
-                // Style mix > CRT over materials: sample the materials through
+                // CRT texture over materials: sample the materials through
                 // the tube's curvature (and signal below), in proportion.
                 float materialU = u, materialV = v;
                 float paperU = (float)px / width, paperV = (float)py / height;
@@ -1809,7 +1817,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                                                  inkLayers.hasUnder || inkLayers.hasOver ? &inkLayers : nullptr);
                     if (stainField.w > 0)
                     {
-                        // Style mix > Glow stains ink: the lyric light soaks into
+                        // Glow stains Watercolor: the lyric light soaks into
                         // the paper as a translucent pigment halo.
                         float gr, gg, gb;
                         stainField.sampleBilinear(materialU, materialV, gr, gg, gb);

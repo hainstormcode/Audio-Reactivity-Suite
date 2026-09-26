@@ -26,7 +26,7 @@ public:
     // `layers` adds visualizations beneath and vines above, painted wet.
     std::array<float, 3> sample(float u, float v, float paperU, float paperV,
                                 const MaterialLayers* layers = nullptr) const;
-    // Deposits the main pigment by coverage (Style mix > Glow stains ink).
+    // Deposits the main pigment by coverage (glow stains Watercolor).
     std::array<float, 3> depositPigment(const std::array<float, 3>& colour, float coverage) const
     {
         return mixMaterial(colour, pigment, juce::jlimit(0.0f, 1.0f, coverage * opacity));

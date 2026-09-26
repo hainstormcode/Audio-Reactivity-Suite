@@ -375,8 +375,9 @@ void checkParameterState()
         // accidental integer truncation, clamping, and normalized/raw mixups.
         const float fraction = 0.17f + 0.6f * static_cast<float>(index++)
                                      / (creativeEffectDefinitions.size() - 1);
-        const float raw = definition.minimum
-                        + (definition.maximum - definition.minimum) * fraction;
+        float raw = definition.minimum
+                  + (definition.maximum - definition.minimum) * fraction;
+        if (isSteppedUnit(definition.unit)) raw = std::round(raw); // Menus, checkboxes, counts.
         expected.*(definition.member) = raw;
         parameter->setValueNotifyingHost(parameter->convertTo0to1(raw));
     }
@@ -817,6 +818,47 @@ void checkStyleCombiner()
     require(std::abs(mixed.effects.layoutPose - 0.5f) < 0.0001f, "snapshots blend the combiner controls");
 }
 
+
+// Repetition awareness: the k-th return of a line changes it; ad-lib single
+// words only count when enabled; the first occurrence is untouched.
+void checkRepetition()
+{
+    std::vector<LyricEvent> events;
+    for (const auto* line : { "hold on to me", "yeah", "the night is young", "Hold on, to me!", "yeah", "hold on to me" })
+        events.push_back({ line, 2.0 * (double)events.size(), 2.0, (int)events.size() });
+    const auto first = LyricRenderContext::atTime(events, 0.5, 0);
+    const auto second = LyricRenderContext::atTime(events, 6.5, 3);
+    const auto third = LyricRenderContext::atTime(events, 10.5, 5);
+    const auto adLib = LyricRenderContext::atTime(events, 8.5, 4);
+    require(first.repeatIndex == 0 && second.repeatIndex == 1 && third.repeatIndex == 2,
+            "repeated lines are counted ignoring case and punctuation");
+    require(adLib.repeatIndex == 1 && adLib.wordCount == 1, "single-word repeats are counted with their word count");
+
+    LyricVSTAudioProcessor processor;
+    auto base = processor.getRawCrtParams();
+    base.textBrightness = 0.8f; base.textSize = 90.0f;
+    auto on = base;
+    on.effects.repAmount = 1.0f; on.effects.repBuild = 2.0f;
+    const auto frame = [&](const CrtParams& p, const LyricRenderContext& c, const juce::String& text)
+    {
+        juce::Image image(juce::Image::ARGB, 320, 180, true);
+        juce::Graphics g(image);
+        CrtRenderer::renderSoftwareFrame(g, 320, 180, 1.0, text, p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, c);
+        return image;
+    };
+    require(differentPixels(frame(base, first, "hold on to me"), frame(on, first, "hold on to me")) == 0,
+            "the first time a line is sung is unchanged");
+    const auto intensified = frame(on, third, "hold on to me");
+    require(differentPixels(frame(base, third, "hold on to me"), intensified) > 200, "a repeated line intensifies");
+    auto degrade = on; degrade.effects.repDirection = -1.0f;
+    require(differentPixels(frame(degrade, third, "hold on to me"), intensified) > 200, "negative direction degrades instead");
+    require(differentPixels(frame(base, adLib, "yeah"), frame(on, adLib, "yeah")) == 0,
+            "repeated single words are ignored by default");
+    auto singles = on; singles.effects.repSingle = 1.0f;
+    require(differentPixels(frame(base, adLib, "yeah"), frame(singles, adLib, "yeah")) > 50,
+            "the Single words checkbox includes one-word repeats");
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -829,6 +871,7 @@ int main(int argc, char* argv[])
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();
     checkStyleCombiner();
+    checkRepetition();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

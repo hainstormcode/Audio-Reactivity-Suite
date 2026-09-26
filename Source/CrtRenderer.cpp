@@ -3,6 +3,7 @@
 #include "InkBloom.h"
 #include "CutPaperStage.h"
 #include "StyleLayout.h"
+#include "LookModifiers.h"
 #include "MaterialGlyphField.h"
 #include <optional>
 #include "MaterialMath.h"
@@ -949,13 +950,17 @@ static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce
 // Renders one look (no blend bank) to a new opaque image.
 juce::Image CrtRenderer::renderLookImage(int width, int height,
                                          double timeSeconds, const juce::String& text,
-                                         const CrtParams& params,
+                                         const CrtParams& lookParams,
                                          float bass, float mid, float treble,
                                          float previewQuality,
                                          int maxThreads,
                                          bool useTextCache,
                                          const LyricRenderContext& context)
 {
+    // Look modifiers (repetition, beat choreography) adjust this look's
+    // numbers for this frame only; host parameters are never touched.
+    CrtParams params = lookParams;
+    LookModifiers::apply(params, context);
     const bool materialOnly = params.effects.inkAmount >= 1.0f || params.effects.cutAmount >= 1.0f;
     float t = (float)((params.effects.inkAmount > 0.0f || params.effects.cutAmount > 0.0f) && context.timed
                        ? context.timelineTime : timeSeconds);

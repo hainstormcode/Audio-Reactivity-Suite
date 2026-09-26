@@ -15,6 +15,13 @@ struct LyricRenderContext
     juce::String previousText;
     int previousCueIndex = -1;
     double previousDuration = 0.0; // How long the previous cue was on screen.
+    // Song structure: how many earlier script lines match this one (same
+    // words, ignoring case and punctuation), and its word count.
+    int repeatIndex = 0;
+    int wordCount = 0;
+    // Host musical time in quarter notes (PPQ), when the DAW provides it.
+    double beat = 0.0;
+    bool beatValid = false;
 
     bool operator==(const LyricRenderContext&) const = default;
 
@@ -48,6 +55,30 @@ struct LyricRenderContext
         }
         if (next != std::numeric_limits<double>::max())
             context.duration = next - active.startTime;
+        const auto normalised = normaliseLine(active.text);
+        context.wordCount = juce::StringArray::fromTokens(normalised, " ", "").size();
+        for (int i = 0; i < activeIndex; ++i)
+            if (normaliseLine(events[(size_t)i].text) == normalised)
+                ++context.repeatIndex;
         return context;
+    }
+
+    // Lowercase words without punctuation, single-spaced.
+    static juce::String normaliseLine(const juce::String& text)
+    {
+        juce::String result;
+        bool space = false;
+        for (auto c : text.toLowerCase())
+        {
+            if (juce::CharacterFunctions::isLetterOrDigit(c) || c == '\'')
+            {
+                if (space && result.isNotEmpty()) result << ' ';
+                result << juce::String::charToString(c);
+                space = false;
+            }
+            else if (juce::CharacterFunctions::isWhitespace(c))
+                space = true;
+        }
+        return result.removeCharacters("'");
     }
 };

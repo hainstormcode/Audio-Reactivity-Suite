@@ -595,10 +595,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
                                  : effect.page == CreativeEffectPage::palette
                                      ? (juce::String(effect.id).startsWith("foreground") ? "Foreground " : "Background ")
                                  : effect.page == CreativeEffectPage::cutPaper ? "Paper "
-                                 : effect.page == CreativeEffectPage::combine ? "Mix " : "Atmosphere ";
+                                 : effect.page == CreativeEffectPage::combine ? "Mix "
+                                 : effect.page == CreativeEffectPage::repetition ? "Repetition "
+                                 : effect.page == CreativeEffectPage::melisma ? "Melisma "
+                                 : effect.page == CreativeEffectPage::beat ? "Beat "
+                                 : effect.page == CreativeEffectPage::decode ? "Decode "
+                                 : effect.page == CreativeEffectPage::ransom ? "Ransom "
+                                 : effect.page == CreativeEffectPage::living ? "Living "
+                                 : effect.page == CreativeEffectPage::audioViz ? "Visualizer " : "Atmosphere ";
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID { effect.id, 1 }, group + effect.name,
-            juce::NormalisableRange<float> { effect.minimum, effect.maximum },
+            juce::NormalisableRange<float> { effect.minimum, effect.maximum,
+                                             isSteppedUnit(effect.unit) ? 1.0f : 0.0f },
             startupDefaultValue(effect.id, effect.defaultValue)));
     };
     for (size_t i = 0; i < originalCreativeEffectCount; ++i)

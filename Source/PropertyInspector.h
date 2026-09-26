@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "CreativeEffects.h"
 
 class NonScrollSlider : public juce::Slider
 {
@@ -106,6 +107,26 @@ private:
         int rawValue = 0;
         std::unique_ptr<juce::ParameterAttachment> attachment;
     };
+
+    // Menus and checkboxes for stepped creative controls (choice/toggle units).
+    struct ChoiceEntry
+    {
+        juce::String paramId;
+        juce::String sectionHeading;
+        Page page = Page::type;
+        bool isToggle = false;
+        std::unique_ptr<juce::ComboBox> combo;
+        std::unique_ptr<juce::ToggleButton> toggle;
+        std::unique_ptr<juce::Label> labelComponent;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachment;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachment;
+        juce::Component& control() { return isToggle ? (juce::Component&)*toggle : (juce::Component&)*combo; }
+    };
+    std::vector<std::unique_ptr<ChoiceEntry>> choices;
+    // Slider and choice rows in the order they were added (fonts come first).
+    struct RowRef { bool isChoice; size_t index; };
+    std::vector<RowRef> rowOrder;
+    void addChoice(Page page, const CreativeEffectDefinition& effect);
 
     juce::ComboBox pageSelector;
     Page currentPage = Page::type;

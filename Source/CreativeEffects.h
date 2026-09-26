@@ -48,6 +48,9 @@ struct CreativeEffects
     float layoutPose = 0.0f;
     float signalOverMaterials = 0.0f;
     float inkGlowStain = 0.0f;
+    // Repetition awareness
+    float repAmount = 0.0f, repDirection = 1.0f, repBuild = 4.0f, repSingle = 0.0f;
+    float repSize = 0.35f, repGlow = 0.5f, repTremor = 0.2f, repEcho = 0.4f, repHue = 0.0f, repWear = 0.6f;
 
     bool operator==(const CreativeEffects&) const = default;
 };
@@ -76,8 +79,20 @@ enum class CreativeEffectUnit
     multiplier,
     degrees,
     stops,
-    seconds
+    seconds,
+    count,   // Whole numbers (stepped).
+    toggle,  // Checkbox: 0 off, 1 on (stepped).
+    choice,  // Menu: 0..n-1 (stepped); labels in `choices`.
+    hertz,
+    lufs
 };
+
+// Stepped units are published with an interval of 1.
+constexpr bool isSteppedUnit(CreativeEffectUnit unit)
+{
+    return unit == CreativeEffectUnit::count || unit == CreativeEffectUnit::toggle
+        || unit == CreativeEffectUnit::choice;
+}
 
 struct CreativeEffectDefinition
 {
@@ -92,6 +107,9 @@ struct CreativeEffectDefinition
     float defaultValue;
     CreativeEffectUnit unit;
     float CreativeEffects::* member;
+    // Menu labels for choice units, separated by '|'. "@targets" lists the
+    // modulation targets (LookModifiers.h).
+    const char* choices = nullptr;
 };
 
 // The first 13 shipped before the two content undo parameters. New definitions
@@ -100,7 +118,7 @@ inline constexpr size_t originalCreativeEffectCount = 13;
 // Definitions from this index on are appended after the preset_blend
 // parameter (index 77), which must keep its published index.
 inline constexpr size_t preBlendCreativeEffectCount = 38;
-inline constexpr std::array<CreativeEffectDefinition, 41> creativeEffectDefinitions {{
+inline constexpr auto creativeEffectDefinitions = std::to_array<CreativeEffectDefinition>({
     { "grade_exposure", "Exposure", "grade_exposure", CreativeEffectPage::grade, "GRADE",
       "Brighten or darken the finished image in stops. Zero keeps the original exposure.",
       -2.0f, 2.0f, 0.0f, CreativeEffectUnit::stops, &CreativeEffects::gradeExposure },
@@ -223,5 +241,36 @@ inline constexpr std::array<CreativeEffectDefinition, 41> creativeEffectDefiniti
       0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::signalOverMaterials },
     { "ink_glow_stain", "Glow stains ink", "ink_glow_stain", CreativeEffectPage::combine, "MATERIAL",
       "Let the CRT glow soak into Ink Bloom as a soft pigment halo. Needs Ink blend and Glow; works even when ink fully replaces the CRT.",
-      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::inkGlowStain }
-}};
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::inkGlowStain },
+    // --- Repetition awareness ---------------------------------------------
+    { "rep_amount", "Repetition", "rep_amount", CreativeEffectPage::repetition, "RESPONSE",
+      "How strongly a repeated line changes each time it returns. The first time a line is sung it is unchanged.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::repAmount },
+    { "rep_direction", "Direction", "rep_direction", CreativeEffectPage::repetition, "",
+      "Positive: each repeat grows, glows and intensifies. Negative: each repeat looks like a photocopy of a photocopy.",
+      -1.0f, 1.0f, 1.0f, CreativeEffectUnit::percent, &CreativeEffects::repDirection },
+    { "rep_build", "Build over", "rep_build", CreativeEffectPage::repetition, "",
+      "Number of repeats it takes to reach the full effect. Later repeats stay at full strength.",
+      1.0f, 8.0f, 4.0f, CreativeEffectUnit::count, &CreativeEffects::repBuild },
+    { "rep_single", "Single words", "rep_single", CreativeEffectPage::repetition, "",
+      "Also treat repeated one-word lines (\"yeah\", \"oh\") as repeats. Off by default so ad-libs do not count.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::repSingle },
+    { "rep_size", "Size", "rep_size", CreativeEffectPage::repetition, "INTENSIFY",
+      "How much bigger the line gets per repeat.",
+      0.0f, 1.0f, 0.35f, CreativeEffectUnit::percent, &CreativeEffects::repSize },
+    { "rep_glow", "Glow", "rep_glow", CreativeEffectPage::repetition, "",
+      "How much brighter and more luminous the line gets per repeat.",
+      0.0f, 1.0f, 0.5f, CreativeEffectUnit::percent, &CreativeEffects::repGlow },
+    { "rep_tremor", "Tremor", "rep_tremor", CreativeEffectPage::repetition, "",
+      "Add bass-driven shake as the line keeps coming back.",
+      0.0f, 1.0f, 0.2f, CreativeEffectUnit::percent, &CreativeEffects::repTremor },
+    { "rep_echo", "Echo stack", "rep_echo", CreativeEffectPage::repetition, "EITHER WAY",
+      "Stack offset copies behind the line: every repeat adds to the pile of earlier times it was sung.",
+      0.0f, 1.0f, 0.4f, CreativeEffectUnit::percent, &CreativeEffects::repEcho },
+    { "rep_hue", "Hue drift", "rep_hue", CreativeEffectPage::repetition, "",
+      "Rotate the lyric colour this many degrees per repeat (raise foreground Saturation to see it).",
+      0.0f, 90.0f, 0.0f, CreativeEffectUnit::degrees, &CreativeEffects::repHue },
+    { "rep_wear", "Wear", "rep_wear", CreativeEffectPage::repetition, "DEGRADE",
+      "Generation loss when Direction is negative: grain, faded toner, lost contrast and a skewed copy.",
+      0.0f, 1.0f, 0.6f, CreativeEffectUnit::percent, &CreativeEffects::repWear },
+});

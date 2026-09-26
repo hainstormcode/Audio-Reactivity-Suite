@@ -2,6 +2,7 @@
 #include "LyricLookAndFeel.h"
 #include "CreativeEffects.h"
 #include "MaterialPalette.h"
+#include "LookModifiers.h"
 
 // A Creative Effects list row: status dot, name, one-line description, chevron.
 class PropertyInspector::CreativeRow final : public juce::Button
@@ -122,6 +123,7 @@ PropertyInspector::PropertyInspector()
         { Page::cutPaper, "Cut-Paper Stage", "Posed paper cutouts with stop-motion", { "cut_amount" } },
         { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" } },
         { Page::combine, "Style mix", "Make the styles act on each other", { "layout_pose", "signal_over_materials", "ink_glow_stain" } },
+        { Page::repetition, "Repetition", "Repeated lines evolve each time they return", { "rep_amount" } },
     };
     for (const auto& item : creativeItems)
     {
@@ -212,7 +214,10 @@ PropertyInspector::PropertyInspector()
                         : effect.page == CreativeEffectPage::ransom ? Page::ransom
                         : effect.page == CreativeEffectPage::living ? Page::living
                         : effect.page == CreativeEffectPage::audioViz ? Page::audioViz : Page::atmosphere;
-        addSlider(page, effect.id, effect.name, effect.tooltip, effect.section);
+        if (effect.unit == CreativeEffectUnit::choice || effect.unit == CreativeEffectUnit::toggle)
+            addChoice(page, effect);
+        else
+            addSlider(page, effect.id, effect.name, effect.tooltip, effect.section);
     }
 
     updatePageVisibility();
@@ -350,7 +355,54 @@ void PropertyInspector::addSlider(Page page, const juce::String& paramId,
 
     addAndMakeVisible(entry->labelComponent.get());
     addAndMakeVisible(entry->slider.get());
+    rowOrder.push_back({ false, sliders.size() });
     sliders.push_back(std::move(entry));
+}
+
+void PropertyInspector::addChoice(Page page, const CreativeEffectDefinition& effect)
+{
+    auto entry = std::make_unique<ChoiceEntry>();
+    entry->page = page;
+    entry->paramId = effect.id;
+    entry->sectionHeading = effect.section;
+    entry->isToggle = effect.unit == CreativeEffectUnit::toggle;
+    entry->labelComponent = std::make_unique<juce::Label>();
+    entry->labelComponent->setText(effect.name, juce::dontSendNotification);
+    entry->labelComponent->setJustificationType(juce::Justification::centredLeft);
+    entry->labelComponent->setFont(juce::FontOptions(11.5f));
+    entry->labelComponent->setColour(juce::Label::textColourId, LyricTheme::text.withAlpha(0.82f));
+    entry->labelComponent->setTooltip(effect.tooltip);
+    if (entry->isToggle)
+    {
+        entry->toggle = std::make_unique<juce::ToggleButton>(effect.name);
+        entry->toggle->setTitle(effect.name);
+        entry->toggle->setButtonText("On");
+        entry->toggle->setTooltip(effect.tooltip);
+        entry->toggle->setColour(juce::ToggleButton::textColourId, LyricTheme::muted);
+        entry->toggle->setColour(juce::ToggleButton::tickColourId, LyricTheme::accent);
+        entry->toggle->setColour(juce::ToggleButton::tickDisabledColourId, LyricTheme::subtle);
+    }
+    else
+    {
+        entry->combo = std::make_unique<juce::ComboBox>();
+        entry->combo->setTitle(effect.name);
+        entry->combo->setTooltip(effect.tooltip);
+        juce::StringArray labels;
+        if (juce::String(effect.choices) == "@targets")
+            for (const auto& target : LookModifiers::targets()) labels.add(target.name);
+        else
+            labels.addTokens(effect.choices != nullptr ? effect.choices : "", "|", "");
+        for (int i = 0; i < labels.size(); ++i)
+            entry->combo->addItem(labels[i], i + 1);
+        entry->combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
+        entry->combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
+        entry->combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
+        entry->combo->setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
+    }
+    addAndMakeVisible(entry->labelComponent.get());
+    addAndMakeVisible(entry->control());
+    rowOrder.push_back({ true, choices.size() });
+    choices.push_back(std::move(entry));
 }
 
 void PropertyInspector::addFontSelector(Page page, const juce::String& paramId,
@@ -471,8 +523,14 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
         const bool stops = creative != nullptr && creative->unit == CreativeEffectUnit::stops;
         const bool seconds = creative != nullptr && creative->unit == CreativeEffectUnit::seconds;
         const bool pixels = entry->paramId == "shadow_offset_x" || entry->paramId == "shadow_offset_y";
-        entry->slider->textFromValueFunction = [percentage, degrees, multiplier, pixels, stops, seconds](double value)
+        const bool count = creative != nullptr && creative->unit == CreativeEffectUnit::count;
+        const bool hertz = creative != nullptr && creative->unit == CreativeEffectUnit::hertz;
+        const bool lufs = creative != nullptr && creative->unit == CreativeEffectUnit::lufs;
+        entry->slider->textFromValueFunction = [percentage, degrees, multiplier, pixels, stops, seconds, count, hertz, lufs](double value)
         {
+            if (count) return juce::String(juce::roundToInt(value));
+            if (hertz) return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " Hz";
+            if (lufs) return juce::String(juce::roundToInt(value)) + " LUFS";
             if (percentage) return juce::String(juce::roundToInt(value * 100.0)) + "%";
             if (degrees) return juce::String(juce::roundToInt(value)) + juce::String::charToString(0x00b0);
             if (std::abs(value) < 0.005) value = 0.0;
@@ -488,6 +546,16 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
             return text.getDoubleValue() / (percentage ? 100.0 : 1.0);
         };
         entry->slider->updateText();
+    }
+
+    for (auto& entry : choices)
+    {
+        if (entry->isToggle)
+            entry->toggleAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+                apvts, entry->paramId, *entry->toggle);
+        else
+            entry->comboAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+                apvts, entry->paramId, *entry->combo);
     }
 
     for (auto& entry : fontEntries)
@@ -514,6 +582,13 @@ void PropertyInspector::showValues(const std::function<float(const juce::String&
     for (auto& entry : sliders)
         if (const float value = valueFor(entry->paramId); std::isfinite(value))
             entry->slider->setValue(value, juce::dontSendNotification);
+    for (auto& entry : choices)
+    {
+        const float value = valueFor(entry->paramId);
+        if (!std::isfinite(value)) continue;
+        if (entry->isToggle) entry->toggle->setToggleState(value >= 0.5f, juce::dontSendNotification);
+        else entry->combo->setSelectedItemIndex(juce::roundToInt(value), juce::dontSendNotification);
+    }
     for (auto& entry : fontEntries)
     {
         if (!std::isfinite(valueFor(entry->paramId))) continue;
@@ -528,6 +603,11 @@ void PropertyInspector::detachFromParameters()
 {
     for (auto& entry : sliders)
         entry->attachment.reset();
+    for (auto& entry : choices)
+    {
+        entry->comboAttachment.reset();
+        entry->toggleAttachment.reset();
+    }
     for (auto& entry : fontEntries)
         entry->attachment.reset();
 }
@@ -546,6 +626,12 @@ void PropertyInspector::updatePageVisibility()
         const bool visible = entry->page == currentPage;
         entry->labelComponent->setVisible(visible);
         entry->combo->setVisible(visible);
+    }
+    for (auto& entry : choices)
+    {
+        const bool visible = entry->page == currentPage;
+        entry->labelComponent->setVisible(visible);
+        entry->control().setVisible(visible);
     }
     for (auto& row : creativeRows)
     {
@@ -575,6 +661,10 @@ float PropertyInspector::controlValue(const juce::String& paramId) const
 {
     for (const auto& entry : sliders)
         if (entry->paramId == paramId) return (float)entry->slider->getValue();
+    for (const auto& entry : choices)
+        if (entry->paramId == paramId)
+            return entry->isToggle ? (entry->toggle->getToggleState() ? 1.0f : 0.0f)
+                                   : (float)entry->combo->getSelectedItemIndex();
     return 0.0f;
 }
 
@@ -608,9 +698,21 @@ void PropertyInspector::forEachVisibleControl(
     for (const auto& entry : fontEntries)
         if (entry->page == currentPage)
             visitor(*entry->labelComponent, *entry->combo, "TYPEFACE");
-    for (const auto& entry : sliders)
-        if (entry->page == currentPage)
-            visitor(*entry->labelComponent, *entry->slider, entry->sectionHeading);
+    for (const auto& row : rowOrder)
+    {
+        if (row.isChoice)
+        {
+            auto& entry = *choices[row.index];
+            if (entry.page == currentPage)
+                visitor(*entry.labelComponent, entry.control(), entry.sectionHeading);
+        }
+        else
+        {
+            const auto& entry = *sliders[row.index];
+            if (entry.page == currentPage)
+                visitor(*entry.labelComponent, *entry.slider, entry.sectionHeading);
+        }
+    }
 }
 
 juce::String PropertyInspector::getPageDescription() const

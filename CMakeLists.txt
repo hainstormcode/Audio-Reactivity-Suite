@@ -72,6 +72,8 @@ target_sources(LyricVST PRIVATE
     Source/StyleLayout.h
     Source/LetterStyle.cpp
     Source/LetterStyle.h
+    Source/AudioVisual.cpp
+    Source/AudioVisual.h
     Source/LookModifiers.h
     Source/MaterialPalette.h
     Source/MaterialMath.h

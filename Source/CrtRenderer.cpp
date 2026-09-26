@@ -5,6 +5,7 @@
 #include "StyleLayout.h"
 #include "LookModifiers.h"
 #include "LetterStyle.h"
+#include "AudioVisual.h"
 #include "MaterialGlyphField.h"
 #include <optional>
 #include "MaterialMath.h"
@@ -103,6 +104,7 @@ void CrtRenderer::renderThreadEntry()
             juce::CriticalSection::ScopedLockType lock(textLock);
             text = currentLyricText;
             context = lyricContext;
+            context.audio = audioFrame;
         }
         context.beat = beatPosition.load();
         context.beatValid = beatKnown.load();
@@ -680,7 +682,13 @@ juce::Image CrtRenderer::renderTextToImage(const juce::String& text, int width, 
     juce::Image img(juce::Image::ARGB, width, height, true);
     juce::Graphics g(img);
     g.fillAll(juce::Colours::black);
+    drawPlainLyrics(g, text, width, height, params);
+    return img;
+}
 
+void CrtRenderer::drawPlainLyrics(juce::Graphics& g, const juce::String& text, int width, int height,
+                                  const CrtParams& params)
+{
     if (text.isNotEmpty())
     {
         float fontSize = params.textSize * ((float)height / 700.0f);
@@ -705,11 +713,9 @@ juce::Image CrtRenderer::renderTextToImage(const juce::String& text, int width, 
         }
         else
         {
-            g.drawText(text, img.getBounds(), juce::Justification::centred, false);
+            g.drawText(text, juce::Rectangle<int>(0, 0, width, height), juce::Justification::centred, false);
         }
     }
-
-    return img;
 }
 
 void CrtRenderer::paintSoftware(juce::Graphics& g)
@@ -1060,7 +1066,8 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     // Letter effects animate with cue time and beat, too.
     const bool styledLetters = LetterStyle::active(params);
     const LetterStyle::Frame letterFrame { params, context, bass, treble };
-    useTextCache = useTextCache && !posedText && !styledLetters;
+    const bool visualize = context.audio != nullptr && AudioVisual::active(params.effects);
+    useTextCache = useTextCache && !posedText && !styledLetters && !visualize;
 
     // Glow stains ink: ink reads the CRT glow, so the text/glow passes run
     // even when ink fully replaces the CRT surface.
@@ -1160,18 +1167,23 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
         }
 
         juce::Image textImg;
-        if ((posedText && posedLayout) || styledLetters)
+        if ((posedText && posedLayout) || styledLetters || visualize)
         {
             textImg = juce::Image(juce::Image::ARGB, width, height, true);
             juce::Graphics tg(textImg);
             tg.fillAll(juce::Colours::black);
             const float textAlpha = juce::jmax(0.1f, params.textBrightness);
+            // Audio visualizations sit in the lyric light layer, behind the words.
+            if (visualize)
+                AudioVisual::draw(tg, width, height, params.effects, *context.audio, textAlpha);
             std::vector<LetterStyle::LetterShape> shapes;
             auto* growth = params.effects.livAmount > 0.0f ? &shapes : nullptr;
             if (posedText && posedLayout)
                 drawPosedLyrics(tg, width, height, text, params, *posedLayout, textAlpha, letterFrame, growth);
-            else
+            else if (styledLetters)
                 drawStyledLyrics(tg, width, height, text, params, textAlpha, letterFrame, growth);
+            else
+                drawPlainLyrics(tg, text, width, height, params);
             if (growth != nullptr)
                 LetterStyle::drawGrowth(tg, shapes, params.textSize * ((float)height / 700.0f), textAlpha, letterFrame);
         }

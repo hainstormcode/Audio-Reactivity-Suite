@@ -129,6 +129,7 @@ PropertyInspector::PropertyInspector()
         { Page::decode, "Decode", "Letters resolve like a split-flap or a terminal", { "dec_amount" } },
         { Page::ransom, "Ransom & Chaos", "Letters break out into cutout collage type", { "ran_chaos" } },
         { Page::living, "Living Letters", "Tendrils grow from the letters as they hold", { "liv_amount" } },
+        { Page::audioViz, "Audio visualization", "Oscilloscope, colour-coded waveform and loudness art", { "sc_amount", "wf_amount", "lu_amount" } },
     };
     for (const auto& item : creativeItems)
     {

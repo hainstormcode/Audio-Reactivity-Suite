@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LyricManager.h"
 #include "CrtRenderer.h"
+#include "AudioVisual.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -168,6 +169,9 @@ private:
                              float bass, float mid, float treble,
                              int maxThreads, const AudioChunk& chunk);
 
+    // Visualization audio, fed from the bounced blocks in order.
+    AudioVisualFeed visualFeed;
+    std::vector<float> scratchLeft, scratchRight;
     // Worker-thread scratch, reused for every chunk/frame of an export.
     std::vector<int16_t> pcmScratch;
     juce::Image frameImage;

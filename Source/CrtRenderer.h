@@ -153,6 +153,14 @@ public:
     static juce::Image renderTextToImage(const juce::String& text, int width, int height,
                                           const CrtParams& params);
     static juce::Font createTextFont(const CrtParams& params, float fontSize);
+    // The centred lyric lines as renderTextToImage draws them, into any Graphics.
+    static void drawPlainLyrics(juce::Graphics& g, const juce::String& text, int width, int height,
+                                const CrtParams& params);
+    void setAudioVisual(std::shared_ptr<const AudioVisualFrame> frame)
+    {
+        const juce::ScopedLock lock(textLock);
+        audioFrame = std::move(frame);
+    }
 
     // Reads the file and builds its typeface (nullptr typeface if unreadable).
     static std::shared_ptr<const CustomFontState> loadCustomFont(const juce::File& file);
@@ -169,6 +177,7 @@ private:
     std::atomic<float> midLevel{0.0f};
     std::atomic<float> trebleLevel{0.0f};
     std::atomic<double> beatPosition{0.0};
+    std::shared_ptr<const AudioVisualFrame> audioFrame; // Guarded by textLock.
     std::atomic<bool> beatKnown{false};
     juce::String currentLyricText;
     LyricRenderContext lyricContext;

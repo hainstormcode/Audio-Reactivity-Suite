@@ -3,6 +3,7 @@
 #include "../Source/CrtRenderer.h"
 #include "../Source/PresetBlend.h"
 #include "../Source/LookModifiers.h"
+#include "../Source/AudioVisual.h"
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -943,6 +944,48 @@ void checkLetterEffects()
     require(differentPixels(frame(base, 1.8), frame(living, 1.8)) > 100, "Living Letters draw tendrils from the letters");
 }
 
+
+// Audio visualization: calibrated loudness and visible scope/waveform/meter art.
+void checkAudioVisualization()
+{
+    AudioVisualFeed feed;
+    feed.prepare(48000.0);
+    std::vector<float> sine(48000 * 4);
+    for (size_t i = 0; i < sine.size(); ++i)
+        sine[i] = 0.1f * (float)std::sin(2.0 * juce::MathConstants<double>::pi * 1000.0 * (double)i / 48000.0);
+    feed.process(sine.data(), sine.data(), (int)sine.size());
+    const auto frame = feed.snapshot();
+    // BS.1770: K-weighting adds about +0.69 dB at 1 kHz, cancelling the -0.691
+    // offset, so a stereo 1 kHz sine at -20 dBFS peak reads -20.0 LUFS.
+    require(std::abs(frame->momentary + 20.0f) < 0.2f && std::abs(frame->shortTerm + 20.0f) < 0.2f
+                && std::abs(frame->integrated + 20.0f) < 0.2f,
+            "loudness meter is calibrated to ITU-R BS.1770");
+    require((int)frame->left.size() == AudioVisualFeed::scopeSamples && frame->columns.size() >= 390,
+            "the feed keeps recent samples and 100 waveform columns per second");
+
+    LyricVSTAudioProcessor processor;
+    auto look = processor.getRawCrtParams();
+    LyricRenderContext context;
+    context.audio = frame;
+    const auto render = [&](const CrtParams& p)
+    {
+        juce::Image image(juce::Image::ARGB, 320, 180, true);
+        juce::Graphics g(image);
+        CrtRenderer::renderSoftwareFrame(g, 320, 180, 1.0, "sound", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, context);
+        return image;
+    };
+    const auto plain = render(look);
+    for (auto member : { &CreativeEffects::scAmount, &CreativeEffects::wfAmount, &CreativeEffects::luAmount })
+    {
+        auto shown = look;
+        shown.effects.*member = 1.0f;
+        require(differentPixels(plain, render(shown)) > 100, "each audio visualization draws into the scene");
+    }
+    auto noAudio = look; noAudio.effects.scAmount = 1.0f;
+    context.audio = nullptr;
+    require(differentPixels(plain, render(noAudio)) == 0, "visualizations need audio and are otherwise invisible");
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -958,6 +1001,7 @@ int main(int argc, char* argv[])
     checkRepetition();
     checkBeatChoreography();
     checkLetterEffects();
+    checkAudioVisualization();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

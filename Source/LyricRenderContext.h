@@ -2,6 +2,9 @@
 
 #include "LyricManager.h"
 #include <limits>
+#include <memory>
+
+struct AudioVisualFrame;
 
 // A seekable cue snapshot, shared by preview and offline export. No frame
 // history or wall-clock time: a repeated word still gets its own arrival.
@@ -22,6 +25,8 @@ struct LyricRenderContext
     // Host musical time in quarter notes (PPQ), when the DAW provides it.
     double beat = 0.0;
     bool beatValid = false;
+    // Recent audio for visualizations (null when none is shown).
+    std::shared_ptr<const AudioVisualFrame> audio;
 
     bool operator==(const LyricRenderContext&) const = default;
 

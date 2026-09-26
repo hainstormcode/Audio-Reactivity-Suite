@@ -1,4 +1,5 @@
 #include "VideoExporter.h"
+#include "PresetBlend.h"
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -36,6 +37,7 @@ bool VideoExporter::armExport(const ExportSettings& settings,
     {
         return armedEvents[(size_t)a].startTime < armedEvents[(size_t)b].startTime;
     });
+    visualFeed.prepare(armedSampleRate);
     eventCursor = 0;
     eligibleMaximum = -1;
     lastActiveQueryTime = -std::numeric_limits<double>::infinity();
@@ -351,6 +353,14 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
     }
 
     capturedAudioFrames += chunk.numSamples;
+    scratchLeft.resize((size_t)chunk.numSamples);
+    scratchRight.resize((size_t)chunk.numSamples);
+    for (int i = 0; i < chunk.numSamples; ++i)
+    {
+        scratchLeft[(size_t)i] = chunk.stereoSamples[(size_t)i * 2];
+        scratchRight[(size_t)i] = chunk.stereoSamples[(size_t)i * 2 + 1];
+    }
+    visualFeed.process(scratchLeft.data(), scratchRight.data(), chunk.numSamples);
     const double capturedDuration = (double)capturedAudioFrames / (double)captureSampleRate;
 
     while (!cancelRequested.load()
@@ -712,6 +722,13 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
         context.timelineTime = timelineSeconds;
     }
     context.timelineTime = timelineSeconds;
+    {
+        bool visualize = AudioVisual::active(crtParams.effects);
+        if (crtParams.blendBank != nullptr)
+            for (const auto& slot : crtParams.blendBank->slots)
+                visualize = visualize || AudioVisual::active(slot.look.effects);
+        context.audio = visualize ? visualFeed.snapshot() : nullptr;
+    }
     if (chunk.hasBeat)
     {
         // The frame's beat, from the block that completes it.

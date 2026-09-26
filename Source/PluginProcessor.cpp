@@ -367,6 +367,7 @@ void LyricVSTAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     spec.numChannels = getTotalNumInputChannels();
     
     analyzer.prepare(spec);
+    visualFeed.prepare(sampleRate);
 }
 
 void LyricVSTAudioProcessor::releaseResources()
@@ -383,6 +384,10 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         buffer.clear(i, 0, buffer.getNumSamples());
 
     analyzer.process(buffer);
+    if (buffer.getNumChannels() > 0)
+        visualFeed.process(buffer.getReadPointer(0),
+                           buffer.getNumChannels() > 1 ? buffer.getReadPointer(1) : nullptr,
+                           buffer.getNumSamples());
 
     // Only the block's timeline position is needed here. Never read the lyric
     // list on the audio thread: the message thread edits it concurrently.

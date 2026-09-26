@@ -1311,6 +1311,13 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     float mid = analyzer.getMidLevel();
     float treble = analyzer.getTrebleLevel();
     crtRenderer.setAudioData(bass, mid, treble);
+    {
+        // Only copy audio for the preview when some look shows a visualization.
+        bool visualize = AudioVisual::active(processor.getRawCrtParams().effects);
+        for (const auto& slot : processor.getBlendBank()->slots)
+            visualize = visualize || AudioVisual::active(slot.look.effects);
+        crtRenderer.setAudioVisual(visualize ? processor.getAudioVisualFrame() : nullptr);
+    }
     audioMeters.setLevels(analyzer.getBassMeterLevel(), analyzer.getMidMeterLevel(),
                           analyzer.getTrebleMeterLevel());
 

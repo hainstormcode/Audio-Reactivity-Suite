@@ -5,6 +5,7 @@
 #include "AudioAnalyzer.h"
 #include "VideoExporter.h"
 #include "PresetBlend.h"
+#include "AudioVisual.h"
 #include <map>
 
 class LyricVSTAudioProcessor : public juce::AudioProcessor,
@@ -39,6 +40,8 @@ public:
 
     LyricManager& getLyricManager() { return lyricManager; }
     AudioAnalyzer& getAnalyzer() { return analyzer; }
+    // Live audio for visualizations in the preview.
+    std::shared_ptr<const AudioVisualFrame> getAudioVisualFrame() const { return visualFeed.snapshot(); }
     juce::AudioProcessorValueTreeState& getAPVTS() { return parameters; }
     double getAudioSampleRate() const { return getSampleRate(); }
 
@@ -104,6 +107,7 @@ public:
 private:
     LyricManager lyricManager;
     AudioAnalyzer analyzer;
+    AudioVisualFeed visualFeed;
     VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
     std::shared_ptr<const PresetBlendBank> blendBank;

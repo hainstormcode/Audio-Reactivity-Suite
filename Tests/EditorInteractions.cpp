@@ -281,7 +281,7 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     // are reached from it (tested below) and have their own IDs.
     const std::vector<std::pair<int, int>> sliderCounts {
         { 1, 7 }, { 2, 5 }, { 3, 3 }, { 5, 11 }, { 10, 6 }, { 6, 4 }, { 8, 5 }, { 100, 0 },
-        { 4, 7 }, { 7, 4 }, { 9, 10 }, { 11, 11 }, { 12, 3 }, { 13, 9 }, { 14, 6 }, { 15, 17 }, { 16, 7 }, { 17, 8 }, { 18, 11 } };
+        { 4, 7 }, { 7, 4 }, { 9, 10 }, { 11, 11 }, { 12, 3 }, { 13, 9 }, { 14, 6 }, { 15, 17 }, { 16, 7 }, { 17, 8 }, { 18, 11 }, { 19, 22 } };
     for (const auto& [pageID, expectedSliders] : sliderCounts)
     {
         inspector.showPage(pageID);

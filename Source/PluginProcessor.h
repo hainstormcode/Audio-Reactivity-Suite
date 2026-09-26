@@ -86,7 +86,17 @@ private:
     float blendAtEnter = 0.0f;
     void restoreBlendBank(const juce::ValueTree& state);
     juce::CriticalSection contentLock;
-    std::map<int, juce::ValueTree> contentHistory;
+    // Undo snapshots hold references to immutable trees: the lyric state and
+    // the published snapshot bank are replaced on edit, never mutated in place,
+    // so unchanged parts are shared between revisions rather than copied.
+    struct ContentSnapshot
+    {
+        juce::ValueTree lyrics, blend;
+        juce::var customFontPath;
+    };
+    std::map<int, ContentSnapshot> contentHistory;
+    juce::ValueTree blendBankState; // Serialised form of blendBank (shared, immutable).
+    void publishBlendBank(PresetBlendBank bank);
     std::atomic<int> requestedContentRevision { -1 };
     std::atomic<bool> publishingContent { false };
     int currentContentRevision = 0;
@@ -95,7 +105,7 @@ private:
     void beginContentEdit(bool scriptEdit = false);
     int readContentRevision() const;
     void endContentEdit();
-    juce::ValueTree captureContent() const;
+    ContentSnapshot captureContent() const;
     void restoreContentHistory(const juce::XmlElement* history);
     void parameterChanged(const juce::String&, float) override;
     void timerCallback() override
@@ -104,8 +114,6 @@ private:
         followBlendHome();
     }
 
-    int lastLyricIndex = -1;
-    bool isRecording = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessor)
 };

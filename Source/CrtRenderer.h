@@ -139,6 +139,12 @@ public:
                                           const CrtParams& params);
     static juce::Font createTextFont(const CrtParams& params, float fontSize);
 
+    // The cached custom typeface is shared by all plugin instances and must be
+    // released while JUCE is still running, not at library unload. Each
+    // processor holds one reference; the last one out clears the cache.
+    static void retainSharedFontCache();
+    static void releaseSharedFontCache();
+
 private:
     juce::Image textImage;
     juce::OpenGLTexture textTexture;

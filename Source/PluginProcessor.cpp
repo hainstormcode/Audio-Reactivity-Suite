@@ -37,6 +37,7 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    CrtRenderer::retainSharedFontCache();
     defaultLook = getRawCrtParams();
     restoreBlendBank({});
     contentHistory.emplace(0, captureContent());
@@ -55,15 +56,13 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
     parameters.removeParameterListener("script_revision", this);
     lyricManager.onBeforeEdit = lyricManager.onEditEnd = nullptr;
     lyricManager.onEditBegin = nullptr;
+    exporter.cancelExport(); // Export renders may use the shared font cache.
+    CrtRenderer::releaseSharedFontCache();
 }
 
-juce::ValueTree LyricVSTAudioProcessor::captureContent() const
+LyricVSTAudioProcessor::ContentSnapshot LyricVSTAudioProcessor::captureContent() const
 {
-    juce::ValueTree content("Content");
-    content.addChild(lyricManager.state.createCopy(), -1, nullptr);
-    content.setProperty("custom_font_path", parameters.state.getProperty("custom_font_path"), nullptr);
-    content.appendChild(PresetBlend::toState(*getBlendBank()), nullptr);
-    return content;
+    return { lyricManager.state, blendBankState, parameters.state.getProperty("custom_font_path") };
 }
 
 int LyricVSTAudioProcessor::readContentRevision() const
@@ -126,18 +125,24 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
     const auto entry = contentHistory.find(revision);
     if (entry == contentHistory.end() || revision == currentContentRevision) return;
     currentContentRevision = revision;
-    lyricManager.state = entry->second.getChildWithName(LyricManager::StateId).createCopy();
+    lyricManager.state = entry->second.lyrics;
     lyricManager.syncFromState();
-    parameters.state.setProperty("custom_font_path", entry->second.getProperty("custom_font_path"), nullptr);
+    parameters.state.setProperty("custom_font_path", entry->second.customFontPath, nullptr);
     // Snapshot node transitions and the entered snapshot are not part of the
     // undo history: keep the current ones over the restored snapshot list.
     const auto current = getBlendBank();
-    restoreBlendBank(entry->second.getChildWithName("PresetBlend"));
+    restoreBlendBank(entry->second.blend);
     auto restored = *getBlendBank();
     for (size_t i = 0; i < juce::jmin(restored.slots.size(), current->slots.size()); ++i)
         restored.slots[i].transition = current->slots[i].transition;
     restored.activeSlot = juce::jlimit(0, (int)restored.slots.size() - 1, current->activeSlot);
-    std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(std::move(restored)));
+    publishBlendBank(std::move(restored));
+}
+
+void LyricVSTAudioProcessor::publishBlendBank(PresetBlendBank bank)
+{
+    blendBankState = PresetBlend::toState(bank);
+    std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(std::move(bank)));
 }
 
 void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
@@ -153,7 +158,7 @@ void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
         else if (slot.pendingDefault) slot.look = defaultLook;
         slot.legacyLive = slot.pendingDefault = false;
     }
-    std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(std::move(bank)));
+    publishBlendBank(std::move(bank));
     // A restored non-first snapshot stays entered until Blend next moves.
     if (auto* blend = parameters.getRawParameterValue("preset_blend"))
         blendAtEnter = blend->load();
@@ -226,7 +231,7 @@ void LyricVSTAudioProcessor::setBlendBank(PresetBlendBank bank, bool undoable)
     // Round-trip through validation; only immutable, non-recursive looks can
     // enter the render thread or the offline export's audio-block history.
     const auto state = PresetBlend::toState(bank);
-    if (state.isEquivalentTo(PresetBlend::toState(*getBlendBank()))) return;
+    if (state.isEquivalentTo(blendBankState)) return;
     if (!undoable)
     {
         // Saved with the project, but no content revision (host undo/automation).
@@ -256,15 +261,40 @@ void LyricVSTAudioProcessor::restoreContentHistory(const juce::XmlElement* xml)
     if (xml != nullptr)
     {
         const auto history = juce::ValueTree::fromXml(*xml);
+        // Current format: each distinct lyric/bank tree is stored once in Pool
+        // and entries refer to it. Legacy entries carry their own copies.
+        std::map<int, juce::ValueTree> pool;
+        for (const auto& child : history.getChildWithName("Pool"))
+        {
+            auto tree = child.createCopy();
+            const int id = tree.getProperty("pool_id", -1);
+            tree.removeProperty("pool_id", nullptr);
+            if (id >= 0) pool[id] = tree;
+        }
+        const auto pooled = [&pool](const juce::ValueTree& entry, const char* property)
+        {
+            const auto found = pool.find((int)entry.getProperty(property, -1));
+            return found != pool.end() ? found->second : juce::ValueTree{};
+        };
         for (const auto& entry : history)
         {
             const int id = entry.getProperty("revision", -1);
-            if (id >= 0 && id <= maximumContentRevision && entry.hasType("Content")
-                && entry.getChildWithName(LyricManager::StateId).isValid())
+            if (id < 0 || id > maximumContentRevision || !entry.hasType("Content")) continue;
+            ContentSnapshot snapshot;
+            snapshot.customFontPath = entry.getProperty("custom_font_path");
+            if (entry.hasProperty("lyrics_ref"))
             {
-                contentHistory.emplace(id, entry.createCopy());
-                nextContentRevision = juce::jmax(nextContentRevision, id + 1);
+                snapshot.lyrics = pooled(entry, "lyrics_ref");
+                snapshot.blend = pooled(entry, "blend_ref");
             }
+            else
+            {
+                snapshot.lyrics = entry.getChildWithName(LyricManager::StateId).createCopy();
+                snapshot.blend = entry.getChildWithName("PresetBlend").createCopy();
+            }
+            if (!snapshot.lyrics.hasType(LyricManager::StateId)) continue;
+            contentHistory.emplace(id, std::move(snapshot));
+            nextContentRevision = juce::jmax(nextContentRevision, id + 1);
         }
     }
     contentHistory[currentContentRevision] = captureContent();
@@ -296,25 +326,13 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
 
     analyzer.process(buffer);
 
-    // Playhead tracking for lyric highlighting
+    // Only the block's timeline position is needed here. Never read the lyric
+    // list on the audio thread: the message thread edits it concurrently.
     double timelineStart = std::numeric_limits<double>::quiet_NaN();
     if (auto* playHead = getPlayHead())
-    {
         if (auto position = playHead->getPosition())
-        {
-            auto timeInSeconds = position->getTimeInSeconds();
-            if (timeInSeconds.hasValue())
-            {
+            if (auto timeInSeconds = position->getTimeInSeconds(); timeInSeconds.hasValue())
                 timelineStart = *timeInSeconds;
-                int index = lyricManager.getActiveLyricIndex(*timeInSeconds);
-                if (index != lastLyricIndex)
-                {
-                    lastLyricIndex = index;
-                    // Potential trigger for visuals
-                }
-            }
-        }
-    }
 
     // Hosts mark their accelerated bounce path as non-realtime. Once armed,
     // each of those blocks is streamed to the video worker. The bounded queue
@@ -346,16 +364,32 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 
     auto lyricsXml = lyricManager.state.createXml();
     wrapper->addChildElement(lyricsXml.release());
-    wrapper->addChildElement(PresetBlend::toState(*getBlendBank()).createXml().release());
+    wrapper->addChildElement(blendBankState.createXml().release());
 
-    juce::ValueTree history("ContentHistory");
+    // Revisions share unchanged lyric and bank trees, so each distinct tree
+    // is written once and entries refer to it by id.
+    auto* history = wrapper->createNewChildElement("ContentHistory");
+    auto* poolXml = history->createNewChildElement("Pool");
+    std::vector<juce::ValueTree> pool;
+    const auto poolId = [&](const juce::ValueTree& tree)
+    {
+        for (size_t i = 0; i < pool.size(); ++i)
+            if (pool[i] == tree) return (int)i; // Same shared tree.
+        pool.push_back(tree);
+        auto xml = tree.createXml();
+        xml->setAttribute("pool_id", (int)pool.size() - 1);
+        poolXml->addChildElement(xml.release());
+        return (int)pool.size() - 1;
+    };
     for (const auto& [revision, snapshot] : contentHistory)
     {
-        auto entry = snapshot.createCopy();
-        entry.setProperty("revision", revision, nullptr);
-        history.addChild(entry, -1, nullptr);
+        auto* entry = history->createNewChildElement("Content");
+        entry->setAttribute("custom_font_path", snapshot.customFontPath.toString());
+        entry->setAttribute("revision", revision);
+        entry->setAttribute("lyrics_ref", poolId(snapshot.lyrics));
+        if (snapshot.blend.isValid())
+            entry->setAttribute("blend_ref", poolId(snapshot.blend));
     }
-    wrapper->addChildElement(history.createXml().release());
 
     copyXmlToBinary(*wrapper, destData);
 }

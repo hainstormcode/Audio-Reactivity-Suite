@@ -49,7 +49,8 @@ public:
     
     void clear();
 
-    // ValueTree for state persistence
+    // ValueTree for state persistence. Always replaced with a new tree, never
+    // mutated in place: the undo history shares these trees between revisions.
     juce::ValueTree state;
     static const inline juce::Identifier StateId { "LyricManager" };
     static const inline juce::Identifier EventId { "LyricEvent" };

@@ -3,6 +3,8 @@
 #include "InkBloom.h"
 #include "CutPaperStage.h"
 #include <thread>
+#include <deque>
+#include <functional>
 
 using namespace juce::gl;
 
@@ -173,23 +175,70 @@ static juce::String getFontName(int fontChoice)
     return fonts[idx];
 }
 
-static juce::Font getCustomFont(const juce::File& file, float fontSize)
+// The custom font file is read and its typeface built once, when chosen.
+// Renders only take a snapshot of this immutable state, so the preview and
+// export threads never touch the disk or race the message thread.
+namespace
 {
+struct CustomFontState
+{
+    juce::File file;
+    juce::String key; // path + modification time, for glyph-field caches
+    juce::Typeface::Ptr typeface;
+};
+
+std::mutex customFontMutex;
+std::shared_ptr<const CustomFontState> customFontState;
+
+std::shared_ptr<const CustomFontState> currentCustomFont()
+{
+    const std::lock_guard<std::mutex> lock(customFontMutex);
+    return customFontState;
+}
+
+void publishCustomFont(std::shared_ptr<const CustomFontState> state)
+{
+    const std::lock_guard<std::mutex> lock(customFontMutex);
+    customFontState = std::move(state);
+}
+
+std::shared_ptr<const CustomFontState> loadCustomFont(const juce::File& file)
+{
+    auto state = std::make_shared<CustomFontState>();
+    state->file = file;
+    state->key = file.getFullPathName() + ":"
+               + juce::String(file.getLastModificationTime().toMilliseconds());
     juce::FileInputStream stream(file);
-    auto size = stream.getTotalLength();
+    const auto size = stream.getTotalLength();
     if (size > 0)
     {
         juce::HeapBlock<char> data((size_t)size);
         stream.read(data, (int)size);
-        auto typeface = juce::Typeface::createSystemTypefaceFor(data, (int)size);
-        if (typeface != nullptr)
-            return juce::Font(juce::FontOptions(typeface).withHeight(fontSize));
+        state->typeface = juce::Typeface::createSystemTypefaceFor(data, (int)size);
     }
-    return juce::Font(juce::FontOptions(fontSize));
+    return state;
 }
 
-static bool customFontExists = false;
-static juce::File customFontFileGlobal;
+std::atomic<int> sharedFontCacheUsers { 0 };
+
+juce::Font getCustomFont(const CustomFontState& state, float fontSize)
+{
+    if (state.typeface != nullptr)
+        return juce::Font(juce::FontOptions(state.typeface).withHeight(fontSize));
+    return juce::Font(juce::FontOptions(fontSize));
+}
+}
+
+void CrtRenderer::retainSharedFontCache()
+{
+    ++sharedFontCacheUsers;
+}
+
+void CrtRenderer::releaseSharedFontCache()
+{
+    if (--sharedFontCacheUsers == 0)
+        publishCustomFont(nullptr);
+}
 
 CrtRenderer::CrtRenderer()
 {
@@ -295,9 +344,11 @@ void CrtRenderer::renderThreadEntry()
         juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
         {
             juce::Graphics smallG(smallImg);
+            // The text/shadow layer only depends on text, look and size, so
+            // animated frames reuse it (per-thread cache, as export does).
             renderSoftwareFrame(smallG, sw, sh, t, text, p,
                                 bass, mid, treble,
-                                scale, previewThreads, false, context);
+                                scale, previewThreads, true, context);
         }
 
         {
@@ -397,17 +448,7 @@ void CrtRenderer::rebuildTextTexture()
     if (text.isNotEmpty())
     {
         float fontSize = params.textSize * ((float)h / 700.0f);
-        juce::Font font{juce::FontOptions(fontSize)};
-        if (params.fontChoice >= 6 && customFontExists && customFontFileGlobal.existsAsFile())
-        {
-            font = getCustomFont(customFontFileGlobal, fontSize);
-        }
-        else
-        {
-            font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
-        }
-        font.setHorizontalScale(1.0f + params.tracking * 0.005f);
-        g.setFont(font);
+        g.setFont(createTextFont(params, fontSize));
         float tb = juce::jmax(0.1f, params.textBrightness);
         g.setColour(juce::Colours::white.withAlpha(tb));
         g.drawText(text, textImage.getBounds(), juce::Justification::centred, false);
@@ -502,15 +543,13 @@ void CrtRenderer::setCustomFontFile(const juce::File& fontFile)
     if (fontFile.existsAsFile())
     {
         customFontFile = fontFile;
-        customFontFileGlobal = fontFile;
-        customFontExists = true;
+        publishCustomFont(loadCustomFont(fontFile));
         textureNeedsUpdate = true;
     }
     else if (fontFile == juce::File())
     {
         customFontFile = juce::File();
-        customFontFileGlobal = juce::File();
-        customFontExists = false;
+        publishCustomFont(nullptr);
         textureNeedsUpdate = true;
     }
 }
@@ -709,54 +748,182 @@ static void downsampleBox(const FloatRgb& src, FloatRgb& dst, int factor)
         }
 }
 
+// Persistent workers shared by every render (preview, export, other plugin
+// instances). Starting and joining threads for each of the 5-6 passes in a
+// frame cost more than the rows themselves at preview sizes. The caller always
+// works on its own batch too, so a busy pool can never stall a render.
+class RowThreadPool
+{
+public:
+    static RowThreadPool& instance()
+    {
+        static RowThreadPool pool;
+        return pool;
+    }
+
+    void run(const std::function<void(int)>& fn, int height, int numThreads)
+    {
+        auto batch = std::make_shared<Batch>();
+        batch->fn = &fn;
+        batch->height = height;
+        batch->rowsPerChunk = (height + numThreads - 1) / numThreads;
+        batch->chunks = (height + batch->rowsPerChunk - 1) / batch->rowsPerChunk;
+        const int helpers = juce::jmin(batch->chunks - 1, maximumWorkers());
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            while ((int)workers.size() < helpers)
+                workers.emplace_back([this] { workerLoop(); });
+            for (int i = 0; i < helpers; ++i)
+                queue.push_back(batch);
+        }
+        wake.notify_all();
+        work(*batch);
+        std::unique_lock<std::mutex> lock(batch->mutex);
+        batch->finished.wait(lock, [&] { return batch->completed == batch->chunks; });
+    }
+
+    ~RowThreadPool()
+    {
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            quit = true;
+        }
+        wake.notify_all();
+        for (auto& worker : workers)
+            worker.join();
+    }
+
+private:
+    struct Batch
+    {
+        const std::function<void(int)>* fn = nullptr;
+        int height = 0, rowsPerChunk = 1, chunks = 0;
+        std::atomic<int> nextChunk { 0 };
+        std::mutex mutex;
+        std::condition_variable finished;
+        int completed = 0;
+    };
+
+    static int maximumWorkers()
+    {
+        return juce::jmax(1, (int)std::thread::hardware_concurrency() - 1);
+    }
+
+    // Claims chunks until none are left. A chunk is only claimed while the
+    // caller is still waiting, so the caller's function is always alive.
+    static void work(Batch& batch)
+    {
+        for (;;)
+        {
+            const int chunk = batch.nextChunk.fetch_add(1);
+            if (chunk >= batch.chunks) return;
+            const int start = chunk * batch.rowsPerChunk;
+            const int end = std::min(start + batch.rowsPerChunk, batch.height);
+            for (int row = start; row < end; ++row)
+                (*batch.fn)(row);
+            const std::lock_guard<std::mutex> lock(batch.mutex);
+            if (++batch.completed == batch.chunks)
+                batch.finished.notify_all();
+        }
+    }
+
+    void workerLoop()
+    {
+        for (;;)
+        {
+            std::shared_ptr<Batch> batch;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                wake.wait(lock, [this] { return quit || !queue.empty(); });
+                if (quit) return;
+                batch = std::move(queue.front());
+                queue.pop_front();
+            }
+            work(*batch);
+        }
+    }
+
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<std::shared_ptr<Batch>> queue;
+    std::vector<std::thread> workers;
+    bool quit = false;
+};
+
 template <typename RowFn>
 static void runRowsParallel(const RowFn& fn, int height, int numThreads)
 {
-    if (numThreads < 2)
+    if (numThreads < 2 || height < 2)
     {
         for (int py = 0; py < height; ++py)
             fn(py);
         return;
     }
-
-    std::vector<std::thread> threads;
-    threads.reserve((size_t)numThreads);
-    int rowsPerThread = (height + numThreads - 1) / numThreads;
-    for (int t = 0; t < numThreads; ++t)
-    {
-        int startRow = t * rowsPerThread;
-        int endRow = std::min(startRow + rowsPerThread, height);
-        if (startRow >= height) break;
-        threads.emplace_back([&, startRow, endRow]
-        {
-            for (int py = startRow; py < endRow; ++py)
-                fn(py);
-        });
-    }
-    for (auto& th : threads)
-        th.join();
+    // Rows are independent, so any partition gives identical pixels.
+    const std::function<void(int)> rowFunction = std::cref(fn);
+    RowThreadPool::instance().run(rowFunction, height, numThreads);
 }
 
+// Box glow of 7x7 bilinear taps. Bilinear sampling factors into an x and a y
+// interpolation with per-axis clamping, so the 49-tap grid is computed exactly
+// as a 7-tap horizontal pass followed by a 7-tap vertical pass.
 static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadius, int numThreads)
 {
-    int sw = src.w, sh = src.h;
+    const int sw = src.w, sh = src.h;
     dst.resize(sw, sh);
+    if (sw <= 0 || sh <= 0) return;
 
-    runRowsParallel([&](int py)
+    struct Tap { int i0, i1; float f; };
+    const auto makeTap = [](float coordinate, int size)
     {
-        float v = (float)py / (float)sh;
-        int off = py * sw;
+        const float p = std::clamp(coordinate, 0.0f, 1.0f) * (float)(size - 1);
+        const int i0 = (int)p;
+        return Tap { i0, std::min(i0 + 1, size - 1), p - (float)i0 };
+    };
+
+    // Horizontal pass: for each source row and output column, the sum of the
+    // 7 horizontal interpolations.
+    std::vector<Tap> xTaps((size_t)sw * 7);
+    for (int px = 0; px < sw; ++px)
+        for (int i = -3; i <= 3; ++i)
+            xTaps[(size_t)px * 7 + (size_t)(i + 3)] = makeTap((float)px / (float)sw + (float)i * glowRadius, sw);
+    FloatRgb rows;
+    rows.resize(sw, sh);
+    runRowsParallel([&](int y)
+    {
+        const int off = y * sw;
         for (int px = 0; px < sw; ++px)
         {
-            float u = (float)px / (float)sw;
             float sr = 0, sg = 0, sb = 0;
-            for (int i = -3; i <= 3; ++i)
-                for (int j = -3; j <= 3; ++j)
-                {
-                    float cr, cg, cb;
-                    src.sampleBilinear(u + (float)i * glowRadius, v + (float)j * glowRadius, cr, cg, cb);
-                    sr += cr; sg += cg; sb += cb;
-                }
+            for (int k = 0; k < 7; ++k)
+            {
+                const auto& tap = xTaps[(size_t)px * 7 + (size_t)k];
+                const int a = off + tap.i0, b = off + tap.i1;
+                sr += src.r[a] + (src.r[b] - src.r[a]) * tap.f;
+                sg += src.g[a] + (src.g[b] - src.g[a]) * tap.f;
+                sb += src.b[a] + (src.b[b] - src.b[a]) * tap.f;
+            }
+            rows.r[off + px] = sr; rows.g[off + px] = sg; rows.b[off + px] = sb;
+        }
+    }, sh, numThreads);
+
+    // Vertical pass over the horizontal sums.
+    runRowsParallel([&](int py)
+    {
+        Tap yTaps[7];
+        for (int j = -3; j <= 3; ++j)
+            yTaps[j + 3] = makeTap((float)py / (float)sh + (float)j * glowRadius, sh);
+        const int off = py * sw;
+        for (int px = 0; px < sw; ++px)
+        {
+            float sr = 0, sg = 0, sb = 0;
+            for (const auto& tap : yTaps)
+            {
+                const int a = tap.i0 * sw + px, b = tap.i1 * sw + px;
+                sr += rows.r[a] + (rows.r[b] - rows.r[a]) * tap.f;
+                sg += rows.g[a] + (rows.g[b] - rows.g[a]) * tap.f;
+                sb += rows.b[a] + (rows.b[b] - rows.b[a]) * tap.f;
+            }
             dst.r[off + px] = sr / 49.0f;
             dst.g[off + px] = sg / 49.0f;
             dst.b[off + px] = sb / 49.0f;
@@ -820,8 +987,9 @@ static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRad
 
 juce::Font CrtRenderer::createTextFont(const CrtParams& params, float fontSize)
 {
-    auto font = params.fontChoice >= 6 && customFontExists && customFontFileGlobal.existsAsFile()
-        ? getCustomFont(customFontFileGlobal, fontSize)
+    const auto custom = params.fontChoice >= 6 ? currentCustomFont() : nullptr;
+    auto font = custom != nullptr
+        ? getCustomFont(*custom, fontSize)
         : juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
     font.setHorizontalScale(1.0f + params.tracking * 0.005f);
     return font;
@@ -1046,8 +1214,12 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     static thread_local FloatRgb cacheTextRgb;
     static thread_local bool cacheNeedShadow = false;
     static thread_local bool cacheValid = false;
+    static thread_local juce::String cacheFontKey;
+    const auto customFont = params.fontChoice >= 6 ? currentCustomFont() : nullptr;
+    const juce::String fontKey = customFont != nullptr ? customFont->key : juce::String();
 
     bool cacheHit = useTextCache && cacheValid
+                    && cacheFontKey == fontKey
                     && cacheW == width && cacheH == height
                     && cacheQuality == quality
                     && cacheText == text
@@ -1086,13 +1258,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 if (text.isNotEmpty())
                 {
                     float fontSize = params.textSize * ((float)height / 700.0f);
-                    juce::Font font{juce::FontOptions(fontSize)};
-                    if (params.fontChoice >= 6 && customFontExists && customFontFileGlobal.existsAsFile())
-                        font = getCustomFont(customFontFileGlobal, fontSize);
-                    else
-                        font = juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
-                    font.setHorizontalScale(1.0f + params.tracking * 0.005f);
-                    sg.setFont(font);
+                    sg.setFont(createTextFont(params, fontSize));
                     sg.setColour(juce::Colours::white.withAlpha(params.shadowBrightness));
                     auto lines = juce::StringArray::fromLines(text);
                     if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
@@ -1141,6 +1307,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         if (useTextCache)
         {
             cacheValid = true;
+            cacheFontKey = fontKey;
             cacheText = text;
             cacheParams = params;
             cacheW = width;
@@ -1210,16 +1377,14 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     std::unique_ptr<CutPaperStageFrame> cutPaper;
     if (effects.inkAmount > 0.0f || effects.cutAmount > 0.0f)
     {
-        const auto fontKey = customFontExists
-            ? customFontFileGlobal.getFullPathName() + ":"
-                + juce::String(customFontFileGlobal.getLastModificationTime().toMilliseconds())
-            : juce::String();
+        const auto materialFont = currentCustomFont();
+        const auto materialFontKey = materialFont != nullptr ? materialFont->key : juce::String();
         if (effects.inkAmount > 0.0f && effects.cutAmount < 1.0f)
             ink = std::make_unique<InkBloomFrame>(text, params, context, width, height,
-                                                 bass, treble, fontKey);
+                                                 bass, treble, materialFontKey);
         if (effects.cutAmount > 0.0f)
             cutPaper = std::make_unique<CutPaperStageFrame>(text, params, context, width, height,
-                                                           bass, treble, fontKey);
+                                                           bass, treble, materialFontKey);
     }
 
     juce::Image outputImg(juce::Image::ARGB, width, height, true);

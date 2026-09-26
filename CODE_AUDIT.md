@@ -2,7 +2,9 @@
 
 Scope: every file in `Source/` (tests and CMake were checked but have nothing worth changing). Each entry names where the code is, what is wrong with how it is written, and a rewrite that keeps behaviour **exactly** the same (same pixels, same saved state, same host-visible parameters and undo).
 
-Line numbers refer to commit `18efd16`.
+Line numbers refer to commit `18efd16`. Items 1–5 and 8 were fixed afterwards and are marked **Status: fixed**. Item 6 is partly fixed.
+
+Measured on this machine with the default look (glow 0.4), before → after: preview frame at 640×360, 14.4 → 7.3 ms; 1080p export frame, about 145 → 70 ms; saved project after 200 lyric edits and 60 snapshot edits, 3.1 MB → 1.6 MB; state save, 52 → 26 ms. Output is unchanged, apart from float rounding of at most 1/255 in a few glow pixels.
 
 Impact key: **High** = measurable lag or CPU on every preview/export frame, or a real thread-safety bug. **Medium** = noticeable cost in common situations. **Low** = wasteful or hard to maintain, but cheap in practice.
 
@@ -11,31 +13,37 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 ## High impact
 
 ### 1. Custom fonts are re-read from disk and re-created on every frame
+- **Status: fixed.** The typeface is loaded once in `setCustomFontFile` (`loadCustomFont`) and kept in an immutable, mutex-published `CustomFontState` with its cache key. The cache is released when the last processor is destroyed (`retain/releaseSharedFontCache`), so no JUCE object outlives JUCE shutdown. Difference from before: deleting or overwriting the font file after choosing it keeps the loaded font until the font is chosen again.
 - **Where:** `Source/CrtRenderer.cpp:176` (`getCustomFont`), called from `createTextFont` (`:821`), the shadow pass (`:1087-1093`), `renderTextToImage`, `CutPaperStage.cpp:18`, and every `MaterialGlyphField` build.
 - **Problem:** With a custom font selected, each call opens the font file, reads all of it into a `HeapBlock`, and builds a new `Typeface`. The preview doesn't use the text cache (see #2), so this runs at least twice per preview frame (shadow + text), plus once for Cut-Paper. During a blend transition it runs again for each scene.
 - **Fix:** Cache the `juce::Typeface::Ptr` with the file path and modification time as the key. Build it once when `setCustomFontFile` is called, and have `getCustomFont` return `juce::Font(FontOptions(cachedTypeface).withHeight(size))`. The glyphs are identical.
 
 ### 2. The live preview rebuilds text, shadow and shadow blur on every frame, even when only audio changed
+- **Status: fixed.** The preview passes `useTextCache = true`, and the cache key now includes the custom-font key, so choosing a new font file refreshes it.
 - **Where:** `Source/CrtRenderer.cpp:298` passes `useTextCache = false`. The cache itself is at `:1041-1180`.
 - **Problem:** Rasterising the text, rasterising the shadow, converting both to floats and running a 49-tap blur over the shadow depend only on text, params and size. Export already caches all of this with a thread-local cache. The preview redoes it every animated frame, even though its render thread is a single long-lived thread where the thread-local cache would work unchanged.
 - **Fix:** Pass `true` for `useTextCache` from `renderThreadEntry`. The cache is keyed on text, params, size and quality, so the output is the same.
 
 ### 3. A thread is spawned and joined for every parallel pass (5–6 times per frame)
+- **Status: fixed.** `RowThreadPool` is a persistent shared pool. Callers claim chunks too, so a busy pool can't stall a render. Rows are partitioned the same way as before.
 - **Where:** `Source/CrtRenderer.cpp:713` (`runRowsParallel`), used by the glow pass (`:740`), both bloom passes, the shadow blur and the main pixel loop.
 - **Problem:** Each call creates up to `hardware_concurrency()` new `std::thread`s and joins them. A frame makes 4–6 such calls, and a blend transition renders two scenes, so that's up to 12. On an 8–16 core machine that's dozens of thread creations per preview frame and hundreds per exported second. At preview resolutions, thread start-up is a large share of the work.
 - **Fix:** Keep a persistent worker pool per renderer thread (for example a small pool with a job counter and condition variable, or `juce::ThreadPool` with one job per row band) and reuse it for every pass. The row partitioning is the same, so the output is bit-identical.
 
 ### 4. The glow blur samples 49 taps per pixel when two 7-tap passes give the same result
+- **Status: fixed.** `computeGlowFloat` is now a horizontal pass followed by a vertical 7-tap pass.
 - **Where:** `Source/CrtRenderer.cpp:740-763` (`computeGlowFloat`), used for glow and shadow blur.
 - **Problem:** It takes a 7×7 grid of bilinear samples per pixel, which is 49 bilinear lookups (196 texel reads). Bilinear interpolation factors into separate x and y interpolations, and the offsets form a regular grid, so the 2D sum splits exactly into a horizontal 7-tap pass followed by a vertical 7-tap pass. `computeBloomFloat` right below it already does this.
 - **Fix:** Pass 1: for each source row and each output column, sum the 7 horizontal linear interpolations at `u + i·r`. Pass 2: for each output pixel, sum 7 vertical linear interpolations of pass 1 at `v + j·r`, then divide by 49. Clamping is per axis, so the result is mathematically identical (only float rounding differs). That's about 3.5× fewer samples.
 
 ### 5. The audio thread reads the lyric list while the UI edits it, and discards the result
+- **Status: fixed.** The scan and `lastLyricIndex` are removed. `processBlock` only reads the playhead time.
 - **Where:** `Source/PluginProcessor.cpp:300` (`lyricManager.getActiveLyricIndex` in `processBlock`), which writes to `lastLyricIndex`. That variable is never read.
 - **Problem:** This is a data race. The message thread mutates `LyricManager::events` (a `std::vector` of `juce::String`s) while the audio thread iterates it. Inserting or erasing can reallocate the vector during the loop, which is undefined behaviour and can crash. The computed value is never used (`// Potential trigger for visuals`).
 - **Fix:** Delete the `getActiveLyricIndex` call and `lastLyricIndex`. Nothing reads them, so behaviour is unchanged.
 
 ### 6. Renderer globals for the custom font are shared by all plugin instances without synchronisation
+- **Status: fixed.** **Partly fixed:** the data race and the per-frame `stat` are gone (see #1). Instances still share one custom font.
 - **Where:** `Source/CrtRenderer.cpp:191-192` (`static bool customFontExists`, `static juce::File customFontFileGlobal`). Written on the message thread in `setCustomFontFile`; read from the preview render thread, every export thread and every other plugin instance.
 - **Problem:** A `juce::File` (which holds a String) is read and written concurrently, which is a data race. Two lyricVST instances with different custom fonts also overwrite each other's font. Each frame also calls `getLastModificationTime()` (`:1215`, a filesystem `stat`) whenever any custom font exists, even when the look uses a built-in font.
 - **Fix:** Put the font (path, modification time, cached typeface from #1) into an immutable `std::shared_ptr<const CustomFont>` that travels with `CrtParams`, the same way `blendBank` already does. Every render gets a consistent snapshot, instances stay independent, and the `stat` happens once when the font is chosen. For a single instance the output is the same.
@@ -46,6 +54,7 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 - **Fix:** In the constructor, resolve each `std::atomic<float>*` once into a fixed array. The order can come from `PresetBlend::fields` and `creativeEffectDefinitions`. Then `getRawCrtParams` just loads from that array. The values are identical.
 
 ### 8. The undo history deep-copies the whole project on every edit and saves all of it with the project
+- **Status: fixed.** History entries (`ContentSnapshot`) hold references to the immutable lyric tree and the published bank tree (`blendBankState`). The save writes each distinct tree once into `ContentHistory/Pool`, and entries point to them with `lyrics_ref`/`blend_ref`. The legacy format (a full copy per entry) still loads; `HostUndoChecks` covers both.
 - **Where:** `Source/PluginProcessor.cpp:63` (`captureContent`: `lyricManager.state.createCopy()` plus a full `PresetBlend::toState` with 32 slots of about 80 properties each), stored per revision in `contentHistory`. Every entry is serialised in `getStateInformation` (`:343`).
 - **Problem:** Every lyric keystroke commit, timing tap, cue drag or snapshot edit deep-copies all lyrics and the whole snapshot bank, and the history is never trimmed. Hosts call `getStateInformation` often (autosave, undo checkpoints), and each call serialises all of this history to XML, so it gets slower and the project file gets bigger with every edit.
 - **Fix (same behaviour):** `LyricManager::syncToState` already builds a brand-new tree for each edit and never mutates it afterwards. So `captureContent` can hold the same `juce::ValueTree` by reference instead of calling `createCopy()`. `juce::ValueTree` is reference-counted, and unchanged lyric or bank trees would then be shared between revisions. Do the same for the bank tree by keeping the `toState` result that `setBlendBank` already builds. The saved XML is unchanged. If you later want a smaller file, capping the history would change behaviour (how far back undo can go) and needs your approval.

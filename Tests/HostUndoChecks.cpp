@@ -257,6 +257,53 @@ void checkContentHistory()
     loaded.applyPendingContentEdit();
     require(loaded.getLyricManager().getEvents()[0].text == "a different branch", "Project reload lost branched history");
 
+    // Unchanged lyric and snapshot trees are shared between revisions and
+    // written once: many snapshot-list edits must not duplicate the lyrics.
+    for (int i = 0; i < 20; ++i)
+    {
+        auto bank = *processor.getBlendBank();
+        bank.slots[1].name = "Renamed " + juce::String(i);
+        processor.setBlendBank(std::move(bank));
+    }
+    edits.events.clear();
+    juce::MemoryBlock pooledData;
+    processor.getStateInformation(pooledData);
+    const auto pooledXml = juce::AudioProcessor::getXmlFromBinary(pooledData.getData(), (int)pooledData.getSize());
+    const auto* pool = pooledXml->getChildByName("ContentHistory")->getChildByName("Pool");
+    int lyricTrees = 0, bankTrees = 0;
+    for (auto* child : pool->getChildIterator())
+        (child->hasTagName(LyricManager::StateId.toString()) ? lyricTrees : bankTrees) += 1;
+    require(lyricTrees <= 6 && bankTrees <= 22, "Undo history duplicated unchanged lyric or snapshot trees");
+
+    // Projects saved before pooling carry a full copy per revision.
+    auto legacyHistory = juce::AudioProcessor::getXmlFromBinary(saved.getData(), (int)saved.getSize());
+    auto* historyXml = legacyHistory->getChildByName("ContentHistory");
+    std::map<juce::String, std::unique_ptr<juce::XmlElement>> poolById;
+    for (auto* child : historyXml->getChildByName("Pool")->getChildIterator())
+    {
+        auto copy = std::make_unique<juce::XmlElement>(*child);
+        const auto id = copy->getStringAttribute("pool_id");
+        copy->removeAttribute("pool_id");
+        poolById[id] = std::move(copy);
+    }
+    historyXml->removeChildElement(historyXml->getChildByName("Pool"), true);
+    for (auto* entry : historyXml->getChildIterator())
+    {
+        for (const auto* reference : { "lyrics_ref", "blend_ref" })
+            if (entry->hasAttribute(reference))
+            {
+                entry->addChildElement(new juce::XmlElement(*poolById[entry->getStringAttribute(reference)]));
+                entry->removeAttribute(reference);
+            }
+    }
+    juce::MemoryBlock legacyHistoryData;
+    juce::AudioProcessor::copyXmlToBinary(*legacyHistory, legacyHistoryData);
+    LyricVSTAudioProcessor legacyLoaded;
+    legacyLoaded.setStateInformation(legacyHistoryData.getData(), (int)legacyHistoryData.getSize());
+    ::selectRevision(legacyLoaded, originalRevision);
+    legacyLoaded.applyPendingContentEdit();
+    require(legacyLoaded.getLyricManager().state.isEquivalentTo(original), "Legacy project history lost undo snapshots");
+
     auto legacy = juce::AudioProcessor::getXmlFromBinary(saved.getData(), (int)saved.getSize());
     legacy->removeChildElement(legacy->getChildByName("ContentHistory"), true);
     auto* legacyParameters = legacy->getChildByName("PARAMETERS");

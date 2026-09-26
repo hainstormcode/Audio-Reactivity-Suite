@@ -47,6 +47,11 @@ lyric_vst/
 
 ## CrtRenderer — The Rendering Engine
 
+### Renderer performance notes
+- `RowThreadPool` (CrtRenderer.cpp) is a persistent worker pool shared by all renders; `runRowsParallel` hands it row chunks and the caller works too. Glow is a separable 7+7-tap pass, mathematically equal to the old 7×7 bilinear grid.
+- The custom font's typeface is loaded once per selection into a shared, immutable `CustomFontState`, released when the last processor is destroyed (`retainSharedFontCache` / `releaseSharedFontCache`). The preview uses the per-thread text/shadow cache (`useTextCache = true`), keyed by text, look, size, quality and custom-font key.
+- `processBlock` must not read `LyricManager` (the message thread edits it).
+
 ### CrtParams (36 original fields, 38 creative values, and blend recipe)
 ```cpp
 struct CrtParams {
@@ -229,6 +234,7 @@ Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDe
 - Blend uses continuous floating-point interpolation across every numeric visual field, shortest-path circular hue/angle interpolation, and quintic easing near slot anchors. Different fonts dissolve while numeric settings interpolate. No timer-based smoothing, so scrubbing/seeking is deterministic.
 - Weighted swipe pushes both fully rendered looks horizontally using a weighted ease-in/out. CRT channel crossfades the two looks underneath a detuned channel: faint snow over the whole frame and fully opaque static only in glitched horizontal bars (uneven bands, some partial width), all fading to zero at the endpoints and seeded from timeline time. Transition effects still run between identical looks.
 - `CrtParams` carries an immutable bank and position. Preview and offline export share the same resolver/compositor; the processor captures automation every offline audio block even without an editor. Only active neighbours are rendered (one scene for ordinary Blend, two for swipe/CRT/font dissolve), never every slot.
+- **Content history storage:** `contentHistory` maps revision → `ContentSnapshot { lyrics, blend, customFontPath }`, holding references to immutable trees (`LyricManager::state` is always replaced, never mutated in place; `blendBankState` is the serialised published bank). `getStateInformation` writes `ContentHistory/Pool` (each distinct tree once, tagged `pool_id`) and `Content` entries with `revision`, `custom_font_path`, `lyrics_ref`, `blend_ref`. Legacy entries with inline `LyricManager`/`PresetBlend` children still load.
 - `PresetBlend` state is embedded in the project and content journal, independent of files on disk. Slot edits report content gestures; undo/redo recalls bank configuration without changing numeric parameter undo or script grouping. Blend itself uses a standard SliderAttachment. Legacy state restores three Live look slots and Blend=0.
 - Six or more snapshots show a red CPU/lag warning in the below-preview help area, with an initial eight-second priority display. Normal hover hints resume afterward; the warning remains the fallback until fewer than six slots are present. Heavy active effects and two-scene transitions, rather than dormant slot count alone, dominate rendering cost.
 

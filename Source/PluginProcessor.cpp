@@ -37,7 +37,12 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
-    CrtRenderer::retainSharedFontCache();
+    for (const auto& field : PresetBlend::fields)
+        rawFields.emplace_back(field.member, parameters.getRawParameterValue(field.id));
+    for (const auto& effect : creativeEffectDefinitions)
+        rawEffects.emplace_back(effect.member, parameters.getRawParameterValue(effect.id));
+    rawFontChoice = parameters.getRawParameterValue("font_choice");
+    rawBlend = parameters.getRawParameterValue("preset_blend");
     defaultLook = getRawCrtParams();
     restoreBlendBank({});
     contentHistory.emplace(0, captureContent());
@@ -56,8 +61,6 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
     parameters.removeParameterListener("script_revision", this);
     lyricManager.onBeforeEdit = lyricManager.onEditEnd = nullptr;
     lyricManager.onEditBegin = nullptr;
-    exporter.cancelExport(); // Export renders may use the shared font cache.
-    CrtRenderer::releaseSharedFontCache();
 }
 
 LyricVSTAudioProcessor::ContentSnapshot LyricVSTAudioProcessor::captureContent() const
@@ -128,6 +131,7 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
     lyricManager.state = entry->second.lyrics;
     lyricManager.syncFromState();
     parameters.state.setProperty("custom_font_path", entry->second.customFontPath, nullptr);
+    refreshCustomFont();
     // Snapshot node transitions and the entered snapshot are not part of the
     // undo history: keep the current ones over the restored snapshot list.
     const auto current = getBlendBank();
@@ -142,7 +146,9 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
 void LyricVSTAudioProcessor::publishBlendBank(PresetBlendBank bank)
 {
     blendBankState = PresetBlend::toState(bank);
-    std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(std::move(bank)));
+    auto published = std::make_shared<const PresetBlendBank>(std::move(bank));
+    const juce::SpinLock::ScopedLockType lock(snapshotLock);
+    blendBank = std::move(published);
 }
 
 void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
@@ -270,6 +276,18 @@ void LyricVSTAudioProcessor::setCustomFontPath(const juce::String& path)
     beginContentEdit();
     parameters.state.setProperty("custom_font_path", path, nullptr);
     endContentEdit();
+    refreshCustomFont();
+}
+
+void LyricVSTAudioProcessor::refreshCustomFont()
+{
+    const auto path = parameters.state.getProperty("custom_font_path").toString();
+    if (path == loadedCustomFontPath) return;
+    loadedCustomFontPath = path;
+    const juce::File file = path.isNotEmpty() ? juce::File(path) : juce::File();
+    auto loaded = file.existsAsFile() ? CrtRenderer::loadCustomFont(file) : nullptr;
+    const juce::SpinLock::ScopedLockType lock(snapshotLock);
+    customFont = std::move(loaded);
 }
 
 void LyricVSTAudioProcessor::restoreContentHistory(const juce::XmlElement* xml)
@@ -318,6 +336,7 @@ void LyricVSTAudioProcessor::restoreContentHistory(const juce::XmlElement* xml)
     }
     contentHistory[currentContentRevision] = captureContent();
     requestedContentRevision.store(-1);
+    refreshCustomFont(); // Every state restore passes through here.
 }
 
 void LyricVSTAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -569,58 +588,19 @@ CrtParams LyricVSTAudioProcessor::getCurrentCrtParams() const
 {
     auto result = getRawCrtParams();
     result.blendBank = getBlendBank();
-    result.blendPosition = parameters.getRawParameterValue("preset_blend")->load();
+    result.blendPosition = rawBlend->load();
     return result;
 }
 
 CrtParams LyricVSTAudioProcessor::getRawCrtParams() const
 {
-    auto value = [this](const char* id, float fallback)
-    {
-        if (auto* parameter = parameters.getRawParameterValue(id))
-            return parameter->load();
-        return fallback;
-    };
-
     CrtParams result;
-    result.glow = value("glow", result.glow);
-    result.bloom = value("bloom", result.bloom);
-    result.scanlines = value("scanlines", result.scanlines);
-    result.warp = value("warp", result.warp);
-    result.noise = value("noise", result.noise);
-    result.chromatic = value("chromatic", result.chromatic);
-    result.bgBrightness = value("bg_brightness", result.bgBrightness);
-    result.textSize = value("text_size", result.textSize);
-    result.textBrightness = value("text_brightness", result.textBrightness);
-    result.opacity = value("opacity", result.opacity);
-    result.shake = value("shake", result.shake);
-    result.sensitivity = value("sensitivity", result.sensitivity);
-    result.crtStatic = value("crt_static", result.crtStatic);
-    result.staticBrightness = value("static_brightness", result.staticBrightness);
-    result.fontChoice = (int)std::lround(value("font_choice", (float)result.fontChoice));
-    result.textHue = value("text_hue", result.textHue);
-    result.textSaturation = value("text_saturation", result.textSaturation);
-    result.bgRotation = value("bg_rotation", result.bgRotation);
-    result.bgScale = value("bg_scale", result.bgScale);
-    result.bgBlur = value("bg_blur", result.bgBlur);
-    result.tracking = value("tracking", result.tracking);
-    result.cameraZoom = value("camera_zoom", result.cameraZoom);
-    result.cameraRotation = value("camera_rotation", result.cameraRotation);
-    result.spectrumInfluence = value("spectrum_influence", result.spectrumInfluence);
-    result.bassSens = value("bass_sens", result.bassSens);
-    result.midSens = value("mid_sens", result.midSens);
-    result.trebleSens = value("treble_sens", result.trebleSens);
-    result.colorTint = value("color_tint", result.colorTint);
-    result.shadowOffsetX = value("shadow_offset_x", result.shadowOffsetX);
-    result.shadowOffsetY = value("shadow_offset_y", result.shadowOffsetY);
-    result.shadowBlur = value("shadow_blur", result.shadowBlur);
-    result.shadowBrightness = value("shadow_brightness", result.shadowBrightness);
-    result.filmGrain = value("film_grain", result.filmGrain);
-    result.lightLeak = value("light_leak", result.lightLeak);
-    result.lightLeakHue = value("light_leak_hue", result.lightLeakHue);
-    result.lineSpacing = value("line_spacing", result.lineSpacing);
-    for (const auto& effect : creativeEffectDefinitions)
-        result.effects.*(effect.member) = value(effect.id, effect.defaultValue);
+    for (const auto& [member, value] : rawFields)
+        result.*member = value->load();
+    result.fontChoice = (int)std::lround(rawFontChoice->load());
+    for (const auto& [member, value] : rawEffects)
+        result.effects.*member = value->load();
+    result.customFont = getCustomFont();
     return result;
 }
 

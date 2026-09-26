@@ -31,10 +31,16 @@ struct MaterialGlyphField
         const auto image = CrtRenderer::renderTextToImage(value, width, height, maskParams);
         int minX = width, maxX = -1, minY = height, maxY = -1;
         juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+        // Coverage as Colour::getFloatRed reports it, read straight from rows.
+        const auto coverageAt = [&pixels](int x, int y)
+        {
+            const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
+            return (float)row[x].getUnpremultiplied().getRed() / 255.0f;
+        };
         for (int y = 0; y < height; ++y)
             for (int x = 0; x < width; ++x)
             {
-                const float coverage = pixels.getPixelColour(x, y).getFloatRed();
+                const float coverage = coverageAt(x, y);
                 if (coverage > 0.1f)
                 {
                     minX = std::min(minX, x); maxX = std::max(maxX, x);
@@ -57,7 +63,7 @@ struct MaterialGlyphField
         for (int y = 0; y < cropHeight; ++y)
             for (int x = 0; x < cropWidth; ++x)
             {
-                const float coverage = pixels.getPixelColour(x + cropX, y + cropY).getFloatRed();
+                const float coverage = coverageAt(x + cropX, y + cropY);
                 const auto i = (size_t)y * cropWidth + x;
                 if (coverage > 0.0f) distance[i] = 1.0f - coverage;
                 if (coverage < 1.0f) outside[i] = coverage;

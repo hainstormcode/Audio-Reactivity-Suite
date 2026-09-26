@@ -2,7 +2,7 @@
 
 Scope: every file in `Source/` (tests and CMake were checked but have nothing worth changing). Each entry names where the code is, what is wrong with how it is written, and a rewrite that keeps behaviour **exactly** the same (same pixels, same saved state, same host-visible parameters and undo).
 
-Line numbers refer to commit `18efd16`. Items 1–5 and 8 were fixed afterwards and are marked **Status: fixed**. Item 6 is partly fixed.
+Line numbers refer to commit `18efd16`. All items have since been fixed and are marked **Status: fixed**. None of the fixes lowers quality, so no preview-quality-dependent switch was needed. Every renderer change was checked for byte-identical output with a golden-frame harness covering many looks, qualities, thread counts and all three transitions.
 
 Measured on this machine with the default look (glow 0.4), before → after: preview frame at 640×360, 14.4 → 7.3 ms; 1080p export frame, about 145 → 70 ms; saved project after 200 lyric edits and 60 snapshot edits, 3.1 MB → 1.6 MB; state save, 52 → 26 ms. Output is unchanged, apart from float rounding of at most 1/255 in a few glow pixels.
 
@@ -43,12 +43,13 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 - **Fix:** Delete the `getActiveLyricIndex` call and `lastLyricIndex`. Nothing reads them, so behaviour is unchanged.
 
 ### 6. Renderer globals for the custom font are shared by all plugin instances without synchronisation
-- **Status: fixed.** **Partly fixed:** the data race and the per-frame `stat` are gone (see #1). Instances still share one custom font.
+- **Status: fixed.** The font is loaded by each processor (`refreshCustomFont`) whenever the project's font path changes (selection, undo, state restore). It travels with the look as `CrtParams::customFont`, and stored snapshots take the project's font. There are no globals left. Thread-local caches key on the font's path and modification time and never hold a typeface.
 - **Where:** `Source/CrtRenderer.cpp:191-192` (`static bool customFontExists`, `static juce::File customFontFileGlobal`). Written on the message thread in `setCustomFontFile`; read from the preview render thread, every export thread and every other plugin instance.
 - **Problem:** A `juce::File` (which holds a String) is read and written concurrently, which is a data race. Two lyricVST instances with different custom fonts also overwrite each other's font. Each frame also calls `getLastModificationTime()` (`:1215`, a filesystem `stat`) whenever any custom font exists, even when the look uses a built-in font.
 - **Fix:** Put the font (path, modification time, cached typeface from #1) into an immutable `std::shared_ptr<const CustomFont>` that travels with `CrtParams`, the same way `blendBank` already does. Every render gets a consistent snapshot, instances stay independent, and the `stat` happens once when the font is chosen. For a single instance the output is the same.
 
 ### 7. Parameter reads look up each parameter by string name, about 80 times per call
+- **Status: fixed.** `rawFields`/`rawEffects`/`rawFontChoice`/`rawBlend` are resolved once in the constructor, driven by `PresetBlend::fields`.
 - **Where:** `Source/PluginProcessor.cpp:516` (`getRawCrtParams`'s `value("glow", …)` lambda). It's called from `getCurrentCrtParams` on every offline audio block during export (`:316`), from `getPreviewCrtParams` on every editor tick, and from snapshot entering and exiting.
 - **Problem:** `APVTS::getRawParameterValue(StringRef)` does a map lookup with string comparison every time. Over 80 fields, that's 80 string-keyed lookups for a struct that never changes shape.
 - **Fix:** In the constructor, resolve each `std::atomic<float>*` once into a fixed array. The order can come from `PresetBlend::fields` and `creativeEffectDefinitions`. Then `getRawCrtParams` just loads from that array. The values are identical.
@@ -60,6 +61,7 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 - **Fix (same behaviour):** `LyricManager::syncToState` already builds a brand-new tree for each edit and never mutates it afterwards. So `captureContent` can hold the same `juce::ValueTree` by reference instead of calling `createCopy()`. `juce::ValueTree` is reference-counted, and unchanged lyric or bank trees would then be shared between revisions. Do the same for the bank tree by keeping the `toState` result that `setBlendBank` already builds. The saved XML is unchanged. If you later want a smaller file, capping the history would change behaviour (how far back undo can go) and needs your approval.
 
 ### 9. The shared snapshot bank is read through a hidden lock on the render and export paths
+- **Status: fixed.** The bank and custom font are swapped under a per-instance `juce::SpinLock` (`getBlendBank`, `getCustomFont`).
 - **Where:** `Source/PluginProcessor.h:56` (`std::atomic_load(&blendBank)`) and the matching `std::atomic_store` calls.
 - **Problem:** The `std::atomic_load` overloads for `std::shared_ptr` are deprecated in C++20. libc++ implements them with a global pool of mutexes, so every call takes a lock. It's called per offline block, per editor tick, and several times per blend-strip timer tick.
 - **Fix:** Use `std::atomic<std::shared_ptr<const PresetBlendBank>>` (C++20) where the toolchain supports it. Otherwise, publish through a `juce::SpinLock`-guarded pointer read once per block or frame, and pass the snapshot down instead of reloading it. The semantics are the same.
@@ -69,6 +71,7 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 ## Medium impact
 
 ### 10. Pixel access through `getPixelAt`, `getPixelColour` and `setPixelColour` inside full-frame loops
+- **Status: fixed.** Text/shadow conversion, output writes, glyph-field scans and the CRT channel use one `BitmapData` and direct `PixelARGB` rows. Values match exactly, including premultiplied alpha.
 - **Where:**
   - `Source/CrtRenderer.cpp:667-679` (`textImageToFloatRgb` uses `img.getPixelAt(x, y)`, which creates a `BitmapData` for every pixel).
   - `:1529` (the main loop calls `outBitmap.setPixelColour` per pixel).
@@ -78,21 +81,25 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 - **Fix:** Create one `BitmapData`, take `getLinePointer(y)` per row, and read or write the BGRA bytes directly (the images are ARGB and the output is opaque). Same values.
 
 ### 11. The CRT channel transition composites a full frame on one thread
+- **Status: fixed.** The CRT channel composite runs on the row pool.
 - **Where:** `Source/CrtRenderer.cpp:955-1003` (written in this session).
 - **Problem:** The per-pixel crossfade, noise and bar pass runs single-threaded over the whole frame after two scenes have already been rendered in parallel. At 1080p export it becomes the slowest single step of a transition frame.
 - **Fix:** Wrap the row loop in `runRowsParallel` (or the pool from #3). Each row's work depends only on `y`, `x` and `tick`, so the output is identical. Combine this with the direct row pointers from #10.
 
 ### 12. Blend transitions allocate two full-frame images on every frame
+- **Status: fixed.** Scenes render straight to images (`renderLookImage`) and are composited from those, so each transition frame has two fewer full-frame allocations and copies. The CRT channel still allocates its one output image.
 - **Where:** `Source/CrtRenderer.cpp:928-929`, plus `channel` at `:970`.
 - **Problem:** Every transition frame allocates and zero-fills two (for CRT, three) full-resolution ARGB images. At 1080p that's about 24 MB per frame of allocation and clearing during export.
 - **Fix:** Keep `thread_local` scratch images sized to `width × height`, reused while the size doesn't change. Clear them only where the pipeline relies on it (each scene render already fills every pixel).
 
 ### 13. Constants recomputed per pixel in the main loop
+- **Status: fixed.**
 - **Where:** `Source/CrtRenderer.cpp:1447` (`hwHsv2rgb(params.lightLeakHue…)` per pixel) and `:1431-1436` (tint colour mix per pixel).
 - **Problem:** These values depend only on params, but they're recomputed for every pixel.
 - **Fix:** Compute `leakR/G/B` and `tR/tG/tB`/`tintAmt` once before `processRow`, next to the other precomputed values at `:1197-1230`. Same arithmetic, same result.
 
 ### 14. The OpenGL context, shader and text texture are never used for drawing
+- **Status: fixed.** The OpenGL context, shaders, quad, text texture and dead members are gone, and `juce_opengl` is no longer linked. The preview is presented as an image.
 - **Where:**
   - `Source/CrtRenderer.cpp:9-150` (shaders).
   - `:197` (`openGLContext.attachTo`).
@@ -102,11 +109,13 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 - **Fix:** Remove the GL context, shaders, quad buffers and unused members, and drop `juce_opengl` from the link if nothing else needs it. The component's `paint` already draws the frame, so what you see is unchanged.
 
 ### 15. Cut-Paper measures and shapes every word's text on every frame
+- **Status: fixed.** The word cache is keyed by word + font inputs, and the font is only built and measured on a miss.
 - **Where:** `Source/CutPaperStage.cpp:18` (`createTextFont` per frame) and `:23` (`GlyphArrangement::getStringWidth` per word per frame, including cache hits).
 - **Problem:** The width measurement runs full text shaping and is only used to build the cache key and raster size. Its inputs (word + font params) are exactly the cache's own key.
 - **Fix:** Store `measuredWidth` in the cached `MaterialGlyphField` entry, look entries up by word + font params first, and only measure on a miss. The layout is identical.
 
 ### 16. Exporter allocations, per-sample calls and locks per audio block
+- **Status: fixed.** Sample buffers are recycled through `spareSampleBuffers`. The audio thread interleaves from read pointers. The status changes once, via `compare_exchange`. The PCM buffer and frame image are reused.
 - **Where:** `Source/VideoExporter.cpp`:
   - `:84` (`stereoSamples.resize` per block).
   - `:87-93` (per-sample `buffer.getSample` calls).
@@ -123,6 +132,7 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
   Output files are byte-identical.
 
 ### 17. Analyzer recomputes constants per block and clears more of the FFT buffer than needed
+- **Status: fixed.** Coefficients are computed in `updateCoefficients()`, and only the FFT tail is cleared (meter FFT too).
 - **Where:** `Source/AudioAnalyzer.cpp:65-66` (two `std::exp` per block) and `:52` (clears all 2048 floats before copying 1024 into them).
 - **Problem:** The coefficients only change when the sample rate changes. Only the upper half of the buffer needs zeroing, since the copy overwrites the lower half.
 - **Fix:** Compute `attackCoeff`/`releaseCoeff` in `prepare()`. Replace the fill-then-copy with a copy plus `std::fill(fftData.begin() + fftSize, fftData.end(), 0)`. The levels are identical.
@@ -132,6 +142,7 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 ## Low impact / maintainability
 
 ### 18. The same list of about 36 visual fields is written out by hand in 8 places
+- **Status: fixed.** `PresetBlend::fields` now carries `presetAttribute`. Preset load/save, `loadPreset`, preset saving/preview (`toPreset`/`applyPreset`) and `getRawCrtParams` all loop over it. The editor's 37 atomics, its duplicate `getCurrentCrtParams` and the `paramIds` lists are removed; only `render_scale` is listened to.
 - **Where:**
   - `PluginEditor.cpp:870-896` (`performSave`), `:939-967` (`renderPreview`), `:1561-1606` (the `parameterChanged` if/else string chain), `:1646-1689` (editor `getCurrentCrtParams`, a duplicate of the processor's `getRawCrtParams`), `:1712-1760` (`loadPreset`).
   - `:438` and `:1628` (identical `paramIds` arrays).
@@ -145,16 +156,19 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
   - Keep the `render_scale` handling as its own explicit branch.
 
 ### 19. Setting the snapshot bank serialises the whole bank twice just to compare it, then parses it back
+- **Status: fixed.** Compared against the cached `blendBankState`.
 - **Where:** `Source/PluginProcessor.cpp:216-231` (`setBlendBank`: `toState(bank)`, `toState(*getBlendBank())`, then `restoreBlendBank` → `fromState`).
 - **Problem:** Each click on a snapshot or node builds two ValueTrees of up to 32 × ~80 properties, compares them, and then re-parses one.
 - **Fix:** Keep the last published `toState` tree next to `blendBank` and compare against it, which halves the serialisation. The parse-back is deliberate validation and should stay.
 
 ### 20. The editor repaints everything once a second during playback to update a timer label
+- **Status: fixed.** Only the preview card header is repainted for transport changes. External script changes repaint the card headers once.
 - **Where:** `Source/PluginEditor.cpp:1402` (`repaint()` when the whole-second transport time changes).
 - **Problem:** Every card, the toolbar and the footer are repainted to update the "PLAYING 0:12" text in the preview card header.
 - **Fix:** Repaint only `makeEditorRegions(...).previewCard.withHeight(cardHeaderHeight)` and the timeline header (which shows the timed count). The pixels drawn are the same.
 
 ### 21. UI timers keep working when nothing changed or nothing is visible
+- **Status: fixed.** Meters repaint on a half-pixel change. Preview visibility is updated where it can change. The export panel polls only while visible. The preview repaints only when the worker has produced a new frame.
 - **Where:**
   - `PluginEditor.cpp:114` (`AudioMeterStrip::setLevels` repaints every tick, even in silence).
   - `PluginEditor.cpp:1367` (`updatePreviewVisibility()` runs three `setVisible` calls every tick).
@@ -169,11 +183,13 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
   All of these look the same on screen.
 
 ### 22. Linear searches for the active cue every frame
+- **Status: fixed.** The exporter finds the active cue incrementally over cues sorted by start time and rebuilds the cue context only when the cue changes. The editor caches the context per cue and script version.
 - **Where:** `LyricManager.cpp:108` (`getActiveLyricIndex`), `VideoExporter.cpp:661` (the same scan inside `renderFrameToBuffer`), and `LyricRenderContext.h:21` (another full scan per frame, called from both).
 - **Problem:** Each frame scans every event two or three times. This is fine for tens of lines and adds up for word-level scripts with thousands of cues during long exports.
 - **Fix:** The exporter can carry the last index forward, since export time only increases. Keep the "last eligible row" rule by scanning forward from the previous result and falling back to a full scan when time goes backwards. The result is identical.
 
 ### 23. Small leftovers
+- **Status: fixed.** The empty inspector listener is removed. Script rows are reused by index (only the difference is created or destroyed). The bilinear sampler is one shared `Tap`. `setParams` no longer tracks `previousParams`.
 - `PropertyInspector.cpp:382`: an empty `parameterChanged` override. Remove it and the unused Listener base.
 - `LyricLineEditor.cpp:254-288`: `rebuildRows` destroys and recreates every row's editor and buttons on any external change. With long scripts, a host undo or reload rebuilds hundreds of `TextEditor`s. Reuse existing rows and only add or remove the difference, then update the text in place.
 - `CrtRenderer.cpp:582-660`: `FloatRgb::sampleBilinearR/G/B` are three copies of the same code. One template or one index-taking helper removes about 60 lines, with the same maths.

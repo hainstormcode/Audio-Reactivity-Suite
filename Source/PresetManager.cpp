@@ -1,4 +1,5 @@
 #include "PresetManager.h"
+#include "PresetBlend.h"
 
 PresetManager::PresetManager()
 {
@@ -26,41 +27,9 @@ void PresetManager::loadPresets()
             {
                 VisualPreset p;
                 p.name = xml->getStringAttribute("name", "Unnamed");
-                p.glow = (float)xml->getDoubleAttribute("glow", 0.5);
-                p.bloom = (float)xml->getDoubleAttribute("bloom", 0.3);
-                p.scanlines = (float)xml->getDoubleAttribute("scanlines", 0.2);
-                p.warp = (float)xml->getDoubleAttribute("warp", 0.1);
-                p.noise = (float)xml->getDoubleAttribute("noise", 0.05);
-                p.chromatic = (float)xml->getDoubleAttribute("chromatic", 0.1);
-                p.bgBrightness = (float)xml->getDoubleAttribute("bgBrightness", 0.1);
-                p.textSize = (float)xml->getDoubleAttribute("textSize", 60.0);
-                p.opacity = (float)xml->getDoubleAttribute("opacity", 1.0);
-                p.shake = (float)xml->getDoubleAttribute("shake", 0.0);
-                p.sensitivity = (float)xml->getDoubleAttribute("sensitivity", 1.0);
-                p.textHue = (float)xml->getDoubleAttribute("textHue", 0.0);
-                p.textSaturation = (float)xml->getDoubleAttribute("textSaturation", 0.0);
-                p.textBrightness = (float)xml->getDoubleAttribute("textBrightness", 0.8);
-                p.tracking = (float)xml->getDoubleAttribute("tracking", 0.0);
-                p.crtStatic = (float)xml->getDoubleAttribute("crtStatic", 0.0);
-                p.staticBrightness = (float)xml->getDoubleAttribute("staticBrightness", 0.3);
-                p.cameraZoom = (float)xml->getDoubleAttribute("cameraZoom", 1.0);
-                p.cameraRotation = (float)xml->getDoubleAttribute("cameraRotation", 0.0);
-                p.bassSens = (float)xml->getDoubleAttribute("bassSens", 1.0);
-                p.midSens = (float)xml->getDoubleAttribute("midSens", 1.0);
-                p.trebleSens = (float)xml->getDoubleAttribute("trebleSens", 1.0);
-                p.spectrumInfluence = (float)xml->getDoubleAttribute("spectrumInfluence", 0.5);
-                p.bgRotation = (float)xml->getDoubleAttribute("bgRotation", 0.0);
-                p.bgScale = (float)xml->getDoubleAttribute("bgScale", 1.0);
-                p.bgBlur = (float)xml->getDoubleAttribute("bgBlur", 0.0);
-                p.shadowOffsetX = (float)xml->getDoubleAttribute("shadowOffsetX", 2.0);
-                p.shadowOffsetY = (float)xml->getDoubleAttribute("shadowOffsetY", 2.0);
-                p.shadowBlur = (float)xml->getDoubleAttribute("shadowBlur", 4.0);
-                p.shadowBrightness = (float)xml->getDoubleAttribute("shadowBrightness", 0.3);
-                p.filmGrain = (float)xml->getDoubleAttribute("filmGrain", 0.0);
-                p.lightLeak = (float)xml->getDoubleAttribute("lightLeak", 0.0);
-                p.lightLeakHue = (float)xml->getDoubleAttribute("lightLeakHue", 30.0);
-                p.colorTint = (float)xml->getDoubleAttribute("colorTint", 0.0);
-                p.lineSpacing = (float)xml->getDoubleAttribute("lineSpacing", 1.2);
+                for (const auto& field : PresetBlend::fields)
+                    p.*(field.presetMember) = (float)xml->getDoubleAttribute(field.presetAttribute,
+                                                                             p.*(field.presetMember));
                 for (const auto& effect : creativeEffectDefinitions)
                     p.effects.*(effect.member) = juce::jlimit(effect.minimum, effect.maximum,
                         (float)xml->getDoubleAttribute(effect.xmlAttribute, effect.defaultValue));
@@ -79,41 +48,8 @@ void PresetManager::savePreset(const VisualPreset& preset)
 
     juce::XmlElement xml("VisualPreset");
     xml.setAttribute("name", preset.name);
-    xml.setAttribute("glow", (double)preset.glow);
-    xml.setAttribute("bloom", (double)preset.bloom);
-    xml.setAttribute("scanlines", (double)preset.scanlines);
-    xml.setAttribute("warp", (double)preset.warp);
-    xml.setAttribute("noise", (double)preset.noise);
-    xml.setAttribute("chromatic", (double)preset.chromatic);
-    xml.setAttribute("bgBrightness", (double)preset.bgBrightness);
-    xml.setAttribute("textSize", (double)preset.textSize);
-    xml.setAttribute("opacity", (double)preset.opacity);
-    xml.setAttribute("shake", (double)preset.shake);
-    xml.setAttribute("sensitivity", (double)preset.sensitivity);
-    xml.setAttribute("textHue", (double)preset.textHue);
-    xml.setAttribute("textSaturation", (double)preset.textSaturation);
-    xml.setAttribute("textBrightness", (double)preset.textBrightness);
-    xml.setAttribute("tracking", (double)preset.tracking);
-    xml.setAttribute("crtStatic", (double)preset.crtStatic);
-    xml.setAttribute("staticBrightness", (double)preset.staticBrightness);
-    xml.setAttribute("cameraZoom", (double)preset.cameraZoom);
-    xml.setAttribute("cameraRotation", (double)preset.cameraRotation);
-    xml.setAttribute("bassSens", (double)preset.bassSens);
-    xml.setAttribute("midSens", (double)preset.midSens);
-    xml.setAttribute("trebleSens", (double)preset.trebleSens);
-    xml.setAttribute("spectrumInfluence", (double)preset.spectrumInfluence);
-    xml.setAttribute("bgRotation", (double)preset.bgRotation);
-    xml.setAttribute("bgScale", (double)preset.bgScale);
-    xml.setAttribute("bgBlur", (double)preset.bgBlur);
-    xml.setAttribute("shadowOffsetX", (double)preset.shadowOffsetX);
-    xml.setAttribute("shadowOffsetY", (double)preset.shadowOffsetY);
-    xml.setAttribute("shadowBlur", (double)preset.shadowBlur);
-    xml.setAttribute("shadowBrightness", (double)preset.shadowBrightness);
-    xml.setAttribute("filmGrain", (double)preset.filmGrain);
-    xml.setAttribute("lightLeak", (double)preset.lightLeak);
-    xml.setAttribute("lightLeakHue", (double)preset.lightLeakHue);
-    xml.setAttribute("colorTint", (double)preset.colorTint);
-    xml.setAttribute("lineSpacing", (double)preset.lineSpacing);
+    for (const auto& field : PresetBlend::fields)
+        xml.setAttribute(field.presetAttribute, (double)(preset.*(field.presetMember)));
     for (const auto& effect : creativeEffectDefinitions)
         xml.setAttribute(effect.xmlAttribute, (double)(preset.effects.*(effect.member)));
 

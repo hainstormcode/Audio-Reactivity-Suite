@@ -123,7 +123,15 @@ void AudioMeterStrip::setLevels(float bass, float mid, float treble)
     bassLevel = follow(bassLevel, bass);
     midLevel = follow(midLevel, mid);
     trebleLevel = follow(trebleLevel, treble);
-    repaint();
+    // Repaint only when a bar would move by at least half a pixel.
+    const float meterPixels = juce::jmax(1.0f, (float)(getWidth() - 24) / 3.0f - 34.0f);
+    const float levels[] = { bassLevel, midLevel, trebleLevel };
+    for (size_t i = 0; i < 3; ++i)
+        if (std::abs(levels[i] - paintedLevels[i]) * meterPixels >= 0.5f)
+        {
+            repaint();
+            return;
+        }
 }
 
 void AudioMeterStrip::setTransportRunning(bool running)
@@ -139,6 +147,7 @@ void AudioMeterStrip::paint(juce::Graphics& g)
 {
     auto bounds = getLocalBounds();
     const float levels[] = { bassLevel, midLevel, trebleLevel };
+    paintedLevels = { bassLevel, midLevel, trebleLevel };
     const juce::String labels[] = { "LOW", "MID", "HIGH" };
     const int gap = 12;
     const int segmentWidth = (bounds.getWidth() - gap * 2) / 3;
@@ -241,16 +250,11 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         inspector.setSize(contentWidth, inspector.getContentHeight());
         settingsViewport.setViewPosition(0, 0);
     };
+    // The processor loads the font; the preview gets it with the look.
     inspector.onCustomFontSelected = [this](const juce::File& fontFile)
     {
-        crtRenderer.setCustomFontFile(fontFile);
         processor.setCustomFontPath(fontFile.getFullPathName());
-        lastCustomFontPath = fontFile.getFullPathName();
     };
-    const auto savedFontPath = processor.getAPVTS().state.getProperty("custom_font_path").toString();
-    lastCustomFontPath = savedFontPath;
-    if (savedFontPath.isNotEmpty())
-        crtRenderer.setCustomFontFile(juce::File(savedFontPath));
 
     // Export button
     addAndMakeVisible(exportButton);
@@ -435,18 +439,7 @@ LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
     auto& apvts = processor.getAPVTS();
     apvts.state.setProperty("editor_width", getWidth(), nullptr);
     apvts.state.setProperty("editor_height", getHeight(), nullptr);
-    const juce::StringArray paramIds = {"glow","bloom","scanlines","warp","noise","chromatic",
-                                        "bg_brightness","text_size","text_brightness","opacity","shake","sensitivity",
-                                        "crt_static","static_brightness","font_choice","text_hue","text_saturation",
-                                        "render_scale",
-                                         "bg_rotation","bg_scale","bg_blur","tracking",
-                                        "camera_zoom","camera_rotation","spectrum_influence",
-                                        "bass_sens","mid_sens","treble_sens","color_tint",
-                                        "shadow_offset_x","shadow_offset_y","shadow_blur","shadow_brightness",
-                                        "film_grain","light_leak","light_leak_hue",
-                                        "line_spacing"};
-    for (auto& id : paramIds)
-        apvts.removeParameterListener(id, this);
+    apvts.removeParameterListener("render_scale", this);
 
     inspector.detachFromParameters();
     setLookAndFeel(nullptr);
@@ -872,29 +865,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             if (editor == nullptr)
                 return;
 
-            VisualPreset p;
-            p.name = name;
-            p.glow = editor->glowParam.load(); p.bloom = editor->bloomParam.load();
-            p.scanlines = editor->scanlinesParam.load(); p.warp = editor->warpParam.load();
-            p.noise = editor->noiseParam.load(); p.chromatic = editor->chromaticParam.load();
-            p.bgBrightness = editor->bgBrightnessParam.load(); p.textSize = editor->textSizeParam.load();
-            p.opacity = editor->opacityParam.load(); p.shake = editor->shakeParam.load();
-            p.sensitivity = editor->sensitivityParam.load();
-            p.textHue = editor->textHueParam.load(); p.textSaturation = editor->textSaturationParam.load();
-            p.textBrightness = editor->textBrightnessParam.load();
-            p.tracking = editor->trackingParam.load();
-            p.crtStatic = editor->crtStaticParam.load(); p.staticBrightness = editor->staticBrightnessParam.load();
-            p.cameraZoom = editor->cameraZoomParam.load(); p.cameraRotation = editor->cameraRotationParam.load();
-            p.bassSens = editor->bassSensParam.load(); p.midSens = editor->midSensParam.load();
-            p.trebleSens = editor->trebleSensParam.load(); p.spectrumInfluence = editor->spectrumInfluenceParam.load();
-            p.bgRotation = editor->bgRotationParam.load(); p.bgScale = editor->bgScaleParam.load();
-            p.bgBlur = editor->bgBlurParam.load();
-            p.shadowOffsetX = editor->shadowOffsetXParam.load(); p.shadowOffsetY = editor->shadowOffsetYParam.load();
-            p.shadowBlur = editor->shadowBlurParam.load(); p.shadowBrightness = editor->shadowBrightnessParam.load();
-            p.filmGrain = editor->filmGrainParam.load();
-            p.lightLeak = editor->lightLeakParam.load(); p.lightLeakHue = editor->lightLeakHueParam.load();
-            p.colorTint = editor->colorTintParam.load(); p.lineSpacing = editor->lineSpacingParam.load();
-            p.effects = editor->getCurrentCrtParams().effects;
+            const auto p = PresetBlend::toPreset(editor->processor.getRawCrtParams(), name);
             editor->presetManager.savePreset(p);
             editor->refreshPresetList();
             int id = 1;
@@ -943,29 +914,9 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
 
             // A small still is rendered only when selection changes. The
             // processor, live preview, and global font selection are untouched.
-            auto p = editor->getCurrentCrtParams();
+            auto p = editor->processor.getRawCrtParams();
             if (preset != nullptr)
-            {
-                p.glow = preset->glow; p.bloom = preset->bloom;
-                p.scanlines = preset->scanlines; p.warp = preset->warp;
-                p.noise = preset->noise; p.chromatic = preset->chromatic;
-                p.bgBrightness = preset->bgBrightness; p.textSize = preset->textSize;
-                p.opacity = preset->opacity; p.shake = preset->shake;
-                p.sensitivity = preset->sensitivity;
-                p.textHue = preset->textHue; p.textSaturation = preset->textSaturation;
-                p.textBrightness = preset->textBrightness; p.tracking = preset->tracking;
-                p.crtStatic = preset->crtStatic; p.staticBrightness = preset->staticBrightness;
-                p.cameraZoom = preset->cameraZoom; p.cameraRotation = preset->cameraRotation;
-                p.bassSens = preset->bassSens; p.midSens = preset->midSens;
-                p.trebleSens = preset->trebleSens; p.spectrumInfluence = preset->spectrumInfluence;
-                p.bgRotation = preset->bgRotation; p.bgScale = preset->bgScale; p.bgBlur = preset->bgBlur;
-                p.shadowOffsetX = preset->shadowOffsetX; p.shadowOffsetY = preset->shadowOffsetY;
-                p.shadowBlur = preset->shadowBlur; p.shadowBrightness = preset->shadowBrightness;
-                p.filmGrain = preset->filmGrain; p.lightLeak = preset->lightLeak;
-                p.lightLeakHue = preset->lightLeakHue; p.colorTint = preset->colorTint;
-                p.lineSpacing = preset->lineSpacing;
-                p.effects = preset->effects;
-            }
+                PresetBlend::applyPreset(p, *preset);
             previewImage = juce::Image(juce::Image::RGB, 320, 180, true);
             juce::Graphics previewGraphics(previewImage);
             CrtRenderer::renderSoftwareFrame(previewGraphics, 320, 180, 2.0,
@@ -1337,12 +1288,6 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
     processor.applyPendingContentEdit();
-    const auto fontPath = processor.getAPVTS().state.getProperty("custom_font_path").toString();
-    if (fontPath != lastCustomFontPath)
-    {
-        lastCustomFontPath = fontPath;
-        crtRenderer.setCustomFontFile(juce::File(fontPath));
-    }
     // Check if LyricManager state changed (e.g. from setStateInformation)
     int currentVersion = processor.getLyricManager().stateVersion.load();
     if (currentVersion != lastSeenStateVersion)
@@ -1350,21 +1295,20 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         lastSeenStateVersion = currentVersion;
         lyricEditor.rebuild();
         timeline.refreshEvents();
+        updatePreviewVisibility(); // The script may have become empty or non-empty.
+        repaint(); // Line and timed counts in the card headers.
     }
 
     auto& analyzer = processor.getAnalyzer();
     float bass = analyzer.getBassLevel();
     float mid = analyzer.getMidLevel();
     float treble = analyzer.getTrebleLevel();
-    float rms = analyzer.getRMS();
-
-    crtRenderer.setAudioData(bass, mid, treble, rms);
+    crtRenderer.setAudioData(bass, mid, treble);
     audioMeters.setLevels(analyzer.getBassMeterLevel(), analyzer.getMidMeterLevel(),
                           analyzer.getTrebleMeterLevel());
 
     const auto& events = processor.getLyricManager().getEvents();
     bool isPlaying = false;
-    updatePreviewVisibility();
     bool hasTransportPosition = false;
     double currentTime = 0.0;
 
@@ -1399,8 +1343,11 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     transportTime = currentTime;
     audioMeters.setTransportRunning(isPlaying);
     crtRenderer.setAnimationActive(isPlaying);
-    if (transportDisplayChanged)
-        repaint();
+    if (transportDisplayChanged && !previewFullscreen && !showExportPanel)
+    {
+        // Only the preview header shows the transport state and time.
+        repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).previewCard.withHeight(cardHeaderHeight));
+    }
 
     // If this editor was created while an export is already running (window
     // closed and reopened mid-export), open the export panel automatically so
@@ -1481,8 +1428,17 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         if (idx >= 0 && idx < (int)events.size())
         {
             lastLyricText = events[idx].text;
-            crtRenderer.setLyricFrame(events[idx].text,
-                                      LyricRenderContext::atTime(events, currentTime, idx));
+            const int scriptVersion = processor.getLyricManager().stateVersion.load();
+            if (idx != contextCueIndex || scriptVersion != contextStateVersion)
+            {
+                contextCueIndex = idx;
+                contextStateVersion = scriptVersion;
+                cueContext = LyricRenderContext::atTime(events, currentTime, idx);
+            }
+            auto context = cueContext;
+            context.elapsed = currentTime - events[(size_t)idx].startTime;
+            context.timelineTime = currentTime;
+            crtRenderer.setLyricFrame(events[idx].text, context);
         }
         else
         {
@@ -1560,56 +1516,10 @@ void LyricVSTAudioProcessorEditor::timerCallback()
 
 void LyricVSTAudioProcessorEditor::parameterChanged(const juce::String& parameterID, float newValue)
 {
-    if (parameterID == "glow") glowParam.store(newValue);
-    else if (parameterID == "bloom") bloomParam.store(newValue);
-    else if (parameterID == "scanlines") scanlinesParam.store(newValue);
-    else if (parameterID == "warp") warpParam.store(newValue);
-    else if (parameterID == "noise") noiseParam.store(newValue);
-    else if (parameterID == "chromatic") chromaticParam.store(newValue);
-    else if (parameterID == "bg_brightness") bgBrightnessParam.store(newValue);
-    else if (parameterID == "text_size") textSizeParam.store(newValue);
-    else if (parameterID == "opacity") opacityParam.store(newValue);
-    else if (parameterID == "shake") shakeParam.store(newValue);
-    else if (parameterID == "sensitivity") sensitivityParam.store(newValue);
-    else if (parameterID == "crt_static") crtStaticParam.store(newValue);
-    else if (parameterID == "static_brightness") staticBrightnessParam.store(newValue);
-    else if (parameterID == "text_brightness") textBrightnessParam.store(newValue);
-    else if (parameterID == "font_choice") fontChoiceParam.store(newValue);
-    else if (parameterID == "text_hue")
-    {
-        // APVTS delivers the denormalised value here, which for a 0..360
-        // range is degrees. Never convertFrom0to1 that again: it clamps any
-        // degree value >= 1 to 1.0 and maps it to 360 (i.e. red).
-        textHueParam.store(newValue);
-    }
-    else if (parameterID == "text_saturation") textSaturationParam.store(newValue);
-    else if (parameterID == "render_scale")
-    {
-        renderScaleParam.store(newValue);
+    // The look itself is read from the processor; only preview quality needs
+    // pushing into the renderer.
+    if (parameterID == "render_scale")
         crtRenderer.setRenderScale(newValue);
-    }
-    else if (parameterID == "bg_rotation") bgRotationParam.store(newValue);
-    else if (parameterID == "bg_scale") bgScaleParam.store(newValue);
-    else if (parameterID == "bg_blur") bgBlurParam.store(newValue);
-    else if (parameterID == "tracking") trackingParam.store(newValue);
-    else if (parameterID == "camera_zoom") cameraZoomParam.store(newValue);
-    else if (parameterID == "camera_rotation") cameraRotationParam.store(newValue);
-    else if (parameterID == "spectrum_influence") spectrumInfluenceParam.store(newValue);
-    else if (parameterID == "bass_sens") bassSensParam.store(newValue);
-    else if (parameterID == "mid_sens") midSensParam.store(newValue);
-    else if (parameterID == "treble_sens") trebleSensParam.store(newValue);
-    else if (parameterID == "color_tint") colorTintParam.store(newValue);
-    else if (parameterID == "shadow_offset_x") shadowOffsetXParam.store(newValue);
-    else if (parameterID == "shadow_offset_y") shadowOffsetYParam.store(newValue);
-    else if (parameterID == "shadow_blur") shadowBlurParam.store(newValue);
-    else if (parameterID == "shadow_brightness") shadowBrightnessParam.store(newValue);
-    else if (parameterID == "film_grain") filmGrainParam.store(newValue);
-    else if (parameterID == "light_leak") lightLeakParam.store(newValue);
-    else if (parameterID == "light_leak_hue")
-    {
-        lightLeakHueParam.store(newValue);
-    }
-    else if (parameterID == "line_spacing") lineSpacingParam.store(newValue);
 }
 
 void LyricVSTAudioProcessorEditor::comboBoxChanged(juce::ComboBox* combo)
@@ -1625,67 +1535,9 @@ void LyricVSTAudioProcessorEditor::comboBoxChanged(juce::ComboBox* combo)
 void LyricVSTAudioProcessorEditor::wireParameters()
 {
     auto& apvts = processor.getAPVTS();
-    const juce::StringArray paramIds = {"glow","bloom","scanlines","warp","noise","chromatic",
-                                        "bg_brightness","text_size","text_brightness","opacity","shake","sensitivity",
-                                        "crt_static","static_brightness","font_choice","text_hue","text_saturation",
-                                        "render_scale",
-                                         "bg_rotation","bg_scale","bg_blur","tracking",
-                                        "camera_zoom","camera_rotation","spectrum_influence",
-                                        "bass_sens","mid_sens","treble_sens","color_tint",
-                                        "shadow_offset_x","shadow_offset_y","shadow_blur","shadow_brightness",
-                                        "film_grain","light_leak","light_leak_hue",
-                                        "line_spacing"};
-    for (auto& id : paramIds)
-    {
-        apvts.addParameterListener(id, this);
-        if (auto* rangedParam = dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter(id)))
-            parameterChanged(id, rangedParam->convertFrom0to1(rangedParam->getValue()));
-    }
-}
-
-CrtParams LyricVSTAudioProcessorEditor::getCurrentCrtParams()
-{
-    CrtParams p;
-    p.glow = glowParam.load();
-    p.bloom = bloomParam.load();
-    p.scanlines = scanlinesParam.load();
-    p.warp = warpParam.load();
-    p.noise = noiseParam.load();
-    p.chromatic = chromaticParam.load();
-    p.bgBrightness = bgBrightnessParam.load();
-    p.textSize = textSizeParam.load();
-    p.textBrightness = textBrightnessParam.load();
-    p.opacity = opacityParam.load();
-    p.shake = shakeParam.load();
-    p.sensitivity = sensitivityParam.load();
-    p.crtStatic = crtStaticParam.load();
-    p.staticBrightness = staticBrightnessParam.load();
-    p.fontChoice = (int)fontChoiceParam.load();
-    p.textHue = textHueParam.load();
-    p.textSaturation = textSaturationParam.load();
-    p.bgRotation = bgRotationParam.load();
-    p.bgScale = bgScaleParam.load();
-    p.bgBlur = bgBlurParam.load();
-    p.tracking = trackingParam.load();
-    p.cameraZoom = cameraZoomParam.load();
-    p.cameraRotation = cameraRotationParam.load();
-    p.spectrumInfluence = spectrumInfluenceParam.load();
-    p.bassSens = bassSensParam.load();
-    p.midSens = midSensParam.load();
-    p.trebleSens = trebleSensParam.load();
-    p.colorTint = colorTintParam.load();
-    p.shadowOffsetX = shadowOffsetXParam.load();
-    p.shadowOffsetY = shadowOffsetYParam.load();
-    p.shadowBlur = shadowBlurParam.load();
-    p.shadowBrightness = shadowBrightnessParam.load();
-    p.filmGrain = filmGrainParam.load();
-    p.lightLeak = lightLeakParam.load();
-    p.lightLeakHue = lightLeakHueParam.load();
-    p.lineSpacing = lineSpacingParam.load();
-    for (const auto& effect : creativeEffectDefinitions)
-        if (auto* value = processor.getAPVTS().getRawParameterValue(effect.id))
-            p.effects.*(effect.member) = value->load();
-    return p;
+    apvts.addParameterListener("render_scale", this);
+    if (auto* rangedParam = dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter("render_scale")))
+        parameterChanged("render_scale", rangedParam->convertFrom0to1(rangedParam->getValue()));
 }
 
 void LyricVSTAudioProcessorEditor::updateCrtParams()
@@ -1727,41 +1579,8 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
         }
     };
 
-    setParam("glow", preset.glow);
-    setParam("bloom", preset.bloom);
-    setParam("scanlines", preset.scanlines);
-    setParam("warp", preset.warp);
-    setParam("noise", preset.noise);
-    setParam("chromatic", preset.chromatic);
-    setParam("bg_brightness", preset.bgBrightness);
-    setParam("text_size", preset.textSize);
-    setParam("opacity", preset.opacity);
-    setParam("shake", preset.shake);
-    setParam("sensitivity", preset.sensitivity);
-    setParam("text_hue", preset.textHue);
-    setParam("text_saturation", preset.textSaturation);
-    setParam("text_brightness", preset.textBrightness);
-    setParam("tracking", preset.tracking);
-    setParam("crt_static", preset.crtStatic);
-    setParam("static_brightness", preset.staticBrightness);
-    setParam("camera_zoom", preset.cameraZoom);
-    setParam("camera_rotation", preset.cameraRotation);
-    setParam("bass_sens", preset.bassSens);
-    setParam("mid_sens", preset.midSens);
-    setParam("treble_sens", preset.trebleSens);
-    setParam("spectrum_influence", preset.spectrumInfluence);
-    setParam("bg_rotation", preset.bgRotation);
-    setParam("bg_scale", preset.bgScale);
-    setParam("bg_blur", preset.bgBlur);
-    setParam("shadow_offset_x", preset.shadowOffsetX);
-    setParam("shadow_offset_y", preset.shadowOffsetY);
-    setParam("shadow_blur", preset.shadowBlur);
-    setParam("shadow_brightness", preset.shadowBrightness);
-    setParam("film_grain", preset.filmGrain);
-    setParam("light_leak", preset.lightLeak);
-    setParam("light_leak_hue", preset.lightLeakHue);
-    setParam("color_tint", preset.colorTint);
-    setParam("line_spacing", preset.lineSpacing);
+    for (const auto& field : PresetBlend::fields)
+        setParam(field.id, preset.*(field.presetMember));
     for (const auto& effect : creativeEffectDefinitions)
         setParam(effect.id, preset.effects.*(effect.member));
 }

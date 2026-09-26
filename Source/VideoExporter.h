@@ -149,7 +149,8 @@ private:
 
     static void writeWavHeader(juce::OutputStream& out, int sampleRate,
                                int channels, int64_t sampleFrames);
-    static bool writeAudioChunk(juce::OutputStream& out, const AudioChunk& chunk);
+    static bool writeAudioChunk(juce::OutputStream& out, const AudioChunk& chunk,
+                                std::vector<int16_t>& pcm);
     bool bindAudioWithFfmpeg(const juce::String& videoPath,
                              const juce::String& wavPath,
                              const juce::String& outputPath,
@@ -161,6 +162,24 @@ private:
                              const CrtParams& crtParams,
                              float bass, float mid, float treble,
                              int maxThreads);
+
+    // Worker-thread scratch, reused for every chunk/frame of an export.
+    std::vector<int16_t> pcmScratch;
+    juce::Image frameImage;
+    // Sample buffers handed back by the worker for the audio thread to reuse
+    // (guarded by queueMutex), so offline blocks do not allocate.
+    std::vector<std::vector<float>> spareSampleBuffers;
+
+    // Export time only moves forward: the active cue (last eligible event in
+    // script order) is found incrementally over events sorted by start time,
+    // and the cue's render context is rebuilt only when the cue changes.
+    std::vector<int> eventsByStart;
+    size_t eventCursor = 0;
+    int eligibleMaximum = -1;
+    double lastActiveQueryTime = 0.0;
+    int contextIndex = -2;
+    LyricRenderContext contextForIndex;
+    int activeEventAt(double timelineSeconds);
 
     void setStatus(State newState, const juce::String& message);
     void fail(const juce::String& message);

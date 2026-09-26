@@ -13,8 +13,7 @@ public:
     }
 };
 
-class PropertyInspector : public juce::Component,
-                          public juce::AudioProcessorValueTreeState::Listener
+class PropertyInspector : public juce::Component
 {
 public:
     PropertyInspector();
@@ -25,7 +24,6 @@ public:
 
     void attachToParameters(juce::AudioProcessorValueTreeState& apvts);
     void detachFromParameters();
-    void parameterChanged(const juce::String& parameterID, float newValue) override;
 
     int getContentHeight() const;
 

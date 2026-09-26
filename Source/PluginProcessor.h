@@ -53,7 +53,19 @@ public:
 
     CrtParams getCurrentCrtParams() const;
     CrtParams getRawCrtParams() const;
-    std::shared_ptr<const PresetBlendBank> getBlendBank() const { return std::atomic_load(&blendBank); }
+    // The bank and custom font are immutable snapshots, swapped under a
+    // per-instance spin lock (std::atomic_load on shared_ptr hides a global
+    // mutex pool shared by every plugin instance).
+    std::shared_ptr<const PresetBlendBank> getBlendBank() const
+    {
+        const juce::SpinLock::ScopedLockType lock(snapshotLock);
+        return blendBank;
+    }
+    std::shared_ptr<const CustomFontState> getCustomFont() const
+    {
+        const juce::SpinLock::ScopedLockType lock(snapshotLock);
+        return customFont;
+    }
     // Undoable edits (adding/removing snapshots, presets) create a content
     // revision; transitions and entering snapshots do not.
     void setBlendBank(PresetBlendBank bank, bool undoable = true);
@@ -84,6 +96,17 @@ private:
     VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
     std::shared_ptr<const PresetBlendBank> blendBank;
+    std::shared_ptr<const CustomFontState> customFont;
+    juce::String loadedCustomFontPath;
+    mutable juce::SpinLock snapshotLock;
+    // Loads the custom font whenever the project's font path changes.
+    void refreshCustomFont();
+    // Parameter value pointers resolved once, instead of a string lookup per
+    // field on every getRawCrtParams call.
+    std::vector<std::pair<float CrtParams::*, std::atomic<float>*>> rawFields;
+    std::vector<std::pair<float CreativeEffects::*, std::atomic<float>*>> rawEffects;
+    std::atomic<float>* rawFontChoice = nullptr;
+    std::atomic<float>* rawBlend = nullptr;
     CrtParams defaultLook;
     float blendAtEnter = 0.0f;
     void restoreBlendBank(const juce::ValueTree& state);

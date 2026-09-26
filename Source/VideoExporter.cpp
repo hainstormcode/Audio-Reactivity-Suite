@@ -1,6 +1,8 @@
 #include "VideoExporter.h"
 #include <cmath>
 #include <cstring>
+#include <algorithm>
+#include <limits>
 
 extern "C" {
 #include <libavutil/opt.h>
@@ -26,6 +28,18 @@ bool VideoExporter::armExport(const ExportSettings& settings,
 
     armedSettings = settings;
     armedEvents = lyricManager.getEvents();
+    eventsByStart.clear();
+    for (int i = 0; i < (int)armedEvents.size(); ++i)
+        if (armedEvents[(size_t)i].startTime >= 0.0)
+            eventsByStart.push_back(i);
+    std::stable_sort(eventsByStart.begin(), eventsByStart.end(), [this](int a, int b)
+    {
+        return armedEvents[(size_t)a].startTime < armedEvents[(size_t)b].startTime;
+    });
+    eventCursor = 0;
+    eligibleMaximum = -1;
+    lastActiveQueryTime = -std::numeric_limits<double>::infinity();
+    contextIndex = -2;
     armedInitialParams = initialParams;
     armedSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
 
@@ -74,6 +88,14 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
         return;
 
     AudioChunk chunk;
+    {
+        std::lock_guard<std::mutex> lock(queueMutex);
+        if (!spareSampleBuffers.empty())
+        {
+            chunk.stereoSamples = std::move(spareSampleBuffers.back());
+            spareSampleBuffers.pop_back();
+        }
+    }
     chunk.numSamples = buffer.getNumSamples();
     chunk.sampleRate = (int)std::lround(armedSampleRate);
     chunk.timelineStart = timelineStartSeconds;
@@ -84,15 +106,19 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
     chunk.stereoSamples.resize((size_t)chunk.numSamples * 2);
 
     const int channels = buffer.getNumChannels();
+    const float* leftChannel = channels > 0 ? buffer.getReadPointer(0) : nullptr;
+    const float* rightChannel = channels > 1 ? buffer.getReadPointer(1) : leftChannel;
+    auto* interleaved = chunk.stereoSamples.data();
     for (int i = 0; i < chunk.numSamples; ++i)
     {
-        const float left = channels > 0 ? buffer.getSample(0, i) : 0.0f;
-        const float right = channels > 1 ? buffer.getSample(1, i) : left;
-        chunk.stereoSamples[(size_t)i * 2] = left;
-        chunk.stereoSamples[(size_t)i * 2 + 1] = right;
+        const float left = leftChannel != nullptr ? leftChannel[i] : 0.0f;
+        interleaved[i * 2] = left;
+        interleaved[i * 2 + 1] = rightChannel != nullptr ? rightChannel[i] : left;
     }
 
-    if (currentState == State::armed)
+    // Only the first captured block changes the state and status text.
+    auto expected = State::armed;
+    if (currentState == State::armed && state.compare_exchange_strong(expected, State::capturing))
         setStatus(State::capturing, "DAW bounce detected - rendering video from live audio");
 
     std::unique_lock<std::mutex> lock(queueMutex);
@@ -211,6 +237,11 @@ void VideoExporter::exportThreadEntry()
             succeeded = false;
             break;
         }
+        {
+            std::lock_guard<std::mutex> lock(queueMutex);
+            if (spareSampleBuffers.size() < maxQueuedChunks + 2)
+                spareSampleBuffers.push_back(std::move(chunk.stereoSamples));
+        }
     }
 
     if (cancelRequested.load())
@@ -309,7 +340,7 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
                                  double captureTimelineStart,
                                  std::vector<uint8_t>& frameBuffer)
 {
-    if (!writeAudioChunk(wavStream, chunk))
+    if (!writeAudioChunk(wavStream, chunk, pcmScratch))
     {
         fail("Could not write the bounced audio stream");
         return false;
@@ -559,9 +590,10 @@ void VideoExporter::writeWavHeader(juce::OutputStream& out, int sampleRate,
     writeLE32(dataSize);
 }
 
-bool VideoExporter::writeAudioChunk(juce::OutputStream& out, const AudioChunk& chunk)
+bool VideoExporter::writeAudioChunk(juce::OutputStream& out, const AudioChunk& chunk,
+                                    std::vector<int16_t>& pcm)
 {
-    std::vector<int16_t> pcm(chunk.stereoSamples.size());
+    pcm.resize(chunk.stereoSamples.size());
     for (size_t i = 0; i < chunk.stereoSamples.size(); ++i)
     {
         const float sample = juce::jlimit(-1.0f, 1.0f, chunk.stereoSamples[i]);
@@ -657,28 +689,54 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
                                         float bass, float mid, float treble,
                                         int maxThreads)
 {
-    int activeIndex = -1;
-    for (int i = 0; i < (int)events.size(); ++i)
-        if (events[i].startTime >= 0.0 && timelineSeconds >= events[i].startTime)
-            activeIndex = i;
+    const int activeIndex = activeEventAt(timelineSeconds);
 
     juce::String text;
     if (activeIndex >= 0 && activeIndex < (int)events.size())
         text = events[(size_t)activeIndex].text;
 
-    juce::Image image(juce::Image::ARGB, width, height, true);
+    // Previous/next cue details depend only on the active cue.
+    if (activeIndex != contextIndex)
     {
-        juce::Graphics graphics(image);
-        CrtRenderer::renderSoftwareFrame(graphics, width, height, timelineSeconds,
-                                         text, crtParams, bass, mid, treble,
-                                         1.0f, maxThreads, true,
-                                         LyricRenderContext::atTime(events, timelineSeconds, activeIndex));
+        contextIndex = activeIndex;
+        contextForIndex = LyricRenderContext::atTime(events, timelineSeconds, activeIndex);
+    }
+    auto context = contextForIndex;
+    if (context.timed)
+    {
+        context.elapsed = timelineSeconds - events[(size_t)activeIndex].startTime;
+        context.timelineTime = timelineSeconds;
     }
 
-    juce::Image::BitmapData bitmap(image, juce::Image::BitmapData::readOnly);
+    if (frameImage.getWidth() != width || frameImage.getHeight() != height)
+        frameImage = juce::Image(juce::Image::ARGB, width, height, true);
+    else
+        frameImage.clear(frameImage.getBounds());
+    {
+        juce::Graphics graphics(frameImage);
+        CrtRenderer::renderSoftwareFrame(graphics, width, height, timelineSeconds,
+                                         text, crtParams, bass, mid, treble,
+                                         1.0f, maxThreads, true, context);
+    }
+
+    juce::Image::BitmapData bitmap(frameImage, juce::Image::BitmapData::readOnly);
     for (int y = 0; y < height; ++y)
         std::memcpy(buffer + (size_t)y * (size_t)width * 4,
                     bitmap.getLinePointer(y), (size_t)width * 4);
+}
+
+int VideoExporter::activeEventAt(double timelineSeconds)
+{
+    if (timelineSeconds < lastActiveQueryTime)
+    {
+        eventCursor = 0; // Time went backwards: rescan from the start.
+        eligibleMaximum = -1;
+    }
+    lastActiveQueryTime = timelineSeconds;
+    while (eventCursor < eventsByStart.size()
+           && timelineSeconds >= armedEvents[(size_t)eventsByStart[eventCursor]].startTime)
+        eligibleMaximum = juce::jmax(eligibleMaximum, eventsByStart[eventCursor++]);
+    return eligibleMaximum;
 }
 
 void VideoExporter::setStatus(State newState, const juce::String& message)

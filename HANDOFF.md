@@ -39,7 +39,7 @@ lyric_vst/
 - `EDITOR_WANTS_KEYBOARD_FOCUS TRUE`, `NEEDS_MIDI_INPUT TRUE`, `COPY_PLUGIN_AFTER_BUILD TRUE`
 - `LYRICVST_COPY_PLUGIN_AFTER_BUILD` can be set OFF for sandboxed/CI builds; it defaults ON for normal local installation
 - **FFmpeg linking:** `pkg-config` for libavcodec, libavformat, libswscale, libavutil. `find_library` resolves full paths. Linked to all format targets via foreach loop.
-- **JUCE modules:** `juce_audio_utils`, `juce_audio_processors`, `juce_gui_extra`, `juce_dsp`, `juce_opengl`
+- **JUCE modules:** `juce_audio_utils`, `juce_audio_processors`, `juce_gui_extra`, `juce_dsp` (no OpenGL: the preview is software-rendered and presented as an image)
 - **Compile defs:** `JUCE_WEB_BROWSER=0`, `JUCE_USE_CURL=0`, `JUCE_VST3_CAN_REPLACE_VST2=0`
 - Installed to: `~/Library/Audio/Plug-Ins/VST3/lyricVST.vst3` and `~/Library/Audio/Plug-Ins/Components/lyricVST.component`. Retire any previously installed `LyricVSTv2.vst3` when installing the renamed bundle to avoid duplicate plugin identities. Old V1 sessions are not automatically migrated to V2.
 
@@ -49,7 +49,9 @@ lyric_vst/
 
 ### Renderer performance notes
 - `RowThreadPool` (CrtRenderer.cpp) is a persistent worker pool shared by all renders; `runRowsParallel` hands it row chunks and the caller works too. Glow is a separable 7+7-tap pass, mathematically equal to the old 7×7 bilinear grid.
-- The custom font's typeface is loaded once per selection into a shared, immutable `CustomFontState`, released when the last processor is destroyed (`retainSharedFontCache` / `releaseSharedFontCache`). The preview uses the per-thread text/shadow cache (`useTextCache = true`), keyed by text, look, size, quality and custom-font key.
+- **Custom fonts are per processor:** `refreshCustomFont` loads `CustomFontState` (file, key, typeface) whenever `custom_font_path` changes (selection, undo, any state restore via `restoreContentHistory`). `getRawCrtParams` puts it in `CrtParams::customFont`; `PresetBlend::resolve`/`interpolate` pass it to stored looks. The editor never sets fonts on the renderer. Thread-local caches compare the look without its font pointer plus the font key, so no typeface outlives its processor. The preview uses the per-thread text/shadow cache (`useTextCache = true`).
+- The preview component is plain software (no OpenGL): the worker renders, sets `frameReady`, and the 15 Hz timer repaints only then. Scenes render through `renderLookImage`; `renderSoftwareFrame` composites transitions from those images.
+- `PresetBlend::fields` is the single list of visual fields (parameter ID, preset XML attribute, CrtParams and VisualPreset members). Preset load/save, preset apply/save/preview (`toPreset`, `applyPreset`) and `getRawCrtParams` loop over it; add new visual fields there.
 - `processBlock` must not read `LyricManager` (the message thread edits it).
 
 ### CrtParams (36 original fields, 38 creative values, and blend recipe)

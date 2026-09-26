@@ -6,161 +6,6 @@
 #include <deque>
 #include <functional>
 
-using namespace juce::gl;
-
-static const char* vertexShader = R"(
-#version 330 core
-layout(location = 0) in vec2 position;
-layout(location = 1) in vec2 texCoord;
-out vec2 fragTexCoord;
-void main() {
-    fragTexCoord = texCoord;
-    gl_Position = vec4(position, 0.0, 1.0);
-}
-)";
-
-static const char* fragmentShader = R"(
-#version 330 core
-in vec2 fragTexCoord;
-out vec4 fragColor;
-
-uniform sampler2D textTexture;
-uniform float uTime;
-uniform vec2 uResolution;
-uniform float uBass;
-uniform float uMid;
-uniform float uTreble;
-uniform float uRMS;
-uniform float uGlow;
-uniform float uBloom;
-uniform float uScanlines;
-uniform float uWarp;
-uniform float uNoise;
-uniform float uChromatic;
-uniform float uBgBrightness;
-uniform float uTextSize;
-uniform float uOpacity;
-uniform float uShake;
-uniform float uSensitivity;
-uniform float uCRTStatic;
-uniform float uStaticBrightness;
-uniform float uTextBrightness;
-uniform float uTextHue;
-uniform float uTextSaturation;
-
-vec3 hsv2rgb(vec3 c) {
-    float h = c.x * 6.0;
-    float s = c.y;
-    float v = c.z;
-    float C = v * s;
-    float X = C * (1.0 - abs(mod(h, 2.0) - 1.0));
-    float m = v - C;
-    vec3 rgb;
-    if (h < 1.0)      rgb = vec3(C, X, 0.0);
-    else if (h < 2.0) rgb = vec3(X, C, 0.0);
-    else if (h < 3.0) rgb = vec3(0.0, C, X);
-    else if (h < 4.0) rgb = vec3(0.0, X, C);
-    else if (h < 5.0) rgb = vec3(X, 0.0, C);
-    else               rgb = vec3(C, 0.0, X);
-    return rgb + m;
-}
-
-float random(vec2 st) {
-    return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
-}
-
-float noise2d(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = random(i);
-    float b = random(i + vec2(1.0, 0.0));
-    float c = random(i + vec2(0.0, 1.0));
-    float d = random(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-vec2 crtWarp(vec2 uv, float amount) {
-    vec2 centered = uv - 0.5;
-    float dist = dot(centered, centered);
-    return 0.5 + centered * (1.0 + dist * amount * 4.0);
-}
-
-void main() {
-    vec2 uv = fragTexCoord;
-    float shakeAmt = uShake * uBass * uSensitivity * 0.006;
-    uv.x += sin(uTime * 47.0) * shakeAmt;
-    uv.y += cos(uTime * 31.0) * shakeAmt;
-    vec2 warpedUV = crtWarp(uv, uWarp);
-    if (warpedUV.x < 0.0 || warpedUV.x > 1.0 || warpedUV.y < 0.0 || warpedUV.y > 1.0) {
-        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
-        return;
-    }
-    float chromaticOffset = uChromatic * 0.008 * (1.0 + uBass * uSensitivity * 0.5);
-    float r = texture(textTexture, vec2(warpedUV.x + chromaticOffset, warpedUV.y)).r;
-    float g = texture(textTexture, warpedUV).g;
-    float b = texture(textTexture, vec2(warpedUV.x - chromaticOffset, warpedUV.y)).b;
-    vec3 color = vec3(r, g, b);
-    float scanline = sin(warpedUV.y * uResolution.y * 1.5) * 0.5 + 0.5;
-    scanline = pow(scanline, 1.8 - uScanlines * 1.5);
-    color *= mix(1.0, scanline, uScanlines);
-    float flicker = sin(uTime * 120.0 + warpedUV.y * 200.0) * 0.004 * uScanlines;
-    color += flicker;
-    vec3 glowColor = vec3(0.0);
-    float glowRadius = uGlow * 0.015 * (1.0 + uBass * uSensitivity);
-    for (float i = -3.0; i <= 3.0; i += 1.0) {
-        for (float j = -3.0; j <= 3.0; j += 1.0) {
-            vec2 offset = vec2(i, j) * glowRadius;
-            glowColor += texture(textTexture, warpedUV + offset).rgb;
-        }
-    }
-    glowColor /= 49.0;
-    color += glowColor * uGlow * 3.0 * (1.0 + uMid * uSensitivity);
-    vec3 bloomColor = vec3(0.0);
-    float bloomRadius = uBloom * 0.03;
-    // Gaussian bloom (sigma ~1.5)
-    float bsum = 0.0;
-    for (float i = -3.0; i <= 3.0; i += 1.0) {
-        float w = exp(-0.5 * i * i / 2.25);
-        vec2 offset = vec2(i, 0.0) * bloomRadius;
-        bloomColor += texture(textTexture, warpedUV + offset).rgb * w;
-        bsum += w;
-    }
-    bloomColor /= bsum;
-    vec3 bloomVertical = vec3(0.0);
-    float bvsum = 0.0;
-    for (float j = -3.0; j <= 3.0; j += 1.0) {
-        float w = exp(-0.5 * j * j / 2.25);
-        vec2 offset = vec2(0.0, j) * bloomRadius * 0.7;
-        bloomVertical += texture(textTexture, warpedUV + offset).rgb * w;
-        bvsum += w;
-    }
-    bloomVertical /= bvsum;
-    bloomColor = (bloomColor + bloomVertical) * 0.5;
-    color += bloomColor * uBloom * 3.0 * (1.0 + uTreble * uSensitivity);
-    vec3 noiseColor = vec3(noise2d(warpedUV * uResolution * 0.5 + uTime * 10.0));
-    noiseColor += vec3(noise2d(warpedUV * uResolution * 1.0 - uTime * 7.0)) * 0.5;
-    noiseColor *= 0.33;
-    color = mix(color, noiseColor, uNoise * 0.5);
-    float crtStaticNoise = noise2d(warpedUV * uResolution * 0.3 + vec2(uTime * 3.0, uTime * 5.0));
-    crtStaticNoise += noise2d(warpedUV * uResolution * 0.7 + vec2(uTime * 11.0, uTime * 13.0)) * 0.5;
-    crtStaticNoise *= 0.5;
-    vec3 staticColor = vec3(crtStaticNoise) * uStaticBrightness;
-    float textMask = max(max(color.r, color.g), color.b);
-    float staticMix = uCRTStatic * (1.0 - textMask * 0.8);
-    color = mix(color, staticColor, staticMix);
-    float vignette = 1.0 - length(warpedUV - 0.5) * 1.3;
-    vignette = clamp(vignette, 0.0, 1.0);
-    vignette = vignette * vignette;
-    color *= vignette;
-    color *= 1.0 + uBass * uSensitivity * 0.2;
-    float bgMask = 1.0 - max(max(color.r, color.g), color.b);
-    color += vec3(0.12, 0.05, 0.22) * bgMask * uBgBrightness * 3.0;
-    vec3 textColor = hsv2rgb(vec3(uTextHue / 360.0, uTextSaturation, 1.0));
-    fragColor = vec4(color * uOpacity * uTextBrightness * 1.25 * textColor, 1.0);
-}
-)";
-
 static juce::String getFontName(int fontChoice)
 {
     const juce::String fonts[] = {
@@ -175,34 +20,7 @@ static juce::String getFontName(int fontChoice)
     return fonts[idx];
 }
 
-// The custom font file is read and its typeface built once, when chosen.
-// Renders only take a snapshot of this immutable state, so the preview and
-// export threads never touch the disk or race the message thread.
-namespace
-{
-struct CustomFontState
-{
-    juce::File file;
-    juce::String key; // path + modification time, for glyph-field caches
-    juce::Typeface::Ptr typeface;
-};
-
-std::mutex customFontMutex;
-std::shared_ptr<const CustomFontState> customFontState;
-
-std::shared_ptr<const CustomFontState> currentCustomFont()
-{
-    const std::lock_guard<std::mutex> lock(customFontMutex);
-    return customFontState;
-}
-
-void publishCustomFont(std::shared_ptr<const CustomFontState> state)
-{
-    const std::lock_guard<std::mutex> lock(customFontMutex);
-    customFontState = std::move(state);
-}
-
-std::shared_ptr<const CustomFontState> loadCustomFont(const juce::File& file)
+std::shared_ptr<const CustomFontState> CrtRenderer::loadCustomFont(const juce::File& file)
 {
     auto state = std::make_shared<CustomFontState>();
     state->file = file;
@@ -219,31 +37,16 @@ std::shared_ptr<const CustomFontState> loadCustomFont(const juce::File& file)
     return state;
 }
 
-std::atomic<int> sharedFontCacheUsers { 0 };
-
-juce::Font getCustomFont(const CustomFontState& state, float fontSize)
+static juce::Font getCustomFont(const CustomFontState& state, float fontSize)
 {
     if (state.typeface != nullptr)
         return juce::Font(juce::FontOptions(state.typeface).withHeight(fontSize));
     return juce::Font(juce::FontOptions(fontSize));
 }
-}
-
-void CrtRenderer::retainSharedFontCache()
-{
-    ++sharedFontCacheUsers;
-}
-
-void CrtRenderer::releaseSharedFontCache()
-{
-    if (--sharedFontCacheUsers == 0)
-        publishCustomFont(nullptr);
-}
 
 CrtRenderer::CrtRenderer()
 {
-    openGLContext.setRenderer(this);
-    openGLContext.attachTo(*this);
+    setOpaque(true);
     startTimerHz(15);
     renderThread = std::thread([this] { renderThreadEntry(); });
 }
@@ -259,7 +62,6 @@ CrtRenderer::~CrtRenderer()
     renderCV.notify_all();
     if (renderThread.joinable())
         renderThread.join();
-    openGLContext.detach();
 }
 
 void CrtRenderer::requestRender()
@@ -362,6 +164,7 @@ void CrtRenderer::renderThreadEntry()
             textureNeedsUpdate.store(false);
             lastAnimRenderMs = nowMs;
         }
+        frameReady.store(true);
 
         // The message-thread timer presents completed frames. Calling
         // Component::repaint from this worker can race a closing editor.
@@ -370,7 +173,12 @@ void CrtRenderer::renderThreadEntry()
 
 void CrtRenderer::timerCallback()
 {
-    repaint();
+    // Ask the worker for a frame (it skips unchanged ones) and present only
+    // when a new frame has actually been produced.
+    if (isShowing())
+        requestRender();
+    if (frameReady.exchange(false))
+        repaint();
 }
 
 void CrtRenderer::paint(juce::Graphics& g)
@@ -386,89 +194,6 @@ void CrtRenderer::resized()
     previewSizeW.store(getWidth());
     previewSizeH.store(getHeight());
     textureNeedsUpdate = true;
-}
-
-void CrtRenderer::newOpenGLContextCreated()
-{
-    compileShader();
-    setupQuad();
-    if (!shaderLinked)
-        useSoftwareRendering = true;
-}
-
-void CrtRenderer::compileShader()
-{
-    shaderProgram = std::make_unique<juce::OpenGLShaderProgram>(openGLContext);
-    if (shaderProgram->addVertexShader(vertexShader) &&
-        shaderProgram->addFragmentShader(fragmentShader) &&
-        shaderProgram->link())
-    {
-        shaderLinked = true;
-        useSoftwareRendering = false;
-    }
-}
-
-void CrtRenderer::setupQuad()
-{
-    Vertex vertices[] = {
-        {-1.0f, -1.0f, 0.0f, 1.0f},
-        { 1.0f, -1.0f, 1.0f, 1.0f},
-        { 1.0f,  1.0f, 1.0f, 0.0f},
-        {-1.0f,  1.0f, 0.0f, 0.0f}
-    };
-    unsigned short indices[] = {0, 1, 2, 0, 2, 3};
-
-    glGenBuffers(1, &vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-
-    glGenBuffers(1, &ibo);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
-
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-}
-
-void CrtRenderer::rebuildTextTexture()
-{
-    juce::String text;
-    {
-        juce::CriticalSection::ScopedLockType lock(textLock);
-        text = currentLyricText;
-    }
-
-    int w = std::max((int)(getWidth() * renderScale), 1);
-    int h = std::max((int)(getHeight() * renderScale), 1);
-
-    textImage = juce::Image(juce::Image::ARGB, w, h, true);
-    juce::Graphics g(textImage);
-    g.fillAll(juce::Colours::black);
-
-    if (text.isNotEmpty())
-    {
-        float fontSize = params.textSize * ((float)h / 700.0f);
-        g.setFont(createTextFont(params, fontSize));
-        float tb = juce::jmax(0.1f, params.textBrightness);
-        g.setColour(juce::Colours::white.withAlpha(tb));
-        g.drawText(text, textImage.getBounds(), juce::Justification::centred, false);
-    }
-
-    textTexture.loadImage(textImage);
-    textureNeedsUpdate = false;
-}
-
-void CrtRenderer::renderOpenGL()
-{
-    juce::OpenGLHelpers::clear(juce::Colours::black);
-}
-
-void CrtRenderer::openGLContextClosing()
-{
-    textTexture.release();
-    shaderProgram.reset();
-    if (vbo) { glDeleteBuffers(1, &vbo); vbo = 0; }
-    if (ibo) { glDeleteBuffers(1, &ibo); ibo = 0; }
 }
 
 void CrtRenderer::setLyricText(const juce::String& text)
@@ -500,28 +225,16 @@ void CrtRenderer::setLyricFrame(const juce::String& text, const LyricRenderConte
 
 void CrtRenderer::setParams(const CrtParams& p)
 {
+    // Any change re-renders: the worker compares against the cached frame's params.
     juce::CriticalSection::ScopedLockType lock(paramLock);
-    previousParams = params;
     params = p;
-
-    if (params.textSize != previousParams.textSize ||
-        params.fontChoice != previousParams.fontChoice ||
-        params.textBrightness != previousParams.textBrightness ||
-        params.textHue != previousParams.textHue ||
-        params.textSaturation != previousParams.textSaturation ||
-        params.tracking != previousParams.tracking ||
-        params.lineSpacing != previousParams.lineSpacing)
-    {
-        textureNeedsUpdate.store(true);
-    }
 }
 
-void CrtRenderer::setAudioData(float bass, float mid, float treble, float rms)
+void CrtRenderer::setAudioData(float bass, float mid, float treble)
 {
     bassLevel.store(bass);
     midLevel.store(mid);
     trebleLevel.store(treble);
-    rmsLevel.store(rms);
 }
 
 void CrtRenderer::setAnimationActive(bool active)
@@ -531,27 +244,6 @@ void CrtRenderer::setAnimationActive(bool active)
     animationActive = active;
     if (!active)
         textureNeedsUpdate = true;
-}
-
-void CrtRenderer::setPlayheadTime(double timeInSeconds)
-{
-    playheadTime.store(timeInSeconds);
-}
-
-void CrtRenderer::setCustomFontFile(const juce::File& fontFile)
-{
-    if (fontFile.existsAsFile())
-    {
-        customFontFile = fontFile;
-        publishCustomFont(loadCustomFont(fontFile));
-        textureNeedsUpdate = true;
-    }
-    else if (fontFile == juce::File())
-    {
-        customFontFile = juce::File();
-        publishCustomFont(nullptr);
-        textureNeedsUpdate = true;
-    }
 }
 
 // ============================================================
@@ -624,98 +316,69 @@ struct FloatRgb {
 
     void resize(int width, int height) { w = width; h = height; r.resize(w * h, 0.0f); g.resize(w * h, 0.0f); b.resize(w * h, 0.0f); }
 
+    // Clamped bilinear footprint, shared by every channel lookup.
+    struct Tap
+    {
+        int i00 = 0, i10 = 0, i01 = 0, i11 = 0;
+        float fx = 0.0f, fy = 0.0f;
+        bool valid = false;
+    };
+
+    Tap tapAt(float u, float v) const
+    {
+        Tap tap;
+        if (w <= 0 || h <= 0 || r.empty()) return tap;
+        u = std::clamp(u, 0.0f, 1.0f);
+        v = std::clamp(v, 0.0f, 1.0f);
+        float px = u * (float)(w - 1);
+        float py = v * (float)(h - 1);
+        int x0 = (int)px, y0 = (int)py;
+        int x1 = std::min(x0 + 1, w - 1);
+        int y1 = std::min(y0 + 1, h - 1);
+        tap.fx = px - (float)x0; tap.fy = py - (float)y0;
+        tap.i00 = y0 * w + x0; tap.i10 = y0 * w + x1;
+        tap.i01 = y1 * w + x0; tap.i11 = y1 * w + x1;
+        tap.valid = true;
+        return tap;
+    }
+
+    static float channel(const std::vector<float>& c, const Tap& tap)
+    {
+        if (!tap.valid) return 0.0f;
+        const float x0 = c[tap.i00] + (c[tap.i10] - c[tap.i00]) * tap.fx;
+        const float x1 = c[tap.i01] + (c[tap.i11] - c[tap.i01]) * tap.fx;
+        return x0 + (x1 - x0) * tap.fy;
+    }
+
     void sampleBilinear(float u, float v, float& outR, float& outG, float& outB) const
     {
-        if (w <= 0 || h <= 0 || r.empty()) { outR = outG = outB = 0.0f; return; }
-        u = std::clamp(u, 0.0f, 1.0f);
-        v = std::clamp(v, 0.0f, 1.0f);
-        float px = u * (float)(w - 1);
-        float py = v * (float)(h - 1);
-        int x0 = (int)px, y0 = (int)py;
-        int x1 = std::min(x0 + 1, w - 1);
-        int y1 = std::min(y0 + 1, h - 1);
-        float fx = px - (float)x0, fy = py - (float)y0;
-        int i00 = y0 * w + x0, i10 = y0 * w + x1;
-        int i01 = y1 * w + x0, i11 = y1 * w + x1;
-        float rx0 = r[i00] + (r[i10] - r[i00]) * fx;
-        float rx1 = r[i01] + (r[i11] - r[i01]) * fx;
-        outR = rx0 + (rx1 - rx0) * fy;
-        float gx0 = g[i00] + (g[i10] - g[i00]) * fx;
-        float gx1 = g[i01] + (g[i11] - g[i01]) * fx;
-        outG = gx0 + (gx1 - gx0) * fy;
-        float bx0 = b[i00] + (b[i10] - b[i00]) * fx;
-        float bx1 = b[i01] + (b[i11] - b[i01]) * fx;
-        outB = bx0 + (bx1 - bx0) * fy;
+        const auto tap = tapAt(u, v);
+        outR = channel(r, tap); outG = channel(g, tap); outB = channel(b, tap);
     }
-
-    void sampleBilinearR(float u, float v, float& outR) const
-    {
-        if (w <= 0 || h <= 0 || r.empty()) { outR = 0.0f; return; }
-        u = std::clamp(u, 0.0f, 1.0f);
-        v = std::clamp(v, 0.0f, 1.0f);
-        float px = u * (float)(w - 1);
-        float py = v * (float)(h - 1);
-        int x0 = (int)px, y0 = (int)py;
-        int x1 = std::min(x0 + 1, w - 1);
-        int y1 = std::min(y0 + 1, h - 1);
-        float fx = px - (float)x0, fy = py - (float)y0;
-        int i00 = y0 * w + x0, i10 = y0 * w + x1;
-        int i01 = y1 * w + x0, i11 = y1 * w + x1;
-        float rx0 = r[i00] + (r[i10] - r[i00]) * fx;
-        float rx1 = r[i01] + (r[i11] - r[i01]) * fx;
-        outR = rx0 + (rx1 - rx0) * fy;
-    }
-
-    void sampleBilinearG(float u, float v, float& outG) const
-    {
-        if (w <= 0 || h <= 0 || g.empty()) { outG = 0.0f; return; }
-        u = std::clamp(u, 0.0f, 1.0f);
-        v = std::clamp(v, 0.0f, 1.0f);
-        float px = u * (float)(w - 1);
-        float py = v * (float)(h - 1);
-        int x0 = (int)px, y0 = (int)py;
-        int x1 = std::min(x0 + 1, w - 1);
-        int y1 = std::min(y0 + 1, h - 1);
-        float fx = px - (float)x0, fy = py - (float)y0;
-        int i00 = y0 * w + x0, i10 = y0 * w + x1;
-        int i01 = y1 * w + x0, i11 = y1 * w + x1;
-        float gx0 = g[i00] + (g[i10] - g[i00]) * fx;
-        float gx1 = g[i01] + (g[i11] - g[i01]) * fx;
-        outG = gx0 + (gx1 - gx0) * fy;
-    }
-
-    void sampleBilinearB(float u, float v, float& outB) const
-    {
-        if (w <= 0 || h <= 0 || b.empty()) { outB = 0.0f; return; }
-        u = std::clamp(u, 0.0f, 1.0f);
-        v = std::clamp(v, 0.0f, 1.0f);
-        float px = u * (float)(w - 1);
-        float py = v * (float)(h - 1);
-        int x0 = (int)px, y0 = (int)py;
-        int x1 = std::min(x0 + 1, w - 1);
-        int y1 = std::min(y0 + 1, h - 1);
-        float fx = px - (float)x0, fy = py - (float)y0;
-        int i00 = y0 * w + x0, i10 = y0 * w + x1;
-        int i01 = y1 * w + x0, i11 = y1 * w + x1;
-        float bx0 = b[i00] + (b[i10] - b[i00]) * fx;
-        float bx1 = b[i01] + (b[i11] - b[i01]) * fx;
-        outB = bx0 + (bx1 - bx0) * fy;
-    }
+    void sampleBilinearR(float u, float v, float& out) const { out = channel(r, tapAt(u, v)); }
+    void sampleBilinearG(float u, float v, float& out) const { out = channel(g, tapAt(u, v)); }
+    void sampleBilinearB(float u, float v, float& out) const { out = channel(b, tapAt(u, v)); }
 };
 
 static void textImageToFloatRgb(const juce::Image& img, FloatRgb& out)
 {
     int w = img.getWidth(), h = img.getHeight();
     out.resize(w, h);
+    // One bitmap lock and direct rows, instead of a lock per getPixelAt call.
+    const juce::Image::BitmapData pixels(img, juce::Image::BitmapData::readOnly);
+    jassert(pixels.pixelFormat == juce::Image::ARGB);
     for (int y = 0; y < h; ++y)
+    {
+        const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
         for (int x = 0; x < w; ++x)
         {
-            juce::Colour c = img.getPixelAt(x, y);
+            const auto c = row[x].getUnpremultiplied(); // As Colour/getPixelAt reports it.
             int i = y * w + x;
-            out.r[i] = c.getFloatRed();
-            out.g[i] = c.getFloatGreen();
-            out.b[i] = c.getFloatBlue();
+            out.r[i] = (float)c.getRed() / 255.0f;
+            out.g[i] = (float)c.getGreen() / 255.0f;
+            out.b[i] = (float)c.getBlue() / 255.0f;
         }
+    }
 }
 
 // Box-filter downsample used to compute preview glow/bloom cheaply.
@@ -849,6 +512,14 @@ private:
     std::vector<std::thread> workers;
     bool quit = false;
 };
+
+static int renderThreadCount(int maxThreads)
+{
+    int numThreads = (int)std::thread::hardware_concurrency();
+    if (numThreads < 1) numThreads = 4;
+    if (maxThreads > 0) numThreads = juce::jmin(numThreads, maxThreads);
+    return numThreads;
+}
 
 template <typename RowFn>
 static void runRowsParallel(const RowFn& fn, int height, int numThreads)
@@ -987,7 +658,7 @@ static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRad
 
 juce::Font CrtRenderer::createTextFont(const CrtParams& params, float fontSize)
 {
-    const auto custom = params.fontChoice >= 6 ? currentCustomFont() : nullptr;
+    const auto& custom = params.fontChoice >= 6 ? params.customFont : nullptr;
     auto font = custom != nullptr
         ? getCustomFont(*custom, fontSize)
         : juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
@@ -1076,25 +747,30 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         // Ease both ends so automation can park on a verse/chorus slot without
         // a hard velocity change. No time-based smoothing: seeking is exact.
         const float eased = position * position * position * (position * (position * 6.0f - 15.0f) + 10.0f);
-        const auto render = [&](juce::Graphics& target, const CrtParams& look)
+        // Scenes are rendered straight to images and composited from those;
+        // no intermediate full-frame copies.
+        const auto scene = [&](const CrtParams& look)
         {
-            renderSoftwareFrame(target, width, height, context.timed ? context.timelineTime : timeSeconds, text, look,
-                                bass, mid, treble, previewQuality, maxThreads, useTextCache, context);
+            return renderLookImage(width, height, context.timed ? context.timelineTime : timeSeconds, text, look,
+                                   bass, mid, treble, previewQuality, maxThreads, useTextCache, context);
+        };
+        const auto present = [&](const juce::Image& image)
+        {
+            g.setOpacity(1.0f);
+            g.drawImage(image, bounds.toFloat());
         };
         if (position <= 0.0f || position >= 1.0f
             || (segment.transition == PresetTransition::blend && segment.first == segment.second))
         {
-            render(g, position >= 1.0f ? segment.second : segment.first);
+            present(scene(position >= 1.0f ? segment.second : segment.first));
             return;
         }
         if (segment.transition == PresetTransition::blend && segment.first.fontChoice == segment.second.fontChoice)
         {
-            render(g, PresetBlend::interpolate(segment.first, segment.second, eased));
+            present(scene(PresetBlend::interpolate(segment.first, segment.second, eased)));
             return;
         }
 
-        juce::Image first(juce::Image::ARGB, width, height, true);
-        juce::Image second(juce::Image::ARGB, width, height, true);
         auto firstLook = segment.first, secondLook = segment.second;
         if (segment.transition == PresetTransition::blend)
         {
@@ -1104,8 +780,8 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             firstLook.fontChoice = segment.first.fontChoice;
             secondLook.fontChoice = segment.second.fontChoice;
         }
-        { juce::Graphics target(first); render(target, firstLook); }
-        { juce::Graphics target(second); render(target, secondLook); }
+        const auto first = scene(firstLook);
+        const auto second = scene(secondLook);
         if (segment.transition == PresetTransition::swipe)
         {
             // A weighted push: accelerate, carry through, then gently settle.
@@ -1137,7 +813,8 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             const juce::Image::BitmapData secondPixels(second, juce::Image::BitmapData::readOnly);
             juce::Image channel(juce::Image::ARGB, width, height, true);
             juce::Image::BitmapData pixels(channel, juce::Image::BitmapData::writeOnly);
-            for (int y = 0; y < height; ++y)
+            // Every row depends only on its y, x and the tick: rows run in parallel.
+            runRowsParallel([&](int y)
             {
                 const int referenceY = y * 720 / height;
                 // Bars are built from uneven row bands; neighbouring hits merge
@@ -1150,6 +827,9 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                                               + (int)((barSeed >> 8) % (uint32_t)juce::jmax(1, width / 2))) : width) : 0;
                 const int shift = juce::roundToInt(((int)(hash((uint32_t)(referenceY / 14) ^ tick) % 101) - 50)
                                                        * envelope * width / (bar ? 400.0f : 1000.0f));
+                const auto* firstRow = reinterpret_cast<const juce::PixelARGB*>(firstPixels.getLinePointer(y));
+                const auto* secondRow = reinterpret_cast<const juce::PixelARGB*>(secondPixels.getLinePointer(y));
+                auto* outRow = reinterpret_cast<juce::PixelARGB*>(pixels.getLinePointer(y));
                 for (int x = 0; x < width; ++x)
                 {
                     const auto seed = hash((uint32_t)(x * 1280 / width) + (uint32_t)referenceY * 1280U + tick * 1664525U);
@@ -1157,20 +837,36 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     const auto colour = juce::Colour::fromFloatRGBA(noise, noise, noise, 1.0f);
                     if (x >= barStart && x < barEnd)
                     {
-                        pixels.setPixelColour(x, y, colour);
+                        outRow[x] = colour.getPixelARGB();
                         continue;
                     }
                     const int sourceX = (x + shift + width) % width;
-                    const auto scene = firstPixels.getPixelColour(sourceX, y)
-                                           .interpolatedWith(secondPixels.getPixelColour(sourceX, y), eased);
-                    pixels.setPixelColour(x, y, scene.interpolatedWith(colour, snow));
+                    const auto scene = juce::Colour(firstRow[sourceX].getUnpremultiplied())
+                                           .interpolatedWith(juce::Colour(secondRow[sourceX].getUnpremultiplied()), eased);
+                    outRow[x] = scene.interpolatedWith(colour, snow).getPixelARGB();
                 }
-            }
+            }, height, renderThreadCount(maxThreads));
             g.drawImageAt(channel, 0, 0);
         }
         return;
     }
 
+    g.setOpacity(1.0f);
+    g.drawImage(renderLookImage(width, height, timeSeconds, text, params, bass, mid, treble,
+                                previewQuality, maxThreads, useTextCache, context),
+                bounds.toFloat());
+}
+
+// Renders one look (no blend bank) to a new opaque image.
+juce::Image CrtRenderer::renderLookImage(int width, int height,
+                                         double timeSeconds, const juce::String& text,
+                                         const CrtParams& params,
+                                         float bass, float mid, float treble,
+                                         float previewQuality,
+                                         int maxThreads,
+                                         bool useTextCache,
+                                         const LyricRenderContext& context)
+{
     const bool materialOnly = params.effects.inkAmount >= 1.0f || params.effects.cutAmount >= 1.0f;
     float t = (float)((params.effects.inkAmount > 0.0f || params.effects.cutAmount > 0.0f) && context.timed
                        ? context.timelineTime : timeSeconds);
@@ -1196,9 +892,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     float specMid = adjMid + (1.0f - adjMid) * (1.0f - params.spectrumInfluence);
     float specTreble = adjTreble + (1.0f - adjTreble) * (1.0f - params.spectrumInfluence);
 
-    int numThreads = (int)std::thread::hardware_concurrency();
-    if (numThreads < 1) numThreads = 4;
-    if (maxThreads > 0) numThreads = juce::jmin(numThreads, maxThreads);
+    const int numThreads = renderThreadCount(maxThreads);
 
     // Text layer cache (used by export): the shadow + text rasterization only
     // depends on text, params and size - not on time or audio. Reuse it while
@@ -1215,15 +909,19 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     static thread_local bool cacheNeedShadow = false;
     static thread_local bool cacheValid = false;
     static thread_local juce::String cacheFontKey;
-    const auto customFont = params.fontChoice >= 6 ? currentCustomFont() : nullptr;
+    const auto& customFont = params.fontChoice >= 6 ? params.customFont : nullptr;
     const juce::String fontKey = customFont != nullptr ? customFont->key : juce::String();
+    // Thread-local caches never keep a typeface alive: compare the look
+    // without its font pointer, plus the font's key.
+    auto cacheKey = params;
+    cacheKey.customFont.reset();
 
     bool cacheHit = useTextCache && cacheValid
                     && cacheFontKey == fontKey
                     && cacheW == width && cacheH == height
                     && cacheQuality == quality
                     && cacheText == text
-                    && cacheParams == params;
+                    && cacheParams == cacheKey;
 
     bool needShadow = !materialOnly && params.shadowBrightness > 0.01f;
     FloatRgb shadowRgb;
@@ -1309,7 +1007,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             cacheValid = true;
             cacheFontKey = fontKey;
             cacheText = text;
-            cacheParams = params;
+            cacheParams = cacheKey;
             cacheW = width;
             cacheH = height;
             cacheQuality = quality;
@@ -1377,7 +1075,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
     std::unique_ptr<CutPaperStageFrame> cutPaper;
     if (effects.inkAmount > 0.0f || effects.cutAmount > 0.0f)
     {
-        const auto materialFont = currentCustomFont();
+        const auto& materialFont = params.customFont;
         const auto materialFontKey = materialFont != nullptr ? materialFont->key : juce::String();
         if (effects.inkAmount > 0.0f && effects.cutAmount < 1.0f)
             ink = std::make_unique<InkBloomFrame>(text, params, context, width, height,
@@ -1405,12 +1103,23 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
         bool needNoise = params.noise > 0.005f;
         bool needStatic = params.crtStatic > 0.01f;
 
+        const auto letterboxPixel = palette.backgroundColour().getPixelARGB();
+        // Per-frame constants (formerly recomputed for every pixel).
+        const float warmR = 1.0f, warmG = 0.87f, warmB = 0.68f;
+        const float coolR = 0.68f, coolG = 0.85f, coolB = 1.0f;
+        const float tR = warmR + (coolR - warmR) * params.colorTint;
+        const float tG = warmG + (coolG - warmG) * params.colorTint;
+        const float tB = warmB + (coolB - warmB) * params.colorTint;
+        float leakR = 0.0f, leakG = 0.0f, leakB = 0.0f;
+        if (params.lightLeak > 0.001f)
+            hwHsv2rgb(params.lightLeakHue / 360.0f, 0.8f, 1.0f, leakR, leakG, leakB);
         auto processRow = [&](int py)
         {
+            auto* outRow = reinterpret_cast<juce::PixelARGB*>(outBitmap.getLinePointer(py));
             if (py < letterboxPixels || py >= height - letterboxPixels)
             {
                 for (int px = 0; px < width; ++px)
-                    outBitmap.setPixelColour(px, py, palette.backgroundColour());
+                    outRow[px] = letterboxPixel;
                 return;
             }
             const float baseV = (float)py / (float)height + cosShake;
@@ -1443,7 +1152,7 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 
                     if (!ink && !cutPaper && (warpedU < 0.0f || warpedU > 1.0f || warpedV < 0.0f || warpedV > 1.0f))
                     {
-                        outBitmap.setPixelColour(px, py, palette.backgroundColour());
+                        outRow[px] = letterboxPixel;
                         continue;
                     }
 
@@ -1593,11 +1302,6 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     // Color tint: blend toward sepia/cool tint
                     if (params.colorTint > 0.001f)
                     {
-                        float warmR = 1.0f, warmG = 0.87f, warmB = 0.68f;
-                        float coolR = 0.68f, coolG = 0.85f, coolB = 1.0f;
-                        float tR = warmR + (coolR - warmR) * params.colorTint;
-                        float tG = warmG + (coolG - warmG) * params.colorTint;
-                        float tB = warmB + (coolB - warmB) * params.colorTint;
                         float luma = colorR * 0.299f + colorG * 0.587f + colorB * 0.114f;
                         float tintAmt = params.colorTint * 0.3f;
                         colorR = colorR * (1.0f - tintAmt) + luma * tR * tintAmt;
@@ -1608,8 +1312,6 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     // Light leak
                     if (params.lightLeak > 0.001f)
                     {
-                        float leakR, leakG, leakB;
-                        hwHsv2rgb(params.lightLeakHue / 360.0f, 0.8f, 1.0f, leakR, leakG, leakB);
                         // Radial gradient from top-right corner
                         float dx = warpedU - 1.0f;
                         float dy = warpedV - 0.0f;
@@ -1691,13 +1393,12 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 uint8_t or_ = (uint8_t)(std::clamp(colorR, 0.0f, 1.0f) * 255.0f);
                 uint8_t og   = (uint8_t)(std::clamp(colorG, 0.0f, 1.0f) * 255.0f);
                 uint8_t ob   = (uint8_t)(std::clamp(colorB, 0.0f, 1.0f) * 255.0f);
-                outBitmap.setPixelColour(px, py, juce::Colour(or_, og, ob));
+                outRow[px].setARGB(255, or_, og, ob);
             }
         };
 
         runRowsParallel(processRow, height, numThreads);
     }
 
-    g.setOpacity(1.0f);
-    g.drawImage(outputImg, bounds.toFloat());
+    return outputImg;
 }

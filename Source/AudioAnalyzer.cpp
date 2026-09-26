@@ -15,6 +15,13 @@ AudioAnalyzer::AudioAnalyzer()
     meterWindowPower = 0.0;
     for (const auto coefficient : windowCoefficients)
         meterWindowPower += static_cast<double>(coefficient) * coefficient;
+    updateCoefficients();
+}
+
+void AudioAnalyzer::updateCoefficients()
+{
+    attackCoeff = std::exp(-1.0f / (attackTime * sampleRate));
+    releaseCoeff = std::exp(-1.0f / (releaseTime * sampleRate));
 }
 
 AudioAnalyzer::~AudioAnalyzer()
@@ -26,6 +33,7 @@ void AudioAnalyzer::prepare(const juce::dsp::ProcessSpec& spec)
     sampleRate = (float)spec.sampleRate;
     attackTime = 0.01f;
     releaseTime = 0.15f;
+    updateCoefficients();
     meterFifoIndex = 0;
     meterChannelCount = 0;
     meterSmoothedPower.fill(0.0);
@@ -49,8 +57,9 @@ void AudioAnalyzer::process(const juce::AudioBuffer<float>& buffer)
 
         if (fifoIndex == fftSize)
         {
-            std::fill(fftData.begin(), fftData.end(), 0.0f);
+            // The copy fills the first half; only the rest needs clearing.
             std::copy(fifo.begin(), fifo.end(), fftData.begin());
+            std::fill(fftData.begin() + fftSize, fftData.end(), 0.0f);
             
             window.multiplyWithWindowingTable(fftData.data(), fftSize);
             fft->performFrequencyOnlyForwardTransform(fftData.data());
@@ -61,9 +70,6 @@ void AudioAnalyzer::process(const juce::AudioBuffer<float>& buffer)
     }
     
     rmsLevel.store(buffer.getRMSLevel(0, 0, numSamples));
-    
-    float attackCoeff = std::exp(-1.0f / (attackTime * sampleRate));
-    float releaseCoeff = std::exp(-1.0f / (releaseTime * sampleRate));
     
     smoothedBass.store(smooth(smoothedBass.load(), bassLevel.load(), attackCoeff, releaseCoeff));
     smoothedMid.store(smooth(smoothedMid.load(), midLevel.load(), attackCoeff, releaseCoeff));
@@ -101,8 +107,8 @@ void AudioAnalyzer::calculateMeterLevels()
     std::array<double, 3> bandEnergy {};
     for (int channel = 0; channel < meterChannelCount; ++channel)
     {
-        meterFftData.fill(0.0f);
         std::copy(meterFifo[channel].begin(), meterFifo[channel].end(), meterFftData.begin());
+        std::fill(meterFftData.begin() + meterFftSize, meterFftData.end(), 0.0f);
         meterWindow.multiplyWithWindowingTable(meterFftData.data(), meterFftSize);
         meterFft.performFrequencyOnlyForwardTransform(meterFftData.data(), true);
 

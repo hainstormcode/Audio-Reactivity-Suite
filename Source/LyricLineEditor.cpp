@@ -262,22 +262,29 @@ void LyricLineEditorComponent::rebuildRows()
     if (listContent.hasKeyboardFocus(true))
         grabKeyboardFocus();
 
-    for (auto& row : rows)
+    // Rows are reused by index (their callbacks capture that index); only
+    // the difference in line count is created or destroyed.
+    const int eventCount = lyricManager != nullptr ? lyricManager->getNumEvents() : 0;
+    while ((int)rows.size() > eventCount)
     {
-        if (row.numberBtn) listContent.removeChildComponent(row.numberBtn.get());
-        if (row.textEditor) listContent.removeChildComponent(row.textEditor.get());
-        if (row.deleteBtn) listContent.removeChildComponent(row.deleteBtn.get());
+        auto& row = rows.back();
+        listContent.removeChildComponent(row.numberBtn.get());
+        listContent.removeChildComponent(row.textEditor.get());
+        listContent.removeChildComponent(row.deleteBtn.get());
+        rows.pop_back();
     }
-    rows.clear();
+    for (int i = 0; i < (int)rows.size(); ++i)
+    {
+        rows[(size_t)i].textEditor->setText(lyricManager->getEvents()[(size_t)i].text, false);
+        updateAccessibilityForRow(i);
+    }
 
+    // The add row stays last in component (and focus traversal) order.
     listContent.removeChildComponent(addRowWidgets.numberBtn.get());
     listContent.removeChildComponent(addRowWidgets.textEditor.get());
 
-    if (lyricManager != nullptr)
-    {
-        for (int i = 0; i < lyricManager->getNumEvents(); ++i)
-            appendRowWidgets(i);
-    }
+    for (int i = (int)rows.size(); i < eventCount; ++i)
+        appendRowWidgets(i);
 
     listContent.addAndMakeVisible(addRowWidgets.numberBtn.get());
     listContent.addAndMakeVisible(addRowWidgets.textEditor.get());

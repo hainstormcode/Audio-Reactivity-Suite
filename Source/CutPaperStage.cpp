@@ -1,6 +1,7 @@
 #include "CutPaperStage.h"
 #include "MaterialGlyphField.h"
 #include "MaterialMath.h"
+#include <optional>
 
 using namespace MaterialMath;
 
@@ -15,27 +16,43 @@ CutPaperStageFrame::CutPaperStageFrame(const juce::String& text, const CrtParams
     opacity = params.opacity * juce::jlimit(0.0f, 1.0f, params.textBrightness);
     typeScale = juce::jlimit(0.35f, 2.5f, params.textSize / 100.0f);
     const int fieldWidth = juce::jlimit(1, 4096, juce::roundToInt(aspect * 700.0f));
-    const auto textFont = CrtRenderer::createTextFont(params, params.textSize);
-    static thread_local std::vector<std::shared_ptr<MaterialGlyphField>> cache;
+    // Keyed by the inputs the measurement and raster depend on, so a hit
+    // skips text shaping entirely; the font is only built on a miss.
+    struct CachedWord
+    {
+        juce::String word, fontKey;
+        float textSize, tracking, lineSpacing;
+        int fontChoice, fieldWidth;
+        std::shared_ptr<MaterialGlyphField> field;
+    };
+    static thread_local std::vector<CachedWord> cache;
+    std::optional<juce::Font> textFont;
     auto getField = [&](const juce::String& word)
     {
+        for (size_t i = 0; i < cache.size(); ++i)
+        {
+            const auto& entry = cache[i];
+            if (entry.word == word && entry.textSize == params.textSize && entry.tracking == params.tracking
+                && entry.lineSpacing == params.lineSpacing && entry.fontChoice == params.fontChoice
+                && entry.fontKey == fontKey && entry.fieldWidth == fieldWidth)
+            {
+                auto match = cache[i];
+                cache.erase(cache.begin() + (int)i);
+                cache.insert(cache.begin(), match);
+                return match.field;
+            }
+        }
+        if (!textFont) textFont = CrtRenderer::createTextFont(params, params.textSize);
         auto glyphParams = params;
-        const float measuredWidth = juce::GlyphArrangement::getStringWidth(textFont, word);
+        const float measuredWidth = juce::GlyphArrangement::getStringWidth(*textFont, word);
         // Rasterise the entire word before fitting it to the stage. A long
         // word must not be clipped to the viewport before layout can shrink it.
         glyphParams.textSize *= juce::jmin(1.0f, 3900.0f / juce::jmax(1.0f, measuredWidth));
         const int glyphWidth = juce::jmax(fieldWidth,
             (int)std::ceil(juce::jmin(3900.0f, measuredWidth)) + 128);
-        for (size_t i = 0; i < cache.size(); ++i)
-            if (cache[i]->matches(word, glyphParams, glyphWidth, fontKey))
-            {
-                auto match = cache[i];
-                cache.erase(cache.begin() + (int)i);
-                cache.insert(cache.begin(), match);
-                return match;
-            }
         auto field = std::make_shared<MaterialGlyphField>(word, glyphParams, glyphWidth, fontKey);
-        cache.insert(cache.begin(), field);
+        cache.insert(cache.begin(), { word, fontKey, params.textSize, params.tracking, params.lineSpacing,
+                                      params.fontChoice, fieldWidth, field });
         if (cache.size() > 32) cache.pop_back();
         return field;
     };

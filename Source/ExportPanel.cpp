@@ -631,6 +631,17 @@ void ExportPanel::showCompletedFile()
         output.revealToUser();
 }
 
+void ExportPanel::visibilityChanged()
+{
+    if (isVisible())
+    {
+        startTimerHz(10);
+        timerCallback();
+    }
+    else
+        stopTimer();
+}
+
 void ExportPanel::timerCallback()
 {
     if (processorPtr != nullptr)

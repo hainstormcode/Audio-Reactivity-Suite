@@ -51,6 +51,8 @@ public:
 
 private:
     void timerCallback() override;
+    // Progress is only polled while the panel is showing.
+    void visibilityChanged() override;
     void armExport();
     void chooseDestination();
     void showCompletedFile();

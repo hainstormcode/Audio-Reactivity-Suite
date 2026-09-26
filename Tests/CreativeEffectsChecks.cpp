@@ -1,6 +1,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/StartupDefaults.h"
 #include "../Source/CrtRenderer.h"
+#include "../Source/PresetBlend.h"
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -722,6 +723,56 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
 }
 }
 
+
+// Each plugin instance renders with its own custom font, loaded once from
+// the project's font path; stored snapshots use that font too, and undo of
+// the font choice restores the previous one.
+void checkCustomFontsPerInstance()
+{
+    const juce::File georgia("/System/Library/Fonts/Supplemental/Georgia.ttf");
+    const juce::File impact("/System/Library/Fonts/Supplemental/Arial Black.ttf");
+    if (!georgia.existsAsFile() || !impact.existsAsFile())
+    {
+        std::cout << "Skipped custom font checks: system font files not found\n";
+        return;
+    }
+    LyricVSTAudioProcessor first, second;
+    first.setCustomFontPath(georgia.getFullPathName());
+    second.setCustomFontPath(impact.getFullPathName());
+    auto a = first.getRawCrtParams(), b = second.getRawCrtParams();
+    a.fontChoice = b.fontChoice = 6;
+    a.textSize = b.textSize = 160.0f;
+    const auto frame = [](const CrtParams& p)
+    {
+        juce::Image image(juce::Image::ARGB, 320, 180, true);
+        juce::Graphics g(image);
+        CrtRenderer::renderSoftwareFrame(g, 320, 180, 1.0, "Custom type", p, 0, 0, 0, 1.0f, 1, true);
+        return image;
+    };
+    require(a.customFont != nullptr && a.customFont->typeface != nullptr, "custom font file loads into its processor");
+    require(differentPixels(frame(a), frame(b)) > 100, "two plugin instances keep their own custom fonts");
+    auto plain = b; plain.customFont.reset(); // Falls back to built-in Georgia.
+    require(differentPixels(frame(b), frame(plain)) > 100, "the custom font slot renders the loaded typeface");
+
+    PresetBlendBank bank;
+    bank.slots.resize(2);
+    bank.activeSlot = 5; // Neither endpoint is the live look.
+    bank.slots[0].look = bank.slots[1].look = a;
+    bank.slots[0].look.customFont = bank.slots[1].look.customFont = nullptr;
+    auto recipe = a;
+    recipe.blendBank = std::make_shared<const PresetBlendBank>(bank);
+    require(differentPixels(frame(recipe), frame(a)) == 0, "stored snapshots use the project's custom font");
+
+    const auto* revision = first.getAPVTS().getParameter("content_revision");
+    const float loaded = revision->getValue();
+    first.setCustomFontPath(impact.getFullPathName());
+    require(first.getCustomFont()->file == impact, "choosing a new font file reloads it");
+    first.getAPVTS().getParameter("content_revision")->setValueNotifyingHost(loaded);
+    first.applyPendingContentEdit();
+    require(first.getCustomFont() != nullptr && first.getCustomFont()->file == georgia,
+            "undoing a font choice restores the previous custom font");
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -732,6 +783,7 @@ int main(int argc, char* argv[])
     checkParameterState();
     checkInkBloom(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
+    checkCustomFontsPerInstance();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

@@ -51,6 +51,9 @@ private:
     // Smoothing ballistics (attack/release in seconds)
     float attackTime = 0.01f;   // Fast attack
     float releaseTime = 0.15f;  // Slow release
+    // Derived from the times above and the sample rate; set in updateCoefficients().
+    float attackCoeff = 0.0f, releaseCoeff = 0.0f;
+    void updateCoefficients();
 
     // A separate, slightly longer transform gives the low band enough frequency
     // resolution at high sample rates without changing the reactive renderer.

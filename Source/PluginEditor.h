@@ -24,6 +24,7 @@ private:
     float midLevel = 0.0f;
     float trebleLevel = 0.0f;
     bool transportRunning = false;
+    std::array<float, 3> paintedLevels {}; // Levels as last drawn.
 };
 
 class LyricVSTAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -90,30 +91,14 @@ private:
     juce::Label statusLabel;
     
     juce::String lastLyricText;
-    juce::String lastCustomFontPath;
     bool wasDownArrowDown = false;
     bool wasDeleteDown = false;
     int lastSeenStateVersion = 0;
-
-    // APVTS parameter listeners
-    std::atomic<float> glowParam{0.5f};
-    std::atomic<float> bloomParam{0.3f};
-    std::atomic<float> scanlinesParam{0.2f};
-    std::atomic<float> warpParam{0.1f};
-    std::atomic<float> noiseParam{0.05f};
-    std::atomic<float> chromaticParam{0.1f};
-    std::atomic<float> bgBrightnessParam{0.1f};
-    std::atomic<float> textSizeParam{60.0f};
-    std::atomic<float> opacityParam{1.0f};
-    std::atomic<float> shakeParam{0.0f};
-    std::atomic<float> sensitivityParam{1.0f};
-    std::atomic<float> crtStaticParam{0.0f};
-    std::atomic<float> staticBrightnessParam{0.3f};
-    std::atomic<float> textBrightnessParam{0.8f};
-    std::atomic<float> fontChoiceParam{0.0f};
-    std::atomic<float> textHueParam{0.0f};
-    std::atomic<float> textSaturationParam{0.0f};
-    std::atomic<float> renderScaleParam{0.5f};
+    // Previous/next cue details for the preview depend only on the active cue
+    // and the script; only elapsed/timeline time change between frames.
+    int contextCueIndex = -2;
+    int contextStateVersion = -1;
+    LyricRenderContext cueContext;
 
     // Preview quality slider (top right)
     juce::Slider previewQualitySlider;
@@ -127,31 +112,7 @@ private:
     juce::TextButton designTabButton{"Design"};
     bool compactDesignPage = false;
 
-    // Stub parameters (previously unused)
-    std::atomic<float> bgRotationParam{0.0f};
-    std::atomic<float> bgScaleParam{1.0f};
-    std::atomic<float> bgBlurParam{0.0f};
-    std::atomic<float> trackingParam{0.0f};
-    std::atomic<float> cameraZoomParam{1.0f};
-    std::atomic<float> cameraRotationParam{0.0f};
-    std::atomic<float> spectrumInfluenceParam{0.5f};
-    std::atomic<float> bassSensParam{1.0f};
-    std::atomic<float> midSensParam{1.0f};
-    std::atomic<float> trebleSensParam{1.0f};
-    std::atomic<float> colorTintParam{0.0f};
-
-    // New effects
-    std::atomic<float> shadowOffsetXParam{2.0f};
-    std::atomic<float> shadowOffsetYParam{2.0f};
-    std::atomic<float> shadowBlurParam{4.0f};
-    std::atomic<float> shadowBrightnessParam{0.3f};
-    std::atomic<float> filmGrainParam{0.0f};
-    std::atomic<float> lightLeakParam{0.0f};
-    std::atomic<float> lightLeakHueParam{30.0f};
-    std::atomic<float> lineSpacingParam{1.2f};
-
     void updateCrtParams();
-    CrtParams getCurrentCrtParams();
     void wireParameters();
     void refreshPresetList();
     void loadPreset(const VisualPreset& preset);

@@ -379,9 +379,6 @@ void PropertyInspector::detachFromParameters()
         entry->attachment.reset();
 }
 
-void PropertyInspector::parameterChanged(const juce::String&, float)
-{
-}
 
 void PropertyInspector::updatePageVisibility()
 {

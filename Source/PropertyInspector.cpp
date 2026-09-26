@@ -190,9 +190,9 @@ PropertyInspector::PropertyInspector()
     addSlider(Page::crt, "film_grain", "Film grain", "Cinematic grain texture");
 
     // Scene and light
-    addSlider(Page::scene, "bg_rotation", "Rotation", "Background rotation", "BACKGROUND");
-    addSlider(Page::scene, "bg_scale", "Scale", "Background magnification; 1x is the original scale");
-    addSlider(Page::scene, "bg_blur", "Blur", "Background blur");
+    addSlider(Page::scene, "bg_rotation", "Rotation", "Rotates the backdrop (lyric shadow and light leak) around the frame centre", "BACKGROUND");
+    addSlider(Page::scene, "bg_scale", "Scale", "Magnifies the backdrop (lyric shadow and light leak); 1x is the original scale");
+    addSlider(Page::scene, "bg_blur", "Blur", "Softens the backdrop: blurs the lyric shadow and spreads the light leak");
     addSlider(Page::scene, "shadow_offset_x", "Horizontal", "Horizontal lyric shadow offset in output pixels", "SHADOW");
     addSlider(Page::scene, "shadow_offset_y", "Vertical", "Vertical lyric shadow offset in output pixels");
     addSlider(Page::scene, "shadow_blur", "Softness", "Lyric shadow softness");

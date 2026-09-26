@@ -102,9 +102,11 @@ public:
     void resized() override { layoutCard(); }
 
     // The highlighted area stays interactive: clicks there reach the editor.
+    // The card always wins: with a large highlight (the preview) it has to
+    // sit on top of it, and its buttons must stay clickable.
     bool hitTest(int x, int y) override
     {
-        return !targetBounds().expanded(6).contains(x, y);
+        return card.contains(x, y) || !targetBounds().expanded(6).contains(x, y);
     }
 
     bool keyPressed(const juce::KeyPress& key) override

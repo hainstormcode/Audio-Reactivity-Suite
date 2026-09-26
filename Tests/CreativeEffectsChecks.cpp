@@ -213,6 +213,43 @@ void checkVisibleEffects()
     require(interiorIsVisible, "letterbox preserves visible image between its bars");
 }
 
+void checkBackgroundControls()
+{
+    // Background Rotation / Scale / Blur shape the backdrop: the lyric shadow
+    // and the light leak. Without either, they have nothing to move.
+    auto bare = cleanParams();
+    const auto bareFrame = render(bare);
+    const std::array<std::pair<const char*, float CrtParams::*>, 3> controls {{
+        { "rotation", &CrtParams::bgRotation }, { "scale", &CrtParams::bgScale }, { "blur", &CrtParams::bgBlur } }};
+    const std::array<float, 3> values { 40.0f, 1.6f, 0.8f };
+    for (size_t i = 0; i < controls.size(); ++i)
+    {
+        auto changed = bare;
+        changed.*(controls[i].second) = values[i];
+        require(differentPixels(bareFrame, render(changed)) == 0,
+                std::string("background ") + controls[i].first + " is inert without shadow or light leak");
+    }
+
+    auto shadow = bare;
+    shadow.shadowBrightness = 0.6f;
+    shadow.shadowOffsetY = 12.0f;
+    shadow.shadowBlur = 4.0f;
+    auto leak = bare;
+    leak.lightLeak = 0.8f;
+    for (const auto* base : { &shadow, &leak })
+    {
+        const auto before = render(*base);
+        for (size_t i = 0; i < controls.size(); ++i)
+        {
+            auto changed = *base;
+            changed.*(controls[i].second) = values[i];
+            require(differentPixels(before, render(changed)) > 8,
+                    std::string("background ") + controls[i].first + " moves the "
+                        + (base == &shadow ? "shadow" : "light leak"));
+        }
+    }
+}
+
 void checkDeterministicRendering()
 {
     auto combined = cleanParams();
@@ -1002,6 +1039,7 @@ int main(int argc, char* argv[])
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();
     checkStyleCombiner();
+    checkBackgroundControls();
     checkRepetition();
     checkBeatChoreography();
     checkLetterEffects();

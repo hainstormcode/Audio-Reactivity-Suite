@@ -1149,10 +1149,11 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             textImageToFloatRgb(shadowImg, shadowRgb);
             // A soft shadow must remain soft at lower quality; omitting this
             // pass made it look like a second, bent copy of the lyric.
-            if (params.shadowBlur > 0.5f)
+            // Background Blur softens the shadow on top of its own Softness.
+            const float blurRad = params.shadowBlur * 0.01f + params.bgBlur * 0.12f;
+            if (blurRad > 0.005f)
             {
                 FloatRgb blurred;
-                float blurRad = params.shadowBlur * 0.01f;
                 if (blurDown > 1)
                 {
                     FloatRgb smallShadow;
@@ -1328,6 +1329,23 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
         float leakR = 0.0f, leakG = 0.0f, leakB = 0.0f;
         if (params.lightLeak > 0.001f)
             hwHsv2rgb(params.lightLeakHue / 360.0f, 0.8f, 1.0f, leakR, leakG, leakB);
+        // Background Rotation/Scale transform the backdrop layers (shadow and
+        // light leak) about the frame centre, in square (aspect-true) space.
+        const float bgAngle = juce::degreesToRadians(params.bgRotation);
+        const float bgCos = std::cos(bgAngle), bgSin = std::sin(bgAngle);
+        const float bgInvScale = 1.0f / juce::jmax(0.05f, params.bgScale);
+        const float frameAspect = (float)width / (float)height;
+        const bool bgTransform = (std::abs(params.bgRotation) > 0.01f && std::abs(params.bgRotation - 360.0f) > 0.01f)
+                              || std::abs(params.bgScale - 1.0f) > 0.001f;
+        const auto backgroundSpace = [&](float inU, float inV, float& outU, float& outV)
+        {
+            if (!bgTransform) { outU = inU; outV = inV; return; }
+            const float x = (inU - 0.5f) * frameAspect, y = inV - 0.5f;
+            outU = 0.5f + (x * bgCos + y * bgSin) * bgInvScale / frameAspect;
+            outV = 0.5f + (-x * bgSin + y * bgCos) * bgInvScale;
+        };
+        const float leakSpread = 1.0f + params.bgBlur * 0.8f;
+        const float leakPeak = 1.0f / std::sqrt(leakSpread);
         auto processRow = [&](int py)
         {
             auto* outRow = reinterpret_cast<juce::PixelARGB*>(outBitmap.getLinePointer(py));
@@ -1371,8 +1389,9 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     // Sample shadow first (behind text)
                     if (needShadow)
                     {
-                        float sr, sg, sb;
-                        shadowRgb.sampleBilinear(warpedU, warpedV, sr, sg, sb);
+                        float sr, sg, sb, su, sv;
+                        backgroundSpace(warpedU, warpedV, su, sv);
+                        shadowRgb.sampleBilinear(su, sv, sr, sg, sb);
                         colorR = sr;
                         colorG = sg;
                         colorB = sb;
@@ -1534,19 +1553,23 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     // Light leak
                     if (params.lightLeak > 0.001f)
                     {
+                        // The Background controls move the leak with the backdrop:
+                        // rotate/scale about the centre, blur widens and softens it.
+                        float lu, lv;
+                        backgroundSpace(warpedU, warpedV, lu, lv);
                         // Radial gradient from top-right corner
-                        float dx = warpedU - 1.0f;
-                        float dy = warpedV - 0.0f;
-                        float dist = std::sqrt(dx * dx + dy * dy);
+                        float dx = lu - 1.0f;
+                        float dy = lv - 0.0f;
+                        float dist = std::sqrt(dx * dx + dy * dy) / leakSpread;
                         float leakMask = 1.0f - std::clamp(dist * 1.5f, 0.0f, 1.0f);
                         leakMask *= leakMask;
                         // Also add a smaller leak from bottom-left
-                        float dx2 = warpedU - 0.0f;
-                        float dy2 = warpedV - 1.0f;
-                        float dist2 = std::sqrt(dx2 * dx2 + dy2 * dy2);
+                        float dx2 = lu - 0.0f;
+                        float dy2 = lv - 1.0f;
+                        float dist2 = std::sqrt(dx2 * dx2 + dy2 * dy2) / leakSpread;
                         float leakMask2 = 1.0f - std::clamp(dist2 * 2.0f, 0.0f, 1.0f);
                         leakMask2 *= leakMask2 * 0.5f;
-                        float totalLeak = (leakMask + leakMask2) * params.lightLeak;
+                        float totalLeak = (leakMask + leakMask2) * params.lightLeak * leakPeak;
                         colorR += leakR * totalLeak;
                         colorG += leakG * totalLeak;
                         colorB += leakB * totalLeak;

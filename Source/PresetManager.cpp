@@ -240,8 +240,8 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.chromatic = 0.07f; p.bgBrightness = 0.0f; p.textSize = 178.69f; p.opacity = 1.0f;
         p.shake = 0.0f; p.sensitivity = 1.0f; p.textHue = 0.0f; p.textSaturation = 0.0f;
         p.textBrightness = 0.25f; p.tracking = -0.34f; p.crtStatic = 0.3f; p.staticBrightness = 0.3f;
-        p.cameraZoom = 1.37f; p.cameraRotation = 0.0f; p.bgRotation = 112.78f; p.bgScale = 0.1f;
-        p.bgBlur = 0.78f; p.shadowOffsetX = -0.14f; p.shadowOffsetY = 6.81f; p.shadowBlur = 20.0f;
+        p.cameraZoom = 1.37f; p.cameraRotation = 0.0f; 
+        p.shadowOffsetX = -0.14f; p.shadowOffsetY = 6.81f; p.shadowBlur = 20.0f;
         p.shadowBrightness = 0.59f; p.lightLeakHue = 144.16f; p.lineSpacing = 1.71f;
         p.effects.echoAmount = 0.305f; p.effects.echoSpread = 0.223f; p.effects.gradientAngle = 237.83f;
         p.effects.vignetteAmount = 1.0f; p.effects.letterboxAmount = 0.207f;
@@ -268,7 +268,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.chromatic = 0.05f; p.bgBrightness = 0.0f; p.textSize = 150.0f; p.opacity = 1.0f;
         p.sensitivity = 0.85f; p.textBrightness = 0.4f; p.textHue = 200.0f; p.textSaturation = 0.15f;
         p.tracking = 0.5f; p.crtStatic = 0.18f; p.staticBrightness = 0.3f; p.cameraZoom = 1.2f;
-        p.bgRotation = 112.78f; p.bgScale = 0.4f; p.bgBlur = 0.5f; p.shadowOffsetY = 5.0f;
+        p.shadowOffsetY = 5.0f;
         p.shadowBlur = 16.0f; p.shadowBrightness = 0.45f; p.lightLeak = 0.15f; p.lightLeakHue = 210.0f;
         p.filmGrain = 0.03f; p.lineSpacing = 1.6f;
         p.effects.echoAmount = 0.18f; p.effects.echoSpread = 0.2f;

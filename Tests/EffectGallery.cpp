@@ -114,6 +114,26 @@ int main(int argc, char* argv[])
         context.audio = audio;
         return context;
     };
+    // "time:a+b": seconds per 1080p frame of that combination (export cost).
+    if (only.startsWith("time:"))
+    {
+        auto look = base;
+        for (const auto& id : juce::StringArray::fromTokens(only.fromFirstOccurrenceOf("time:", false, false), "+", ""))
+            for (const auto& effect : list)
+                if (id == effect.id) effect.apply(look);
+        juce::Image frame(juce::Image::ARGB, 1920, 1080, true);
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        constexpr int frames = 12;
+        for (int i = 0; i < frames; ++i)
+        {
+            juce::Graphics g(frame);
+            const double elapsed = 0.2 + i * 0.1;
+            CrtRenderer::renderSoftwareFrame(g, 1920, 1080, 10.0 + elapsed, "hold the night", look,
+                                             0.7f, 0.45f, 0.35f, 1.0f, 0, false, contextAt(elapsed));
+        }
+        std::cout << only << ": " << (juce::Time::getMillisecondCounterHiRes() - start) / frames << " ms/frame\n";
+        return 0;
+    }
     // "a+b": one pair at full size, at several moments.
     if (only.contains("+"))
     {

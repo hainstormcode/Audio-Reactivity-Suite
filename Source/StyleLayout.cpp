@@ -105,6 +105,8 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
             word.outgoing = exitProgress > 0.0f;
             word.glyph = getField(piece);
             word.width = (word.glyph->right - word.glyph->left) * word.glyph->width;
+            // Ransom's larger letters and scraps overhang a word's edges.
+            word.width += params.textSize * 0.22f * effects.ranChaos * (0.5f + effects.ranSize * 0.5f + effects.ranScraps * 0.4f);
             if (holding)
             {
                 if (!textFont) textFont = CrtRenderer::createTextFont(params, params.textSize);

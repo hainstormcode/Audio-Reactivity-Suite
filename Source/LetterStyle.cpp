@@ -357,7 +357,10 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
             single.createPath(outline);
             const float half = single.getNumGlyphs() > 0 ? single.getGlyph(0).getRight() * 0.5f : 0.0f;
             outline.applyTransform(juce::AffineTransform::translation(-half, 0.0f).followedBy(placement(held)));
-            shapes->push_back({ outline, outline.getBounds(), letterSeed + cue * 977 });
+            // Vines scale with the letter as drawn (posed and paper words are
+            // often smaller than the line's font).
+            const float imageScale = std::sqrt(std::abs(toImage.mat00 * toImage.mat11 - toImage.mat01 * toImage.mat10));
+            shapes->push_back({ outline, outline.getBounds(), letterSeed + cue * 977, fontHeight * scale * imageScale });
         }
     }
 }
@@ -385,8 +388,8 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
         juce::Colour::fromHSV(e.livHue / 360.0f, 0.75f, 1.0f, 1.0f), e.livColour).withAlpha(alpha);
     const auto leafColour = juce::Colours::white.interpolatedWith(
         juce::Colour::fromHSV(std::fmod(e.livHue + 15.0f, 360.0f) / 360.0f, 0.65f, 0.9f, 1.0f), e.livColour).withAlpha(alpha);
-    const float segment = fontHeight * (0.035f + 0.08f * e.livReach);
-    const float thickness = fontHeight * 0.022f;
+    float letterHeight = fontHeight; // Per shape, below.
+    float segment = 0.0f, thickness = 0.0f;
     constexpr int segments = 12;
 
     // One tendril: a curling polyline revealed by growth, with leaves and forks.
@@ -408,7 +411,7 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
             if (part >= 1.0f && (k % 2 == 1) && hash(seed, 40 + k) < e.livLeaves)
             {
                 const float side = hash(seed, 60 + k) < 0.5f ? -1.0f : 1.0f;
-                const float size = fontHeight * 0.035f * (0.6f + hash(seed, 80 + k));
+                const float size = letterHeight * 0.035f * (0.6f + hash(seed, 80 + k));
                 juce::Path leaf;
                 leaf.addEllipse(-size, -size * 0.4f, size * 2.0f, size * 0.8f);
                 leaf.applyTransform(juce::AffineTransform::rotation(heading + side * 0.9f)
@@ -427,6 +430,9 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
 
     for (const auto& shape : shapes)
     {
+        letterHeight = shape.size > 0.0f ? shape.size : fontHeight;
+        segment = letterHeight * (0.035f + 0.08f * e.livReach);
+        thickness = letterHeight * 0.022f;
         const float wanted = e.livTendrils * 3.0f;
         const float length = shape.outline.getLength();
         if (length <= 0.0f) continue;

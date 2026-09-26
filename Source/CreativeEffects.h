@@ -228,7 +228,7 @@ inline constexpr auto creativeEffectDefinitions = std::to_array<CreativeEffectDe
       "Background colour value: 0% is black; 100% with zero Saturation is white. Material blends never replace this colour.",
       0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::backgroundValue },
     { "cut_amount", "Paper blend", "cut_amount", CreativeEffectPage::cutPaper, "CUTOUTS",
-      "Turn the lyrics into individually cut and posed words, using your Background / Foreground palette. Layers over Watercolor when both are enabled.",
+      "Turn the lyrics into individually cut and posed words, using your Background / Foreground palette. With Watercolor on, the cutouts are glued onto a watercolor painting of the same words.",
       0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::cutAmount },
     { "cut_roughness", "Cut roughness", "cut_roughness", CreativeEffectPage::cutPaper, "",
       "Roughen the cut letter edges while keeping the word readable. The cut is fixed to the paper, not shimmering noise.",

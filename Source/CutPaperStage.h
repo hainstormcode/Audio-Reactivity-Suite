@@ -20,8 +20,12 @@ public:
     CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height,
                        const LetterStyle::Frame* letters = nullptr, const LetterStyle::Frame* leaving = nullptr);
     // `layers` adds visualizations beneath and vines above, as card cutouts.
+    // `page`, when given, is what the cutouts are glued onto instead of the
+    // plain sheet (Watercolor painting on it).
     MaterialColour sample(float u, float v, float paperU, float paperV,
-                          const MaterialLayers* layers = nullptr) const;
+                          const MaterialLayers* layers = nullptr, const MaterialColour* page = nullptr) const;
+    // The bare paper sheet at this point.
+    MaterialColour sheet(float paperU, float paperV) const;
     // Where a lifted card's shadow falls, in UV (for sampling `*Shadow` layers).
     juce::Point<float> shadowOffset() const { return shadow; }
 

@@ -559,26 +559,55 @@ static void runRowsParallel(const RowFn& fn, int height, int numThreads)
 // Box glow of 7x7 bilinear taps. Bilinear sampling factors into an x and a y
 // interpolation with per-axis clamping, so the 49-tap grid is computed exactly
 // as a 7-tap horizontal pass followed by a 7-tap vertical pass.
-static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadius, int numThreads)
+// Samples each side of a blur tap line so neighbouring taps stay within about
+// a pixel: 3 at small radii (the original kernel), more as the radius grows,
+// so a large glow or bloom never breaks into visible stripes.
+static int blurHalfTaps(float reach, int size)
 {
+    return juce::jlimit(3, 48, (int)std::ceil(std::abs(reach) * (float)size / 1.25f));
+}
+
+// Separable blur with `weight(x)` over x in [-1, 1] (the kernel's reach).
+// `reachX`/`reachY` are the kernel half-widths in normalized UV.
+template <typename Weight>
+static void separableBlur(const FloatRgb& src, FloatRgb& dst, float reachX, float reachY,
+                          const Weight& weight, int numThreads)
+{
+    // A very soft blur loses nothing on a smaller copy; callers sample the
+    // result in UV, so it may come back smaller than the source.
+    const int factor = (int)std::floor(juce::jmax(std::abs(reachX) * (float)src.w,
+                                                  std::abs(reachY) * (float)src.h) / 24.0f);
+    if (factor > 1 && src.w / factor >= 8 && src.h / factor >= 8)
+    {
+        FloatRgb small;
+        downsampleBox(src, small, factor);
+        separableBlur(small, dst, reachX, reachY, weight, numThreads);
+        return;
+    }
     const int sw = src.w, sh = src.h;
     dst.resize(sw, sh);
     if (sw <= 0 || sh <= 0) return;
 
-    struct Tap { int i0, i1; float f; };
-    const auto makeTap = [](float coordinate, int size)
+    struct Tap { int i0, i1; float f, w; };
+    const auto makeTap = [](float coordinate, int size, float w)
     {
         const float p = std::clamp(coordinate, 0.0f, 1.0f) * (float)(size - 1);
         const int i0 = (int)p;
-        return Tap { i0, std::min(i0 + 1, size - 1), p - (float)i0 };
+        return Tap { i0, std::min(i0 + 1, size - 1), p - (float)i0, w };
     };
+    const int kx = blurHalfTaps(reachX, sw), ky = blurHalfTaps(reachY, sh);
+    std::vector<float> wx((size_t)(2 * kx + 1)), wy((size_t)(2 * ky + 1));
+    float sumX = 0.0f, sumY = 0.0f;
+    for (int i = -kx; i <= kx; ++i) sumX += wx[(size_t)(i + kx)] = weight((float)i / (float)kx);
+    for (int j = -ky; j <= ky; ++j) sumY += wy[(size_t)(j + ky)] = weight((float)j / (float)ky);
 
-    // Horizontal pass: for each source row and output column, the sum of the
-    // 7 horizontal interpolations.
-    std::vector<Tap> xTaps((size_t)sw * 7);
+    // Horizontal pass.
+    const int nx = 2 * kx + 1;
+    std::vector<Tap> xTaps((size_t)sw * (size_t)nx);
     for (int px = 0; px < sw; ++px)
-        for (int i = -3; i <= 3; ++i)
-            xTaps[(size_t)px * 7 + (size_t)(i + 3)] = makeTap((float)px / (float)sw + (float)i * glowRadius, sw);
+        for (int i = -kx; i <= kx; ++i)
+            xTaps[(size_t)px * nx + (size_t)(i + kx)] = makeTap((float)px / (float)sw + reachX * (float)i / (float)kx,
+                                                                sw, wx[(size_t)(i + kx)] / sumX);
     FloatRgb rows;
     rows.resize(sw, sh);
     runRowsParallel([&](int y)
@@ -587,24 +616,26 @@ static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadiu
         for (int px = 0; px < sw; ++px)
         {
             float sr = 0, sg = 0, sb = 0;
-            for (int k = 0; k < 7; ++k)
+            for (int k = 0; k < nx; ++k)
             {
-                const auto& tap = xTaps[(size_t)px * 7 + (size_t)k];
+                const auto& tap = xTaps[(size_t)px * nx + (size_t)k];
                 const int a = off + tap.i0, b = off + tap.i1;
-                sr += src.r[a] + (src.r[b] - src.r[a]) * tap.f;
-                sg += src.g[a] + (src.g[b] - src.g[a]) * tap.f;
-                sb += src.b[a] + (src.b[b] - src.b[a]) * tap.f;
+                sr += (src.r[a] + (src.r[b] - src.r[a]) * tap.f) * tap.w;
+                sg += (src.g[a] + (src.g[b] - src.g[a]) * tap.f) * tap.w;
+                sb += (src.b[a] + (src.b[b] - src.b[a]) * tap.f) * tap.w;
             }
             rows.r[off + px] = sr; rows.g[off + px] = sg; rows.b[off + px] = sb;
         }
     }, sh, numThreads);
 
-    // Vertical pass over the horizontal sums.
+    // Vertical pass over the horizontal result.
+    const int ny = 2 * ky + 1;
     runRowsParallel([&](int py)
     {
-        Tap yTaps[7];
-        for (int j = -3; j <= 3; ++j)
-            yTaps[j + 3] = makeTap((float)py / (float)sh + (float)j * glowRadius, sh);
+        std::vector<Tap> yTaps((size_t)ny);
+        for (int j = -ky; j <= ky; ++j)
+            yTaps[(size_t)(j + ky)] = makeTap((float)py / (float)sh + reachY * (float)j / (float)ky,
+                                              sh, wy[(size_t)(j + ky)] / sumY);
         const int off = py * sw;
         for (int px = 0; px < sw; ++px)
         {
@@ -612,69 +643,26 @@ static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadiu
             for (const auto& tap : yTaps)
             {
                 const int a = tap.i0 * sw + px, b = tap.i1 * sw + px;
-                sr += rows.r[a] + (rows.r[b] - rows.r[a]) * tap.f;
-                sg += rows.g[a] + (rows.g[b] - rows.g[a]) * tap.f;
-                sb += rows.b[a] + (rows.b[b] - rows.b[a]) * tap.f;
+                sr += (rows.r[a] + (rows.r[b] - rows.r[a]) * tap.f) * tap.w;
+                sg += (rows.g[a] + (rows.g[b] - rows.g[a]) * tap.f) * tap.w;
+                sb += (rows.b[a] + (rows.b[b] - rows.b[a]) * tap.f) * tap.w;
             }
-            dst.r[off + px] = sr / 49.0f;
-            dst.g[off + px] = sg / 49.0f;
-            dst.b[off + px] = sb / 49.0f;
+            dst.r[off + px] = sr; dst.g[off + px] = sg; dst.b[off + px] = sb;
         }
     }, sh, numThreads);
 }
 
+// Box glow reaching 3 radii each way.
+static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadius, int numThreads)
+{
+    separableBlur(src, dst, 3.0f * glowRadius, 3.0f * glowRadius, [](float) { return 1.0f; }, numThreads);
+}
+
+// Gaussian bloom (sigma 1.5 radii) reaching 3 radii; vertically 0.7 as far.
 static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRadius, int numThreads)
 {
-    int sw = src.w, sh = src.h;
-    float bw[7], bsum = 0;
-    for (int i = -3; i <= 3; ++i) { bw[i + 3] = std::exp(-0.5f * (float)i * (float)i / 2.25f); bsum += bw[i + 3]; }
-
-    FloatRgb tmp;
-    tmp.resize(sw, sh);
-
-    runRowsParallel([&](int py)
-    {
-        float v = (float)py / (float)sh;
-        int off = py * sw;
-        for (int px = 0; px < sw; ++px)
-        {
-            float u = (float)px / (float)sw;
-            float sr = 0, sg = 0, sb = 0;
-            for (int i = -3; i <= 3; ++i)
-            {
-                float cr, cg, cb;
-                src.sampleBilinear(u + (float)i * bloomRadius, v, cr, cg, cb);
-                float w = bw[i + 3];
-                sr += cr * w; sg += cg * w; sb += cb * w;
-            }
-            tmp.r[off + px] = sr / bsum;
-            tmp.g[off + px] = sg / bsum;
-            tmp.b[off + px] = sb / bsum;
-        }
-    }, sh, numThreads);
-
-    dst.resize(sw, sh);
-
-    runRowsParallel([&](int py)
-    {
-        float v = (float)py / (float)sh;
-        int off = py * sw;
-        for (int px = 0; px < sw; ++px)
-        {
-            float u = (float)px / (float)sw;
-            float sr = 0, sg = 0, sb = 0;
-            for (int j = -3; j <= 3; ++j)
-            {
-                float cr, cg, cb;
-                tmp.sampleBilinear(u, v + (float)j * bloomRadius * 0.7f, cr, cg, cb);
-                float w = bw[j + 3];
-                sr += cr * w; sg += cg * w; sb += cb * w;
-            }
-            dst.r[off + px] = sr / bsum;
-            dst.g[off + px] = sg / bsum;
-            dst.b[off + px] = sb / bsum;
-        }
-    }, sh, numThreads);
+    separableBlur(src, dst, 3.0f * bloomRadius, 3.0f * bloomRadius * 0.7f,
+                  [](float x) { return std::exp(-0.5f * (x * 2.0f) * (x * 2.0f)); }, numThreads);
 }
 
 juce::Font CrtRenderer::createTextFont(const CrtParams& params, float fontSize)
@@ -1367,25 +1355,33 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     FloatRgb materialUnder, materialUnderSoft, inkOver, inkOverSoft, paperOver;
     if (effects.inkAmount > 0.0f || effects.cutAmount > 0.0f)
     {
-        const bool inkOn = effects.inkAmount > 0.0f && effects.cutAmount < 1.0f;
-        if (inkOn)
+        // With Cut-Paper on, Watercolor paints the staged words onto the
+        // paper sheet, so each cutout sits on a wet stain of itself.
+        auto inkLayout = params;
+        if (effects.cutAmount > 0.0f) inkLayout.effects.layoutPose = 1.0f;
+        const bool inkPosed = (posedText || effects.cutAmount > 0.0f) && posedLayout;
+        if (effects.inkAmount > 0.0f)
         {
             // The paint follows the lyric as the CRT layer draws it: letter
             // effects and Style mix > Posed layout.
             std::optional<juce::Image> styledMask;
-            if (LetterStyle::reshapes(params) || (posedText && posedLayout))
+            if (LetterStyle::reshapes(params) || inkPosed)
             {
                 const int referenceWidth = InkBloomFrame::referenceWidth(width, height);
                 styledMask = juce::Image(juce::Image::ARGB, referenceWidth, 700, true);
                 juce::Graphics mg(*styledMask);
                 mg.fillAll(juce::Colours::black);
-                if (posedText && posedLayout)
-                    drawPosedLyrics(mg, referenceWidth, 700, text, params, *posedLayout, 1.0f, letterFrame,
+                if (inkPosed)
+                    drawPosedLyrics(mg, referenceWidth, 700, text, inkLayout, *posedLayout, 1.0f, letterFrame,
                                     nullptr, nullptr, &leavingFrame);
                 else
                     drawStyledLyrics(mg, referenceWidth, 700, text, params, 1.0f, letterFrame, nullptr);
             }
-            ink = std::make_unique<InkBloomFrame>(text, params, context, width, height,
+            // Posed, the leaving words already carry the previous cue away;
+            // a centred stain of it would sit in the wrong place.
+            auto inkContext = context;
+            if (inkPosed) inkContext.previousText = {};
+            ink = std::make_unique<InkBloomFrame>(text, params, inkContext, width, height,
                                                  bass, treble, materialFontKey,
                                                  styledMask ? &*styledMask : nullptr);
         }
@@ -1421,8 +1417,8 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             if (ink)
             {
                 std::vector<LetterStyle::LetterShape> shapes, leavingShapes;
-                if (posedText && posedLayout)
-                    drawPosedLyrics(sg, width, height, text, params, *posedLayout, 1.0f, letterFrame, &shapes,
+                if (inkPosed)
+                    drawPosedLyrics(sg, width, height, text, inkLayout, *posedLayout, 1.0f, letterFrame, &shapes,
                                     nullptr, &leavingFrame, &leavingShapes);
                 else
                     drawStyledLyrics(sg, width, height, text, params, 1.0f, letterFrame, &shapes);
@@ -1430,7 +1426,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 {
                     LetterStyle::drawGrowth(lg, shapes, fontHeight, 1.0f, letterFrame);
                     LetterStyle::drawGrowth(lg, leavingShapes, fontHeight,
-                                            juce::jlimit(0.0f, 1.0f, effects.layoutPose), leavingFrame);
+                                            juce::jlimit(0.0f, 1.0f, inkLayout.effects.layoutPose), leavingFrame);
                 }, inkOver);
                 soften(inkOver, inkOverSoft, 0.003f + 0.004f * effects.inkBleed);
             }
@@ -1806,9 +1802,10 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     sampleInto(paperOver, materialU - offset.x, materialV - offset.y, paperLayers.overShadow);
                 }
 
+                MaterialColour inkColour {};
                 if (ink)
                 {
-                    auto inkColour = ink->sample(materialU, materialV, paperU, paperV,
+                    inkColour = ink->sample(materialU, materialV, paperU, paperV,
                                                  inkLayers.hasUnder || inkLayers.hasOver ? &inkLayers : nullptr);
                     if (stainField.w > 0)
                     {
@@ -1828,8 +1825,13 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
 
                 if (cutPaper)
                 {
+                    // Watercolor paints onto the paper sheet, under the cutouts.
+                    MaterialColour page {};
+                    if (ink)
+                        page = mixMaterial(cutPaper->sheet(paperU, paperV), inkColour, effects.inkAmount);
                     const auto paperColour = cutPaper->sample(materialU, materialV, paperU, paperV,
-                        paperLayers.hasUnder || paperLayers.hasOver ? &paperLayers : nullptr);
+                        paperLayers.hasUnder || paperLayers.hasOver ? &paperLayers : nullptr,
+                        ink ? &page : nullptr);
                     colorR = colorR * (1.0f - effects.cutAmount) + paperColour[0] * effects.cutAmount;
                     colorG = colorG * (1.0f - effects.cutAmount) + paperColour[1] * effects.cutAmount;
                     colorB = colorB * (1.0f - effects.cutAmount) + paperColour[2] * effects.cutAmount;

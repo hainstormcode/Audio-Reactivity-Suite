@@ -127,7 +127,8 @@ std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float
 
     // Prism & echo: the plate slips. A second pigment prints off-register
     // and faint washes repeat the word, like a lifted or doubled print.
-    const float settled = timed ? smooth(0.0f, absorb, elapsed) : 1.0f;
+    // Ghosts follow the arrival front, like the letters they copy.
+    const float settled = reveal;
     const auto ghost = [&](float du, float dv, float softness)
     {
         return 1.0f - smooth(-softness, softness * 2.0f, current->sample(u + du, v + dv));

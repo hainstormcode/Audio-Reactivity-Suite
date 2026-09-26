@@ -213,6 +213,69 @@ void checkVisibleEffects()
     require(interiorIsVisible, "letterbox preserves visible image between its bars");
 }
 
+void checkMaterialCompatibility()
+{
+    // At 100% Watercolor or Cut-Paper replaces the CRT surface, but every
+    // letter effect, Living Letters and the visualizations still show up.
+    AudioVisualFeed feed;
+    feed.prepare(48000.0);
+    std::vector<float> tone(48000 * 2);
+    for (size_t i = 0; i < tone.size(); ++i)
+        tone[i] = 0.4f * (float)std::sin(2.0 * juce::MathConstants<double>::pi * 110.0 * (double)i / 48000.0);
+    feed.process(tone.data(), tone.data(), (int)tone.size());
+    LyricRenderContext cue;
+    cue.timed = true;
+    cue.cueIndex = 2;
+    cue.elapsed = 1.6;
+    cue.timelineTime = 11.6;
+    cue.duration = 3.0;
+    cue.audio = feed.snapshot();
+    const auto frame = [&](const CrtParams& p, double elapsed)
+    {
+        auto context = cue;
+        context.elapsed = elapsed;
+        juce::Image image(juce::Image::ARGB, 320, 180, true);
+        juce::Graphics g(image);
+        CrtRenderer::renderSoftwareFrame(g, 320, 180, 10.0 + elapsed, "hold the night", p,
+                                         0.3f, 0.3f, 0.3f, 1.0f, 2, false, context);
+        return image;
+    };
+    for (const bool paper : { false, true })
+    {
+        auto material = cleanParams();
+        (paper ? material.effects.cutAmount : material.effects.inkAmount) = 1.0f;
+        const std::string name = paper ? "Cut-Paper" : "Watercolor";
+        const auto plain = frame(material, 1.6);
+        const std::array<std::pair<const char*, float CreativeEffects::*>, 6> effects {{
+            { "Melisma", &CreativeEffects::melAmount }, { "Decode", &CreativeEffects::decAmount },
+            { "Ransom", &CreativeEffects::ranChaos }, { "Living Letters", &CreativeEffects::livAmount },
+            { "Oscilloscope", &CreativeEffects::scAmount }, { "Colour split", &CreativeEffects::prismAmount } }};
+        for (const auto& [effectName, member] : effects)
+        {
+            auto look = material;
+            look.effects.*member = 1.0f;
+            if (member == &CreativeEffects::decAmount) look.effects.decTime = 3.0f; // Still resolving.
+            if (member == &CreativeEffects::melAmount) look.effects.melOnset = 0.1f;
+            require(differentPixels(plain, frame(look, 1.6)) > 40,
+                    name + " at 100% shows " + effectName);
+        }
+        // Vines grow from where this material puts the letters: they change
+        // as they grow and never appear before the lyric has arrived.
+        auto living = material;
+        living.effects.livAmount = 1.0f;
+        require(differentPixels(frame(living, 0.8), frame(living, 1.8)) > 40,
+                name + " vines grow while the line holds");
+    }
+
+    // Both materials: the cutouts sit on a watercolor painting of themselves.
+    auto both = cleanParams();
+    both.effects.cutAmount = 1.0f;
+    auto paperOnly = both;
+    both.effects.inkAmount = 1.0f;
+    require(differentPixels(frame(paperOnly, 1.6), frame(both, 1.6)) > 40,
+            "Watercolor paints under Cut-Paper at 100%");
+}
+
 void checkBackgroundControls()
 {
     // Background Rotation / Scale / Blur shape the backdrop: the lyric shadow
@@ -1040,6 +1103,7 @@ int main(int argc, char* argv[])
     checkCustomFontsPerInstance();
     checkStyleCombiner();
     checkBackgroundControls();
+    checkMaterialCompatibility();
     checkRepetition();
     checkBeatChoreography();
     checkLetterEffects();

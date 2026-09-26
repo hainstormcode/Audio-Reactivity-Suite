@@ -105,12 +105,16 @@ void CutPaperStageFrame::layCard(MaterialColour& colour, const std::array<float,
     palette.paint(colour, art, (1.0f - grain * effects.cutGrain * 0.13f) * opacity);
 }
 
-MaterialColour CutPaperStageFrame::sample(float u, float v, float paperU, float paperV,
-                                          const MaterialLayers* layers) const
+MaterialColour CutPaperStageFrame::sheet(float paperU, float paperV) const
 {
-    const float paperX = paperU * aspect * 700.0f, paperY = paperV * 700.0f;
-    const float fibre = noise(paperX * 0.32f, paperY * 0.075f);
-    auto colour = mixMaterial(palette.background, palette.foreground, fibre * effects.cutGrain * 0.04f);
+    const float fibre = noise(paperU * aspect * 700.0f * 0.32f, paperV * 700.0f * 0.075f);
+    return mixMaterial(palette.background, palette.foreground, fibre * effects.cutGrain * 0.04f);
+}
+
+MaterialColour CutPaperStageFrame::sample(float u, float v, float paperU, float paperV,
+                                          const MaterialLayers* layers, const MaterialColour* page) const
+{
+    auto colour = page != nullptr ? *page : sheet(paperU, paperV);
     const float x = (u - 0.5f) * aspect * 700.0f, y = (v - 0.5f) * 700.0f;
     if (layers != nullptr && layers->hasUnder)
     {

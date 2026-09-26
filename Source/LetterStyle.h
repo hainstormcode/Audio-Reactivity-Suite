@@ -24,6 +24,7 @@ struct LetterShape
     juce::Path outline;
     juce::Rectangle<float> bounds;
     int seed = 0;
+    float size = 0.0f; // Drawn font height in image pixels (0: use drawGrowth's).
 };
 
 // True when any letter-level effect changes the text in this look.

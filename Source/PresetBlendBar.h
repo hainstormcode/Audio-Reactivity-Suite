@@ -10,7 +10,7 @@ public:
     PresetBlendBar(LyricVSTAudioProcessor& owner, PresetManager& library)
         : processor(owner), presets(library)
     {
-        setTitle("Preset blend strip");
+        setTitle("Snapshot strip");
         addAndMakeVisible(label);
         label.setText("Blend", juce::dontSendNotification);
         label.setFont(juce::FontOptions(12.0f, juce::Font::bold));
@@ -21,16 +21,16 @@ public:
         slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
         slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
-        slider.setTooltip("Automate Blend in your DAW to travel through the slots from left to right. Dots choose how each pair transitions. Click a slot to enter it: Design then edits that slot's look.");
+        slider.setTooltip("Automate Blend in your DAW to travel through the snapshots from left to right. Snapshot nodes choose how each pair transitions. Click a snapshot to edit it in Design; moving Blend returns to the first snapshot.");
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             processor.getAPVTS(), "preset_blend", slider);
         addAndMakeVisible(viewport);
         viewport.setViewedComponent(&strip, false);
         viewport.setScrollBarsShown(false, true);
         viewport.setScrollBarThickness(5);
-        addAndMakeVisible(add);
-        add.setTitle("Add blend slot");
-        add.setTooltip("Add a slot with the default look. Slots are spaced evenly across Blend; adding or removing one changes existing automation's scene positions. Scroll the strip to reach more slots.");
+        strip.addAndMakeVisible(add);
+        add.setTitle("Add snapshot");
+        add.setTooltip("Add a snapshot with the default look. Snapshots are spaced evenly across Blend; adding or removing one changes existing automation's scene positions. Scroll the strip to reach more snapshots.");
         add.onClick = [this]
         {
             auto bank = *processor.getBlendBank();
@@ -52,18 +52,21 @@ public:
         label.setBounds(bounds.removeFromLeft(46).withHeight(32));
         slider.setBounds(bounds.removeFromLeft(getWidth() < 1000 ? 140 : 180).withHeight(32));
         bounds.removeFromLeft(18);
-        add.setBounds(bounds.removeFromRight(32).withHeight(30));
-        bounds.removeFromRight(10);
         viewport.setBounds(bounds);
+        // The + button follows the rightmost snapshot and scrolls with it.
+        constexpr int addWidth = 32, addGap = 10;
         int x = 0;
         const int slotWidth = juce::jlimit(112, 184,
-            (viewport.getWidth() - juce::jmax(0, (int)buttons.size() - 1) * 30) / juce::jmax(1, (int)buttons.size()));
+            (viewport.getWidth() - addWidth - addGap - juce::jmax(0, (int)buttons.size() - 1) * 30)
+                / juce::jmax(1, (int)buttons.size()));
         for (size_t i = 0; i < buttons.size(); ++i)
         {
             buttons[i]->setBounds(x, 0, slotWidth, 30);
             x += slotWidth;
             if (i < dots.size()) { dots[i]->setBounds(x, 0, 30, 30); x += 30; }
         }
+        add.setBounds(x + addGap, 0, addWidth, 30);
+        x += addGap + addWidth;
         strip.setSize(juce::jmax(viewport.getWidth(), x), 32);
     }
 
@@ -74,7 +77,7 @@ private:
     public:
         using juce::TextButton::TextButton;
         std::function<void()> onMenu;
-        bool entered = false;
+        bool entered = false, temporary = false;
         void clicked(const juce::ModifierKeys& modifiers) override
         {
             if (modifiers.isPopupMenu()) { if (onMenu) onMenu(); }
@@ -85,7 +88,14 @@ private:
             juce::TextButton::paintButton(g, over, down);
             if (!entered) return;
             auto bounds = getLocalBounds().toFloat().reduced(1.0f);
-            g.setColour(LyricTheme::accent);
+            // A non-first snapshot is only a temporary edit: its selection blinks.
+            const bool lit = !temporary || juce::Time::getMillisecondCounter() % 900 < 520;
+            if (temporary)
+            {
+                g.setColour(LyricTheme::accent.withAlpha(lit ? 0.22f : 0.06f));
+                g.fillRoundedRectangle(bounds, juce::jmin(7.0f, bounds.getHeight() * 0.24f));
+            }
+            g.setColour(LyricTheme::accent.withAlpha(lit ? 1.0f : 0.25f));
             g.drawRoundedRectangle(bounds, juce::jmin(7.0f, bounds.getHeight() * 0.24f), 1.5f);
             g.fillRoundedRectangle(juce::Rectangle<float>(18.0f, 2.0f).withCentre({ bounds.getCentreX(), bounds.getBottom() - 3.0f }), 1.0f);
         }
@@ -128,10 +138,12 @@ private:
                 auto button = std::make_unique<SlotButton>(juce::String((int)i + 1) + "  " + bank->slots[i].name);
                 const bool entered = (int)i == bank->activeSlot;
                 button->entered = entered;
-                button->setTitle("Blend slot " + juce::String((int)i + 1) + (entered ? " (editing)" : ""));
-                button->setTooltip("Slot " + juce::String((int)i + 1) + ": " + bank->slots[i].name
-                    + (entered ? ". Editing: Design changes this slot's look."
-                               : ". Click to enter and edit this look; the slot you leave keeps its settings.")
+                button->temporary = entered && i > 0;
+                button->setTitle("Snapshot " + juce::String((int)i + 1) + (entered ? " (editing)" : ""));
+                button->setTooltip("Snapshot " + juce::String((int)i + 1) + ": " + bank->slots[i].name
+                    + (entered && i > 0 ? ". Editing temporarily: the preview shows this snapshot; moving Blend returns to snapshot 1."
+                       : entered ? ". Editing: Design changes this snapshot's look."
+                                 : ". Click to edit this snapshot; the one you leave keeps its settings.")
                     + " Right-click for presets, reset or removal.");
                 button->onClick = [this, i] { processor.enterBlendSlot((int)i); };
                 button->onMenu = [this, i] { slotMenu(i); };
@@ -140,9 +152,9 @@ private:
                 if (i + 1 < bank->slots.size())
                 {
                     auto dot = std::make_unique<TransitionDot>(bank->slots[i].transition);
-                    dot->setTitle("Transition " + juce::String((int)i + 1));
+                    dot->setTitle("Snapshot node " + juce::String((int)i + 1));
                     dot->setTooltip("Between slots " + juce::String((int)i + 1) + " and " + juce::String((int)i + 2)
-                                    + ": " + PresetBlend::transitionName(bank->slots[i].transition) + ". Click to change transition.");
+                                    + ": " + PresetBlend::transitionName(bank->slots[i].transition) + ". Click to change the transition (not part of undo or automation).");
                     dot->onClick = [this, i] { transitionMenu(i); };
                     strip.addAndMakeVisible(*dot);
                     dots.push_back(std::move(dot));
@@ -159,6 +171,7 @@ private:
             const float weight = juce::jmax(0.0f, 1.0f - std::abs(position - (float)i));
             buttons[i]->setColour(juce::TextButton::buttonColourId,
                                   LyricTheme::raised.interpolatedWith(LyricTheme::accent, weight * 0.23f));
+            if (buttons[i]->temporary) buttons[i]->repaint(); // Blink.
         }
     }
 
@@ -177,7 +190,7 @@ private:
                 if (safe == nullptr || choice == 0 || safe->processor.getBlendBank() != bank) return;
                 auto edited = *bank;
                 edited.slots[index].transition = (PresetTransition)(choice - 1);
-                safe->processor.setBlendBank(std::move(edited));
+                safe->processor.setBlendBank(std::move(edited), false);
             });
     }
 
@@ -193,7 +206,7 @@ private:
         menu.addSubMenu("Your presets", user, user.getNumItems() > 0);
         menu.addItem(1, "Reset to default look");
         menu.addSeparator();
-        menu.addItem(2, "Remove slot", bank->slots.size() > 3);
+        menu.addItem(2, "Remove snapshot", bank->slots.size() > 3);
         const juce::Component::SafePointer<PresetBlendBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(buttons[index].get()),
             [safe, index, available, bank](int choice)
@@ -210,8 +223,8 @@ private:
                     if ((int)index < edited.activeSlot) --edited.activeSlot;
                     else if (entered)
                     {
-                        // The neighbour becomes the entered slot; load its look.
-                        edited.activeSlot = juce::jmin((int)index, (int)edited.slots.size() - 1);
+                        // Return to the first snapshot and load its look.
+                        edited.activeSlot = 0;
                         processor.setBlendBank(std::move(edited));
                         const auto current = processor.getBlendBank();
                         processor.applyLook(current->slots[(size_t)current->activeSlot].look);

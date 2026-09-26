@@ -93,18 +93,26 @@ int main(int argc, char** argv)
         require(processor.getRawCrtParams() == initial, "Blending must not overwrite ordinary automation parameters");
 
         const auto frozen = processor.getCurrentCrtParams();
+        auto* content = apvts.getParameter("content_revision");
+        const auto beforeTransitions = content->getValue();
         bank.slots[0].transition = PresetTransition::swipe;
         bank.slots[1].transition = PresetTransition::crt;
-        processor.setBlendBank(bank);
+        processor.setBlendBank(bank, false);
         require(PresetBlend::resolve(frozen).transition == PresetTransition::blend, "Offline snapshots must retain their immutable transition bank");
-        auto* content = apvts.getParameter("content_revision");
+        require(content->getValue() == beforeTransitions, "Transition edits must not create undo/automation revisions");
+        bank.slots[2].name = "Renamed";
+        processor.setBlendBank(bank);
         const auto after = content->getValue();
-        content->setValueNotifyingHost(content->convertTo0to1(1));
+        require(after != beforeTransitions, "Snapshot list edits must remain undoable");
+        content->setValueNotifyingHost(beforeTransitions);
         processor.applyPendingContentEdit();
-        require(processor.getBlendBank()->slots[0].transition == PresetTransition::blend, "Host content undo did not restore transition configuration");
+        require(processor.getBlendBank()->slots[2].name != "Renamed", "Host content undo did not restore the snapshot list");
+        require(processor.getBlendBank()->slots[0].transition == PresetTransition::swipe
+                && processor.getBlendBank()->slots[1].transition == PresetTransition::crt, "Host undo must not change transitions");
         content->setValueNotifyingHost(after);
         processor.applyPendingContentEdit();
-        require(processor.getBlendBank()->slots[1].transition == PresetTransition::crt, "Host redo lost transition configuration");
+        require(processor.getBlendBank()->slots[2].name == "Renamed"
+                && processor.getBlendBank()->slots[1].transition == PresetTransition::crt, "Host redo lost snapshot configuration");
 
         juce::MemoryBlock state;
         processor.getStateInformation(state);
@@ -164,7 +172,7 @@ int main(int argc, char** argv)
         LyricVSTAudioProcessor uiProcessor;
         LyricVSTAudioProcessorEditor editor(uiProcessor);
         auto* slider = find<juce::Slider>(editor, "Blend");
-        auto* add = find<juce::TextButton>(editor, "Add blend slot");
+        auto* add = find<juce::TextButton>(editor, "Add snapshot");
         HoverHelp* help = nullptr;
         for (auto* child : editor.getChildren())
             if (auto* candidate = dynamic_cast<HoverHelp*>(child)) help = candidate;
@@ -193,19 +201,25 @@ int main(int argc, char** argv)
         uiProcessor.enterBlendSlot(1);
         require(uiProcessor.getBlendBank()->activeSlot == 1 && close(glow->getValue(), defaultGlow)
                 && close(uiProcessor.getBlendBank()->slots[0].look.glow, editedGlow)
-                && close(uiBlend->getValue(), 0.5f), "Entering a slot did not swap looks");
-        uiBlend->setValueNotifyingHost(0.25f);
+                && close(uiBlend->getValue(), 0.812345f), "Entering a snapshot must swap looks without moving Blend");
+        require(uiProcessor.getPreviewCrtParams().blendBank == nullptr, "Preview must show the entered snapshot alone");
         const auto entered = PresetBlend::resolve(uiProcessor.getCurrentCrtParams());
-        require(close(entered.first.glow, editedGlow) && close(entered.second.glow, glow->convertFrom0to1(defaultGlow)),
-                "Left slot must render its stored look beside the entered live look");
-        uiProcessor.enterBlendSlot(0);
-        require(close(glow->getValue(), 0.9f) && uiProcessor.getBlendBank()->slots[0].name == "Custom look",
-                "Re-entering a slot did not restore its look");
+        require(close(entered.first.glow, glow->convertFrom0to1(defaultGlow)) && close(entered.second.glow, glow->convertFrom0to1(defaultGlow)),
+                "Export must still resolve the full snapshot bank");
+        uiProcessor.leaveTemporarySnapshotIfBlendMoved();
+        require(uiProcessor.getBlendBank()->activeSlot == 1, "Snapshot left without Blend moving");
+        glow->setValueNotifyingHost(0.4f);
+        uiBlend->setValueNotifyingHost(0.8f);
+        uiProcessor.leaveTemporarySnapshotIfBlendMoved();
+        require(uiProcessor.getBlendBank()->activeSlot == 0 && close(glow->getValue(), 0.9f)
+                && uiProcessor.getBlendBank()->slots[0].name == "Custom look"
+                && close(uiProcessor.getBlendBank()->slots[1].look.glow, glow->convertFrom0to1(0.4f)),
+                "Moving Blend must return to the first snapshot, keeping the temporary edits");
         add->onClick(); add->onClick();
         require(!help->getDescription().contains("6+"), "CPU warning arrived before sixth slot");
         add->onClick();
         require(uiProcessor.getBlendBank()->slots.size() == 6 && help->getDescription().contains("CPU"), "Sixth slot must show CPU warning under preview");
-        require(find<juce::Button>(editor, "Transition 5") != nullptr, "Additional slots need transition dots");
+        require(find<juce::Button>(editor, "Snapshot node 5") != nullptr, "Additional slots need transition dots");
         for (int i = 6; i < PresetBlendBank::maximumSlots; ++i) add->onClick();
         require(!add->isEnabled(), "Slot safety limit not enforced");
         editor.setSize(760, 620);

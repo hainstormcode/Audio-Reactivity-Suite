@@ -54,7 +54,11 @@ public:
     CrtParams getCurrentCrtParams() const;
     CrtParams getRawCrtParams() const;
     std::shared_ptr<const PresetBlendBank> getBlendBank() const { return std::atomic_load(&blendBank); }
-    void setBlendBank(PresetBlendBank bank);
+    // Undoable edits (adding/removing snapshots, presets) create a content
+    // revision; transitions and entering snapshots do not.
+    void setBlendBank(PresetBlendBank bank, bool undoable = true);
+    void leaveTemporarySnapshotIfBlendMoved();
+    CrtParams getPreviewCrtParams() const;
     // Store the live parameters in the entered slot, then load another slot's
     // look into the parameters so Design edits that slot.
     void enterBlendSlot(int index);
@@ -76,6 +80,7 @@ private:
     juce::AudioProcessorValueTreeState parameters;
     std::shared_ptr<const PresetBlendBank> blendBank;
     CrtParams defaultLook;
+    float blendAtEnter = 0.0f;
     void restoreBlendBank(const juce::ValueTree& state);
     juce::CriticalSection contentLock;
     std::map<int, juce::ValueTree> contentHistory;
@@ -90,7 +95,11 @@ private:
     juce::ValueTree captureContent() const;
     void restoreContentHistory(const juce::XmlElement* history);
     void parameterChanged(const juce::String&, float) override;
-    void timerCallback() override { applyPendingContentEdit(); }
+    void timerCallback() override
+    {
+        applyPendingContentEdit();
+        leaveTemporarySnapshotIfBlendMoved();
+    }
 
     int lastLyricIndex = -1;
     bool isRecording = false;

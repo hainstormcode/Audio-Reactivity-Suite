@@ -129,7 +129,15 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
     lyricManager.state = entry->second.getChildWithName(LyricManager::StateId).createCopy();
     lyricManager.syncFromState();
     parameters.state.setProperty("custom_font_path", entry->second.getProperty("custom_font_path"), nullptr);
+    // Snapshot node transitions and the entered snapshot are not part of the
+    // undo history: keep the current ones over the restored snapshot list.
+    const auto current = getBlendBank();
     restoreBlendBank(entry->second.getChildWithName("PresetBlend"));
+    auto restored = *getBlendBank();
+    for (size_t i = 0; i < juce::jmin(restored.slots.size(), current->slots.size()); ++i)
+        restored.slots[i].transition = current->slots[i].transition;
+    restored.activeSlot = juce::jlimit(0, (int)restored.slots.size() - 1, current->activeSlot);
+    std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(std::move(restored)));
 }
 
 void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
@@ -146,6 +154,9 @@ void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
         slot.legacyLive = slot.pendingDefault = false;
     }
     std::atomic_store(&blendBank, std::make_shared<const PresetBlendBank>(std::move(bank)));
+    // A restored non-first snapshot stays entered until Blend next moves.
+    if (auto* blend = parameters.getRawParameterValue("preset_blend"))
+        blendAtEnter = blend->load();
 }
 
 void LyricVSTAudioProcessor::applyLook(const CrtParams& look)
@@ -177,28 +188,43 @@ void LyricVSTAudioProcessor::enterBlendSlot(int index)
     if (previous.name == "Default" && !(previous.look == defaultLook)) previous.name = "Custom look";
     bank.activeSlot = index;
     const auto look = bank.slots[(size_t)index].look;
-    setBlendBank(std::move(bank));
+    // Entering never touches Blend or its automation. A non-first snapshot is
+    // a temporary edit: any Blend movement returns to the first snapshot.
+    blendAtEnter = parameters.getRawParameterValue("preset_blend")->load();
+    setBlendBank(std::move(bank), false);
     applyLook(look);
-    // Park Blend on the entered slot so the preview shows the look being edited.
-    if (auto* blend = parameters.getParameter("preset_blend"))
-    {
-        const float target = (float)index / (float)juce::jmax(1, (int)getBlendBank()->slots.size() - 1);
-        if (blend->getValue() != target)
-        {
-            blend->beginChangeGesture();
-            blend->setValueNotifyingHost(target);
-            blend->endChangeGesture();
-        }
-    }
 }
 
-void LyricVSTAudioProcessor::setBlendBank(PresetBlendBank bank)
+void LyricVSTAudioProcessor::leaveTemporarySnapshotIfBlendMoved()
+{
+    const auto bank = getBlendBank();
+    if (bank->activeSlot == 0) return;
+    if (parameters.getRawParameterValue("preset_blend")->load() == blendAtEnter) return;
+    enterBlendSlot(0);
+}
+
+CrtParams LyricVSTAudioProcessor::getPreviewCrtParams() const
+{
+    // While a non-first snapshot is entered, the preview shows that snapshot
+    // alone so its edits are visible. Export and automation use the full bank.
+    if (getBlendBank()->activeSlot != 0) return getRawCrtParams();
+    return getCurrentCrtParams();
+}
+
+void LyricVSTAudioProcessor::setBlendBank(PresetBlendBank bank, bool undoable)
 {
     applyPendingContentEdit();
     // Round-trip through validation; only immutable, non-recursive looks can
     // enter the render thread or the offline export's audio-block history.
     const auto state = PresetBlend::toState(bank);
     if (state.isEquivalentTo(PresetBlend::toState(*getBlendBank()))) return;
+    if (!undoable)
+    {
+        // Saved with the project, but no content revision (host undo/automation).
+        restoreBlendBank(state);
+        updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+        return;
+    }
     beginContentEdit();
     restoreBlendBank(state);
     endContentEdit();

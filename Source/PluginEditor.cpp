@@ -319,7 +319,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addAndMakeVisible(blendBar);
     blendBar.onSlotWarning = [this](bool warn)
     {
-        hoverHelp.setWarningText(warn ? "6+ blend slots: many preset slots can significantly increase CPU usage and lag, especially with heavy effects and transitions. Use fewer slots if playback slows." : "");
+        hoverHelp.setWarningText(warn ? "6+ snapshots: many snapshots can significantly increase CPU usage and lag, especially with heavy effects and transitions. Use fewer snapshots if playback slows." : "");
     };
     blendBar.onSlotWarning(processor.getBlendBank()->slots.size() >= 6);
     statusLabel.setText("Add lyrics to begin",
@@ -1690,7 +1690,7 @@ CrtParams LyricVSTAudioProcessorEditor::getCurrentCrtParams()
 
 void LyricVSTAudioProcessorEditor::updateCrtParams()
 {
-    crtRenderer.setParams(processor.getCurrentCrtParams());
+    crtRenderer.setParams(processor.getPreviewCrtParams());
 }
 
 void LyricVSTAudioProcessorEditor::refreshPresetList()

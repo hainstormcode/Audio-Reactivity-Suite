@@ -81,6 +81,7 @@ int main(int argc, char* argv[])
         bank.slots[0].transition = PresetTransition::swipe;
         bank.slots[1].transition = PresetTransition::crt;
         if (scenario == "blend-warning") bank.slots.resize(6);
+        if (scenario == "blend-entered") bank.activeSlot = 1;
         processor.setBlendBank(std::move(bank));
         processor.getAPVTS().getParameter("preset_blend")->setValueNotifyingHost(0.35f);
     }

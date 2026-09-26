@@ -1,0 +1,45 @@
+#pragma once
+
+#include "CrtRenderer.h"
+#include <vector>
+
+// Letter-level lyric effects (Creative Effects: Melisma, Decode, Ransom &
+// Chaos, Living Letters). A line is laid out one letter at a time, and each
+// letter's character, font, size, width, position and angle can be changed.
+// Everything is a pure function of cue time, seeds, beat and audio, so
+// seeking, preview and export agree. Used for the CRT text layer and shadow
+// (centred lines and posed words); ink and paper keep their own glyphs.
+namespace LetterStyle
+{
+struct Frame
+{
+    const CrtParams& params;
+    const LyricRenderContext& context;
+    float bass = 0.0f, treble = 0.0f;
+};
+
+// An outline of one drawn letter, in image coordinates (for Living Letters).
+struct LetterShape
+{
+    juce::Path outline;
+    juce::Rectangle<float> bounds;
+    int seed = 0;
+};
+
+// True when any letter-level effect changes the text in this look.
+bool active(const CrtParams& params);
+
+// Draws one line (or one posed word) centred in `box` like Graphics::drawText
+// would, applying letter effects. `toImage` maps the box into the image (for
+// posed words); `seed` distinguishes lines/words within a cue; `lastWord` marks
+// the line/word that ends the cue (Melisma's "Last word"). Letter outlines are
+// appended to `shapes` when it is not null.
+void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& font,
+              juce::Rectangle<float> box, const juce::AffineTransform& toImage,
+              juce::Colour colour, const Frame& frame, int seed, bool lastWord,
+              std::vector<LetterShape>* shapes);
+
+// Living Letters: tendrils grown from the letter outlines.
+void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float fontHeight,
+                float alpha, const Frame& frame);
+}

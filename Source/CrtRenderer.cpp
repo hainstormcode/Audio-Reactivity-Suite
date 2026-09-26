@@ -4,6 +4,7 @@
 #include "CutPaperStage.h"
 #include "StyleLayout.h"
 #include "LookModifiers.h"
+#include "LetterStyle.h"
 #include "MaterialGlyphField.h"
 #include <optional>
 #include "MaterialMath.h"
@@ -869,8 +870,13 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
 // (amount 1): position, angle and size interpolate, so snapshots can blend
 // words smoothly between the two layouts. Outgoing words fade in with amount.
 static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce::String& text,
-                            const CrtParams& params, const PosedLayout& layout, float alpha)
+                            const CrtParams& params, const PosedLayout& layout, float alpha,
+                            const LetterStyle::Frame& frame, std::vector<LetterStyle::LetterShape>* shapes)
 {
+    const bool letters = LetterStyle::active(params);
+    int lastPiece = -1;
+    for (const auto& word : layout.words)
+        if (!word.outgoing) lastPiece = juce::jmax(lastPiece, word.piece);
     const float amount = juce::jlimit(0.0f, 1.0f, params.effects.layoutPose);
     const float unit = (float)height / 700.0f;
     const float fontSize = params.textSize * unit;
@@ -939,14 +945,48 @@ static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce
             wordAlpha = 1.0f + (word.alpha - 1.0f) * amount;
         }
         if (wordAlpha <= 0.0f) continue;
+        const auto toImage = juce::AffineTransform::translation(-glyphWidth * 0.5f, -350.0f)
+                                 .scaled(scale).rotated(angle).translated(centre);
+        if (letters)
+        {
+            LetterStyle::drawLine(g, word.text, CrtRenderer::createTextFont(params, glyph.textSize),
+                                  { 0.0f, 0.0f, glyphWidth, 700.0f }, toImage,
+                                  juce::Colours::white.withAlpha(alpha * wordAlpha), frame,
+                                  word.piece + (word.outgoing ? 1000 : 0),
+                                  !word.outgoing && word.piece == lastPiece, word.outgoing ? nullptr : shapes);
+            continue;
+        }
         const juce::Graphics::ScopedSaveState save(g);
-        g.addTransform(juce::AffineTransform::translation(-glyphWidth * 0.5f, -350.0f)
-                           .scaled(scale).rotated(angle).translated(centre));
+        g.addTransform(toImage);
         g.setFont(CrtRenderer::createTextFont(params, glyph.textSize));
         g.setColour(juce::Colours::white.withAlpha(alpha * wordAlpha));
         g.drawText(word.text, juce::Rectangle<float>(0.0f, 0.0f, glyphWidth, 700.0f),
                    juce::Justification::centred, false);
     }
+}
+
+// The centred lyric lines (as renderTextToImage places them), drawn letter by
+// letter with the letter effects of LetterStyle.
+static void drawStyledLyrics(juce::Graphics& g, int width, int height, const juce::String& text,
+                             const CrtParams& params, float alpha, const LetterStyle::Frame& frame,
+                             std::vector<LetterStyle::LetterShape>* shapes)
+{
+    if (text.isEmpty()) return;
+    const float fontSize = params.textSize * ((float)height / 700.0f);
+    const auto font = CrtRenderer::createTextFont(params, fontSize);
+    const auto colour = juce::Colours::white.withAlpha(alpha);
+    auto lines = juce::StringArray::fromLines(text);
+    if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
+    {
+        const float lineH = fontSize * params.lineSpacing;
+        const float startY = (float)height * 0.5f - lineH * (float)lines.size() * 0.5f;
+        for (int i = 0; i < lines.size(); ++i)
+            LetterStyle::drawLine(g, lines[i], font,
+                                  { 0.0f, (float)(int)(startY + (float)i * lineH), (float)width, (float)(int)lineH },
+                                  {}, colour, frame, i, i == lines.size() - 1, shapes);
+    }
+    else
+        LetterStyle::drawLine(g, text, font, { 0.0f, 0.0f, (float)width, (float)height }, {}, colour, frame, 0, true, shapes);
 }
 
 // Renders one look (no blend bank) to a new opaque image.
@@ -1017,7 +1057,10 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     if (posedText || effects.cutAmount > 0.0f)
         posedLayout = PosedLayout::stage(text, params, context, width, height, bass, treble, materialFontKey);
     // Posed words move with cue time, which the text cache does not key on.
-    useTextCache = useTextCache && !posedText;
+    // Letter effects animate with cue time and beat, too.
+    const bool styledLetters = LetterStyle::active(params);
+    const LetterStyle::Frame letterFrame { params, context, bass, treble };
+    useTextCache = useTextCache && !posedText && !styledLetters;
 
     // Glow stains ink: ink reads the CRT glow, so the text/glow passes run
     // even when ink fully replaces the CRT surface.
@@ -1066,7 +1109,10 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 sg.addTransform(juce::AffineTransform::translation(
                     params.shadowOffsetX * quality, params.shadowOffsetY * quality));
                 if (posedText && posedLayout)
-                    drawPosedLyrics(sg, width, height, text, params, *posedLayout, params.shadowBrightness);
+                    drawPosedLyrics(sg, width, height, text, params, *posedLayout, params.shadowBrightness,
+                                    letterFrame, nullptr);
+                else if (styledLetters)
+                    drawStyledLyrics(sg, width, height, text, params, params.shadowBrightness, letterFrame, nullptr);
                 else if (text.isNotEmpty())
                 {
                     float fontSize = params.textSize * ((float)height / 700.0f);
@@ -1114,12 +1160,20 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
         }
 
         juce::Image textImg;
-        if (posedText && posedLayout)
+        if ((posedText && posedLayout) || styledLetters)
         {
             textImg = juce::Image(juce::Image::ARGB, width, height, true);
             juce::Graphics tg(textImg);
             tg.fillAll(juce::Colours::black);
-            drawPosedLyrics(tg, width, height, text, params, *posedLayout, juce::jmax(0.1f, params.textBrightness));
+            const float textAlpha = juce::jmax(0.1f, params.textBrightness);
+            std::vector<LetterStyle::LetterShape> shapes;
+            auto* growth = params.effects.livAmount > 0.0f ? &shapes : nullptr;
+            if (posedText && posedLayout)
+                drawPosedLyrics(tg, width, height, text, params, *posedLayout, textAlpha, letterFrame, growth);
+            else
+                drawStyledLyrics(tg, width, height, text, params, textAlpha, letterFrame, growth);
+            if (growth != nullptr)
+                LetterStyle::drawGrowth(tg, shapes, params.textSize * ((float)height / 700.0f), textAlpha, letterFrame);
         }
         else
             textImg = renderTextToImage(text, width, height, params);

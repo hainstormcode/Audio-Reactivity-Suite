@@ -70,6 +70,9 @@ target_sources(LyricVST PRIVATE
     Source/CutPaperStage.h
     Source/StyleLayout.cpp
     Source/StyleLayout.h
+    Source/LetterStyle.cpp
+    Source/LetterStyle.h
+    Source/LookModifiers.h
     Source/MaterialPalette.h
     Source/MaterialMath.h
     Source/MaterialGlyphField.h

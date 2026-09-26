@@ -1,0 +1,422 @@
+#include "LetterStyle.h"
+#include "MaterialMath.h"
+#include <cmath>
+
+using MaterialMath::hash;
+using MaterialMath::smooth;
+
+namespace LetterStyle
+{
+namespace
+{
+constexpr float pi = juce::MathConstants<float>::pi;
+
+bool isVowel(juce::juce_wchar c)
+{
+    return juce::String("aeiouyAEIOUY").containsChar(c);
+}
+
+// Beat position for reshuffling; 120 BPM on song time without host tempo.
+double beatOf(const LyricRenderContext& c)
+{
+    return c.beatValid ? c.beat : c.timelineTime * 2.0;
+}
+
+juce::juce_wchar randomCharacter(float pick, float symbolPick, float symbols, bool upper)
+{
+    static const juce::String letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    static const juce::String marks = "0123456789#$%&@*+=?!<>/";
+    if (symbolPick < symbols)
+        return marks[juce::jlimit(0, marks.length() - 1, (int)(pick * (float)marks.length()))];
+    const auto c = letters[juce::jlimit(0, letters.length() - 1, (int)(pick * (float)letters.length()))];
+    return upper ? c : juce::CharacterFunctions::toLowerCase(c);
+}
+
+// Melisma: how wide the held letters are at this moment (1 = unstretched).
+float heldStretch(const CreativeEffects& e, const LyricRenderContext& c)
+{
+    if (e.melAmount <= 0.0f || !c.timed) return 1.0f;
+    const float elapsed = (float)c.elapsed;
+    const float held = elapsed - e.melOnset;
+    if (held <= 0.0f) return 1.0f;
+    const float span = c.duration > 0.0 ? juce::jmax(0.25f, (float)c.duration - e.melOnset) : 2.0f;
+    float amount = (e.melStretch - 1.0f) * e.melAmount * smooth(0.0f, 1.0f, held / span);
+    if (c.duration > 0.0 && e.melRelease > 0.0f)
+    {
+        // Snap back over the last moments of the line, with a little overshoot.
+        const float window = 0.08f + 0.3f * e.melRelease;
+        const float r = juce::jlimit(0.0f, 1.0f, (elapsed - ((float)c.duration - window)) / window);
+        amount = amount * (1.0f - smooth(0.0f, 1.0f, r)) - std::sin(r * pi) * 0.18f * e.melRelease;
+    }
+    return juce::jmax(0.6f, 1.0f + amount);
+}
+}
+
+bool active(const CrtParams& params)
+{
+    const auto& e = params.effects;
+    return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f || e.livAmount > 0.0f;
+}
+
+void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& font,
+              juce::Rectangle<float> box, const juce::AffineTransform& toImage,
+              juce::Colour colour, const Frame& frame, int seed, bool lastWord,
+              std::vector<LetterShape>* shapes)
+{
+    const auto& p = frame.params;
+    const auto& e = p.effects;
+    const auto& c = frame.context;
+    juce::GlyphArrangement arrangement;
+    arrangement.addLineOfText(font, line, 0.0f, 0.0f);
+    const int count = arrangement.getNumGlyphs();
+    if (count == 0) return;
+
+    struct Letter { juce::juce_wchar character; float left, width; bool space; int word; };
+    std::vector<Letter> letters;
+    int word = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& glyph = arrangement.getGlyph(i);
+        const bool space = glyph.isWhitespace();
+        if (space && i > 0 && !letters.back().space) ++word;
+        letters.push_back({ glyph.getCharacter(), glyph.getLeft(), glyph.getRight() - glyph.getLeft(), space, word });
+    }
+    const int lastWordIndex = letters.back().space ? word - 1 : word;
+    const float fontHeight = font.getHeight();
+    const float ascent = font.getAscent();
+    const float baseline = box.getY() + (box.getHeight() - fontHeight) * 0.5f + ascent;
+    const float elapsed = (float)c.elapsed;
+    const int cue = c.cueIndex;
+
+    // --- Melisma: which letters hold the note, and how wide they are.
+    std::vector<float> stretch((size_t)count, 1.0f);
+    if (const float held = heldStretch(e, c); held != 1.0f)
+    {
+        const int target = (int)std::lround(e.melTarget);
+        const bool everyWord = e.melWord >= 0.5f;
+        for (int w = 0; w <= lastWordIndex; ++w)
+        {
+            if (!everyWord && (!lastWord || w != lastWordIndex)) continue;
+            std::vector<int> members, vowels;
+            for (int i = 0; i < count; ++i)
+                if (!letters[(size_t)i].space && letters[(size_t)i].word == w)
+                {
+                    members.push_back(i);
+                    if (isVowel(letters[(size_t)i].character)) vowels.push_back(i);
+                }
+            if (members.empty()) continue;
+            std::vector<int> chosen;
+            if (target == 0) chosen = { vowels.empty() ? members.back() : vowels.back() };
+            else if (target == 1) chosen = vowels.empty() ? std::vector<int> { members.back() } : vowels;
+            else if (target == 2) chosen = members;
+            else chosen = { members.back() };
+            // Spread the stretch so a whole word does not get absurdly wide.
+            const float share = target == 2 ? 1.6f / (float)chosen.size()
+                              : target == 1 ? 1.0f / std::sqrt((float)chosen.size()) : 1.0f;
+            // Measured against a typical letter width, so a thin 'i' holds as
+            // visibly as a wide 'o'.
+            for (int i : chosen)
+            {
+                const float width = juce::jmax(0.001f, letters[(size_t)i].width);
+                const float added = (held - 1.0f) * share * juce::jmax(width, fontHeight * 0.5f);
+                stretch[(size_t)i] = juce::jmax(0.6f, (width + added) / width);
+            }
+        }
+    }
+
+    // Letter cells after stretching, re-centred like drawText.
+    std::vector<float> cellLeft((size_t)count);
+    float extra = 0.0f;
+    for (int i = 0; i < count; ++i)
+    {
+        cellLeft[(size_t)i] = letters[(size_t)i].left + extra;
+        extra += letters[(size_t)i].width * (stretch[(size_t)i] - 1.0f);
+    }
+    const float lineLeft = letters.front().left;
+    const float lineRight = letters.back().left + letters.back().width + extra;
+    const float shift = box.getCentreX() - (lineLeft + lineRight) * 0.5f;
+
+    // --- Ransom & Chaos: reshuffle key and font pool.
+    const int shuffleMode = (int)std::lround(e.ranShuffle);
+    const double beat = beatOf(c);
+    const int shuffle = shuffleMode == 1 ? (int)std::floor(beat / 4.0)
+                      : shuffleMode == 2 ? (int)std::floor(beat)
+                      : shuffleMode == 3 ? (int)std::floor(beat * 2.0) : 0;
+    static constexpr int fontOrder[] { 4, 5, 1, 2, 3, 0 };
+    const int builtIns = 1 + juce::roundToInt(e.ranFonts * 5.0f);
+    const int pool = builtIns + (p.customFont != nullptr ? 1 : 0);
+
+    // --- Decode order.
+    const int order = (int)std::lround(e.decOrder);
+
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& letter = letters[(size_t)i];
+        if (letter.space) continue;
+        const int letterSeed = seed * 131 + i;
+        juce::juce_wchar character = letter.character;
+        juce::Font letterFont = font;
+        float scale = 1.0f, scaleY = 1.0f, lift = 0.0f, angle = 0.0f;
+        bool scrap = false, knockout = false;
+        float scrapShade = 0.0f;
+
+        if (e.ranChaos > 0.0f && hash(letterSeed, cue * 7 + shuffle * 131 + 1) < e.ranChaos)
+        {
+            const int key = cue * 7 + shuffle * 131;
+            const int pick = juce::jlimit(0, pool - 1, (int)(hash(letterSeed, key + 2) * (float)pool));
+            auto fontParams = p;
+            fontParams.fontChoice = pick < builtIns ? fontOrder[pick] : 6;
+            scale = 1.0f + (hash(letterSeed, key + 3) - 0.5f) * 1.1f * e.ranSize;
+            lift = (hash(letterSeed, key + 4) - 0.5f) * 0.35f * fontHeight * e.ranBaseline;
+            angle = (hash(letterSeed, key + 5) - 0.5f) * 0.55f * e.ranTilt;
+            letterFont = CrtRenderer::createTextFont(fontParams, fontHeight);
+            if (hash(letterSeed, key + 6) < e.ranCase)
+                character = juce::CharacterFunctions::isUpperCase(character)
+                    ? juce::CharacterFunctions::toLowerCase(character)
+                    : juce::CharacterFunctions::toUpperCase(character);
+            scrap = hash(letterSeed, key + 7) < e.ranScraps;
+            knockout = scrap && hash(letterSeed, key + 8) < e.ranKnockout;
+            scrapShade = 0.16f + hash(letterSeed, key + 9) * 0.22f;
+        }
+
+        bool decoding = false;
+        bool decodes = false;
+        float flipPhase = 0.0f;
+        juce::juce_wchar nextCharacter = character;
+        if (e.decAmount > 0.0f && c.timed && hash(letterSeed, cue * 13 + 21) < e.decAmount)
+        {
+            decodes = true;
+            const float position = count > 1 ? (float)i / (float)(count - 1) : 0.0f;
+            const float rank = order == 1 ? 1.0f - position
+                             : order == 2 ? std::abs(position - 0.5f) * 2.0f
+                             : order == 3 ? hash(letterSeed, cue * 13 + 22) : position;
+            const float settle = e.decTime * ((1.0f - e.decStagger) + e.decStagger * rank);
+            if (elapsed < settle)
+            {
+                decoding = true;
+                const float flips = elapsed * e.decRate;
+                const int flip = (int)std::floor(flips);
+                flipPhase = flips - (float)flip;
+                const bool upper = juce::CharacterFunctions::isUpperCase(letter.character);
+                const auto randomAt = [&](int f)
+                {
+                    return randomCharacter(hash(letterSeed * 31 + f, cue + 23), hash(letterSeed * 17 + f, cue + 24),
+                                           e.decSymbols, upper);
+                };
+                character = randomAt(flip);
+                nextCharacter = randomAt(flip + 1);
+            }
+        }
+
+        // Melisma vibrato on held letters.
+        const float held = stretch[(size_t)i];
+        if (held > 1.001f && e.melVibrato > 0.0f)
+        {
+            const float wobble = std::sin(2.0f * pi * 5.5f * elapsed + (float)i * 1.7f);
+            lift += wobble * e.melVibrato * fontHeight * 0.035f * (0.6f + frame.treble);
+            scaleY *= 1.0f + 0.05f * e.melVibrato * std::sin(2.0f * pi * 6.1f * elapsed + (float)i);
+        }
+
+        const float cellWidth = letter.width * held;
+        const float centreX = cellLeft[(size_t)i] + shift + cellWidth * 0.5f;
+        const auto placement = [&](float widthScale)
+        {
+            return juce::AffineTransform::scale(widthScale * scale, scaleY * scale)
+                       .rotated(angle).translated(centreX, baseline + lift).followedBy(toImage);
+        };
+        const auto drawCharacter = [&](juce::juce_wchar ch, juce::Colour ink, float widthScale, float offsetY)
+        {
+            const juce::Graphics::ScopedSaveState save(g);
+            g.addTransform(placement(widthScale));
+            g.setFont(letterFont);
+            g.setColour(ink);
+            g.drawSingleLineText(juce::String::charToString(ch), 0, juce::roundToInt(offsetY),
+                                 juce::Justification::horizontallyCentred);
+        };
+        const juce::Rectangle<float> cell(-letter.width * 0.58f, -ascent * 1.02f, letter.width * 1.16f, fontHeight * 1.04f);
+
+        // Ransom scrap behind the letter.
+        if (scrap)
+        {
+            const juce::Graphics::ScopedSaveState save(g);
+            g.addTransform(placement(held));
+            juce::Path paper;
+            const auto jitter = [&](int k) { return (hash(letterSeed, 300 + k) - 0.5f) * 0.14f * fontHeight; };
+            paper.startNewSubPath(cell.getX() + jitter(0), cell.getY() + jitter(1));
+            paper.lineTo(cell.getRight() + jitter(2), cell.getY() + jitter(3));
+            paper.lineTo(cell.getRight() + jitter(4), cell.getBottom() + jitter(5));
+            paper.lineTo(cell.getX() + jitter(6), cell.getBottom() + jitter(7));
+            paper.closeSubPath();
+            g.setColour(knockout ? colour.withMultipliedAlpha(0.95f) : colour.withMultipliedAlpha(scrapShade));
+            g.fillPath(paper);
+        }
+
+        // Decode split-flap tile, folding while it flips.
+        if (decodes && e.decFlap > 0.0f)
+        {
+            const juce::Graphics::ScopedSaveState save(g);
+            g.addTransform(placement(held));
+            g.setColour(colour.withMultipliedAlpha(0.2f * e.decFlap));
+            g.fillRoundedRectangle(cell, fontHeight * 0.06f);
+            g.setColour(juce::Colours::black.withAlpha(0.8f * e.decFlap));
+            g.fillRect(cell.getX(), cell.getCentreY() - fontHeight * 0.012f, cell.getWidth(), fontHeight * 0.024f);
+            if (decoding) scaleY *= 1.0f - e.decFlap * 0.85f * std::sin(pi * flipPhase);
+        }
+
+        // Melisma: a held letter widens a little, then repeats across its
+        // cell like a written-out held note ("niiiight"). Vibrato ripples
+        // through the copies; Ribbon smears between them.
+        const float widen = juce::jmin(held, 1.4f);
+        const int copies = held > 1.05f ? juce::jmax(1, juce::roundToInt(held / widen)) : 1;
+        const auto drawHeld = [&](juce::Colour ink)
+        {
+            if (copies <= 1) { drawCharacter(character, ink, held, 0.0f); return; }
+            const float span = letter.width * held;
+            const float step = span / (float)copies;
+            for (int k = 0; k < copies; ++k)
+            {
+                const float x = -span * 0.5f + step * ((float)k + 0.5f);
+                const float ripple = std::sin(2.0f * pi * 5.5f * elapsed - (float)k * 0.9f) * e.melVibrato * fontHeight * 0.03f;
+                const juce::Graphics::ScopedSaveState save(g);
+                g.addTransform(juce::AffineTransform::scale(widen * scale, scaleY * scale)
+                                   .translated(x * scale, ripple).rotated(angle)
+                                   .translated(centreX, baseline + lift).followedBy(toImage));
+                g.setFont(letterFont);
+                g.setColour(ink);
+                g.drawSingleLineText(juce::String::charToString(character), 0, 0, juce::Justification::horizontallyCentred);
+            }
+            if (e.melRibbon > 0.0f)
+                for (int k = 1; k <= 5; ++k)
+                {
+                    const float t = (float)k / 6.0f;
+                    drawCharacter(character, ink.withMultipliedAlpha(e.melRibbon * 0.25f * (1.0f - t)),
+                                  widen + (held - widen) * t, 0.0f);
+                }
+        };
+
+        const auto ink = knockout ? juce::Colours::black : colour;
+        if (decoding && e.decReel > 0.0f)
+        {
+            // Reel: the strip rolls up through the letter cell.
+            const juce::Graphics::ScopedSaveState save(g);
+            g.addTransform(placement(held));
+            g.reduceClipRegion(cell.toNearestInt());
+            const int roll = juce::roundToInt(flipPhase * fontHeight * e.decReel);
+            g.setFont(letterFont);
+            g.setColour(ink);
+            g.drawSingleLineText(juce::String::charToString(character), 0, roll, juce::Justification::horizontallyCentred);
+            g.drawSingleLineText(juce::String::charToString(nextCharacter), 0, roll - juce::roundToInt(fontHeight),
+                                 juce::Justification::horizontallyCentred);
+        }
+        else
+            drawHeld(ink);
+
+        if (shapes != nullptr)
+        {
+            juce::GlyphArrangement single;
+            single.addLineOfText(letterFont, juce::String::charToString(character), 0.0f, 0.0f);
+            juce::Path outline;
+            single.createPath(outline);
+            const float half = single.getNumGlyphs() > 0 ? single.getGlyph(0).getRight() * 0.5f : 0.0f;
+            outline.applyTransform(juce::AffineTransform::translation(-half, 0.0f).followedBy(placement(held)));
+            shapes->push_back({ outline, outline.getBounds(), letterSeed + cue * 977 });
+        }
+    }
+}
+
+void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float fontHeight,
+                float alpha, const Frame& frame)
+{
+    const auto& e = frame.params.effects;
+    const auto& c = frame.context;
+    if (e.livAmount <= 0.0f || shapes.empty()) return;
+    const float elapsed = (float)c.elapsed;
+    float growth = c.timed ? smooth(0.0f, 1.0f, elapsed / e.livTime) : 1.0f;
+    float droop = 0.0f;
+    if (c.timed && c.duration > 0.0 && e.livWilt > 0.0f)
+    {
+        const float window = 0.2f + 1.0f * e.livWilt;
+        const float w = juce::jlimit(0.0f, 1.0f, (elapsed - ((float)c.duration - window)) / window);
+        growth *= 1.0f - w * e.livWilt * 0.85f;
+        droop = w * e.livWilt;
+    }
+    growth *= e.livAmount;
+    if (growth <= 0.0f) return;
+
+    const auto vineColour = juce::Colours::white.interpolatedWith(
+        juce::Colour::fromHSV(e.livHue / 360.0f, 0.75f, 1.0f, 1.0f), e.livColour).withAlpha(alpha);
+    const auto leafColour = juce::Colours::white.interpolatedWith(
+        juce::Colour::fromHSV(std::fmod(e.livHue + 15.0f, 360.0f) / 360.0f, 0.65f, 0.9f, 1.0f), e.livColour).withAlpha(alpha);
+    const auto bloomColour = juce::Colours::white.interpolatedWith(
+        juce::Colour::fromHSV(std::fmod(e.livHue + 180.0f, 360.0f) / 360.0f, 0.55f, 1.0f, 1.0f), e.livColour).withAlpha(alpha);
+    const float segment = fontHeight * (0.035f + 0.08f * e.livReach);
+    const float thickness = fontHeight * 0.022f;
+    constexpr int segments = 12;
+
+    // One tendril: a curling polyline revealed by growth, with leaves, forks
+    // and a flower at the tip once fully grown.
+    std::function<void(juce::Point<float>, float, int, float, int)> grow;
+    grow = [&](juce::Point<float> point, float heading, int seed, float visible, int depth)
+    {
+        juce::Point<float> tip = point;
+        for (int k = 0; k < segments && visible > 0.0f; ++k)
+        {
+            const float part = juce::jmin(1.0f, visible);
+            heading += e.livCurl * 0.55f * std::sin((float)k * 0.9f + hash(seed, 1) * 6.28f)
+                     + (hash(seed, 10 + k) - 0.5f) * 0.3f;
+            // Wilting pulls the heading toward the ground.
+            heading += droop * 0.35f * (std::cos(heading) > 0.0f ? 1.0f : -1.0f);
+            const juce::Point<float> next = tip + juce::Point<float>(std::cos(heading), std::sin(heading)) * segment * part;
+            const float width = thickness * (1.0f - (float)k / (float)segments) * (depth == 0 ? 1.0f : 0.7f) + 0.6f;
+            g.setColour(vineColour);
+            g.drawLine({ tip, next }, width);
+            if (part >= 1.0f && (k % 2 == 1) && hash(seed, 40 + k) < e.livLeaves)
+            {
+                const float side = hash(seed, 60 + k) < 0.5f ? -1.0f : 1.0f;
+                const float size = fontHeight * 0.035f * (0.6f + hash(seed, 80 + k));
+                juce::Path leaf;
+                leaf.addEllipse(-size, -size * 0.4f, size * 2.0f, size * 0.8f);
+                leaf.applyTransform(juce::AffineTransform::rotation(heading + side * 0.9f)
+                                        .translated(next + juce::Point<float>(std::cos(heading + side * 1.57f),
+                                                                              std::sin(heading + side * 1.57f)) * size));
+                g.setColour(leafColour);
+                g.fillPath(leaf);
+            }
+            if (depth == 0 && part >= 1.0f && hash(seed, 100 + k) < e.livBranch * 0.3f)
+                grow(next, heading + (hash(seed, 120 + k) < 0.5f ? -0.9f : 0.9f), seed * 7 + k,
+                     (visible - 1.0f) * 0.5f, 1);
+            tip = next;
+            visible -= 1.0f;
+        }
+        if (visible > -0.5f && e.livBloom > 0.0f && depth == 0)
+        {
+            const float radius = fontHeight * 0.03f * e.livBloom * (0.6f + frame.bass * 1.2f);
+            g.setColour(bloomColour);
+            for (int petal = 0; petal < 5; ++petal)
+            {
+                const float a = (float)petal * 2.0f * pi / 5.0f + hash(seed, 150) * pi;
+                g.fillEllipse(juce::Rectangle<float>(radius * 1.2f, radius * 1.2f)
+                                  .withCentre(tip + juce::Point<float>(std::cos(a), std::sin(a)) * radius));
+            }
+            g.setColour(vineColour);
+            g.fillEllipse(juce::Rectangle<float>(radius * 0.8f, radius * 0.8f).withCentre(tip));
+        }
+    };
+
+    for (const auto& shape : shapes)
+    {
+        const float wanted = e.livTendrils * 3.0f;
+        const float length = shape.outline.getLength();
+        if (length <= 0.0f) continue;
+        for (int t = 0; t < 3; ++t)
+        {
+            // Progressive: raising Tendrils adds sprouts one at a time.
+            if ((float)t + hash(shape.seed, 200 + t) >= wanted) continue;
+            const auto point = shape.outline.getPointAlongPath(hash(shape.seed, 210 + t) * length);
+            auto away = point - shape.bounds.getCentre();
+            const float heading = std::atan2(away.y, away.x) + (hash(shape.seed, 220 + t) - 0.5f) * 1.2f;
+            grow(point, heading, shape.seed * 3 + t, growth * (float)segments, 0);
+        }
+    }
+}
+}

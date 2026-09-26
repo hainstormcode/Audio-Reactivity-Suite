@@ -904,6 +904,45 @@ void checkBeatChoreography()
     require(blended.effects.beat1Target == look.effects.beat1Target, "snapshot blends never pass through other targets");
 }
 
+
+// Letter effects: Melisma, Decode, Ransom & Chaos, Living Letters.
+void checkLetterEffects()
+{
+    LyricVSTAudioProcessor processor;
+    auto base = processor.getRawCrtParams();
+    base.textBrightness = 0.8f; base.textSize = 110.0f;
+    LyricRenderContext cue;
+    cue.timed = true; cue.cueIndex = 3; cue.duration = 4.0; cue.timelineTime = 9.0;
+    const auto frame = [&](const CrtParams& p, double elapsed, double beat = 0.0)
+    {
+        auto c = cue; c.elapsed = elapsed; c.beat = beat; c.beatValid = true;
+        juce::Image image(juce::Image::ARGB, 320, 180, true);
+        juce::Graphics g(image);
+        CrtRenderer::renderSoftwareFrame(g, 320, 180, 9.0, "hold the night", p, 0.3f, 0.2f, 0.2f, 1.0f, 2, true, c);
+        return image;
+    };
+
+    auto melisma = base; melisma.effects.melAmount = 1.0f; melisma.effects.melVibrato = 0.0f;
+    require(differentPixels(frame(melisma, 0.2), frame(melisma, 3.0)) > 100, "Melisma stretches the held word over the line");
+    require(differentPixels(frame(melisma, 3.0), frame(melisma, 3.0)) == 0, "Melisma is deterministic");
+
+    auto decode = base; decode.effects.decAmount = 1.0f; decode.effects.decTime = 0.8f;
+    require(differentPixels(frame(decode, 0.10), frame(decode, 0.20)) > 50, "Decode cycles characters before landing");
+    require(differentPixels(frame(decode, 2.0), frame(decode, 2.5)) == 0, "Decoded letters stay landed");
+    auto flap = decode; flap.effects.decFlap = 1.0f;
+    require(differentPixels(frame(decode, 0.1), frame(flap, 0.1)) > 50, "Split-flap draws tiles behind the letters");
+
+    auto ransom = base; ransom.effects.ranChaos = 0.9f;
+    require(differentPixels(frame(base, 1.0), frame(ransom, 1.0)) > 200, "Ransom & Chaos cuts letters into collage type");
+    require(differentPixels(frame(ransom, 1.0, 0.5), frame(ransom, 2.0, 1.5)) == 0, "Per-line ransom stays put through the line");
+    auto shuffled = ransom; shuffled.effects.ranShuffle = 2.0f; // Every beat
+    require(differentPixels(frame(shuffled, 1.0, 0.5), frame(shuffled, 1.0, 1.5)) > 100, "Ransom reshuffles on the beat");
+
+    auto living = base; living.effects.livAmount = 1.0f;
+    require(differentPixels(frame(living, 0.05), frame(living, 1.8)) > 100, "Living Letters grow while the line holds");
+    require(differentPixels(frame(base, 1.8), frame(living, 1.8)) > 100, "Living Letters draw tendrils from the letters");
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -918,6 +957,7 @@ int main(int argc, char* argv[])
     checkStyleCombiner();
     checkRepetition();
     checkBeatChoreography();
+    checkLetterEffects();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

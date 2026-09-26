@@ -124,7 +124,11 @@ PropertyInspector::PropertyInspector()
         { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" } },
         { Page::combine, "Style mix", "Make the styles act on each other", { "layout_pose", "signal_over_materials", "ink_glow_stain" } },
         { Page::repetition, "Repetition", "Repeated lines evolve each time they return", { "rep_amount" } },
+        { Page::melisma, "Melisma", "Held notes stretch the sung word", { "mel_amount" } },
         { Page::beat, "Beat choreography", "Pulse any control on the song's beat", { "beat1_target", "beat2_target", "beat3_target", "beat4_target" } },
+        { Page::decode, "Decode", "Letters resolve like a split-flap or a terminal", { "dec_amount" } },
+        { Page::ransom, "Ransom & Chaos", "Letters break out into cutout collage type", { "ran_chaos" } },
+        { Page::living, "Living Letters", "Tendrils grow from the letters as they hold", { "liv_amount" } },
     };
     for (const auto& item : creativeItems)
     {

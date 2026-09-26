@@ -74,6 +74,9 @@ target_sources(LyricVST PRIVATE
     Source/LetterStyle.h
     Source/AudioVisual.cpp
     Source/AudioVisual.h
+    Source/TemplateManager.cpp
+    Source/TemplateManager.h
+    Source/NewcomerTour.h
     Source/LookModifiers.h
     Source/MaterialPalette.h
     Source/MaterialMath.h
@@ -214,6 +217,16 @@ if(LYRICVST_BUILD_TESTS)
     target_compile_features(LyricVSTPresetBlendChecks PRIVATE cxx_std_20)
     add_test(NAME LyricVSTPresetBlendChecks COMMAND LyricVSTPresetBlendChecks)
     set_tests_properties(LyricVSTPresetBlendChecks PROPERTIES TIMEOUT 40)
+
+    add_executable(LyricVSTTemplateChecks Tests/TemplateChecks.cpp)
+    target_include_directories(LyricVSTTemplateChecks PRIVATE
+        ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS})
+    target_link_libraries(LyricVSTTemplateChecks PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+    target_compile_features(LyricVSTTemplateChecks PRIVATE cxx_std_20)
+    add_test(NAME LyricVSTTemplateChecks COMMAND LyricVSTTemplateChecks)
+    set_tests_properties(LyricVSTTemplateChecks PROPERTIES TIMEOUT 40)
     add_executable(LyricVSTHostUndoChecks Tests/HostUndoChecks.cpp)
     target_include_directories(LyricVSTHostUndoChecks PRIVATE
         ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}

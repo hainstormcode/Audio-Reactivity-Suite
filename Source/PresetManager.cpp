@@ -24,17 +24,7 @@ void PresetManager::loadPresets()
         {
             auto xml = juce::XmlDocument::parse(file);
             if (xml != nullptr && xml->hasTagName("VisualPreset"))
-            {
-                VisualPreset p;
-                p.name = xml->getStringAttribute("name", "Unnamed");
-                for (const auto& field : PresetBlend::fields)
-                    p.*(field.presetMember) = (float)xml->getDoubleAttribute(field.presetAttribute,
-                                                                             p.*(field.presetMember));
-                for (const auto& effect : creativeEffectDefinitions)
-                    p.effects.*(effect.member) = juce::jlimit(effect.minimum, effect.maximum,
-                        (float)xml->getDoubleAttribute(effect.xmlAttribute, effect.defaultValue));
-                presets.push_back(p);
-            }
+                presets.push_back(fromXml(*xml));
         }
     }
 }
@@ -46,14 +36,7 @@ void PresetManager::savePreset(const VisualPreset& preset)
 
     auto file = dir.getChildFile(preset.name + ".xml");
 
-    juce::XmlElement xml("VisualPreset");
-    xml.setAttribute("name", preset.name);
-    for (const auto& field : PresetBlend::fields)
-        xml.setAttribute(field.presetAttribute, (double)(preset.*(field.presetMember)));
-    for (const auto& effect : creativeEffectDefinitions)
-        xml.setAttribute(effect.xmlAttribute, (double)(preset.effects.*(effect.member)));
-
-    xml.writeTo(file);
+    toXml(preset)->writeTo(file);
 
     // Add to list if not already there
     bool found = false;
@@ -99,6 +82,29 @@ VisualPreset PresetManager::getPresetByName(const juce::String& name) const
             return p;
     }
     return createDefaultPreset(name);
+}
+
+std::unique_ptr<juce::XmlElement> PresetManager::toXml(const VisualPreset& preset)
+{
+    auto xml = std::make_unique<juce::XmlElement>("VisualPreset");
+    xml->setAttribute("name", preset.name);
+    for (const auto& field : PresetBlend::fields)
+        xml->setAttribute(field.presetAttribute, (double)(preset.*(field.presetMember)));
+    for (const auto& effect : creativeEffectDefinitions)
+        xml->setAttribute(effect.xmlAttribute, (double)(preset.effects.*(effect.member)));
+    return xml;
+}
+
+VisualPreset PresetManager::fromXml(const juce::XmlElement& xml)
+{
+    VisualPreset p;
+    p.name = xml.getStringAttribute("name", "Unnamed");
+    for (const auto& field : PresetBlend::fields)
+        p.*(field.presetMember) = (float)xml.getDoubleAttribute(field.presetAttribute, p.*(field.presetMember));
+    for (const auto& effect : creativeEffectDefinitions)
+        p.effects.*(effect.member) = juce::jlimit(effect.minimum, effect.maximum,
+            (float)xml.getDoubleAttribute(effect.xmlAttribute, effect.defaultValue));
+    return p;
 }
 
 VisualPreset PresetManager::createDefaultPreset(const juce::String& name)
@@ -225,6 +231,50 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.effects.backgroundValue = 0.96f;
         builtins.push_back(p);
     }
+    // The newcomer demo's three looks.
+    {
+        // A heavy, bold CRT: big type, deep curvature, blurred backdrop, letterbox.
+        VisualPreset p;
+        p.name = "Tuff";
+        p.glow = 0.02f; p.bloom = 0.13f; p.scanlines = 0.6f; p.warp = 0.86f; p.noise = 0.0f;
+        p.chromatic = 0.07f; p.bgBrightness = 0.0f; p.textSize = 178.69f; p.opacity = 1.0f;
+        p.shake = 0.0f; p.sensitivity = 1.0f; p.textHue = 0.0f; p.textSaturation = 0.0f;
+        p.textBrightness = 0.25f; p.tracking = -0.34f; p.crtStatic = 0.3f; p.staticBrightness = 0.3f;
+        p.cameraZoom = 1.37f; p.cameraRotation = 0.0f; p.bgRotation = 112.78f; p.bgScale = 0.1f;
+        p.bgBlur = 0.78f; p.shadowOffsetX = -0.14f; p.shadowOffsetY = 6.81f; p.shadowBlur = 20.0f;
+        p.shadowBrightness = 0.59f; p.lightLeakHue = 144.16f; p.lineSpacing = 1.71f;
+        p.effects.echoAmount = 0.305f; p.effects.echoSpread = 0.223f; p.effects.gradientAngle = 237.83f;
+        p.effects.vignetteAmount = 1.0f; p.effects.letterboxAmount = 0.207f;
+        builtins.push_back(p);
+    }
+    {
+        // Clean and quiet: a readable line on a gently curved, lightly scanned screen.
+        VisualPreset p;
+        p.name = "Minimalist CRT";
+        p.glow = 0.15f; p.bloom = 0.1f; p.scanlines = 0.35f; p.warp = 0.35f; p.noise = 0.0f;
+        p.chromatic = 0.02f; p.bgBrightness = 0.0f; p.textSize = 128.0f; p.opacity = 1.0f;
+        p.shake = 0.0f; p.sensitivity = 0.6f; p.textBrightness = 0.55f; p.tracking = 1.5f;
+        p.crtStatic = 0.08f; p.staticBrightness = 0.25f; p.cameraZoom = 1.1f;
+        p.shadowOffsetX = 0.0f; p.shadowOffsetY = 3.0f; p.shadowBlur = 10.0f; p.shadowBrightness = 0.25f;
+        p.lineSpacing = 1.5f;
+        p.effects.vignetteAmount = 0.6f;
+        builtins.push_back(p);
+    }
+    {
+        // Between the two: Tuff's curvature and echo with a cooler, cleaner signal.
+        VisualPreset p;
+        p.name = "Night Signal";
+        p.glow = 0.06f; p.bloom = 0.15f; p.scanlines = 0.5f; p.warp = 0.6f; p.noise = 0.0f;
+        p.chromatic = 0.05f; p.bgBrightness = 0.0f; p.textSize = 150.0f; p.opacity = 1.0f;
+        p.sensitivity = 0.85f; p.textBrightness = 0.4f; p.textHue = 200.0f; p.textSaturation = 0.15f;
+        p.tracking = 0.5f; p.crtStatic = 0.18f; p.staticBrightness = 0.3f; p.cameraZoom = 1.2f;
+        p.bgRotation = 112.78f; p.bgScale = 0.4f; p.bgBlur = 0.5f; p.shadowOffsetY = 5.0f;
+        p.shadowBlur = 16.0f; p.shadowBrightness = 0.45f; p.lightLeak = 0.15f; p.lightLeakHue = 210.0f;
+        p.filmGrain = 0.03f; p.lineSpacing = 1.6f;
+        p.effects.echoAmount = 0.18f; p.effects.echoSpread = 0.2f;
+        p.effects.vignetteAmount = 0.85f; p.effects.letterboxAmount = 0.1f;
+        builtins.push_back(p);
+    }
     {
         auto p = creativeBase("Cut-Paper Stage");
         p.glow = p.bloom = 0.0f;
@@ -240,10 +290,23 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
     return builtins;
 }
 
+namespace { juce::File libraryOverride; }
+
+void PresetManager::setLibraryDirectoryForTesting(const juce::File& directory)
+{
+    libraryOverride = directory;
+}
+
+juce::File PresetManager::getLibraryDirectory()
+{
+    if (libraryOverride != juce::File()) return libraryOverride;
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Hainstorm").getChildFile("LyricVST");
+}
+
 juce::File PresetManager::getPresetDirectory()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("Hainstorm").getChildFile("LyricVST").getChildFile("Presets");
+    return getLibraryDirectory().getChildFile("Presets");
 }
 
 juce::File PresetManager::getPresetFile(const juce::String& name)

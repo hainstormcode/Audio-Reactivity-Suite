@@ -43,6 +43,7 @@ public:
     // Live audio for visualizations in the preview.
     std::shared_ptr<const AudioVisualFrame> getAudioVisualFrame() const { return visualFeed.snapshot(); }
     juce::AudioProcessorValueTreeState& getAPVTS() { return parameters; }
+    const juce::AudioProcessorValueTreeState& getAPVTS() const { return parameters; }
     double getAudioSampleRate() const { return getSampleRate(); }
 
     // Export lives in the processor so it remains armed when the editor is
@@ -95,6 +96,9 @@ public:
     void enterBlendSlot(int index);
     // Undoable. Removing the entered snapshot enters the new home snapshot.
     void removeSnapshot(int index);
+    // Replaces every snapshot (undoable), loads the entered one into the look
+    // layer and moves Blend. Used by templates.
+    void applyTemplateBank(PresetBlendBank bank, float blend);
     const CrtParams& getDefaultLook() const { return defaultLook; }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

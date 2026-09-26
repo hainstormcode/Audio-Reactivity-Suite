@@ -246,6 +246,28 @@ void LyricVSTAudioProcessor::removeSnapshot(int index)
     if (entered) loadLayer(look);
 }
 
+void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend)
+{
+    applyPendingContentEdit();
+    if (bank.slots.empty()) return;
+    bank.activeSlot = juce::jlimit(0, (int)bank.slots.size() - 1, bank.activeSlot);
+    const auto look = bank.slots[(size_t)bank.activeSlot].look;
+    setBlendBank(std::move(bank));
+    loadLayer(look);
+    if (auto* parameter = parameters.getParameter("preset_blend"))
+    {
+        const float value = juce::jlimit(0.0f, 1.0f, blend);
+        if (parameter->getValue() != value)
+        {
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost(value);
+            parameter->endChangeGesture();
+        }
+    }
+    // The template's own entered snapshot stays entered until Blend moves.
+    blendAtEnter = rawBlend->load();
+}
+
 int LyricVSTAudioProcessor::getHomeSnapshot() const
 {
     const auto count = (int)getBlendBank()->slots.size();

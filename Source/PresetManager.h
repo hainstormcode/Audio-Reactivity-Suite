@@ -63,9 +63,17 @@ public:
     static VisualPreset createDefaultPreset(const juce::String& name);
     static std::vector<VisualPreset> getBuiltInPresets();
 
+    // Preset file format, shared by preset files and preset banks.
+    static std::unique_ptr<juce::XmlElement> toXml(const VisualPreset& preset);
+    static VisualPreset fromXml(const juce::XmlElement& xml);
+    // ~/Library/Hainstorm/LyricVST (presets in Presets/, templates in Templates/).
+    static juce::File getLibraryDirectory();
+    static juce::File getPresetDirectory();
+    // Tests point the whole library (presets, templates) at a scratch folder.
+    static void setLibraryDirectoryForTesting(const juce::File& directory);
+
 private:
     std::vector<VisualPreset> presets;
-    juce::File getPresetDirectory();
     juce::File getPresetFile(const juce::String& name);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PresetManager)

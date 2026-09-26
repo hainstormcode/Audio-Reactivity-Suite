@@ -310,6 +310,13 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     savePresetButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
     savePresetButton.onClick = [this] { openPresetDialog(true); };
 
+    addAndMakeVisible(templatesButton);
+    templatesButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    templatesButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    templatesButton.setTooltip("Templates save and load every snapshot at once. Also: the newcomer demo and tour, and preset banks for sharing your library.");
+    templatesButton.onClick = [this] { showTemplatesMenu(); };
+    previewWelcome.onTryDemo = [this] { startNewcomerDemo(); };
+
     addAndMakeVisible(loadPresetButton);
     loadPresetButton.setButtonText("Library");
     loadPresetButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
@@ -1108,6 +1115,7 @@ void LyricVSTAudioProcessorEditor::resized()
         presetSelector.setVisible(false);
         savePresetButton.setVisible(false);
         loadPresetButton.setVisible(false);
+        templatesButton.setVisible(false);
         statusLabel.setVisible(false);
         clearTimingButton.setVisible(false);
         exportButton.setVisible(false);
@@ -1132,6 +1140,7 @@ void LyricVSTAudioProcessorEditor::resized()
         presetSelector.setVisible(false);
         savePresetButton.setVisible(false);
         loadPresetButton.setVisible(false);
+        templatesButton.setVisible(false);
         statusLabel.setVisible(false);
         exportButton.setVisible(false);
         fullscreenButton.setVisible(false);
@@ -1155,6 +1164,7 @@ void LyricVSTAudioProcessorEditor::resized()
     presetSelector.setVisible(true);
     savePresetButton.setVisible(true);
     loadPresetButton.setVisible(true);
+    templatesButton.setVisible(true);
     statusLabel.setVisible(true);
     clearTimingButton.setVisible(true);
     exportButton.setVisible(true);
@@ -1172,11 +1182,18 @@ void LyricVSTAudioProcessorEditor::resized()
     toolbar.removeFromLeft(205);
     exportButton.setBounds(toolbar.removeFromRight(122));
     toolbar.removeFromRight(12);
-    presetSelector.setBounds(toolbar.removeFromLeft(juce::jmin(250, toolbar.getWidth() - 152)));
+    presetSelector.setBounds(toolbar.removeFromLeft(juce::jmin(250, toolbar.getWidth() - 250)));
     toolbar.removeFromLeft(8);
     loadPresetButton.setBounds(toolbar.removeFromLeft(68));
     toolbar.removeFromLeft(6);
     savePresetButton.setBounds(toolbar.removeFromLeft(70));
+    toolbar.removeFromLeft(6);
+    templatesButton.setBounds(toolbar.removeFromLeft(92));
+    if (tour != nullptr)
+    {
+        tour->setBounds(getLocalBounds());
+        tour->toFront(false);
+    }
 
     if (regions.compact)
     {
@@ -1604,4 +1621,215 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
     auto look = processor.getRawCrtParams();
     PresetBlend::applyPreset(look, preset);
     processor.loadLayer(look);
+}
+
+void LyricVSTAudioProcessorEditor::showTemplatesMenu()
+{
+    juce::PopupMenu menu, load, remove;
+    menu.setLookAndFeel(&lookAndFeel);
+    const auto entries = templates.getTemplates();
+    for (size_t i = 0; i < entries.size(); ++i)
+    {
+        load.addItem(100 + (int)i, entries[i].name + (entries[i].isFactory ? "  (factory)" : ""));
+        if (!entries[i].isFactory) remove.addItem(300 + (int)i, entries[i].name);
+    }
+    menu.addItem(1, "Newcomer demo && tour");
+    menu.addItem(2, "Take the tour");
+    menu.addSeparator();
+    menu.addSubMenu("Load template", load);
+    menu.addItem(3, "Save as template...");
+    menu.addSubMenu("Delete template", remove, remove.getNumItems() > 0);
+    menu.addSeparator();
+    menu.addItem(4, "Export preset bank...");
+    menu.addItem(5, "Import preset bank...");
+    menu.addItem(6, "Show library folder");
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&templatesButton),
+        [safe, entries](int choice)
+        {
+            if (safe == nullptr || choice == 0) return;
+            if (choice == 1) safe->startNewcomerDemo();
+            else if (choice == 2) safe->startTour();
+            else if (choice == 3) safe->promptSaveTemplate();
+            else if (choice == 4) safe->exportPresetBank();
+            else if (choice == 5) safe->importPresetBank();
+            else if (choice == 6)
+            {
+                auto folder = PresetManager::getLibraryDirectory();
+                folder.createDirectory();
+                folder.revealToUser();
+            }
+            else if (choice >= 100 && choice < 100 + (int)entries.size())
+                safe->hoverHelp.showNotice(safe->templates.loadTemplate(safe->processor, entries[(size_t)(choice - 100)].name));
+            else if (choice >= 300 && choice < 300 + (int)entries.size())
+            {
+                const auto name = entries[(size_t)(choice - 300)].name;
+                safe->hoverHelp.showNotice(safe->templates.deleteTemplate(name) ? "Deleted template \"" + name + "\""
+                                                                               : "Could not delete that template");
+            }
+        });
+}
+
+void LyricVSTAudioProcessorEditor::promptSaveTemplate()
+{
+    auto* window = new juce::AlertWindow("Save template",
+        "Saves every snapshot, their transitions, Blend and the custom font. Lyrics are not included. "
+        "Snapshots that match a saved preset are stored as a link to it.",
+        juce::MessageBoxIconType::NoIcon, this);
+    window->setLookAndFeel(&lookAndFeel);
+    window->addTextEditor("name", "My template", "Template name");
+    window->addButton("Save template", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
+    {
+        if (safe == nullptr || result != 1) return;
+        const auto name = window->getTextEditorContents("name").trim();
+        if (name.isEmpty()) return;
+        safe->hoverHelp.showNotice(safe->templates.saveTemplate(safe->processor, name)
+                                       ? "Saved template \"" + juce::File::createLegalFileName(name) + "\""
+                                       : "Could not save that template");
+    }), true);
+}
+
+void LyricVSTAudioProcessorEditor::exportPresetBank()
+{
+    const auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                           .getChildFile(juce::String("My lyricVST bank") + TemplateManager::bankExtension);
+    bankChooser = std::make_unique<juce::FileChooser>("Export preset bank", start, juce::String("*") + TemplateManager::bankExtension);
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    bankChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safe](const juce::FileChooser& chooser)
+        {
+            auto file = chooser.getResult();
+            if (safe == nullptr || file == juce::File()) return;
+            if (!file.hasFileExtension(TemplateManager::bankExtension))
+                file = file.withFileExtension(TemplateManager::bankExtension);
+            safe->hoverHelp.showNotice(safe->templates.exportBank(file)
+                                           ? "Exported your presets and templates to " + file.getFileName()
+                                           : "Could not write that preset bank");
+        });
+}
+
+void LyricVSTAudioProcessorEditor::importPresetBank()
+{
+    bankChooser = std::make_unique<juce::FileChooser>("Import preset bank",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), juce::String("*") + TemplateManager::bankExtension);
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    bankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe](const juce::FileChooser& chooser)
+        {
+            const auto file = chooser.getResult();
+            if (safe == nullptr || !file.existsAsFile()) return;
+            safe->hoverHelp.showNotice(safe->templates.importBank(file));
+            safe->refreshPresetList();
+        });
+}
+
+void LyricVSTAudioProcessorEditor::startNewcomerDemo()
+{
+    hoverHelp.showNotice(templates.loadTemplate(processor, TemplateManager::newcomerDemoName));
+    auto& manager = processor.getLyricManager();
+    if (manager.getNumEvents() == 0)
+    {
+        // Give an empty project something to look at.
+        LyricManager::ScopedEdit edit(manager);
+        for (const auto& line : TemplateManager::newcomerDemoLyrics())
+            manager.addEvent(manager.getNumEvents() - 1, line);
+    }
+    lyricEditor.rebuild();
+    timeline.refreshEvents();
+    updatePreviewVisibility();
+    if (lastLyricText.isEmpty() && manager.getNumEvents() > 0)
+        crtRenderer.setLyricText(lastLyricText = manager.getEvents()[0].text);
+    startTour();
+}
+
+void LyricVSTAudioProcessorEditor::startTour()
+{
+    setTimingArmed(false);
+    const auto region = [this](int which)
+    {
+        return [this, which]
+        {
+            const auto regions = makeEditorRegions(getLocalBounds(), compactDesignPage);
+            return which == 0 ? regions.scriptCard : which == 1 ? regions.previewCard
+                 : which == 2 ? regions.inspectorCard : regions.timelineCard;
+        };
+    };
+    const auto showScript = [this] { if (compactDesignPage) { compactDesignPage = false; resized(); } };
+    const auto showDesign = [this](int page)
+    {
+        return [this, page]
+        {
+            if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) { compactDesignPage = true; resized(); }
+            inspector.showPage(page);
+        };
+    };
+    std::vector<NewcomerTour::Step> steps {
+        { "Welcome to lyricVST",
+          "The demo loaded three looks into snapshots: Tuff, Minimalist CRT and Night Signal. In a few steps you will see "
+          "how lyrics, timing, design and export fit together, and then build a look of your own. Use the arrow keys or Next.",
+          {}, {} },
+        { "1. Write the script",
+          "Every line here becomes one cue on screen. Type a line and press Return, or paste a whole verse at once. "
+          "Split words turns each word into its own cue for word-by-word videos.",
+          region(0), showScript },
+        { "2. Time it to the song",
+          "Click Start timing, press play in your DAW and tap Down Arrow as each line is sung. Cues land on the timeline, "
+          "where you can drag them, resize their edges or double-click to clear them.",
+          region(3), {} },
+        { "3. Watch it live",
+          "The preview shows exactly what you will export, reacting to your audio as it plays. Lower Preview quality if your "
+          "computer struggles: the export always renders at full quality.",
+          region(1), {} },
+        { "4. The foundations",
+          "Design holds the basic controls every look starts from. Typography sets size, brightness, glow and the typeface. "
+          "Try dragging Size and Glow now: the preview updates instantly.",
+          region(2), showDesign(1) },
+        { "Colours",
+          "Background / Foreground sets the palette every effect uses. Swap the two Values for black on white, "
+          "or raise Saturation for colour.",
+          region(2), showDesign(10) },
+        { "5. Creative Effects",
+          "Bigger ideas live here: CRT texture, Ink Bloom, Cut-Paper, Melisma, Decode, Ransom, Living Letters, beat choreography "
+          "and audio visualization. A lit dot means the effect is on in this look. Click one to open it; the back arrow returns here.",
+          region(2), showDesign(100) },
+        { "6. Snapshots",
+          "Each box is a snapshot: a complete look. Click one to edit it in Design (a blinking outline means a temporary edit). "
+          "The snapshot nearest the Blend slider is home; right-click a snapshot for presets or to remove it.",
+          [this] { return blendBar.getBounds(); }, {} },
+        { "7. Blend between looks",
+          "Automate Blend in your DAW to travel between snapshots during the song, so a chorus can melt from Tuff into Night "
+          "Signal. The dots between snapshots choose the transition: blend, weighted swipe or CRT channel.",
+          [this] { return blendBar.getBounds(); }, {} },
+        { "8. Save your work",
+          "Save as keeps one look as a preset and Library browses them. Templates saves every snapshot at once, and can export "
+          "your whole library as a preset bank to share or back up.",
+          [this] { return presetSelector.getBounds().getUnion(templatesButton.getBounds()).expanded(4); }, {} },
+        { "9. Export",
+          "Export video arms the exporter. Then bounce the song in your DAW: the video renders alongside the audio, frame-perfect, "
+          "with every effect and Blend automation.",
+          [this] { return exportButton.getBounds(); }, {} },
+        { "Now make it yours",
+          "Click snapshot 3, open Creative Effects and change one thing at a time. When you like it, save it with Save as, then "
+          "keep the whole setup with Templates > Save as template. You can replay this tour any time from Templates.",
+          {}, [this] { inspector.showPage(100); } },
+    };
+    tour = std::make_unique<NewcomerTour>(std::move(steps));
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    tour->onFinished = [safe]
+    {
+        if (safe == nullptr) return;
+        juce::MessageManager::callAsync([safe]
+        {
+            if (safe == nullptr) return;
+            safe->tour.reset();
+            safe->grabKeyboardFocus();
+        });
+    };
+    addAndMakeVisible(*tour);
+    tour->setBounds(getLocalBounds());
+    tour->start();
 }

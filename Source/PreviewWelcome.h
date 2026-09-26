@@ -30,6 +30,13 @@ public:
         addLyrics.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
         addLyrics.setTooltip("Move to the script and add your first lyric line");
         addLyrics.onClick = [this] { if (onAddLyrics) onAddLyrics(); };
+
+        addAndMakeVisible(tryDemo);
+        tryDemo.setButtonText("Try the demo");
+        tryDemo.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        tryDemo.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+        tryDemo.setTooltip("Load the newcomer demo (three example looks) and take a short guided tour");
+        tryDemo.onClick = [this] { if (onTryDemo) onTryDemo(); };
     }
 
     void paint(juce::Graphics& g) override
@@ -73,12 +80,15 @@ public:
         heading.setFont(juce::FontOptions(getWidth() < 460 ? 21.0f : 24.0f, juce::Font::bold));
         detail.setBounds(content.removeFromTop(37));
         content.removeFromTop(12);
-        addLyrics.setBounds(content.removeFromTop(32).withSizeKeepingCentre(116, 32));
+        auto buttons = content.removeFromTop(32).withSizeKeepingCentre(116 + 8 + 124, 32);
+        addLyrics.setBounds(buttons.removeFromLeft(116));
+        buttons.removeFromLeft(8);
+        tryDemo.setBounds(buttons);
     }
 
-    std::function<void()> onAddLyrics;
+    std::function<void()> onAddLyrics, onTryDemo;
 
 private:
     juce::Label heading, detail;
-    juce::TextButton addLyrics;
+    juce::TextButton addLyrics, tryDemo;
 };

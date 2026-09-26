@@ -52,7 +52,7 @@ int main(int argc, char* argv[])
         auto* parameter = processor.getAPVTS().getParameter("render_scale");
         parameter->setValueNotifyingHost(parameter->convertTo0to1(quality));
     }
-    else if (scenario != "empty")
+    else if (scenario != "empty" && !scenario.startsWith("tour"))
     {
         const juce::StringArray lines {
             "We turn the static", "into something golden", "Let the city disappear",
@@ -92,6 +92,26 @@ int main(int argc, char* argv[])
     editor.setSize(width, height);
     editor.resized();
     editor.timerCallback();
+
+    // "tour", "tour-3", ...: start the newcomer demo from the empty-project
+    // welcome and advance the tour that many steps.
+    if (scenario.startsWith("tour"))
+    {
+        const std::function<juce::Button*(juce::Component&, const juce::String&)> findButton =
+            [&](juce::Component& root, const juce::String& text) -> juce::Button*
+        {
+            if (auto* button = dynamic_cast<juce::TextButton*>(&root); button != nullptr && button->getButtonText() == text && button->isVisible())
+                return button;
+            for (auto* child : root.getChildren())
+                if (auto* found = findButton(*child, text)) return found;
+            return nullptr;
+        };
+        if (auto* demo = findButton(editor, "Try the demo")) demo->onClick();
+        const int steps = scenario.fromFirstOccurrenceOf("-", false, false).getIntValue();
+        for (int i = 0; i < steps; ++i)
+            if (auto* next = findButton(editor, "Next")) next->onClick();
+        editor.timerCallback();
+    }
 
     const juce::StringArray styleScenarios { "minimal", "afterhours", "neon", "silver", "golden", "ink", "paper", "palette" };
     const juce::StringArray styleNames { "Soft Minimal", "Afterhours", "Neon Pulse", "Silver Screen", "Golden Hour", "Ink Bloom", "Cut-Paper Stage", "Cut-Paper Stage" };

@@ -34,6 +34,9 @@ public:
         setColour(juce::PopupMenu::headerTextColourId, LyricTheme::muted);
         setColour(juce::PopupMenu::highlightedBackgroundColourId, LyricTheme::accent.withAlpha(0.24f));
         setColour(juce::PopupMenu::highlightedTextColourId, LyricTheme::text);
+        setColour(juce::AlertWindow::backgroundColourId, LyricTheme::panel);
+        setColour(juce::AlertWindow::textColourId, LyricTheme::text);
+        setColour(juce::AlertWindow::outlineColourId, LyricTheme::border);
         setColour(juce::TooltipWindow::backgroundColourId, LyricTheme::elevated);
         setColour(juce::TooltipWindow::textColourId, LyricTheme::text);
         setColour(juce::TooltipWindow::outlineColourId, LyricTheme::border);

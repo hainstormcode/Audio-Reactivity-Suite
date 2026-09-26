@@ -10,6 +10,8 @@
 #include "LyricLookAndFeel.h"
 #include "PreviewWelcome.h"
 #include "HoverHelp.h"
+#include "TemplateManager.h"
+#include "NewcomerTour.h"
 #include "PresetBlendBar.h"
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
@@ -87,6 +89,17 @@ private:
     juce::TextButton savePresetButton{"Save"};
     juce::TextButton loadPresetButton{"Load"};
     std::unique_ptr<juce::Component> presetOverlay;
+    // Templates (all snapshots), preset banks and the newcomer demo/tour.
+    TemplateManager templates { presetManager };
+    juce::TextButton templatesButton { "Templates" };
+    std::unique_ptr<NewcomerTour> tour;
+    std::unique_ptr<juce::FileChooser> bankChooser;
+    void showTemplatesMenu();
+    void promptSaveTemplate();
+    void exportPresetBank();
+    void importPresetBank();
+    void startNewcomerDemo();
+    void startTour();
 
     juce::Label statusLabel;
     

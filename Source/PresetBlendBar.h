@@ -21,9 +21,21 @@ public:
         slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
         slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
-        slider.setTooltip("Automate Blend in your DAW to travel through the snapshots from left to right. Snapshot nodes choose how each pair transitions. Click a snapshot to edit it in Design; moving Blend returns to the first snapshot.");
+        slider.setTooltip("Automate Blend in your DAW to travel through the snapshots from left to right. The small circles below mark each snapshot: click one to set Blend exactly there. Snapshot nodes choose how each pair transitions. Click a snapshot to edit it in Design.");
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             processor.getAPVTS(), "preset_blend", slider);
+        addAndMakeVisible(marks);
+        marks.slider = &slider;
+        marks.onPick = [this](int index, int count)
+        {
+            // Exactly the snapshot's own position; the slider never snaps.
+            auto* parameter = processor.getAPVTS().getParameter("preset_blend");
+            if (parameter == nullptr) return;
+            const float value = count > 1 ? (float)index / (float)(count - 1) : 0.0f;
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+            parameter->endChangeGesture();
+        };
         addAndMakeVisible(viewport);
         viewport.setViewedComponent(&strip, false);
         viewport.setScrollBarsShown(false, true);
@@ -50,7 +62,9 @@ public:
     {
         auto bounds = getLocalBounds();
         label.setBounds(bounds.removeFromLeft(46).withHeight(32));
-        slider.setBounds(bounds.removeFromLeft(getWidth() < 1000 ? 140 : 180).withHeight(32));
+        const auto sliderArea = bounds.removeFromLeft(getWidth() < 1000 ? 140 : 180);
+        slider.setBounds(sliderArea.withHeight(26));
+        marks.setBounds(sliderArea.withTrimmedTop(24).withHeight(juce::jmax(12, sliderArea.getHeight() - 24)));
         bounds.removeFromLeft(18);
         viewport.setBounds(bounds);
         // The + button follows the rightmost snapshot and scrolls with it.
@@ -98,6 +112,71 @@ private:
             g.setColour(LyricTheme::accent.withAlpha(lit ? 1.0f : 0.25f));
             g.drawRoundedRectangle(bounds, juce::jmin(7.0f, bounds.getHeight() * 0.24f), 1.5f);
             g.fillRoundedRectangle(juce::Rectangle<float>(18.0f, 2.0f).withCentre({ bounds.getCentreX(), bounds.getBottom() - 3.0f }), 1.0f);
+        }
+    };
+
+    // One small circle under the Blend slider per snapshot, at exactly that
+    // snapshot's Blend position. Clicking one moves Blend there; the slider
+    // itself stays free (no magnetism).
+    class SnapshotMarks final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        juce::Slider* slider = nullptr;
+        int count = 0;
+        std::function<void(int, int)> onPick;
+
+        SnapshotMarks() { setTitle("Snapshot positions"); }
+
+        float xFor(int index) const
+        {
+            if (slider == nullptr) return 0.0f;
+            const double value = count > 1 ? (double)index / (double)(count - 1) : 0.0;
+            // The slider's own mapping, so each circle sits under the thumb's
+            // position for that value, then into this component's space.
+            return (float)slider->getPositionOfValue(value) + (float)(slider->getX() - getX());
+        }
+
+        int indexAt(juce::Point<int> p) const
+        {
+            for (int i = 0; i < count; ++i)
+                if (std::abs((float)p.x - xFor(i)) <= 7.0f) return i;
+            return -1;
+        }
+
+        void paint(juce::Graphics& g) override
+        {
+            const float y = (float)getHeight() * 0.5f;
+            for (int i = 0; i < count; ++i)
+            {
+                const bool over = i == hovered;
+                const float size = over ? 9.0f : 6.0f;
+                const auto circle = juce::Rectangle<float>(size, size).withCentre({ xFor(i), y });
+                g.setColour(over ? LyricTheme::accent : LyricTheme::muted.withAlpha(0.8f));
+                g.fillEllipse(circle);
+            }
+        }
+
+        void mouseMove(const juce::MouseEvent& e) override { setHovered(indexAt(e.getPosition())); }
+        void mouseExit(const juce::MouseEvent&) override { setHovered(-1); }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            const int index = indexAt(e.getPosition());
+            if (index >= 0 && onPick) onPick(index, count);
+        }
+        juce::String getTooltipFor(int index) const
+        {
+            return "Go to snapshot " + juce::String(index + 1) + " exactly";
+        }
+
+    private:
+        int hovered = -1;
+        void setHovered(int index)
+        {
+            if (index == hovered) return;
+            hovered = index;
+            setMouseCursor(index >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+            setTooltip(index >= 0 ? getTooltipFor(index) : juce::String());
+            repaint();
         }
     };
 
@@ -160,6 +239,8 @@ private:
                 }
             }
             add.setEnabled(bank->slots.size() < PresetBlendBank::maximumSlots);
+            marks.count = (int)bank->slots.size();
+            marks.repaint();
             if (onSlotWarning) onSlotWarning(bank->slots.size() >= 6);
             resized();
         }
@@ -265,6 +346,7 @@ private:
     PresetManager& presets;
     juce::Label label;
     juce::Slider slider;
+    SnapshotMarks marks;
     juce::Component strip;
     juce::Viewport viewport;
     juce::TextButton add { "+" };

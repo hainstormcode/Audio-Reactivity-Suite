@@ -699,7 +699,7 @@ void CrtRenderer::drawPlainLyrics(juce::Graphics& g, const juce::String& text, i
 
         // Handle line spacing for multiline text
         auto lines = juce::StringArray::fromLines(text);
-        if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
+        if (lines.size() > 1)
         {
             float totalHeight = fontSize * params.lineSpacing * (float)lines.size();
             float startY = (float)height * 0.5f - totalHeight * 0.5f;
@@ -895,7 +895,7 @@ static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce
     struct Point { float x = 0, y = 0; };
     std::vector<Point> tokens;
     auto lines = juce::StringArray::fromLines(text);
-    const bool spaced = lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f;
+    const bool spaced = lines.size() > 1;
     if (!spaced) lines = juce::StringArray(text);
     const float lineH = fontSize * params.lineSpacing;
     const float startY = (float)height * 0.5f - lineH * (float)lines.size() * 0.5f;
@@ -991,7 +991,7 @@ static void drawStyledLyrics(juce::Graphics& g, int width, int height, const juc
     const auto font = CrtRenderer::createTextFont(params, fontSize);
     const auto colour = juce::Colours::white.withAlpha(alpha);
     auto lines = juce::StringArray::fromLines(text);
-    if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
+    if (lines.size() > 1)
     {
         const float lineH = fontSize * params.lineSpacing;
         const float startY = (float)height * 0.5f - lineH * (float)lines.size() * 0.5f;
@@ -1011,8 +1011,48 @@ static void drawStyledLyrics(juce::Graphics& g, int width, int height, const juc
 }
 
 // Renders one look (no blend bank) to a new opaque image.
+// Typography > Auto wrap: long lines break onto rows that fit 80% of the
+// visible frame width, and the type shrinks if the rows still do not fit, as
+// on the Cut-Paper stage. A line that already fits is left untouched.
+static juce::String wrapToFrame(const juce::String& text, CrtParams& params, int width, int height)
+{
+    if (params.effects.autoWrap < 0.5f || text.trim().isEmpty()) return text;
+    const float zoom = juce::jmax(1.0f, params.cameraZoom);
+    const float available = (float)width * 0.8f / zoom;
+    const float fontSize = params.textSize * ((float)height / 700.0f);
+    const auto font = CrtRenderer::createTextFont(params, fontSize);
+    const auto widthOf = [&font](const juce::String& s) { return juce::GlyphArrangement::getStringWidth(font, s); };
+    juce::StringArray rows;
+    float widest = 0.0f;
+    for (const auto& line : juce::StringArray::fromLines(text))
+    {
+        auto words = juce::StringArray::fromTokens(line, " \t", "");
+        words.removeEmptyStrings();
+        juce::String row;
+        for (const auto& word : words)
+        {
+            const auto candidate = row.isEmpty() ? word : row + " " + word;
+            if (row.isNotEmpty() && widthOf(candidate) > available)
+            {
+                rows.add(row);
+                widest = juce::jmax(widest, widthOf(row));
+                row = word;
+            }
+            else
+                row = candidate;
+        }
+        rows.add(row);
+        widest = juce::jmax(widest, widthOf(row));
+    }
+    const float lineHeight = fontSize * juce::jmax(0.5f, params.lineSpacing);
+    const float fit = juce::jmin(1.0f, available / juce::jmax(1.0f, widest),
+                                 (float)height * 0.63f / zoom / juce::jmax(1.0f, lineHeight * (float)rows.size()));
+    params.textSize *= fit;
+    return rows.size() > 1 || fit < 1.0f ? rows.joinIntoString("\n") : text;
+}
+
 juce::Image CrtRenderer::renderLookImage(int width, int height,
-                                         double timeSeconds, const juce::String& text,
+                                         double timeSeconds, const juce::String& cueText,
                                          const CrtParams& lookParams,
                                          float bass, float mid, float treble,
                                          float previewQuality,
@@ -1023,7 +1063,10 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     // Look modifiers (repetition, beat choreography) adjust this look's
     // numbers for this frame only; host parameters are never touched.
     CrtParams params = lookParams;
+    // Bypassed Creative Effects are muted first (their modifiers included).
+    applyBypass(params);
     LookModifiers::apply(params, context);
+    const juce::String text = wrapToFrame(cueText, params, width, height);
     // Effects combine automatically as soon as they are both on (the old
     // Style mix controls are retired): Cut-Paper poses the CRT lyric in step
     // with its paper, so partial blends line up; the CRT texture reaches the
@@ -1158,7 +1201,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     sg.setFont(createTextFont(params, fontSize));
                     sg.setColour(juce::Colours::white.withAlpha(params.shadowBrightness));
                     auto lines = juce::StringArray::fromLines(text);
-                    if (lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f)
+                    if (lines.size() > 1)
                     {
                         float totalHeight = fontSize * params.lineSpacing * (float)lines.size();
                         float startY = (float)height * 0.5f - totalHeight * 0.5f;

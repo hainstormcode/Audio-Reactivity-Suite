@@ -307,6 +307,38 @@ void checkMelismaTiming()
     require(differentPixels(frame(melisma, 3.6), frame(ribbon, 3.6)) > 20, "Melisma ribbon is visible");
 }
 
+void checkBypass()
+{
+    // A bypassed effect renders as if it were off, while its settings stay.
+    LyricRenderContext cue;
+    cue.timed = true; cue.cueIndex = 1; cue.elapsed = 1.0; cue.timelineTime = 11.0; cue.duration = 3.0;
+    const auto frame = [&](const CrtParams& p)
+    {
+        juce::Image image(juce::Image::ARGB, 240, 135, true);
+        juce::Graphics g(image);
+        CrtRenderer::renderSoftwareFrame(g, 240, 135, 11.0, "hold the night", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, cue);
+        return image;
+    };
+    const auto base = cleanParams();
+    struct Case { const char* name; void (*on)(CrtParams&); float CreativeEffects::* bypass; };
+    const Case cases[] {
+        { "Watercolor", [](CrtParams& p) { p.effects.inkAmount = 1.0f; }, &CreativeEffects::bypInk },
+        { "Cut-Paper", [](CrtParams& p) { p.effects.cutAmount = 1.0f; }, &CreativeEffects::bypCut },
+        { "Ransom", [](CrtParams& p) { p.effects.ranChaos = 1.0f; }, &CreativeEffects::bypRan },
+        { "CRT texture", [](CrtParams& p) { p.scanlines = 0.8f; p.warp = 0.6f; }, &CreativeEffects::bypCrt },
+        { "Prism & echo", [](CrtParams& p) { p.effects.prismAmount = 0.6f; p.effects.echoAmount = 0.5f; }, &CreativeEffects::bypPrism },
+    };
+    for (const auto& c : cases)
+    {
+        auto on = base;
+        c.on(on);
+        auto bypassed = on;
+        bypassed.effects.*(c.bypass) = 1.0f;
+        require(differentPixels(frame(on), frame(base)) > 20, std::string(c.name) + " shows when on");
+        require(differentPixels(frame(bypassed), frame(base)) == 0, std::string(c.name) + " is silent when bypassed");
+    }
+}
+
 void checkBackgroundControls()
 {
     // Background Rotation / Scale / Blur shape the backdrop: the lyric shadow
@@ -1149,6 +1181,7 @@ int main(int argc, char* argv[])
     checkBackgroundControls();
     checkMaterialCompatibility();
     checkMelismaTiming();
+    checkBypass();
     checkRepetition();
     checkBeatChoreography();
     checkLetterEffects();

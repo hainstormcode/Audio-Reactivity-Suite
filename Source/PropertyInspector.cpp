@@ -5,24 +5,92 @@
 #include "LookModifiers.h"
 
 // A Creative Effects list row: status dot, name, one-line description, chevron.
+// The dot on a Creative Effects row: lit when the effect is on, hollow when
+// it is bypassed. Hover highlights it; a click toggles the bypass without
+// changing any of the effect's settings.
+class BypassDot final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    std::function<bool()> isActive, isBypassed;
+    std::function<void()> onToggle;
+    juce::String effectName;
+
+    BypassDot()
+    {
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        setTitle("Bypass");
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const bool bypassed = isBypassed && isBypassed();
+        const bool active = isActive && isActive();
+        const auto centre = getLocalBounds().toFloat().getCentre();
+        if (isMouseOver(true))
+        {
+            g.setColour(LyricTheme::accent.withAlpha(isMouseButtonDown() ? 0.4f : 0.22f));
+            g.fillEllipse(juce::Rectangle<float>(18.0f, 18.0f).withCentre(centre));
+        }
+        const auto dot = juce::Rectangle<float>(8.0f, 8.0f).withCentre(centre);
+        if (bypassed)
+        {
+            g.setColour(active ? LyricTheme::accent.withAlpha(0.8f) : LyricTheme::muted);
+            g.drawEllipse(dot.reduced(0.5f), 1.4f);
+        }
+        else
+        {
+            g.setColour(active ? LyricTheme::accent : LyricTheme::border);
+            g.fillEllipse(dot);
+        }
+    }
+
+    juce::String getTooltip() override
+    {
+        return (isBypassed && isBypassed() ? "Bypassed. Click to turn " : "Click to bypass ")
+             + effectName + (isBypassed && isBypassed() ? " back on." : " (its settings stay as they are).");
+    }
+
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
+    void mouseDown(const juce::MouseEvent&) override { repaint(); }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        repaint();
+        if (getLocalBounds().contains(e.getPosition()) && onToggle) onToggle();
+    }
+};
+
 class PropertyInspector::CreativeRow final : public juce::Button
 {
 public:
-    CreativeRow(const CreativeItem& source, std::function<bool()> activeState)
-        : juce::Button(source.name), item(source), isActive(std::move(activeState))
+    CreativeRow(const CreativeItem& source, std::function<bool()> activeState, std::function<bool()> bypassState,
+                std::function<void()> toggleBypass)
+        : juce::Button(source.name), item(source), isActive(std::move(activeState)), isBypassed(std::move(bypassState))
     {
         setTitle(juce::String("Creative effect: ") + source.name);
         setTooltip(juce::String(source.name) + ": " + source.blurb + ". Click to edit.");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        dot.isActive = isActive;
+        dot.isBypassed = isBypassed;
+        dot.effectName = source.name;
+        dot.onToggle = [this, toggle = std::move(toggleBypass)] { toggle(); refresh(); };
+        addAndMakeVisible(dot);
     }
 
     bool refresh()
     {
-        const bool now = isActive();
-        if (now == lit) return false;
-        lit = now;
+        const int now = (isActive() ? 1 : 0) + (isBypassed() ? 2 : 0);
+        if (now == state) return false;
+        state = now;
         repaint();
+        dot.repaint();
         return true;
+    }
+
+    void resized() override
+    {
+        // Centred on the dot column the row paints around (see paintButton).
+        dot.setBounds(juce::Rectangle<int>(24, 24).withCentre({ 16, getHeight() / 2 }));
     }
 
     void paintButton(juce::Graphics& g, bool over, bool down) override
@@ -33,9 +101,7 @@ public:
         g.setColour(over ? LyricTheme::accent.withAlpha(0.55f) : LyricTheme::borderSoft);
         g.drawRoundedRectangle(bounds.reduced(0.5f), 7.0f, 1.0f);
         auto content = bounds.reduced(10.0f, 6.0f);
-        const auto dot = content.removeFromLeft(10.0f).withSizeKeepingCentre(7.0f, 7.0f);
-        g.setColour(lit ? LyricTheme::accent : LyricTheme::border);
-        g.fillEllipse(dot);
+        content.removeFromLeft(10.0f); // The bypass dot (a child) sits here.
         content.removeFromLeft(8.0f);
         const auto chevronArea = content.removeFromRight(14.0f);
         juce::Path chevron;
@@ -45,9 +111,11 @@ public:
         chevron.lineTo(c.x - 2.5f, c.y + 5.0f);
         g.setColour(over ? LyricTheme::text : LyricTheme::muted);
         g.strokePath(chevron, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(LyricTheme::text);
+        const bool bypassed = isBypassed();
+        g.setColour(bypassed ? LyricTheme::muted : LyricTheme::text);
         g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
-        g.drawText(item.name, content.removeFromTop(content.getHeight() * 0.5f), juce::Justification::bottomLeft, true);
+        g.drawText(item.name + juce::String(bypassed ? "  (bypassed)" : ""),
+                   content.removeFromTop(content.getHeight() * 0.5f), juce::Justification::bottomLeft, true);
         g.setColour(LyricTheme::muted);
         g.setFont(juce::FontOptions(10.5f));
         g.drawText(item.blurb, content, juce::Justification::topLeft, true);
@@ -55,8 +123,9 @@ public:
 
 private:
     const CreativeItem& item;
-    std::function<bool()> isActive;
-    bool lit = false;
+    std::function<bool()> isActive, isBypassed;
+    BypassDot dot;
+    int state = -1;
 };
 
 // "< Creative Effects" link shown above an effect's controls.
@@ -118,17 +187,17 @@ PropertyInspector::PropertyInspector()
     // The Creative Effects landing list. Each effect keeps its own page; the
     // list shows which ones are active in the current look.
     creativeItems = {
-        { Page::crt, "CRT texture", "Scanlines, curvature, noise and static", { "scanlines", "warp", "noise", "crt_static", "chromatic" } },
-        { Page::ink, "Watercolor", "Wet paint that soaks into paper", { "ink_amount" } },
-        { Page::cutPaper, "Cut-Paper Stage", "Posed paper cutouts with stop-motion", { "cut_amount" } },
-        { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" } },
-        { Page::repetition, "Repetition", "Repeated lines evolve each time they return", { "rep_amount" } },
-        { Page::melisma, "Melisma", "Held notes stretch the sung word", { "mel_amount" } },
-        { Page::beat, "Beat choreography", "Pulse any control on the song's beat", { "beat1_target", "beat2_target", "beat3_target", "beat4_target" } },
-        { Page::decode, "Decode", "Letters resolve like a split-flap or a terminal", { "dec_amount" } },
-        { Page::ransom, "Ransom & Chaos", "Letters break out into cutout collage type", { "ran_chaos" } },
-        { Page::living, "Living Letters", "Tendrils grow from the letters as they hold", { "liv_amount" } },
-        { Page::audioViz, "Audio visualization", "Oscilloscope, colour-coded waveform and loudness art", { "sc_amount", "wf_amount", "lu_amount" } },
+        { Page::crt, "CRT texture", "Scanlines, curvature, noise and static", { "scanlines", "warp", "noise", "crt_static", "chromatic" }, "byp_crt" },
+        { Page::ink, "Watercolor", "Wet paint that soaks into paper", { "ink_amount" }, "byp_ink" },
+        { Page::cutPaper, "Cut-Paper Stage", "Posed paper cutouts with stop-motion", { "cut_amount" }, "byp_cut" },
+        { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" }, "byp_prism" },
+        { Page::repetition, "Repetition", "Repeated lines evolve each time they return", { "rep_amount" }, "byp_rep" },
+        { Page::melisma, "Melisma", "Held notes stretch the sung word", { "mel_amount" }, "byp_mel" },
+        { Page::beat, "Beat choreography", "Pulse any control on the song's beat", { "beat1_target", "beat2_target", "beat3_target", "beat4_target" }, "byp_beat" },
+        { Page::decode, "Decode", "Letters resolve like a split-flap or a terminal", { "dec_amount" }, "byp_dec" },
+        { Page::ransom, "Ransom & Chaos", "Letters break out into cutout collage type", { "ran_chaos" }, "byp_ran" },
+        { Page::living, "Living Letters", "Tendrils grow from the letters as they hold", { "liv_amount" }, "byp_liv" },
+        { Page::audioViz, "Audio visualization", "Oscilloscope, colour-coded waveform and loudness art", { "sc_amount", "wf_amount", "lu_amount" }, "byp_viz" },
     };
     for (const auto& item : creativeItems)
     {
@@ -137,7 +206,9 @@ PropertyInspector::PropertyInspector()
             for (const auto& id : ids)
                 if (std::abs(controlValue(id)) > 0.005f) return true;
             return false;
-        });
+        },
+        [this, id = juce::String(item.bypassId)] { return isBypassed(id); },
+        [this, id = juce::String(item.bypassId)] { toggleBypass(id); });
         row->onClick = [this, page = item.page] { showPage((int)page); };
         addChildComponent(row.get());
         creativeRows.push_back(std::move(row));
@@ -217,8 +288,10 @@ PropertyInspector::PropertyInspector()
                         : effect.page == CreativeEffectPage::decode ? Page::decode
                         : effect.page == CreativeEffectPage::ransom ? Page::ransom
                         : effect.page == CreativeEffectPage::living ? Page::living
-                        : effect.page == CreativeEffectPage::audioViz ? Page::audioViz : Page::atmosphere;
-        if (LookModifiers::retired(effect.id)) continue;
+                        : effect.page == CreativeEffectPage::audioViz ? Page::audioViz
+                        : effect.page == CreativeEffectPage::typography ? Page::type : Page::atmosphere;
+        // Retired controls are hidden; bypass switches live on the list's dots.
+        if (LookModifiers::retired(effect.id) || juce::String(effect.id).startsWith("byp_")) continue;
         if (effect.unit == CreativeEffectUnit::choice || effect.unit == CreativeEffectUnit::toggle)
             addChoice(page, effect);
         else
@@ -508,6 +581,7 @@ void PropertyInspector::addFontSelector(Page page, const juce::String& paramId,
 
 void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
 {
+    parameters = &apvts;
     for (auto& entry : sliders)
     {
         if (auto* parameter = apvts.getParameter(entry->paramId))
@@ -679,6 +753,25 @@ const PropertyInspector::CreativeItem* PropertyInspector::creativeItemFor(Page p
     return nullptr;
 }
 
+bool PropertyInspector::isBypassed(const juce::String& bypassId) const
+{
+    if (parameters == nullptr) return false;
+    const auto* value = parameters->getRawParameterValue(bypassId);
+    return value != nullptr && value->load() >= 0.5f;
+}
+
+void PropertyInspector::toggleBypass(const juce::String& bypassId)
+{
+    if (parameters == nullptr) return;
+    if (auto* parameter = parameters->getParameter(bypassId))
+    {
+        // One host gesture: undoable, and recorded in the edited snapshot.
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(isBypassed(bypassId) ? 0.0f : 1.0f);
+        parameter->endChangeGesture();
+    }
+}
+
 float PropertyInspector::controlValue(const juce::String& paramId) const
 {
     for (const auto& entry : sliders)
@@ -753,7 +846,7 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::palette: return "Colours shared by every effect. Value: 0% black, 100% white (at zero Saturation).";
         case Page::cutPaper: return "Cut, layer and pose each word. Record cue timing for a stop-motion slide and tumble.";
         case Page::combine: return "Make the styles act on each other. All mixes are continuous, so snapshots blend between them.";
-        case Page::creativeHub: return "Pick an effect to edit it. A lit dot means the effect is active in this look.";
+        case Page::creativeHub: return "Pick an effect to edit it. A lit dot means the effect is active in this look; click a dot to bypass the effect without changing its settings.";
         case Page::repetition: return "Repeated lines evolve each time they return, counted from the script (earlier lines do not need to have played). Single-word repeats are ignored unless enabled.";
         case Page::melisma: return "Held notes stretch the sung word. Record cue timing: a long cue on a short word holds the note.";
         case Page::beat: return "Pulse any control on the DAW's beat. Choose a target, depth, rate and pulse curve.";

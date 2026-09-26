@@ -78,6 +78,12 @@ struct CreativeEffects
     float beat3Attack = 0.08f, beat3Curve = 0.6f, beat3Offset = 0.0f;
     float beat4Target = 0.0f, beat4Depth = 0.5f, beat4Rate = 3.0f, beat4Triplet = 0.0f;
     float beat4Attack = 0.08f, beat4Curve = 0.6f, beat4Offset = 0.0f;
+    // Typography: wrap long lines to fit the frame (as Cut-Paper does).
+    float autoWrap = 1.0f;
+    // Bypass switches (the dots on the Creative Effects list): 1 mutes an
+    // effect without touching its settings. Continuous, so snapshots fade.
+    float bypCrt = 0.0f, bypInk = 0.0f, bypCut = 0.0f, bypPrism = 0.0f, bypRep = 0.0f, bypMel = 0.0f;
+    float bypBeat = 0.0f, bypDec = 0.0f, bypRan = 0.0f, bypLiv = 0.0f, bypViz = 0.0f;
 
     bool operator==(const CreativeEffects&) const = default;
 };
@@ -97,7 +103,8 @@ enum class CreativeEffectPage
     decode,
     ransom,
     living,
-    audioViz
+    audioViz,
+    typography
 };
 
 enum class CreativeEffectUnit
@@ -573,4 +580,53 @@ inline constexpr auto creativeEffectDefinitions = std::to_array<CreativeEffectDe
     { "lu_colour", "Colour", "lu_colour", CreativeEffectPage::audioViz, "",
       "0%: lyric colour. 100%: fully in the hue above.",
       0.0f, 1.0f, 0.6f, CreativeEffectUnit::percent, &CreativeEffects::luColour },
+    // --- Typography ---------------------------------------------------------
+    { "auto_wrap", "Auto wrap", "auto_wrap", CreativeEffectPage::typography, "LAYOUT",
+      "Break long lines onto several rows that fit the frame, and shrink the type if they still do not, like Cut-Paper Stage. Off keeps each script line on one row.",
+      0.0f, 1.0f, 1.0f, CreativeEffectUnit::toggle, &CreativeEffects::autoWrap },
+    // --- Bypass (the dots on the Creative Effects list) -----------------------
+    { "byp_crt", "Bypass CRT texture", "byp_crt", CreativeEffectPage::typography, "",
+      "Mute CRT texture without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypCrt },
+    { "byp_ink", "Bypass Watercolor", "byp_ink", CreativeEffectPage::ink, "",
+      "Mute Watercolor without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypInk },
+    { "byp_cut", "Bypass Cut-Paper Stage", "byp_cut", CreativeEffectPage::cutPaper, "",
+      "Mute Cut-Paper Stage without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypCut },
+    { "byp_prism", "Bypass Prism & echo", "byp_prism", CreativeEffectPage::prism, "",
+      "Mute Prism & echo without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypPrism },
+    { "byp_rep", "Bypass Repetition", "byp_rep", CreativeEffectPage::repetition, "",
+      "Mute Repetition without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypRep },
+    { "byp_mel", "Bypass Melisma", "byp_mel", CreativeEffectPage::melisma, "",
+      "Mute Melisma without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypMel },
+    { "byp_beat", "Bypass Beat choreography", "byp_beat", CreativeEffectPage::beat, "",
+      "Mute Beat choreography without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypBeat },
+    { "byp_dec", "Bypass Decode", "byp_dec", CreativeEffectPage::decode, "",
+      "Mute Decode without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypDec },
+    { "byp_ran", "Bypass Ransom & Chaos", "byp_ran", CreativeEffectPage::ransom, "",
+      "Mute Ransom & Chaos without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypRan },
+    { "byp_liv", "Bypass Living Letters", "byp_liv", CreativeEffectPage::living, "",
+      "Mute Living Letters without changing its settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypLiv },
+    { "byp_viz", "Bypass Audio visualization", "byp_viz", CreativeEffectPage::audioViz, "",
+      "Mute the audio visualizations without changing their settings.", 0.0f, 1.0f, 0.0f, CreativeEffectUnit::toggle, &CreativeEffects::bypViz },
 });
+
+// Applies the bypass switches: each muted effect's strength is scaled toward
+// zero (continuously, so a snapshot blend fades it). Settings stay as set.
+template <typename Params>
+inline void applyBypass(Params& p)
+{
+    auto& e = p.effects;
+    const auto keep = [](float bypass) { return 1.0f - (bypass < 0.0f ? 0.0f : bypass > 1.0f ? 1.0f : bypass); };
+    const float crt = keep(e.bypCrt);
+    p.scanlines *= crt; p.warp *= crt; p.noise *= crt; p.crtStatic *= crt; p.chromatic *= crt;
+    e.inkAmount *= keep(e.bypInk);
+    e.cutAmount *= keep(e.bypCut);
+    e.prismAmount *= keep(e.bypPrism); e.echoAmount *= keep(e.bypPrism);
+    e.repAmount *= keep(e.bypRep);
+    e.melAmount *= keep(e.bypMel);
+    e.beatAmount *= keep(e.bypBeat);
+    e.decAmount *= keep(e.bypDec);
+    e.ranChaos *= keep(e.bypRan);
+    e.livAmount *= keep(e.bypLiv);
+    const float viz = keep(e.bypViz);
+    e.scAmount *= viz; e.wfAmount *= viz; e.luAmount *= viz;
+}

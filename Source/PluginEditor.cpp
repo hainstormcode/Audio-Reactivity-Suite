@@ -1812,7 +1812,7 @@ void LyricVSTAudioProcessorEditor::startTour()
           region(2), showDesign(10) },
         { "5. Creative Effects",
           "Bigger ideas live here: CRT texture, Watercolor, Cut-Paper, Melisma, Decode, Ransom, Living Letters, beat choreography "
-          "and audio visualization. A lit dot means the effect is on in this look. Click one to open it; the back arrow returns here.",
+          "and audio visualization. A lit dot means the effect is on in this look; click the dot to bypass it. Click a row to open it; the back arrow returns here.",
           region(2), showDesign(100) },
         { "6. Snapshots",
           "Each box is a snapshot: a complete look. Click one to edit it in Design (a blinking outline means a temporary edit). "

@@ -71,6 +71,7 @@ private:
         const char* name;
         const char* blurb;
         std::vector<juce::String> activeIds; // Any above zero lights the dot.
+        const char* bypassId;                 // The dot's bypass switch.
     };
     class CreativeRow;
     class BackButton;
@@ -80,6 +81,9 @@ private:
     bool isCreativePage(Page page) const;
     const CreativeItem* creativeItemFor(Page page) const;
     float controlValue(const juce::String& paramId) const;
+    bool isBypassed(const juce::String& bypassId) const;
+    void toggleBypass(const juce::String& bypassId);
+    juce::AudioProcessorValueTreeState* parameters = nullptr;
     static constexpr int backRowHeight = 34;
     static constexpr int creativeRowHeight = 56;
 

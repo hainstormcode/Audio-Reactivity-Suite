@@ -364,7 +364,10 @@ void checkParameterState()
         if (parameter == nullptr)
             continue;
 
-        const int expectedIndex = index < (int)originalCreativeEffectCount ? 37 + index : 39 + index;
+        // Undo revisions sit after the original 13; preset_blend (77) sits
+        // before the style-combiner effects.
+        const int expectedIndex = index < (int)originalCreativeEffectCount ? 37 + index
+                                : index < (int)preBlendCreativeEffectCount ? 39 + index : 40 + index;
         require(parameter->getParameterIndex() == expectedIndex,
                 "existing automation indices stay stable and ink is appended: " + id);
 
@@ -773,6 +776,47 @@ void checkCustomFontsPerInstance()
             "undoing a font choice restores the previous custom font");
 }
 
+
+// Style mix: the combiner controls change the look only when raised, move
+// words continuously, and stay deterministic for seeking/export.
+void checkStyleCombiner()
+{
+    LyricVSTAudioProcessor processor;
+    auto base = processor.getRawCrtParams();
+    base.textBrightness = 0.8f; base.textSize = 110.0f; base.glow = 0.6f;
+    LyricRenderContext cue;
+    cue.timed = true; cue.cueIndex = 2; cue.elapsed = 0.3; cue.timelineTime = 4.0; cue.duration = 3.0;
+    const auto frame = [&](const CrtParams& p)
+    {
+        juce::Image image(juce::Image::ARGB, 320, 180, true);
+        juce::Graphics g(image);
+        CrtRenderer::renderSoftwareFrame(g, 320, 180, 4.0, "turn it gold", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, true, cue);
+        return image;
+    };
+    const auto plain = frame(base);
+    auto half = base; half.effects.layoutPose = 0.5f;
+    auto full = base; full.effects.layoutPose = 1.0f;
+    const auto halfFrame = frame(half), fullFrame = frame(full);
+    require(differentPixels(plain, fullFrame) > 200, "Posed layout moves the CRT lyrics");
+    require(differentPixels(halfFrame, plain) > 50 && differentPixels(halfFrame, fullFrame) > 50,
+            "Posed layout interpolates words between the centred line and their poses");
+    require(differentPixels(fullFrame, frame(full)) == 0, "posed CRT lyrics are deterministic");
+
+    auto paper = base;
+    paper.effects.cutAmount = 1.0f; paper.warp = 0.8f; paper.scanlines = 0.8f;
+    auto tube = paper; tube.effects.signalOverMaterials = 1.0f;
+    require(differentPixels(frame(paper), frame(tube)) > 200, "CRT over materials shows paper through the tube");
+
+    auto ink = base;
+    ink.effects.inkAmount = 1.0f; ink.glow = 1.0f;
+    ink.effects.backgroundValue = 1.0f; ink.effects.foregroundValue = 0.0f;
+    auto stained = ink; stained.effects.inkGlowStain = 1.0f;
+    require(differentPixels(frame(ink), frame(stained)) > 200, "Glow stains ink adds a pigment halo");
+
+    auto mixed = PresetBlend::interpolate(base, full, 0.5f);
+    require(std::abs(mixed.effects.layoutPose - 0.5f) < 0.0001f, "snapshots blend the combiner controls");
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -784,6 +828,7 @@ int main(int argc, char* argv[])
     checkInkBloom(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();
+    checkStyleCombiner();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

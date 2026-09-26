@@ -44,6 +44,10 @@ struct CreativeEffects
     float cutTumble = 0.35f;
     float cutGrain = 0.35f;
     float cutAudio = 0.3f;
+    // Style combiner (RENDER_STYLES.md): modules acting on each other.
+    float layoutPose = 0.0f;
+    float signalOverMaterials = 0.0f;
+    float inkGlowStain = 0.0f;
 
     bool operator==(const CreativeEffects&) const = default;
 };
@@ -55,7 +59,8 @@ enum class CreativeEffectPage
     atmosphere,
     ink,
     palette,
-    cutPaper
+    cutPaper,
+    combine
 };
 
 enum class CreativeEffectUnit
@@ -85,7 +90,10 @@ struct CreativeEffectDefinition
 // The first 13 shipped before the two content undo parameters. New definitions
 // are appended AFTER those undo parameters by createParameterLayout().
 inline constexpr size_t originalCreativeEffectCount = 13;
-inline constexpr std::array<CreativeEffectDefinition, 38> creativeEffectDefinitions {{
+// Definitions from this index on are appended after the preset_blend
+// parameter (index 77), which must keep its published index.
+inline constexpr size_t preBlendCreativeEffectCount = 38;
+inline constexpr std::array<CreativeEffectDefinition, 41> creativeEffectDefinitions {{
     { "grade_exposure", "Exposure", "grade_exposure", CreativeEffectPage::grade, "GRADE",
       "Brighten or darken the finished image in stops. Zero keeps the original exposure.",
       -2.0f, 2.0f, 0.0f, CreativeEffectUnit::stops, &CreativeEffects::gradeExposure },
@@ -199,5 +207,14 @@ inline constexpr std::array<CreativeEffectDefinition, 38> creativeEffectDefiniti
       0.0f, 1.0f, 0.35f, CreativeEffectUnit::percent, &CreativeEffects::cutGrain },
     { "cut_audio", "Audio nudge", "cut_audio", CreativeEffectPage::cutPaper, "",
       "Bass nudges the word poses; treble adds a small angular flutter. Zero keeps the stage independent of audio. Intensity and band sensitivities apply.",
-      0.0f, 1.0f, 0.3f, CreativeEffectUnit::percent, &CreativeEffects::cutAudio }
+      0.0f, 1.0f, 0.3f, CreativeEffectUnit::percent, &CreativeEffects::cutAudio },
+    { "layout_pose", "Posed layout", "layout_pose", CreativeEffectPage::combine, "LAYOUT",
+      "Move the CRT lyrics into the Cut-Paper staging: scatter, tilt, stop-motion arrival and fly-off exits (set on the Cut-Paper page). In between, words travel from the centred line toward their poses. With CRT over materials at 100% (or Curvature at 0), CRT glow lines up exactly with paper cutouts.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::layoutPose },
+    { "signal_over_materials", "CRT over materials", "signal_over_materials", CreativeEffectPage::combine, "SIGNAL",
+      "Show Ink Bloom and Cut-Paper through the CRT tube: curvature, scanlines, noise and static from the CRT texture page apply to the paper as well.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::signalOverMaterials },
+    { "ink_glow_stain", "Glow stains ink", "ink_glow_stain", CreativeEffectPage::combine, "MATERIAL",
+      "Let the CRT glow soak into Ink Bloom as a soft pigment halo. Needs Ink blend and Glow; works even when ink fully replaces the CRT.",
+      0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::inkGlowStain }
 }};

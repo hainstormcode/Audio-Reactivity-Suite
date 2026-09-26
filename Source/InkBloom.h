@@ -16,6 +16,11 @@ public:
                   const LyricRenderContext& context, int width, int height,
                   float bass, float treble, const juce::String& fontKey);
     std::array<float, 3> sample(float u, float v, float paperU, float paperV) const;
+    // Deposits the main pigment by coverage (Style mix > Glow stains ink).
+    std::array<float, 3> depositPigment(const std::array<float, 3>& colour, float coverage) const
+    {
+        return mixMaterial(colour, pigment, juce::jlimit(0.0f, 1.0f, coverage * opacity));
+    }
 
 private:
     std::shared_ptr<const MaterialGlyphField> current, previous;

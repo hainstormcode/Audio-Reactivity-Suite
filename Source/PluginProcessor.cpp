@@ -555,7 +555,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
                                  : effect.page == CreativeEffectPage::ink ? "Ink "
                                  : effect.page == CreativeEffectPage::palette
                                      ? (juce::String(effect.id).startsWith("foreground") ? "Foreground " : "Background ")
-                                 : effect.page == CreativeEffectPage::cutPaper ? "Paper " : "Atmosphere ";
+                                 : effect.page == CreativeEffectPage::cutPaper ? "Paper "
+                                 : effect.page == CreativeEffectPage::combine ? "Mix " : "Atmosphere ";
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID { effect.id, 1 }, group + effect.name,
             juce::NormalisableRange<float> { effect.minimum, effect.maximum },
@@ -570,11 +571,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
         juce::ParameterID { "content_revision", 1 }, "Content edit", 0, maximumContentRevision, 0));
     params.push_back(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID { "script_revision", 1 }, "Script edit", 0, maximumContentRevision, 0));
-    for (size_t i = originalCreativeEffectCount; i < creativeEffectDefinitions.size(); ++i)
+    for (size_t i = originalCreativeEffectCount; i < preBlendCreativeEffectCount; ++i)
         appendCreativeParameter(creativeEffectDefinitions[i]);
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID { "preset_blend", 1 }, "Blend",
         juce::NormalisableRange<float> { 0.0f, 1.0f }, 0.0f));
+    for (size_t i = preBlendCreativeEffectCount; i < creativeEffectDefinitions.size(); ++i)
+        appendCreativeParameter(creativeEffectDefinitions[i]);
     return { params.begin(), params.end() };
 }
 

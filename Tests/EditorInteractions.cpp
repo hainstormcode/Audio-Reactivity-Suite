@@ -275,10 +275,10 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     {
         return combo.getTitle() == "Design section";
     });
-    require(page != nullptr && page->getNumItems() == 11,
-            "The inspector's eleven Design sections were not found");
-    constexpr std::array<int, 11> sliderCounts { 7, 5, 3, 7, 11, 4, 4, 5, 10, 6, 11 };
-    for (int pageID = 1; pageID <= 11; ++pageID)
+    require(page != nullptr && page->getNumItems() == 12,
+            "The inspector's twelve Design sections were not found");
+    constexpr std::array<int, 12> sliderCounts { 7, 5, 3, 7, 11, 4, 4, 5, 10, 6, 11, 3 };
+    for (int pageID = 1; pageID <= 12; ++pageID)
     {
         page->setSelectedId(pageID, juce::sendNotificationSync);
         require(inspector.getWidth() == 254 && inspector.getHeight() == inspector.getContentHeight(),
@@ -345,7 +345,7 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     checkUnit(8, "Letterbox", 0.12, "12%", "18", 0.18);
 
     inspector.setLookAndFeel(nullptr);
-    std::cout << "Passed: eleven narrow Design layouts, supported controls, and all value units\n";
+    std::cout << "Passed: twelve narrow Design layouts, supported controls, and all value units\n";
 }
 
 class EditorInteractionChecks final : private juce::Timer

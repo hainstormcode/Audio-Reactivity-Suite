@@ -1,6 +1,11 @@
 # lyricVST render styles: a mixable, blendable style system
 
-This is a design proposal. Nothing here is implemented yet, apart from what the "Today" notes describe.
+This is a design proposal. Apart from the "Today" notes and the first combiner stage below, nothing here is implemented yet.
+
+**Implemented so far (Design > Style mix):** the Layout & Motion axis is a shared module (`StyleLayout`). Three combiner controls exist, all continuous and snapshot-blendable:
+- **Posed layout** puts CRT lyrics into the Cut-Paper staging (Layout axis × Phosphor material);
+- **CRT over materials** puts the CRT tube over Ink/Paper (Lens axis × any material);
+- **Glow stains ink** turns CRT emission into ink wetness (Phosphor × Ink).
 
 The goal is maximum customisability without a pile of unrelated presets. Every look should be built from **modules that share one render contract**, so they:
 

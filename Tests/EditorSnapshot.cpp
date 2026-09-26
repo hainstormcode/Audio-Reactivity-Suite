@@ -27,7 +27,7 @@ int main(int argc, char* argv[])
     const int height = parseDimension(argc > 3 ? argv[3] : nullptr, defaultHeight);
     const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
     const juce::StringArray designPages { "Typography", "Audio response", "Motion",
-                                          "CRT texture", "Scene & light", "Colour grade", "Prism & echo", "Atmosphere", "Ink Bloom", "Background / Foreground", "Cut-Paper Stage" };
+                                          "CRT texture", "Scene & light", "Colour grade", "Prism & echo", "Atmosphere", "Ink Bloom", "Background / Foreground", "Cut-Paper Stage", "Style mix" };
     const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene", "grade", "prism", "atmosphere", "ink", "palette", "paper" };
     const int designPage = pageScenarios.indexOf(scenario);
 

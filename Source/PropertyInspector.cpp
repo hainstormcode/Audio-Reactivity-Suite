@@ -17,6 +17,7 @@ PropertyInspector::PropertyInspector()
     pageSelector.addItem("Ink Bloom", (int)Page::ink);
     pageSelector.addItem("Background / Foreground", (int)Page::palette);
     pageSelector.addItem("Cut-Paper Stage", (int)Page::cutPaper);
+    pageSelector.addItem("Style mix", (int)Page::combine);
     pageSelector.setSelectedId((int)currentPage, juce::dontSendNotification);
     pageSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
     pageSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
@@ -86,7 +87,8 @@ PropertyInspector::PropertyInspector()
                         : effect.page == CreativeEffectPage::prism ? Page::prism
                         : effect.page == CreativeEffectPage::ink ? Page::ink
                         : effect.page == CreativeEffectPage::palette ? Page::palette
-                        : effect.page == CreativeEffectPage::cutPaper ? Page::cutPaper : Page::atmosphere;
+                        : effect.page == CreativeEffectPage::cutPaper ? Page::cutPaper
+                        : effect.page == CreativeEffectPage::combine ? Page::combine : Page::atmosphere;
         addSlider(page, effect.id, effect.name, effect.tooltip, effect.section);
     }
 
@@ -426,6 +428,7 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::ink: return "Ink follows your foreground and background. Timed words soak in and leave a fading stain.";
         case Page::palette: return "Colours shared by every effect. Value: 0% black, 100% white (at zero Saturation).";
         case Page::cutPaper: return "Cut, layer and pose each word. Record cue timing for a stop-motion slide and tumble.";
+        case Page::combine: return "Make the styles act on each other. All mixes are continuous, so snapshots blend between them.";
     }
     return {};
 }

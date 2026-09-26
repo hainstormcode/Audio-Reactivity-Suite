@@ -2,6 +2,9 @@
 #include "PresetBlend.h"
 #include "InkBloom.h"
 #include "CutPaperStage.h"
+#include "StyleLayout.h"
+#include "MaterialGlyphField.h"
+#include <optional>
 #include "MaterialMath.h"
 #include <thread>
 #include <deque>
@@ -858,6 +861,91 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                 bounds.toFloat());
 }
 
+// Style mix > Posed layout. Draws the lyric layer with each word moved from
+// its place in the centred CRT line (amount 0) to its Cut-Paper stage pose
+// (amount 1): position, angle and size interpolate, so snapshots can blend
+// words smoothly between the two layouts. Outgoing words fade in with amount.
+static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce::String& text,
+                            const CrtParams& params, const PosedLayout& layout, float alpha)
+{
+    const float amount = juce::jlimit(0.0f, 1.0f, params.effects.layoutPose);
+    const float unit = (float)height / 700.0f;
+    const float fontSize = params.textSize * unit;
+    const auto lineFont = CrtRenderer::createTextFont(params, fontSize);
+
+    // Advance-centre of every token in the centred layout, matching how the
+    // regular text layer places lines (see renderTextToImage).
+    struct Point { float x = 0, y = 0; };
+    std::vector<Point> tokens;
+    auto lines = juce::StringArray::fromLines(text);
+    const bool spaced = lines.size() > 1 && std::abs(params.lineSpacing - 1.0f) > 0.01f;
+    if (!spaced) lines = juce::StringArray(text);
+    const float lineH = fontSize * params.lineSpacing;
+    const float startY = (float)height * 0.5f - lineH * (float)lines.size() * 0.5f;
+    for (int li = 0; li < lines.size(); ++li)
+    {
+        const auto& line = lines[li];
+        const float centreY = spaced ? (float)(int)(startY + (float)li * lineH) + (float)(int)lineH * 0.5f
+                                     : (float)height * 0.5f;
+        const float startX = ((float)width - juce::GlyphArrangement::getStringWidth(lineFont, line)) * 0.5f;
+        for (int i = 0; i < line.length();)
+        {
+            if (juce::CharacterFunctions::isWhitespace(line[i])) { ++i; continue; }
+            int end = i;
+            while (end < line.length() && !juce::CharacterFunctions::isWhitespace(line[end])) ++end;
+            const float x0 = startX + juce::GlyphArrangement::getStringWidth(lineFont, line.substring(0, i));
+            const float w = juce::GlyphArrangement::getStringWidth(lineFont, line.substring(i, end));
+            tokens.push_back({ x0 + w * 0.5f, centreY });
+            i = end;
+        }
+    }
+    const int tokenCount = (int)tokens.size();
+    const int groupSize = juce::jmax(1, (tokenCount + 31) / 32);
+    const auto restOf = [&](int piece)
+    {
+        const int first = juce::jmin(tokenCount - 1, piece * groupSize);
+        const int last = juce::jmin(tokenCount - 1, first + groupSize - 1);
+        if (first < 0) return Point { (float)width * 0.5f, (float)height * 0.5f };
+        if (tokens[(size_t)first].y != tokens[(size_t)last].y) return tokens[(size_t)first];
+        return Point { (tokens[(size_t)first].x + tokens[(size_t)last].x) * 0.5f, tokens[(size_t)first].y };
+    };
+
+    for (const auto& word : layout.words)
+    {
+        const auto& glyph = *word.glyph;
+        const float glyphWidth = (float)glyph.width;
+        // Stage position of the glyph box centre (the pose places the ink centre).
+        const float offsetX = glyphWidth * 0.5f - (glyph.left + glyph.right) * 0.5f * glyphWidth;
+        const float offsetY = 350.0f - (glyph.top + glyph.bottom) * 0.5f * 700.0f;
+        const float stageX = word.x + (offsetX * word.cosine - offsetY * word.sine) * word.scale;
+        const float stageY = word.y + (offsetX * word.sine + offsetY * word.cosine) * word.scale;
+        juce::Point<float> posed { (float)width * 0.5f + stageX * unit, (float)height * 0.5f + stageY * unit };
+        const float posedScale = word.scale * unit;
+
+        juce::Point<float> centre = posed;
+        float scale = posedScale, angle = word.angle, wordAlpha = word.alpha;
+        if (word.outgoing)
+            wordAlpha *= amount;
+        else
+        {
+            const auto rest = restOf(word.piece);
+            const float restScale = params.textSize / juce::jmax(1.0f, glyph.textSize) * unit;
+            centre = { rest.x + (posed.x - rest.x) * amount, rest.y + (posed.y - rest.y) * amount };
+            scale = restScale + (posedScale - restScale) * amount;
+            angle = word.angle * amount;
+            wordAlpha = 1.0f + (word.alpha - 1.0f) * amount;
+        }
+        if (wordAlpha <= 0.0f) continue;
+        const juce::Graphics::ScopedSaveState save(g);
+        g.addTransform(juce::AffineTransform::translation(-glyphWidth * 0.5f, -350.0f)
+                           .scaled(scale).rotated(angle).translated(centre));
+        g.setFont(CrtRenderer::createTextFont(params, glyph.textSize));
+        g.setColour(juce::Colours::white.withAlpha(alpha * wordAlpha));
+        g.drawText(word.text, juce::Rectangle<float>(0.0f, 0.0f, glyphWidth, 700.0f),
+                   juce::Justification::centred, false);
+    }
+}
+
 // Renders one look (no blend bank) to a new opaque image.
 juce::Image CrtRenderer::renderLookImage(int width, int height,
                                          double timeSeconds, const juce::String& text,
@@ -912,6 +1000,22 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     static thread_local juce::String cacheFontKey;
     const auto& customFont = params.fontChoice >= 6 ? params.customFont : nullptr;
     const juce::String fontKey = customFont != nullptr ? customFont->key : juce::String();
+    const auto& effects = params.effects;
+    const juce::String materialFontKey = params.customFont != nullptr ? params.customFont->key : juce::String();
+
+    // Shared Layout & Motion stage: staged once, drawn by Cut-Paper and, with
+    // Posed layout, by the CRT text layer.
+    const bool posedText = effects.layoutPose > 0.0f;
+    std::optional<PosedLayout> posedLayout;
+    if (posedText || effects.cutAmount > 0.0f)
+        posedLayout = PosedLayout::stage(text, params, context, width, height, bass, treble, materialFontKey);
+    // Posed words move with cue time, which the text cache does not key on.
+    useTextCache = useTextCache && !posedText;
+
+    // Glow stains ink: ink reads the CRT glow, so the text/glow passes run
+    // even when ink fully replaces the CRT surface.
+    const float glowStain = effects.inkAmount > 0.0f && effects.cutAmount < 1.0f ? effects.inkGlowStain : 0.0f;
+    const bool needTextLayer = !materialOnly || (glowStain > 0.0f && params.glow > 0.01f);
     // Thread-local caches never keep a typeface alive: compare the look
     // without its font pointer, plus the font's key.
     auto cacheKey = params;
@@ -928,7 +1032,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     FloatRgb shadowRgb;
     FloatRgb textRgb;
 
-    if (materialOnly)
+    if (!needTextLayer)
     {
         // Materials have their own cached coverage/distance fields. Avoid the legacy
         // text, shadow and light passes when the CRT contribution is zero.
@@ -954,7 +1058,9 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 // lyric when the preview was enlarged back to its display size.
                 sg.addTransform(juce::AffineTransform::translation(
                     params.shadowOffsetX * quality, params.shadowOffsetY * quality));
-                if (text.isNotEmpty())
+                if (posedText && posedLayout)
+                    drawPosedLyrics(sg, width, height, text, params, *posedLayout, params.shadowBrightness);
+                else if (text.isNotEmpty())
                 {
                     float fontSize = params.textSize * ((float)height / 700.0f);
                     sg.setFont(createTextFont(params, fontSize));
@@ -1000,7 +1106,16 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             }
         }
 
-        juce::Image textImg = renderTextToImage(text, width, height, params);
+        juce::Image textImg;
+        if (posedText && posedLayout)
+        {
+            textImg = juce::Image(juce::Image::ARGB, width, height, true);
+            juce::Graphics tg(textImg);
+            tg.fillAll(juce::Colours::black);
+            drawPosedLyrics(tg, width, height, text, params, *posedLayout, juce::jmax(0.1f, params.textBrightness));
+        }
+        else
+            textImg = renderTextToImage(text, width, height, params);
         textImageToFloatRgb(textImg, textRgb);
 
         if (useTextCache)
@@ -1023,7 +1138,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     float bloomRadius = params.bloom * 0.03f;
     float glowMul = params.glow * 3.0f * (1.0f + specMid * params.sensitivity);
     float bloomMul = params.bloom * 3.0f * (1.0f + specTreble * params.sensitivity);
-    bool needGlow = !materialOnly && params.glow > 0.01f;
+    bool needGlow = needTextLayer && params.glow > 0.01f;
     bool needBloom = !materialOnly && params.bloom > 0.01f;
 
     FloatRgb glowRgb, bloomRgb;
@@ -1046,6 +1161,16 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
         }
     }
 
+    // Glow stains ink: a smooth halo of the lyric light, blurred at low
+    // resolution so the glow's sparse taps never show up as stripes.
+    FloatRgb stainField;
+    if (glowStain > 0.0f && params.glow > 0.01f && textRgb.w > 0)
+    {
+        FloatRgb small;
+        downsampleBox(textRgb, small, juce::jmax(2, height / 30)); // ~1 tap per pixel
+        computeGlowFloat(small, stainField, glowRadius, numThreads);
+    }
+
     // Camera transform precomputes
     float camAngle = params.cameraRotation * 3.14159265f / 180.0f;
     float camCos = std::cos(camAngle);
@@ -1053,7 +1178,6 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     bool needCamRot = std::abs(params.cameraRotation) > 0.1f;
     bool needCamZoom = std::abs(params.cameraZoom - 1.0f) > 0.01f;
 
-    const auto& effects = params.effects;
     const MaterialPalette palette(params.textHue, params.textSaturation, effects);
     const float prismAngle = juce::degreesToRadians(effects.prismAngle);
     const float prismX = std::cos(prismAngle) * effects.prismAmount * 0.045f;
@@ -1076,14 +1200,11 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     std::unique_ptr<CutPaperStageFrame> cutPaper;
     if (effects.inkAmount > 0.0f || effects.cutAmount > 0.0f)
     {
-        const auto& materialFont = params.customFont;
-        const auto materialFontKey = materialFont != nullptr ? materialFont->key : juce::String();
         if (effects.inkAmount > 0.0f && effects.cutAmount < 1.0f)
             ink = std::make_unique<InkBloomFrame>(text, params, context, width, height,
                                                  bass, treble, materialFontKey);
         if (effects.cutAmount > 0.0f)
-            cutPaper = std::make_unique<CutPaperStageFrame>(text, params, context, width, height,
-                                                           bass, treble, materialFontKey);
+            cutPaper = std::make_unique<CutPaperStageFrame>(*posedLayout, params, width, height);
     }
 
     juce::Image outputImg(juce::Image::ARGB, width, height, true);
@@ -1112,6 +1233,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
         const float noiseJump[] = { jump(1), jump(2), jump(3), jump(4) };
         const float staticJump[] = { jump(5), jump(6), jump(7), jump(8) };
         const float grainJump[] = { jump(9), jump(10) };
+        const float signal = (ink || cutPaper) ? effects.signalOverMaterials : 0.0f;
 
         const auto letterboxPixel = palette.backgroundColour().getPixelARGB();
         // Per-frame constants (formerly recomputed for every pixel).
@@ -1366,9 +1488,34 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 // Ink is pigment on the shared background, not another light
                 // added to the CRT. Keep camera framing, then grade/frame the
                 // blended material through the same path as every other look.
+                // Style mix > CRT over materials: sample the materials through
+                // the tube's curvature (and signal below), in proportion.
+                float materialU = u, materialV = v;
+                float paperU = (float)px / width, paperV = (float)py / height;
+                float tubeU = u, tubeV = v;
+                if (signal > 0.0f)
+                {
+                    hwCrtWarp(u, v, params.warp, tubeU, tubeV);
+                    materialU += (tubeU - u) * signal;
+                    materialV += (tubeV - v) * signal;
+                    paperU += (tubeU - u) * signal;
+                    paperV += (tubeV - v) * signal;
+                }
+
                 if (ink)
                 {
-                    const auto inkColour = ink->sample(u, v, (float)px / width, (float)py / height);
+                    auto inkColour = ink->sample(materialU, materialV, paperU, paperV);
+                    if (stainField.w > 0)
+                    {
+                        // Style mix > Glow stains ink: the lyric light soaks into
+                        // the paper as a translucent pigment halo.
+                        float gr, gg, gb;
+                        stainField.sampleBilinear(materialU, materialV, gr, gg, gb);
+                        const float light = juce::jmax(gr, juce::jmax(gg, gb))
+                                          / juce::jmax(0.1f, params.textBrightness);
+                        const float halo = juce::jlimit(0.0f, 1.0f, light * params.glow * 1.6f);
+                        inkColour = ink->depositPigment(inkColour, halo * glowStain * 0.55f);
+                    }
                     colorR = colorR * (1.0f - effects.inkAmount) + inkColour[0] * effects.inkAmount;
                     colorG = colorG * (1.0f - effects.inkAmount) + inkColour[1] * effects.inkAmount;
                     colorB = colorB * (1.0f - effects.inkAmount) + inkColour[2] * effects.inkAmount;
@@ -1376,10 +1523,49 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
 
                 if (cutPaper)
                 {
-                    const auto paperColour = cutPaper->sample(u, v, (float)px / width, (float)py / height);
+                    const auto paperColour = cutPaper->sample(materialU, materialV, paperU, paperV);
                     colorR = colorR * (1.0f - effects.cutAmount) + paperColour[0] * effects.cutAmount;
                     colorG = colorG * (1.0f - effects.cutAmount) + paperColour[1] * effects.cutAmount;
                     colorB = colorB * (1.0f - effects.cutAmount) + paperColour[2] * effects.cutAmount;
+                }
+
+                if (signal > 0.0f)
+                {
+                    // The tube's signal over the material colours, in palette
+                    // terms: dark lines and noise pull toward the background.
+                    const auto towards = [&](const MaterialColour& target, float amount)
+                    {
+                        colorR += (target[0] - colorR) * amount;
+                        colorG += (target[1] - colorG) * amount;
+                        colorB += (target[2] - colorB) * amount;
+                    };
+                    if (tubeU < 0.0f || tubeU > 1.0f || tubeV < 0.0f || tubeV > 1.0f)
+                        towards(palette.background, signal);
+                    if (needScanlines)
+                    {
+                        float scanline = std::sin(tubeV * (float)height * 1.5f) * 0.5f + 0.5f;
+                        scanline = std::pow(scanline, scanPow);
+                        const float scanMix = 1.0f - params.scanlines + params.scanlines * scanline;
+                        towards(palette.background, (1.0f - scanMix) * signal);
+                    }
+                    if (needNoise)
+                    {
+                        const float n1 = hwNoise2dQ(tubeU * (float)width * 0.5f + noiseJump[0],
+                                                    tubeV * (float)height * 0.5f + noiseJump[1], noiseCell);
+                        const float n2 = hwNoise2dQ(tubeU * (float)width + noiseJump[2],
+                                                    tubeV * (float)height + noiseJump[3], noiseCell);
+                        const float noiseVal = (n1 + n2 * 0.5f) * 0.33f;
+                        towards(palette.mapCoverage(noiseVal, noiseVal, noiseVal), noiseMix * signal);
+                    }
+                    if (needStatic)
+                    {
+                        const float csn1 = hwNoise2dQ(tubeU * (float)width * 0.3f + staticJump[0],
+                                                      tubeV * (float)height * 0.3f + staticJump[1], noiseCell);
+                        const float csn2 = hwNoise2dQ(tubeU * (float)width * 0.7f + staticJump[2],
+                                                      tubeV * (float)height * 0.7f + staticJump[3], noiseCell);
+                        const float staticColor = (csn1 + csn2 * 0.5f) * 0.5f * params.staticBrightness;
+                        towards(palette.mapCoverage(staticColor, staticColor, staticColor), params.crtStatic * signal);
+                    }
                 }
 
                 if (effects.vignetteAmount > 0.001f)

@@ -54,6 +54,14 @@ lyric_vst/
 - `PresetBlend::fields` is the single list of visual fields (parameter ID, preset XML attribute, CrtParams and VisualPreset members). Preset load/save, preset apply/save/preview (`toPreset`, `applyPreset`) and `getRawCrtParams` loop over it; add new visual fields there.
 - `processBlock` must not read `LyricManager` (the message thread edits it).
 
+### Style combiner (first stage of RENDER_STYLES.md)
+- **Design > Style mix** page, three continuous controls (snapshots blend them like any field). Their parameters are appended **after** `preset_blend` (index 77): `layout_pose` 78, `signal_over_materials` 79, `ink_glow_stain` 80. `preBlendCreativeEffectCount` (38) marks where the registry crosses the Blend parameter; new effects must be appended at the end.
+- **Shared Layout & Motion** (`StyleLayout.h/.cpp`, `PosedLayout::stage`): the Cut-Paper staging (rows, scatter, stop-motion poses, arrival, fly-off exit, audio nudges) extracted unchanged; it owns the thread-local word glyph-field cache. `renderLookImage` stages once per frame and gives the result to Cut-Paper (`CutPaperStageFrame(const PosedLayout&, ...)`) and, with Posed layout, to the CRT text layer.
+- **Posed layout** (`drawPosedLyrics`): draws the CRT text and shadow word by word, interpolating each piece's position, angle and size from its advance-centre in the centred CRT line to its stage pose. Outgoing words fade in with the amount. The text cache is bypassed while posed (words move with cue time). About +2.6 ms per 640×360 preview frame. Near 0 the result differs from the regular layer only by sub-pixel glyph placement (and glyphs that the regular layer clips at the frame edge).
+- **CRT over materials**: materials are sampled through the tube curvature in proportion (`materialU/V`, `paperU/V`), then scanlines, noise and static pull material colours toward the palette background/noise; outside the tube goes to the background. RGB split is not applied to materials.
+- **Glow stains ink**: the text/glow passes also run when ink fully replaces the CRT. A dedicated `stainField` (text blurred at ~1/30 height resolution) deposits the ink pigment as a translucent halo (`InkBloomFrame::depositPigment`).
+- Curvature warps the CRT layer but not materials, so posed CRT glow lines up exactly with paper cutouts only with CRT over materials at 100% or Curvature at 0.
+
 ### CrtParams (36 original fields, 38 creative values, and blend recipe)
 ```cpp
 struct CrtParams {

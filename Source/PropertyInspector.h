@@ -43,7 +43,8 @@ private:
         atmosphere,
         ink,
         palette,
-        cutPaper
+        cutPaper,
+        combine
     };
 
     struct SliderEntry

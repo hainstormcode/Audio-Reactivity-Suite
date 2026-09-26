@@ -68,6 +68,8 @@ target_sources(LyricVST PRIVATE
     Source/InkBloom.h
     Source/CutPaperStage.cpp
     Source/CutPaperStage.h
+    Source/StyleLayout.cpp
+    Source/StyleLayout.h
     Source/MaterialPalette.h
     Source/MaterialMath.h
     Source/MaterialGlyphField.h

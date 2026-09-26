@@ -190,8 +190,7 @@ PropertyInspector::PropertyInspector()
     addSlider(Page::crt, "film_grain", "Film grain", "Cinematic grain texture");
 
     // Scene and light
-    addSlider(Page::scene, "bg_brightness", "Brightness", "Background brightness", "BACKGROUND");
-    addSlider(Page::scene, "bg_rotation", "Rotation", "Background rotation");
+    addSlider(Page::scene, "bg_rotation", "Rotation", "Background rotation", "BACKGROUND");
     addSlider(Page::scene, "bg_scale", "Scale", "Background magnification; 1x is the original scale");
     addSlider(Page::scene, "bg_blur", "Blur", "Background blur");
     addSlider(Page::scene, "shadow_offset_x", "Horizontal", "Horizontal lyric shadow offset in output pixels", "SHADOW");
@@ -395,11 +394,15 @@ void PropertyInspector::addChoice(Page page, const CreativeEffectDefinition& eff
         entry->combo->setTooltip(effect.tooltip);
         juce::StringArray labels;
         if (juce::String(effect.choices) == "@targets")
-            for (const auto& target : LookModifiers::targets()) labels.add(target.name);
+            // Retired targets keep their index (saved projects store it) but
+            // are no longer offered.
+            for (const auto& target : LookModifiers::targets())
+                labels.add(LookModifiers::retired(target.id) ? juce::String() : target.name);
         else
             labels.addTokens(effect.choices != nullptr ? effect.choices : "", "|", "");
         for (int i = 0; i < labels.size(); ++i)
-            entry->combo->addItem(labels[i], i + 1);
+            if (labels[i].isNotEmpty() || i == 0)
+                entry->combo->addItem(labels[i], i + 1);
         entry->combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
         entry->combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
         entry->combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);

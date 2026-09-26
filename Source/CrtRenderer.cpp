@@ -1485,14 +1485,6 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     colorG *= bassMul;
                     colorB *= bassMul;
 
-                    float bgMask = 1.0f - (colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB));
-                    if (bgMask > 0.01f)
-                    {
-                        colorR += bgMask * params.bgBrightness * 3.0f;
-                        colorG += bgMask * params.bgBrightness * 3.0f;
-                        colorB += bgMask * params.bgBrightness * 3.0f;
-                    }
-
                     colorR *= finalMul;
                     colorG *= finalMul;
                     colorB *= finalMul;

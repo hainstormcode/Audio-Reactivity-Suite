@@ -37,7 +37,6 @@ CrtParams cleanParams()
     params.textBrightness = 0.68f;
     params.textHue = 24.0f;
     params.textSaturation = 0.78f;
-    params.bgBrightness = 0.15f;
     params.glow = 0.0f;
     params.bloom = 0.0f;
     params.scanlines = 0.0f;
@@ -144,9 +143,14 @@ void checkVisibleEffects()
     }};
     for (const auto& effect : primaryEffects)
     {
-        auto changed = baseline;
+        // Letterbox bars are the background colour, so give it a visible
+        // backdrop to cover.
+        auto reference = baseline;
+        if (effect.member == &CreativeEffects::letterboxAmount)
+            reference.effects.gradientAmount = 0.7f;
+        auto changed = reference;
         changed.effects.*(effect.member) = effect.value;
-        require(differentPixels(original, render(changed)) > 8,
+        require(differentPixels(render(reference), render(changed)) > 8,
                 std::string("visible primary effect: ") + effect.name);
     }
 

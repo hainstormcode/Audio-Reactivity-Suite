@@ -410,9 +410,9 @@ void checkGuiCommitsAndParameters()
     auto* inkSlider = find<juce::Slider>(editor, [](auto& component)
     { return component.getTitle() == "Ink blend"; });
     require(inkSlider != nullptr, "Ink blend slider was not found");
-    auto* page = find<juce::ComboBox>(editor, [](auto& combo)
-    { return combo.getTitle() == "Design section"; });
-    page->setSelectedId(9, juce::sendNotificationSync);
+    auto* inspector = find<PropertyInspector>(editor, [](auto&) { return true; });
+    require(inspector != nullptr, "Design inspector was not found");
+    inspector->showPage(9); // Creative Effects > Ink Bloom
     EditLog inkEdits;
     ink->addListener(&inkEdits);
     const juce::MouseEvent inkMouse { juce::Desktop::getInstance().getMainMouseSource(), position,
@@ -440,7 +440,7 @@ void checkGuiCommitsAndParameters()
         for (const auto& effect : creativeEffectDefinitions)
             if (juce::String(id) == effect.id) definition = &effect;
         const bool palette = definition->page == CreativeEffectPage::palette;
-        page->setSelectedId(palette ? 10 : 11, juce::sendNotificationSync);
+        inspector->showPage(palette ? 10 : 11);
         // Value/Hue names repeat on the palette page; the description uniquely
         // identifies each foreground/background attachment.
         parameter->setValueNotifyingHost(parameter->convertTo0to1(definition->minimum));

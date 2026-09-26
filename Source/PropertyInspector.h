@@ -29,6 +29,11 @@ public:
     void showValues(const std::function<float(const juce::String&)>& valueFor);
 
     int getContentHeight() const;
+    // Page IDs: main sections 1-11, Creative Effects hub 100, effects 4/7/9/11/12/13+.
+    void showPage(int pageId);
+    int getPageId() const { return (int)currentPage; }
+    // Lights the hub's active-effect dots when values change (cheap; call often).
+    void refreshCreativeList();
 
     std::function<void(const juce::File&)> onCustomFontSelected;
     std::function<void()> onLayoutChanged;
@@ -47,8 +52,35 @@ private:
         ink,
         palette,
         cutPaper,
-        combine
+        combine,
+        repetition,
+        melisma,
+        beat,
+        decode,
+        ransom,
+        living,
+        audioViz,
+        creativeHub = 100
     };
+
+    // One row of the Creative Effects landing list.
+    struct CreativeItem
+    {
+        Page page;
+        const char* name;
+        const char* blurb;
+        std::vector<juce::String> activeIds; // Any above zero lights the dot.
+    };
+    class CreativeRow;
+    class BackButton;
+    std::vector<CreativeItem> creativeItems;
+    std::vector<std::unique_ptr<CreativeRow>> creativeRows;
+    std::unique_ptr<BackButton> backButton;
+    bool isCreativePage(Page page) const;
+    const CreativeItem* creativeItemFor(Page page) const;
+    float controlValue(const juce::String& paramId) const;
+    static constexpr int backRowHeight = 34;
+    static constexpr int creativeRowHeight = 56;
 
     struct SliderEntry
     {

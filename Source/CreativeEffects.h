@@ -60,7 +60,14 @@ enum class CreativeEffectPage
     ink,
     palette,
     cutPaper,
-    combine
+    combine,
+    repetition,
+    melisma,
+    beat,
+    decode,
+    ransom,
+    living,
+    audioViz
 };
 
 enum class CreativeEffectUnit

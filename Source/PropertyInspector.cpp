@@ -3,22 +3,141 @@
 #include "CreativeEffects.h"
 #include "MaterialPalette.h"
 
+// A Creative Effects list row: status dot, name, one-line description, chevron.
+class PropertyInspector::CreativeRow final : public juce::Button
+{
+public:
+    CreativeRow(const CreativeItem& source, std::function<bool()> activeState)
+        : juce::Button(source.name), item(source), isActive(std::move(activeState))
+    {
+        setTitle(juce::String("Creative effect: ") + source.name);
+        setTooltip(juce::String(source.name) + ": " + source.blurb + ". Click to edit.");
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+
+    bool refresh()
+    {
+        const bool now = isActive();
+        if (now == lit) return false;
+        lit = now;
+        repaint();
+        return true;
+    }
+
+    void paintButton(juce::Graphics& g, bool over, bool down) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(1.0f, 3.0f);
+        g.setColour((over ? LyricTheme::elevated : LyricTheme::raised).darker(down ? 0.1f : 0.0f));
+        g.fillRoundedRectangle(bounds, 7.0f);
+        g.setColour(over ? LyricTheme::accent.withAlpha(0.55f) : LyricTheme::borderSoft);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 7.0f, 1.0f);
+        auto content = bounds.reduced(10.0f, 6.0f);
+        const auto dot = content.removeFromLeft(10.0f).withSizeKeepingCentre(7.0f, 7.0f);
+        g.setColour(lit ? LyricTheme::accent : LyricTheme::border);
+        g.fillEllipse(dot);
+        content.removeFromLeft(8.0f);
+        const auto chevronArea = content.removeFromRight(14.0f);
+        juce::Path chevron;
+        const auto c = chevronArea.getCentre();
+        chevron.startNewSubPath(c.x - 2.5f, c.y - 5.0f);
+        chevron.lineTo(c.x + 2.5f, c.y);
+        chevron.lineTo(c.x - 2.5f, c.y + 5.0f);
+        g.setColour(over ? LyricTheme::text : LyricTheme::muted);
+        g.strokePath(chevron, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(LyricTheme::text);
+        g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+        g.drawText(item.name, content.removeFromTop(content.getHeight() * 0.5f), juce::Justification::bottomLeft, true);
+        g.setColour(LyricTheme::muted);
+        g.setFont(juce::FontOptions(10.5f));
+        g.drawText(item.blurb, content, juce::Justification::topLeft, true);
+    }
+
+private:
+    const CreativeItem& item;
+    std::function<bool()> isActive;
+    bool lit = false;
+};
+
+// "< Creative Effects" link shown above an effect's controls.
+class PropertyInspector::BackButton final : public juce::Button
+{
+public:
+    BackButton() : juce::Button("Back to Creative Effects")
+    {
+        setTitle("Back to Creative Effects");
+        setTooltip("Back to the list of Creative Effects");
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+    juce::String pageName;
+
+    void paintButton(juce::Graphics& g, bool over, bool down) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(0.0f, 3.0f);
+        if (over || down)
+        {
+            g.setColour(LyricTheme::elevated.withAlpha(down ? 1.0f : 0.7f));
+            g.fillRoundedRectangle(bounds, 6.0f);
+        }
+        auto content = bounds.reduced(8.0f, 0.0f);
+        const auto arrowArea = content.removeFromLeft(12.0f);
+        const auto c = arrowArea.getCentre();
+        juce::Path arrow;
+        arrow.startNewSubPath(c.x + 2.5f, c.y - 5.0f);
+        arrow.lineTo(c.x - 2.5f, c.y);
+        arrow.lineTo(c.x + 2.5f, c.y + 5.0f);
+        g.setColour(over ? LyricTheme::text : LyricTheme::accent);
+        g.strokePath(arrow, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        content.removeFromLeft(4.0f);
+        g.setFont(juce::FontOptions(11.5f));
+        const juce::String link = "Creative Effects";
+        const float linkWidth = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), link) + 4.0f;
+        g.drawText(link, content.removeFromLeft(linkWidth), juce::Justification::centredLeft, false);
+        g.setColour(LyricTheme::subtle);
+        g.drawText("/", content.removeFromLeft(12.0f), juce::Justification::centred, false);
+        g.setColour(LyricTheme::text);
+        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        g.drawText(pageName, content, juce::Justification::centredLeft, true);
+    }
+};
+
 PropertyInspector::PropertyInspector()
 {
     addAndMakeVisible(pageSelector);
     pageSelector.addItem("Typography", (int)Page::type);
     pageSelector.addItem("Audio response", (int)Page::react);
     pageSelector.addItem("Motion", (int)Page::motion);
-    pageSelector.addItem("CRT texture", (int)Page::crt);
     pageSelector.addItem("Scene & light", (int)Page::scene);
-    pageSelector.addItem("Colour grade", (int)Page::grade);
-    pageSelector.addItem("Prism & echo", (int)Page::prism);
-    pageSelector.addItem("Atmosphere", (int)Page::atmosphere);
-    pageSelector.addItem("Ink Bloom", (int)Page::ink);
     pageSelector.addItem("Background / Foreground", (int)Page::palette);
-    pageSelector.addItem("Cut-Paper Stage", (int)Page::cutPaper);
-    pageSelector.addItem("Style mix", (int)Page::combine);
+    pageSelector.addItem("Colour grade", (int)Page::grade);
+    pageSelector.addItem("Atmosphere", (int)Page::atmosphere);
+    pageSelector.addSeparator();
+    pageSelector.addItem("Creative Effects", (int)Page::creativeHub);
     pageSelector.setSelectedId((int)currentPage, juce::dontSendNotification);
+
+    // The Creative Effects landing list. Each effect keeps its own page; the
+    // list shows which ones are active in the current look.
+    creativeItems = {
+        { Page::crt, "CRT texture", "Scanlines, curvature, noise and static", { "scanlines", "warp", "noise", "crt_static", "chromatic" } },
+        { Page::ink, "Ink Bloom", "Watercolour ink that soaks into paper", { "ink_amount" } },
+        { Page::cutPaper, "Cut-Paper Stage", "Posed paper cutouts with stop-motion", { "cut_amount" } },
+        { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" } },
+        { Page::combine, "Style mix", "Make the styles act on each other", { "layout_pose", "signal_over_materials", "ink_glow_stain" } },
+    };
+    for (const auto& item : creativeItems)
+    {
+        auto row = std::make_unique<CreativeRow>(item, [this, ids = item.activeIds]
+        {
+            for (const auto& id : ids)
+                if (std::abs(controlValue(id)) > 0.005f) return true;
+            return false;
+        });
+        row->onClick = [this, page = item.page] { showPage((int)page); };
+        addChildComponent(row.get());
+        creativeRows.push_back(std::move(row));
+    }
+    backButton = std::make_unique<BackButton>();
+    backButton->onClick = [this] { showPage((int)Page::creativeHub); };
+    addChildComponent(backButton.get());
     pageSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
     pageSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
     pageSelector.setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
@@ -27,11 +146,8 @@ PropertyInspector::PropertyInspector()
     pageSelector.setTooltip("Choose which part of the look to edit. All sections affect the same preview.");
     pageSelector.onChange = [this]
     {
-        currentPage = (Page)pageSelector.getSelectedId();
-        updatePageVisibility();
-        setSize(getWidth(), getContentHeight());
-        if (onLayoutChanged)
-            onLayoutChanged();
+        if (const int id = pageSelector.getSelectedId(); id != 0)
+            showPage(id);
     };
 
     // Type
@@ -88,7 +204,14 @@ PropertyInspector::PropertyInspector()
                         : effect.page == CreativeEffectPage::ink ? Page::ink
                         : effect.page == CreativeEffectPage::palette ? Page::palette
                         : effect.page == CreativeEffectPage::cutPaper ? Page::cutPaper
-                        : effect.page == CreativeEffectPage::combine ? Page::combine : Page::atmosphere;
+                        : effect.page == CreativeEffectPage::combine ? Page::combine
+                        : effect.page == CreativeEffectPage::repetition ? Page::repetition
+                        : effect.page == CreativeEffectPage::melisma ? Page::melisma
+                        : effect.page == CreativeEffectPage::beat ? Page::beat
+                        : effect.page == CreativeEffectPage::decode ? Page::decode
+                        : effect.page == CreativeEffectPage::ransom ? Page::ransom
+                        : effect.page == CreativeEffectPage::living ? Page::living
+                        : effect.page == CreativeEffectPage::audioViz ? Page::audioViz : Page::atmosphere;
         addSlider(page, effect.id, effect.name, effect.tooltip, effect.section);
     }
 
@@ -104,13 +227,14 @@ void PropertyInspector::paint(juce::Graphics& g)
 {
     g.fillAll(LyricTheme::panel);
 
-    const int descriptionY = topPadding + selectorHeight + 7;
+    const int backHeight = isCreativePage(currentPage) ? backRowHeight : 0;
+    const int descriptionY = topPadding + selectorHeight + backHeight + 7;
     g.setColour(LyricTheme::muted);
     g.setFont(juce::FontOptions(11.5f));
     g.drawFittedText(getPageDescription(), 9, descriptionY, getWidth() - 18,
                      descriptionHeight - 8, juce::Justification::topLeft, 2, 0.9f);
 
-    int y = topPadding + selectorHeight + descriptionHeight;
+    int y = topPadding + selectorHeight + backHeight + descriptionHeight;
     const auto paletteValue = [this](const char* id)
     {
         for (const auto& entry : sliders)
@@ -152,8 +276,18 @@ void PropertyInspector::resized()
 {
     auto bounds = getLocalBounds();
     pageSelector.setBounds(8, topPadding, bounds.getWidth() - 16, selectorHeight);
+    const bool inEffect = isCreativePage(currentPage);
+    const int backHeight = inEffect ? backRowHeight : 0;
+    if (inEffect)
+        backButton->setBounds(4, topPadding + selectorHeight + 4, bounds.getWidth() - 8, backRowHeight - 4);
 
-    int y = topPadding + selectorHeight + descriptionHeight;
+    int y = topPadding + selectorHeight + backHeight + descriptionHeight;
+    if (currentPage == Page::creativeHub)
+        for (auto& row : creativeRows)
+        {
+            row->setBounds(8, y, bounds.getWidth() - 16, creativeRowHeight);
+            y += creativeRowHeight;
+        }
     const int labelWidth = juce::jlimit(80, 96, bounds.getWidth() / 3);
     forEachVisibleControl([&](juce::Label& label, juce::Component& control, const juce::String& section)
     {
@@ -168,7 +302,9 @@ void PropertyInspector::resized()
 
 int PropertyInspector::getContentHeight() const
 {
-    int height = topPadding + selectorHeight + descriptionHeight + 8;
+    int height = topPadding + selectorHeight + descriptionHeight + 8
+               + (isCreativePage(currentPage) ? backRowHeight : 0)
+               + (currentPage == Page::creativeHub ? creativeRowHeight * (int)creativeRows.size() : 0);
     forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
     {
         height += rowHeight + (section.isNotEmpty() ? sectionHeight : 0);
@@ -411,8 +547,57 @@ void PropertyInspector::updatePageVisibility()
         entry->labelComponent->setVisible(visible);
         entry->combo->setVisible(visible);
     }
+    for (auto& row : creativeRows)
+    {
+        row->setVisible(currentPage == Page::creativeHub);
+        row->refresh();
+    }
+    backButton->setVisible(isCreativePage(currentPage));
+    if (const auto* item = creativeItemFor(currentPage))
+        backButton->pageName = item->name;
     resized();
     repaint();
+}
+
+bool PropertyInspector::isCreativePage(Page page) const
+{
+    return creativeItemFor(page) != nullptr;
+}
+
+const PropertyInspector::CreativeItem* PropertyInspector::creativeItemFor(Page page) const
+{
+    for (const auto& item : creativeItems)
+        if (item.page == page) return &item;
+    return nullptr;
+}
+
+float PropertyInspector::controlValue(const juce::String& paramId) const
+{
+    for (const auto& entry : sliders)
+        if (entry->paramId == paramId) return (float)entry->slider->getValue();
+    return 0.0f;
+}
+
+void PropertyInspector::showPage(int pageId)
+{
+    currentPage = (Page)pageId;
+    // Inside an effect the dropdown reads as a breadcrumb; choosing Creative
+    // Effects in it (or the back link) returns to the list.
+    if (const auto* item = creativeItemFor(currentPage))
+        pageSelector.setText(juce::String("Creative Effects  /  ") + item->name, juce::dontSendNotification);
+    else
+        pageSelector.setSelectedId(pageId, juce::dontSendNotification);
+    updatePageVisibility();
+    setSize(getWidth(), getContentHeight());
+    if (onLayoutChanged)
+        onLayoutChanged();
+}
+
+void PropertyInspector::refreshCreativeList()
+{
+    if (currentPage == Page::creativeHub)
+        for (auto& row : creativeRows)
+            row->refresh();
 }
 
 void PropertyInspector::forEachVisibleControl(
@@ -444,6 +629,14 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::palette: return "Colours shared by every effect. Value: 0% black, 100% white (at zero Saturation).";
         case Page::cutPaper: return "Cut, layer and pose each word. Record cue timing for a stop-motion slide and tumble.";
         case Page::combine: return "Make the styles act on each other. All mixes are continuous, so snapshots blend between them.";
+        case Page::creativeHub: return "Pick an effect to edit it. A lit dot means the effect is active in this look.";
+        case Page::repetition: return "Repeated lines evolve each time they return. Single-word repeats are ignored unless enabled.";
+        case Page::melisma: return "Held notes stretch the sung word. Record cue timing: a long cue on a short word holds the note.";
+        case Page::beat: return "Pulse any control on the DAW's beat. Choose a target, depth, rate and pulse curve.";
+        case Page::decode: return "Letters cycle through characters and resolve as the line arrives. Record cue timing to see it.";
+        case Page::ransom: return "Letters break out into mismatched cutout type. Chaos decides how many letters rebel.";
+        case Page::living: return "Tendrils grow from the letters while a line holds, blooming on the bass.";
+        case Page::audioViz: return "Draw the audio into the scene: oscilloscope, colour-coded waveform and loudness art.";
     }
     return {};
 }

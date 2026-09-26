@@ -275,12 +275,16 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     {
         return combo.getTitle() == "Design section";
     });
-    require(page != nullptr && page->getNumItems() == 12,
-            "The inspector's twelve Design sections were not found");
-    constexpr std::array<int, 12> sliderCounts { 7, 5, 3, 7, 11, 4, 4, 5, 10, 6, 11, 3 };
-    for (int pageID = 1; pageID <= 12; ++pageID)
+    require(page != nullptr && page->getNumItems() == 8,
+            "The Design menu should list seven sections plus Creative Effects");
+    // Page ID -> slider count. 100 is the Creative Effects list; effect pages
+    // are reached from it (tested below) and have their own IDs.
+    const std::vector<std::pair<int, int>> sliderCounts {
+        { 1, 7 }, { 2, 5 }, { 3, 3 }, { 5, 11 }, { 10, 6 }, { 6, 4 }, { 8, 5 }, { 100, 0 },
+        { 4, 7 }, { 7, 4 }, { 9, 10 }, { 11, 11 }, { 12, 3 } };
+    for (const auto& [pageID, expectedSliders] : sliderCounts)
     {
-        page->setSelectedId(pageID, juce::sendNotificationSync);
+        inspector.showPage(pageID);
         require(inspector.getWidth() == 254 && inspector.getHeight() == inspector.getContentHeight(),
                 "Changing Design sections did not update the narrow inspector's content height");
         std::vector<juce::Rectangle<int>> occupied;
@@ -300,7 +304,7 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
             if (dynamic_cast<juce::Slider*>(child) != nullptr)
                 ++sliderCount;
         }
-        require(sliderCount == sliderCounts[(size_t)(pageID - 1)],
+        require(sliderCount == expectedSliders,
                 "A Design page contains missing or obsolete effect controls");
         require(inspector.getContentHeight() >= lastControlBottom + 8,
                 "The Design controls lack bottom padding");
@@ -311,7 +315,7 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
                                const juce::String& expectedText, const juce::String& typedNumber,
                                double expectedTypedValue)
     {
-        page->setSelectedId(pageID, juce::sendNotificationSync);
+        inspector.showPage(pageID);
         auto* slider = findComponent<juce::Slider>(inspector, [&title](auto& candidate)
         {
             return candidate.isVisible() && candidate.getTitle() == title;
@@ -344,8 +348,24 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     checkUnit(11, "Pose hold", 0.16, "0.16 s", "0.25 s", 0.25);
     checkUnit(8, "Letterbox", 0.12, "12%", "18", 0.18);
 
+    // Creative Effects: the menu entry opens the list; a row opens its page
+    // with a back link; the back link and the menu entry both return.
+    page->setSelectedId(100, juce::sendNotificationSync);
+    auto* inkRow = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Creative effect: Ink Bloom"; });
+    require(inkRow != nullptr && inkRow->isVisible(), "Creative Effects list does not show Ink Bloom");
+    inkRow->onClick();
+    auto* back = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Back to Creative Effects"; });
+    require(inspector.getPageId() == 9 && back != nullptr && back->isVisible() && !inkRow->isVisible()
+                && page->getText().contains("Ink Bloom"),
+            "Opening an effect must show its controls, a back link and a breadcrumb");
+    back->onClick();
+    require(inspector.getPageId() == 100 && inkRow->isVisible() && !back->isVisible(), "Back link did not return to the list");
+    inkRow->onClick();
+    page->setSelectedId(100, juce::sendNotificationSync);
+    require(inspector.getPageId() == 100, "Choosing Creative Effects in the menu did not return to the list");
+
     inspector.setLookAndFeel(nullptr);
-    std::cout << "Passed: twelve narrow Design layouts, supported controls, and all value units\n";
+    std::cout << "Passed: narrow Design layouts, Creative Effects navigation, supported controls, and all value units\n";
 }
 
 class EditorInteractionChecks final : private juce::Timer

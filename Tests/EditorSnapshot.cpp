@@ -28,8 +28,10 @@ int main(int argc, char* argv[])
     const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
     const juce::StringArray designPages { "Typography", "Audio response", "Motion",
                                           "CRT texture", "Scene & light", "Colour grade", "Prism & echo", "Atmosphere", "Ink Bloom", "Background / Foreground", "Cut-Paper Stage", "Style mix" };
-    const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene", "grade", "prism", "atmosphere", "ink", "palette", "paper" };
-    const int designPage = pageScenarios.indexOf(scenario);
+    // Scenario -> inspector page ID (see PropertyInspector::showPage).
+    const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene", "grade", "prism", "atmosphere", "ink", "palette", "paper",
+                                            "mix", "repetition", "melisma", "beat", "decode", "ransom", "living", "audioviz" };
+    const int designPage = scenario == "creative" ? 99 : pageScenarios.indexOf(scenario);
 
     if (!output.getParentDirectory().createDirectory())
     {
@@ -128,10 +130,7 @@ int main(int argc, char* argv[])
         for (auto* child : editor.getChildren())
             if (auto* viewport = dynamic_cast<juce::Viewport*>(child))
                 if (auto* inspector = dynamic_cast<PropertyInspector*>(viewport->getViewedComponent()))
-                    for (auto* control : inspector->getChildren())
-                        if (auto* combo = dynamic_cast<juce::ComboBox*>(control))
-                            if (combo->getTitle() == "Design section")
-                                combo->setSelectedItemIndex(designPage, juce::sendNotificationSync);
+                    inspector->showPage(designPage + 1);
     }
     if (scenario == "export-custom")
     {

@@ -1294,6 +1294,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         lastLayerVersion = layerVersion;
         inspector.showValues([this](const juce::String& id) { return processor.getLayerValue(id); });
     }
+    inspector.refreshCreativeList();
     // Check if LyricManager state changed (e.g. from setStateInformation)
     int currentVersion = processor.getLyricManager().stateVersion.load();
     if (currentVersion != lastSeenStateVersion)

@@ -1088,6 +1088,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     bool needShadow = !materialOnly && params.shadowBrightness > 0.01f;
     FloatRgb shadowRgb;
     FloatRgb textRgb;
+    FloatRgb growthRgb;
 
     if (!needTextLayer)
     {
@@ -1185,7 +1186,16 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             else
                 drawPlainLyrics(tg, text, width, height, params);
             if (growth != nullptr)
-                LetterStyle::drawGrowth(tg, shapes, params.textSize * ((float)height / 700.0f), textAlpha, letterFrame);
+            {
+                // Living Letters vines get their own layer: warped with the
+                // tube but kept out of glow/bloom/echo/chromatic, which smeared
+                // them (and their bass-pulsed flowers) into unreadable blobs.
+                juce::Image growthImg(juce::Image::ARGB, width, height, true);
+                juce::Graphics gg(growthImg);
+                gg.fillAll(juce::Colours::black);
+                LetterStyle::drawGrowth(gg, shapes, params.textSize * ((float)height / 700.0f), textAlpha, letterFrame);
+                textImageToFloatRgb(growthImg, growthRgb);
+            }
         }
         else
             textImg = renderTextToImage(text, width, height, params);
@@ -1354,12 +1364,9 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 {
                     float warpedU, warpedV;
                     hwCrtWarp(u, v, params.warp, warpedU, warpedV);
-
-                    if (!ink && !cutPaper && (warpedU < 0.0f || warpedU > 1.0f || warpedV < 0.0f || warpedV > 1.0f))
-                    {
-                        outRow[px] = letterboxPixel;
-                        continue;
-                    }
+                    // Pixels beyond the curved tube run the same path as the
+                    // rest (clamped sampling finds no text there), so the
+                    // background stays one consistent colour around the warp.
 
                     // Sample shadow first (behind text)
                     if (needShadow)
@@ -1436,6 +1443,15 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                         colorR += br * bloomMul;
                         colorG += bg * bloomMul;
                         colorB += bb * bloomMul;
+                    }
+
+                    if (growthRgb.w > 0)
+                    {
+                        float vr, vg, vb;
+                        growthRgb.sampleBilinear(warpedU, warpedV, vr, vg, vb);
+                        colorR = juce::jmax(colorR, vr);
+                        colorG = juce::jmax(colorG, vg);
+                        colorB = juce::jmax(colorB, vb);
                     }
 
                     if (needNoise)

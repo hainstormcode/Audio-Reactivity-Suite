@@ -171,7 +171,7 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
                                 const juce::AudioProcessorValueTreeState& parameters)
 {
     PresetBlendBank bank;
-    if (!state.hasType("PresetBlend") || state.getNumChildren() < 2) return bank;
+    if (!state.hasType("PresetBlend") || state.getNumChildren() < 1) return bank;
     const bool legacy = !state.hasProperty("active");
     bank.slots.clear();
     for (const auto& child : state)
@@ -198,7 +198,7 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
             slot.look.effects.*(effect.member) = read(effect.id, effect.defaultValue);
         bank.slots.push_back(std::move(slot));
     }
-    if (bank.slots.size() < 2) return {};
+    if (bank.slots.empty()) return {};
     if (legacy)
     {
         // Legacy banks followed the parameters in every Live look slot. Enter

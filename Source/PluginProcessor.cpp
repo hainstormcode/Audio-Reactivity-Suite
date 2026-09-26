@@ -201,6 +201,25 @@ void LyricVSTAudioProcessor::enterBlendSlot(int index)
     applyLook(look);
 }
 
+void LyricVSTAudioProcessor::removeSnapshot(int index)
+{
+    applyPendingContentEdit();
+    auto bank = *getBlendBank();
+    if (index < 0 || index >= (int)bank.slots.size() || bank.slots.size() <= 1) return;
+    const bool entered = index == bank.activeSlot;
+    bank.slots.erase(bank.slots.begin() + index);
+    if (index < bank.activeSlot) --bank.activeSlot;
+    if (entered)
+    {
+        const float blend = parameters.getRawParameterValue("preset_blend")->load();
+        bank.activeSlot = juce::jlimit(0, (int)bank.slots.size() - 1,
+                                       juce::roundToInt(blend * (float)(bank.slots.size() - 1)));
+    }
+    const auto look = bank.slots[(size_t)bank.activeSlot].look;
+    setBlendBank(std::move(bank));
+    if (entered) applyLook(look);
+}
+
 int LyricVSTAudioProcessor::getHomeSnapshot() const
 {
     const auto count = (int)getBlendBank()->slots.size();

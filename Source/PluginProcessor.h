@@ -65,6 +65,8 @@ public:
     // Store the live parameters in the entered slot, then load another slot's
     // look into the parameters so Design edits that slot.
     void enterBlendSlot(int index);
+    // Undoable. Removing the entered snapshot enters the new home snapshot.
+    void removeSnapshot(int index);
     // Writes a complete look to the host-visible parameters as gestures.
     void applyLook(const CrtParams& look);
     const CrtParams& getDefaultLook() const { return defaultLook; }

@@ -229,6 +229,26 @@ int main(int argc, char** argv)
         require(find<juce::Button>(editor, "Snapshot node 5") != nullptr, "Additional slots need transition dots");
         for (int i = 6; i < PresetBlendBank::maximumSlots; ++i) add->onClick();
         require(!add->isEnabled(), "Slot safety limit not enforced");
+        // Snapshots can be removed down to one; removing the entered snapshot
+        // enters the new home and loads its look.
+        uiBlend->setValueNotifyingHost(1.0f);
+        uiProcessor.followBlendHome();
+        const int last = (int)uiProcessor.getBlendBank()->slots.size() - 1;
+        require(uiProcessor.getBlendBank()->activeSlot == last, "Blend at 1 must enter the last snapshot");
+        uiProcessor.removeSnapshot(last);
+        require(uiProcessor.getBlendBank()->activeSlot == last - 1, "Removing the entered snapshot must enter the new home");
+        while (uiProcessor.getBlendBank()->slots.size() > 1)
+            uiProcessor.removeSnapshot(0);
+        uiProcessor.removeSnapshot(0);
+        require(uiProcessor.getBlendBank()->slots.size() == 1 && uiProcessor.getBlendBank()->activeSlot == 0,
+                "Snapshots must be removable down to exactly one");
+        require(PresetBlend::resolve(uiProcessor.getCurrentCrtParams()).first == uiProcessor.getRawCrtParams(),
+                "A single snapshot must render the live look");
+        juce::MemoryBlock single;
+        uiProcessor.getStateInformation(single);
+        LyricVSTAudioProcessor singleRestored;
+        singleRestored.setStateInformation(single.getData(), (int)single.getSize());
+        require(singleRestored.getBlendBank()->slots.size() == 1, "A one-snapshot bank did not survive reload");
         editor.setSize(760, 620);
         require(slider->getWidth() > 50 && add->getRight() <= add->getParentWidth(), "Blend controls overflow compact editor");
         std::cout << "Preset blend state, interpolation, host automation, transitions and UI checks passed\n";

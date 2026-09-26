@@ -709,8 +709,53 @@ private:
             require(focusedLyricRow != nullptr,
                     "Appending a lyric invalidated another text field's component");
             std::cout << "Passed: outside-click commits, focus release, safe selection, and exactly-once appends\n";
+            checkDeleteKeepsScrollPosition();
             checkTimingArmLifecycle();
         });
+    }
+
+    // Deleting a line being edited keeps the list where it was; it must not
+    // jump to the top (focus used to fall to the first row during rebuild).
+    void checkDeleteKeepsScrollPosition()
+    {
+        auto& manager = processor.getLyricManager();
+        const int original = manager.getNumEvents();
+        for (int i = 0; i < 40; ++i)
+            manager.addEvent(manager.getNumEvents() - 1, "Scroll fixture " + juce::String(i));
+        auto* lyricEditor = findComponent<LyricLineEditorComponent>(*editor, [](auto&) { return true; });
+        lyricEditor->rebuild();
+        auto* script = findComponent<juce::Viewport>(*editor, [](auto& viewport)
+        {
+            return viewport.getTitle() == "Lyric lines";
+        });
+        require(script != nullptr, "Script list viewport was not found");
+        script->setViewPosition(0, script->getViewedComponent()->getHeight());
+        const int before = script->getViewPositionY();
+        require(before > 200, "Fixture could not scroll the script list");
+        juce::TextEditor* row = nullptr;
+        juce::Button* remove = nullptr;
+        for (auto* child : script->getViewedComponent()->getChildren())
+        {
+            const auto bounds = child->getBounds();
+            if (bounds.getY() < before + 50 || bounds.getBottom() > before + script->getHeight() - 60) continue;
+            if (auto* field = dynamic_cast<juce::TextEditor*>(child); field != nullptr && field->getTitle().startsWith("Lyric line") && row == nullptr)
+                row = field;
+        }
+        require(row != nullptr, "No visible script row");
+        for (auto* child : script->getViewedComponent()->getChildren())
+            if (auto* button = dynamic_cast<juce::Button*>(child); button != nullptr && button->getName() == "Delete lyric line"
+                && std::abs(button->getY() - row->getY()) < 10)
+                remove = button;
+        require(remove != nullptr, "Visible row has no delete button");
+        row->grabKeyboardFocus(); // Editing a line, then deleting it.
+        require(row->hasKeyboardFocus(true), "Script row could not take focus");
+        remove->onClick();
+        require(script->getViewPositionY() > before - 100,
+                "Deleting a script line jumped the list towards the top");
+        while (manager.getNumEvents() > original)
+            manager.removeEvent(manager.getNumEvents() - 1);
+        lyricEditor->rebuild();
+        std::cout << "Passed: deleting a script line keeps the list position\n";
     }
 
     void checkTimingArmLifecycle()

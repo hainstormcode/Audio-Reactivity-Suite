@@ -187,10 +187,13 @@ private:
                          bank->slots[index].transition == (PresetTransition)i);
         const juce::Component::SafePointer<PresetBlendBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(dots[index].get()),
-            [safe, index, bank](int choice)
+            [safe, index](int choice)
             {
-                if (safe == nullptr || choice == 0 || safe->processor.getBlendBank() != bank) return;
-                auto edited = *bank;
+                // Apply to the bank as it is now: it may have been republished
+                // (e.g. by Blend entering another snapshot) while the menu was open.
+                if (safe == nullptr || choice == 0) return;
+                auto edited = *safe->processor.getBlendBank();
+                if (index + 1 >= edited.slots.size()) return;
                 edited.slots[index].transition = (PresetTransition)(choice - 1);
                 safe->processor.setBlendBank(std::move(edited), false);
             });
@@ -208,31 +211,21 @@ private:
         menu.addSubMenu("Your presets", user, user.getNumItems() > 0);
         menu.addItem(1, "Reset to default look");
         menu.addSeparator();
-        menu.addItem(2, "Remove snapshot", bank->slots.size() > 3);
+        menu.addItem(2, "Remove snapshot...", bank->slots.size() > 1);
         const juce::Component::SafePointer<PresetBlendBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(buttons[index].get()),
-            [safe, index, available, bank](int choice)
+            [safe, index, available](int choice)
             {
-                if (safe == nullptr || choice == 0 || safe->processor.getBlendBank() != bank) return;
+                // Apply to the bank as it is now: it may have been republished
+                // (e.g. by Blend entering another snapshot) while the menu was open.
+                if (safe == nullptr || choice == 0) return;
+                if (choice == 2) { safe->confirmRemove(index); return; }
                 auto& processor = safe->processor;
-                auto edited = *bank;
+                auto edited = *processor.getBlendBank();
+                if (index >= edited.slots.size()) return;
                 auto& slot = edited.slots[index];
                 const bool entered = (int)index == edited.activeSlot;
                 if (choice == 1) { slot.name = "Default"; slot.look = processor.getDefaultLook(); }
-                else if (choice == 2)
-                {
-                    edited.slots.erase(edited.slots.begin() + (int)index);
-                    if ((int)index < edited.activeSlot) --edited.activeSlot;
-                    else if (entered)
-                    {
-                        // Return to the first snapshot and load its look.
-                        edited.activeSlot = 0;
-                        processor.setBlendBank(std::move(edited));
-                        const auto current = processor.getBlendBank();
-                        processor.applyLook(current->slots[(size_t)current->activeSlot].look);
-                        return;
-                    }
-                }
                 else if (choice >= 100 && (size_t)(choice - 100) < available.size())
                 {
                     const auto& preset = available[(size_t)(choice - 100)];
@@ -241,10 +234,31 @@ private:
                                                                         : slot.look.fontChoice);
                 }
                 else return;
-                const auto look = choice == 2 ? CrtParams {} : slot.look; // slot may be erased.
+                const auto look = slot.look;
                 processor.setBlendBank(std::move(edited));
-                if (entered && choice != 2) processor.applyLook(look);
+                if (entered) processor.applyLook(look);
             });
+    }
+
+    void confirmRemove(size_t index)
+    {
+        const auto bank = processor.getBlendBank();
+        if (index >= bank->slots.size() || bank->slots.size() <= 1) return;
+        const auto name = bank->slots[index].name;
+        const juce::Component::SafePointer<PresetBlendBar> safe(this);
+        juce::NativeMessageBox::showOkCancelBox(juce::AlertWindow::WarningIcon,
+            "Remove snapshot?",
+            "Remove snapshot " + juce::String((int)index + 1) + " (" + name + ")? "
+                + "Blend automation will move to the remaining snapshots' new positions.",
+            this,
+            juce::ModalCallbackFunction::create([safe, index, name](int result)
+            {
+                if (result != 1 || safe == nullptr) return;
+                const auto current = safe->processor.getBlendBank();
+                // Only remove the snapshot the user confirmed.
+                if (index < current->slots.size() && current->slots[index].name == name)
+                    safe->processor.removeSnapshot((int)index);
+            }));
     }
 
     LyricVSTAudioProcessor& processor;

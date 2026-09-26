@@ -144,7 +144,8 @@ bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& k
 void LyricLineEditorComponent::NavTextEditor::focusGained(juce::Component::FocusChangeType cause)
 {
     juce::TextEditor::focusGained(cause);
-    if (owner != nullptr)
+    // Focus handed around while rows are rebuilt is not a user selection.
+    if (owner != nullptr && !owner->rebuilding)
     {
         if (isAddRow)
             owner->setAddRowSelected();
@@ -255,6 +256,11 @@ void LyricLineEditorComponent::rebuildRows()
 {
     rebuilding = true;
     const juce::String addRowText = addRowWidgets.textEditor->getText();
+    // Removing a focused row (or the delete button just clicked) would make
+    // JUCE pass focus to the first row, selecting it and scrolling to the
+    // top. Keep focus on the script component while its rows are replaced.
+    if (listContent.hasKeyboardFocus(true))
+        grabKeyboardFocus();
 
     for (auto& row : rows)
     {

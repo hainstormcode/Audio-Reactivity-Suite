@@ -2,6 +2,7 @@
 #include "PresetBlend.h"
 #include "InkBloom.h"
 #include "CutPaperStage.h"
+#include "MaterialMath.h"
 #include <thread>
 #include <deque>
 #include <functional>
@@ -1103,6 +1104,15 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
         bool needNoise = params.noise > 0.005f;
         bool needStatic = params.crtStatic > 0.01f;
 
+        // Noise, static and grain are a fresh random field every 1/30 s:
+        // the lattice jumps to a hashed offset per frame instead of sliding
+        // in one direction. Seeded by time, so seeking/export repeat exactly.
+        const int noiseFrame = (int)std::floor(juce::jmax(0.0f, t) * 30.0f);
+        const auto jump = [noiseFrame](int salt) { return MaterialMath::hash(noiseFrame, salt) * 997.0f; };
+        const float noiseJump[] = { jump(1), jump(2), jump(3), jump(4) };
+        const float staticJump[] = { jump(5), jump(6), jump(7), jump(8) };
+        const float grainJump[] = { jump(9), jump(10) };
+
         const auto letterboxPixel = palette.backgroundColour().getPixelARGB();
         // Per-frame constants (formerly recomputed for every pixel).
         const float warmR = 1.0f, warmG = 0.87f, warmB = 0.68f;
@@ -1235,29 +1245,21 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
 
                     if (needNoise)
                     {
-                        float n1 = hwNoise2dQ(warpedU * (float)width * 0.5f + t * 10.0f,
-                                              warpedV * (float)height * 0.5f + t * 10.0f, noiseCell);
-                        float n2 = hwNoise2dQ(warpedU * (float)width - t * 7.0f,
-                                              warpedV * (float)height - t * 7.0f, noiseCell);
+                        float n1 = hwNoise2dQ(warpedU * (float)width * 0.5f + noiseJump[0],
+                                              warpedV * (float)height * 0.5f + noiseJump[1], noiseCell);
+                        float n2 = hwNoise2dQ(warpedU * (float)width + noiseJump[2],
+                                              warpedV * (float)height + noiseJump[3], noiseCell);
                         float noiseVal = (n1 + n2 * 0.5f) * 0.33f;
                         colorR = colorR * (1.0f - noiseMix) + noiseVal * noiseMix;
                         colorG = colorG * (1.0f - noiseMix) + noiseVal * noiseMix;
                         colorB = colorB * (1.0f - noiseMix) + noiseVal * noiseMix;
                     }
 
-                    if (needStatic)
-                    {
-                        float csn1 = hwNoise2dQ(warpedU * (float)width * 0.3f + t * 3.0f,
-                                                warpedV * (float)height * 0.3f + t * 5.0f, noiseCell);
-                        float csn2 = hwNoise2dQ(warpedU * (float)width * 0.7f + t * 11.0f,
-                                                warpedV * (float)height * 0.7f + t * 13.0f, noiseCell);
-                        float staticColor = (csn1 + csn2 * 0.5f) * 0.5f * params.staticBrightness;
-                        float textMask = colorR > colorG ? (colorR > colorB ? colorR : colorB) : (colorG > colorB ? colorG : colorB);
-                        float staticMix = params.crtStatic * (1.0f - textMask * 0.8f);
-                        colorR = colorR * (1.0f - staticMix) + staticColor * staticMix;
-                        colorG = colorG * (1.0f - staticMix) + staticColor * staticMix;
-                        colorB = colorB * (1.0f - staticMix) + staticColor * staticMix;
-                    }
+                    // Static is applied after the look's brightness (below), so
+                    // its amount and level are absolute. Text still keeps it off
+                    // the letters: measure the text here, at full strength.
+                    const float staticTextMask = colorR > colorG ? (colorR > colorB ? colorR : colorB)
+                                                                 : (colorG > colorB ? colorG : colorB);
 
                     float vigU = warpedU - 0.5f;
                     float vigV = warpedV - 0.5f;
@@ -1287,6 +1289,23 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     colorR += echoR;
                     colorG += echoG;
                     colorB += echoB;
+
+                    if (needStatic)
+                    {
+                        float csn1 = hwNoise2dQ(warpedU * (float)width * 0.3f + staticJump[0],
+                                                warpedV * (float)height * 0.3f + staticJump[1], noiseCell);
+                        float csn2 = hwNoise2dQ(warpedU * (float)width * 0.7f + staticJump[2],
+                                                warpedV * (float)height * 0.7f + staticJump[3], noiseCell);
+                        float staticColor = (csn1 + csn2 * 0.5f) * 0.5f * params.staticBrightness;
+                        // Text is rasterised at Text Brightness; count full-strength
+                        // letters as 1 so static stays off them at any brightness.
+                        const float textCoverage = juce::jlimit(0.0f, 1.0f,
+                            staticTextMask / juce::jmax(0.1f, params.textBrightness));
+                        float staticMix = params.crtStatic * (1.0f - textCoverage * 0.8f);
+                        colorR = colorR * (1.0f - staticMix) + staticColor * staticMix;
+                        colorG = colorG * (1.0f - staticMix) + staticColor * staticMix;
+                        colorB = colorB * (1.0f - staticMix) + staticColor * staticMix;
+                    }
 
                     if (effects.gradientAmount > 0.001f)
                     {
@@ -1333,7 +1352,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     // Film grain
                     if (params.filmGrain > 0.001f)
                     {
-                        float grain = (hwNoise2dQ((float)px * 0.5f + t * 100.0f, (float)py * 0.5f + t * 73.0f, noiseCell) - 0.5f) * params.filmGrain * 0.4f;
+                        float grain = (hwNoise2dQ((float)px * 0.5f + grainJump[0], (float)py * 0.5f + grainJump[1], noiseCell) - 0.5f) * params.filmGrain * 0.4f;
                         colorR += grain;
                         colorG += grain;
                         colorB += grain;

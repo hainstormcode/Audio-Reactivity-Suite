@@ -105,13 +105,15 @@ Per-pixel pipeline order:
 8. Scanlines
 9. Glow/bloom (7x7 box blur + separable Gaussian in float domain)
 10. Noise (hwNoise2d)
-11. CRT static
-12. Vignette
-13. Bass multiplier (brightness boost)
+11. Vignette
+12. Bass multiplier (brightness boost), background brightness, final brightness (opacity × text brightness)
+13. CRT static: applied after the brightness stage so Static / Static level are absolute (full static reaches roughly 0.4–0.75 brightness). It is kept off the letters by a text mask normalised by Text Brightness.
 14. Background gradient (two-color at configurable angle, replaces flat purple)
 15. Color tint (HSV blend toward sepia/cool)
 16. Light leak (radial gradients from corners, configurable hue)
 17. Film grain (per-pixel monochrome noise)
+
+Noise, static and film grain are not scrolled: every 1/30 s the noise lattice jumps to an offset hashed from the frame number (`noiseJump`, `staticJump`, `grainJump`), giving fresh random snow with no drift. Seeded by render time, so seeking and export repeat exactly. Between snapshots, Blend interpolates Static like any other field, so a neighbouring snapshot's static shows during a blend.
 18. Output
 
 ### Software Renderer — paintSoftware() (non-static, on CrtRenderer instance)

@@ -133,8 +133,15 @@ inline CrtParams interpolate(const CrtParams& a, const CrtParams& b, float t)
     for (const auto& field : fields)
         result.*(field.member) = interpolate(a.*(field.member), b.*(field.member), t, field.circular);
     for (const auto& effect : creativeEffectDefinitions)
-        result.effects.*(effect.member) = interpolate(a.effects.*(effect.member), b.effects.*(effect.member),
-                                                     t, effect.unit == CreativeEffectUnit::degrees);
+    {
+        // Menus and checkboxes switch at the midpoint; a blend must never pass
+        // through unrelated menu items (e.g. other beat targets).
+        if (effect.unit == CreativeEffectUnit::choice || effect.unit == CreativeEffectUnit::toggle)
+            result.effects.*(effect.member) = t < 0.5f ? a.effects.*(effect.member) : b.effects.*(effect.member);
+        else
+            result.effects.*(effect.member) = interpolate(a.effects.*(effect.member), b.effects.*(effect.member),
+                                                         t, effect.unit == CreativeEffectUnit::degrees);
+    }
     result.fontChoice = t < 0.5f ? a.fontChoice : b.fontChoice;
     result.customFont = a.customFont; // Both come from the same project.
     return result;

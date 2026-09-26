@@ -1331,6 +1331,8 @@ void LyricVSTAudioProcessorEditor::timerCallback()
                 currentTime = *timeInSeconds;
                 timeline.setPlayheadPosition(currentTime);
             }
+            const auto ppq = position->getPpqPosition();
+            crtRenderer.setBeat(ppq.hasValue() ? *ppq : 0.0, ppq.hasValue());
         }
     }
 

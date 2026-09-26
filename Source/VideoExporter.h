@@ -6,6 +6,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <limits>
 #include <mutex>
 #include <thread>
 
@@ -69,7 +70,9 @@ public:
                            double timelineStartSeconds,
                            bool isOfflineRender,
                            float bass, float mid, float treble,
-                           const CrtParams& params);
+                           const CrtParams& params,
+                           double ppqStart = std::numeric_limits<double>::quiet_NaN(),
+                           double bpm = 0.0);
 
     void cancelExport();
     void requestCancel();
@@ -88,6 +91,8 @@ private:
         float mid = 0.0f;
         float treble = 0.0f;
         CrtParams params;
+        double ppqStart = 0.0, bpm = 0.0; // Musical time at timelineStart (if known).
+        bool hasBeat = false;
     };
 
     static constexpr size_t maxQueuedChunks = 6;
@@ -161,7 +166,7 @@ private:
                              const std::vector<LyricEvent>& events,
                              const CrtParams& crtParams,
                              float bass, float mid, float treble,
-                             int maxThreads);
+                             int maxThreads, const AudioChunk& chunk);
 
     // Worker-thread scratch, reused for every chunk/frame of an export.
     std::vector<int16_t> pcmScratch;

@@ -2,6 +2,7 @@
 #include "../Source/StartupDefaults.h"
 #include "../Source/CrtRenderer.h"
 #include "../Source/PresetBlend.h"
+#include "../Source/LookModifiers.h"
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -859,6 +860,50 @@ void checkRepetition()
             "the Single words checkbox includes one-word repeats");
 }
 
+
+// Beat choreography: pulses follow the tempo grid, bind to any target, and
+// never touch host parameters.
+void checkBeatChoreography()
+{
+    require(LookModifiers::pulseEnvelope(0.0f, 0.1f, 0.5f) < 0.01f
+                && LookModifiers::pulseEnvelope(0.06f, 0.1f, 0.5f) > 0.95f
+                && LookModifiers::pulseEnvelope(0.99f, 0.1f, 0.5f) < 0.05f,
+            "a pulse rises over its attack and falls back by the end of the step");
+    require(std::abs(LookModifiers::stepBeats(3, false) - 1.0) < 1e-9 && std::abs(LookModifiers::stepBeats(2, false) - 2.0) < 1e-9
+                && std::abs(LookModifiers::stepBeats(4, true) - 1.0 / 3.0) < 1e-9,
+            "1/4 is every beat, 1/2 every other beat, 1/8 triplets three per beat");
+
+    LyricVSTAudioProcessor processor;
+    auto look = processor.getRawCrtParams();
+    int sizeTarget = -1;
+    for (size_t i = 0; i < LookModifiers::targets().size(); ++i)
+        if (LookModifiers::targets()[i].id == "text_size") sizeTarget = (int)i;
+    require(sizeTarget > 0, "Text size is a beat target");
+    look.effects.beat1Target = (float)sizeTarget;
+    look.effects.beat1Depth = 0.5f;
+    LyricRenderContext context;
+    context.beatValid = true;
+    const auto sizeAt = [&](double beat)
+    {
+        auto p = look;
+        context.beat = beat;
+        LookModifiers::apply(p, context);
+        return p.textSize;
+    };
+    const float base = look.textSize;
+    require(std::abs(sizeAt(0.0) - base) < 0.5f && sizeAt(1.03) > base + 100.0f && sizeAt(1.95) < base + 20.0f,
+            "a 1/4 pulse peaks just after each beat and falls away before the next");
+    look.effects.beat1Depth = -0.1f;
+    require(sizeAt(2.03) < base, "negative depth pulls the target down");
+    look.effects.beat1Depth = 0.5f; look.effects.beat1Rate = 2.0f; // 1/2
+    require(sizeAt(2.08) > sizeAt(1.08) + 80.0f && sizeAt(2.08) > base + 100.0f, "a 1/2 pulse lands every other beat");
+    look.effects.beatAmount = 0.0f;
+    require(std::abs(sizeAt(2.03) - base) < 0.001f, "Amount 0 switches every pulse off");
+
+    auto blended = PresetBlend::interpolate(look, processor.getRawCrtParams(), 0.4f);
+    require(blended.effects.beat1Target == look.effects.beat1Target, "snapshot blends never pass through other targets");
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -872,6 +917,7 @@ int main(int argc, char* argv[])
     checkCustomFontsPerInstance();
     checkStyleCombiner();
     checkRepetition();
+    checkBeatChoreography();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

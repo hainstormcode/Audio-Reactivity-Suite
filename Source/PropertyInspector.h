@@ -118,7 +118,8 @@ private:
         std::unique_ptr<juce::ComboBox> combo;
         std::unique_ptr<juce::ToggleButton> toggle;
         std::unique_ptr<juce::Label> labelComponent;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachment;
+        // Menu item index == parameter value (ranges can exceed the item count).
+        std::unique_ptr<juce::ParameterAttachment> comboAttachment;
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachment;
         juce::Component& control() { return isToggle ? (juce::Component&)*toggle : (juce::Component&)*combo; }
     };

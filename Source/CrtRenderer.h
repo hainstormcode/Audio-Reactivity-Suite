@@ -128,6 +128,8 @@ public:
     void setLyricFrame(const juce::String& text, const LyricRenderContext& context);
     void setParams(const CrtParams& p);
     void setAudioData(float bass, float mid, float treble);
+    // Host musical position (quarter notes) for beat-driven effects.
+    void setBeat(double quarterNotes, bool valid) { beatPosition.store(quarterNotes); beatKnown.store(valid); }
     void setAnimationActive(bool active);
     void setRenderScale(float scale) { renderScale.store(scale); textureNeedsUpdate.store(true); }
     float getRenderScale() const { return renderScale.load(); }
@@ -166,6 +168,8 @@ private:
     std::atomic<float> bassLevel{0.0f};
     std::atomic<float> midLevel{0.0f};
     std::atomic<float> trebleLevel{0.0f};
+    std::atomic<double> beatPosition{0.0};
+    std::atomic<bool> beatKnown{false};
     juce::String currentLyricText;
     LyricRenderContext lyricContext;
     std::atomic<bool> animationActive{false};

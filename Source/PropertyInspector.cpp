@@ -124,6 +124,7 @@ PropertyInspector::PropertyInspector()
         { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" } },
         { Page::combine, "Style mix", "Make the styles act on each other", { "layout_pose", "signal_over_materials", "ink_glow_stain" } },
         { Page::repetition, "Repetition", "Repeated lines evolve each time they return", { "rep_amount" } },
+        { Page::beat, "Beat choreography", "Pulse any control on the song's beat", { "beat1_target", "beat2_target", "beat3_target", "beat4_target" } },
     };
     for (const auto& item : creativeItems)
     {
@@ -553,9 +554,21 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
         if (entry->isToggle)
             entry->toggleAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
                 apvts, entry->paramId, *entry->toggle);
-        else
-            entry->comboAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-                apvts, entry->paramId, *entry->combo);
+        else if (auto* parameter = apvts.getParameter(entry->paramId))
+        {
+            auto* combo = entry->combo.get();
+            entry->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
+                [combo](float value)
+                {
+                    combo->setSelectedItemIndex(juce::jlimit(0, combo->getNumItems() - 1, juce::roundToInt(value)),
+                                                juce::dontSendNotification);
+                }, apvts.undoManager);
+            combo->onChange = [attachment = entry->comboAttachment.get(), combo]
+            {
+                attachment->setValueAsCompleteGesture((float)combo->getSelectedItemIndex());
+            };
+            entry->comboAttachment->sendInitialUpdate();
+        }
     }
 
     for (auto& entry : fontEntries)
@@ -605,6 +618,7 @@ void PropertyInspector::detachFromParameters()
         entry->attachment.reset();
     for (auto& entry : choices)
     {
+        if (entry->combo) entry->combo->onChange = nullptr;
         entry->comboAttachment.reset();
         entry->toggleAttachment.reset();
     }

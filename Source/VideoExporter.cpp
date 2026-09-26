@@ -68,7 +68,8 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
                                       double timelineStartSeconds,
                                       bool isOfflineRender,
                                       float bass, float mid, float treble,
-                                      const CrtParams& params)
+                                      const CrtParams& params,
+                                      double ppqStart, double bpm)
 {
     if (!active.load())
         return;
@@ -103,6 +104,9 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
     chunk.mid = mid;
     chunk.treble = treble;
     chunk.params = params;
+    chunk.hasBeat = std::isfinite(ppqStart) && bpm > 0.0;
+    chunk.ppqStart = chunk.hasBeat ? ppqStart : 0.0;
+    chunk.bpm = bpm;
     chunk.stereoSamples.resize((size_t)chunk.numSamples * 2);
 
     const int channels = buffer.getNumChannels();
@@ -359,7 +363,7 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
         renderFrameToBuffer(frameBuffer.data(), armedSettings.width, armedSettings.height,
                             timelineTime, armedEvents, chunk.params,
                             chunk.bass, chunk.mid, chunk.treble,
-                            armedSettings.renderThreads);
+                            armedSettings.renderThreads, chunk);
 
         if (!encodeAndWriteFrame(frameBuffer.data(), armedSettings.width, armedSettings.height))
         {
@@ -687,7 +691,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
                                         const std::vector<LyricEvent>& events,
                                         const CrtParams& crtParams,
                                         float bass, float mid, float treble,
-                                        int maxThreads)
+                                        int maxThreads, const AudioChunk& chunk)
 {
     const int activeIndex = activeEventAt(timelineSeconds);
 
@@ -706,6 +710,13 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     {
         context.elapsed = timelineSeconds - events[(size_t)activeIndex].startTime;
         context.timelineTime = timelineSeconds;
+    }
+    context.timelineTime = timelineSeconds;
+    if (chunk.hasBeat)
+    {
+        // The frame's beat, from the block that completes it.
+        context.beat = chunk.ppqStart + (timelineSeconds - chunk.timelineStart) * chunk.bpm / 60.0;
+        context.beatValid = true;
     }
 
     if (frameImage.getWidth() != width || frameImage.getHeight() != height)

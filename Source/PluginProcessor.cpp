@@ -387,10 +387,16 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     // Only the block's timeline position is needed here. Never read the lyric
     // list on the audio thread: the message thread edits it concurrently.
     double timelineStart = std::numeric_limits<double>::quiet_NaN();
+    double ppqStart = std::numeric_limits<double>::quiet_NaN(), bpm = 0.0;
     if (auto* playHead = getPlayHead())
         if (auto position = playHead->getPosition())
+        {
             if (auto timeInSeconds = position->getTimeInSeconds(); timeInSeconds.hasValue())
                 timelineStart = *timeInSeconds;
+            // Musical time for beat choreography in export.
+            if (auto ppq = position->getPpqPosition(); ppq.hasValue()) ppqStart = *ppq;
+            if (auto tempo = position->getBpm(); tempo.hasValue()) bpm = *tempo;
+        }
 
     // Hosts mark their accelerated bounce path as non-realtime. Once armed,
     // each of those blocks is streamed to the video worker. The bounded queue
@@ -401,7 +407,7 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         const auto renderParams = offline ? getCurrentCrtParams() : CrtParams{};
         exporter.processAudioBlock(buffer, timelineStart, offline,
                                    analyzer.getBassLevel(), analyzer.getMidLevel(),
-                                   analyzer.getTrebleLevel(), renderParams);
+                                   analyzer.getTrebleLevel(), renderParams, ppqStart, bpm);
     }
 }
 

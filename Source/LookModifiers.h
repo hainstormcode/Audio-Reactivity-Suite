@@ -140,9 +140,59 @@ inline void applyRepetition(CrtParams& p, const LyricRenderContext& context)
     add(p, "grade_warmth", 0.35f * wear);
 }
 
+// Pulse envelope over one step: rise over the attack, then fall with a
+// shape between a sharp decay (curve 0) and a smooth glide (curve 1).
+inline float pulseEnvelope(float phase, float attack, float curve)
+{
+    const float rise = 0.01f + attack * 0.49f;
+    if (phase < rise)
+        return MaterialMath::smooth(0.0f, 1.0f, phase / rise);
+    const float fall = (phase - rise) / (1.0f - rise);
+    const float sharp = std::pow(1.0f - fall, 3.0f);
+    const float smoothFall = 0.5f + 0.5f * std::cos(fall * juce::MathConstants<float>::pi);
+    return sharp + (smoothFall - sharp) * curve;
+}
+
+// Beats (quarter notes) per step for each Rate menu item.
+inline double stepBeats(float rateIndex, bool triplet)
+{
+    static constexpr double beats[] { 8.0, 4.0, 2.0, 1.0, 0.5, 0.25 };
+    const double step = beats[juce::jlimit(0, 5, (int)std::lround(rateIndex))];
+    return triplet ? step * 2.0 / 3.0 : step;
+}
+
+// Beat choreography: each pulse slot pushes its target on the tempo grid.
+inline void applyBeat(CrtParams& p, const LyricRenderContext& context)
+{
+    auto& e = p.effects;
+    if (e.beatAmount <= 0.0f) return;
+    // Host musical time, or 120 BPM on song time when the host has none.
+    const double beat = context.beatValid ? context.beat : context.timelineTime * 2.0;
+    const struct { float target, depth, rate, triplet, attack, curve, offset; } slots[] {
+        { e.beat1Target, e.beat1Depth, e.beat1Rate, e.beat1Triplet, e.beat1Attack, e.beat1Curve, e.beat1Offset },
+        { e.beat2Target, e.beat2Depth, e.beat2Rate, e.beat2Triplet, e.beat2Attack, e.beat2Curve, e.beat2Offset },
+        { e.beat3Target, e.beat3Depth, e.beat3Rate, e.beat3Triplet, e.beat3Attack, e.beat3Curve, e.beat3Offset },
+        { e.beat4Target, e.beat4Depth, e.beat4Rate, e.beat4Triplet, e.beat4Attack, e.beat4Curve, e.beat4Offset },
+    };
+    const float amount = e.beatAmount;
+    const auto& list = targets();
+    for (const auto& slot : slots)
+    {
+        const int index = (int)std::lround(slot.target);
+        if (index <= 0 || index >= (int)list.size() || slot.depth == 0.0f) continue;
+        const double step = stepBeats(slot.rate, slot.triplet >= 0.5f);
+        const double position = beat / step - (double)slot.offset;
+        const float phase = (float)(position - std::floor(position));
+        const float envelope = pulseEnvelope(phase, slot.attack, slot.curve);
+        const auto& target = list[(size_t)index];
+        target.set(p, target.get(p) + slot.depth * amount * envelope * (target.maximum - target.minimum));
+    }
+}
+
 // Applied to every look before it renders.
 inline void apply(CrtParams& p, const LyricRenderContext& context)
 {
     applyRepetition(p, context);
+    applyBeat(p, context);
 }
 }

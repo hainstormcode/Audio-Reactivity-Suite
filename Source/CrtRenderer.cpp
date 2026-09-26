@@ -103,6 +103,8 @@ void CrtRenderer::renderThreadEntry()
             text = currentLyricText;
             context = lyricContext;
         }
+        context.beat = beatPosition.load();
+        context.beatValid = beatKnown.load();
         CrtParams p;
         {
             juce::CriticalSection::ScopedLockType lock(paramLock);

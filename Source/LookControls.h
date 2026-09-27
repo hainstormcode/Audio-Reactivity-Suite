@@ -666,6 +666,34 @@ inline const LookControl* findControl(const juce::String& id)
     return nullptr;
 }
 
+// A control's value as the Design panel shows it ("40%", "1.2x", "1/4").
+inline juce::String formatControlValue(const LookControl& control, double value)
+{
+    switch (control.unit)
+    {
+        case ControlUnit::count: return juce::String(juce::roundToInt(value));
+        case ControlUnit::toggle: return value >= 0.5 ? "On" : "Off";
+        case ControlUnit::choice:
+        {
+            if (juce::String(control.choices) == "@targets") return juce::String(juce::roundToInt(value));
+            const auto labels = juce::StringArray::fromTokens(control.choices != nullptr ? control.choices : "", "|", "");
+            return labels[juce::jlimit(0, juce::jmax(0, labels.size() - 1), juce::roundToInt(value))];
+        }
+        case ControlUnit::hertz: return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " Hz";
+        case ControlUnit::lufs: return juce::String(juce::roundToInt(value)) + " LUFS";
+        case ControlUnit::percent: return juce::String(juce::roundToInt(value * 100.0)) + "%";
+        case ControlUnit::degrees: return juce::String(juce::roundToInt(value)) + juce::String::charToString(0x00b0);
+        case ControlUnit::pixels: return juce::String(juce::roundToInt(value)) + " px";
+        default: break;
+    }
+    if (std::abs(value) < 0.005) value = 0.0;
+    const auto number = juce::String(value, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+    if (control.unit == ControlUnit::multiplier) return number + "x";
+    if (control.unit == ControlUnit::stops) return number + " EV";
+    if (control.unit == ControlUnit::seconds) return number + " s";
+    return number;
+}
+
 // A stage of the look stack: its name and what it is for.
 struct LookStageInfo
 {

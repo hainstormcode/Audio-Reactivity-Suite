@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "LookParams.h"
 #include "LyricRenderContext.h"
+#include "RenderCost.h"
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -33,6 +34,12 @@ public:
     void setAnimationActive(bool active);
     void setRenderScale(float scale) { renderScale.store(scale); textureNeedsUpdate.store(true); }
     float getRenderScale() const { return renderScale.load(); }
+    // What the last rendered frame cost, by part of the look.
+    RenderCost getLastCost() const
+    {
+        const juce::ScopedLock lock(frameLock);
+        return lastCost;
+    }
 
     void setAudioVisual(std::shared_ptr<const AudioVisualFrame> frame)
     {
@@ -78,7 +85,8 @@ private:
     std::condition_variable renderCV;
     bool renderRequested = false;
     bool renderThreadShouldExit = false;
-    juce::CriticalSection frameLock;   // guards cachedFrame + cached* fields
+    mutable juce::CriticalSection frameLock;   // guards cachedFrame + cached* fields, lastCost
+    RenderCost lastCost;
     juce::CriticalSection paramLock;   // guards params
     std::atomic<int> previewSizeW{0};  // snapshotted on the message thread
     std::atomic<int> previewSizeH{0};

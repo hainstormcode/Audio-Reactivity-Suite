@@ -104,13 +104,16 @@ void LyricPreview::renderThreadEntry()
         if (previewThreads < 1) previewThreads = 1;
 
         juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
+        RenderCost cost;
         {
+            RenderCost::sink() = &cost;
             juce::Graphics smallG(smallImg);
             // The text/shadow layer only depends on text, look and size, so
             // animated frames reuse it (per-thread cache, as export does).
             FrameRenderer::render(smallG, sw, sh, t, text, p,
                                 bass, mid, treble,
                                 scale, previewThreads, true, context);
+            RenderCost::sink() = nullptr;
         }
 
         {
@@ -121,6 +124,7 @@ void LyricPreview::renderThreadEntry()
             cachedText = text;
             cachedParams = p;
             cachedFrameValid = true;
+            lastCost = cost;
             textureNeedsUpdate.store(false);
             lastAnimRenderMs = nowMs;
         }

@@ -93,6 +93,16 @@ target_sources(LyricVST PRIVATE
     Source/MaterialGlyphField.h
     Source/PresetBlend.h
     Source/PresetBlendBar.h
+    Source/LookControls.h
+    Source/LookAdvice.h
+    Source/LookLibrary.cpp
+    Source/LookLibrary.h
+    Source/LookGallery.cpp
+    Source/LookGallery.h
+    Source/LookHistory.h
+    Source/RenderCost.h
+    Source/AudioRoutes.h
+    Source/HoverHelp.h
 )
 
 # FFmpeg

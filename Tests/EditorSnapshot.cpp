@@ -7,6 +7,24 @@ namespace
 constexpr int defaultWidth = 1280;
 constexpr int defaultHeight = 820;
 
+juce::Button* findButton(juce::Component& root, const juce::String& text)
+{
+    if (auto* button = dynamic_cast<juce::TextButton*>(&root); button != nullptr && button->getButtonText() == text && button->isVisible())
+        return button;
+    for (auto* child : root.getChildren())
+        if (auto* found = findButton(*child, text)) return found;
+    return nullptr;
+}
+
+template <typename Type>
+Type* findChild(juce::Component& root)
+{
+    if (auto* match = dynamic_cast<Type*>(&root)) return match;
+    for (auto* child : root.getChildren())
+        if (auto* found = findChild<Type>(*child)) return found;
+    return nullptr;
+}
+
 int parseDimension(const char* value, int fallback)
 {
     if (value == nullptr)
@@ -67,6 +85,17 @@ int main(int argc, char* argv[])
         }
     }
 
+    const juce::StringArray styleScenarios { "minimal", "afterhours", "neon", "silver", "golden", "ink", "paper", "palette" };
+    const juce::StringArray styleNames { "Soft Minimal", "Afterhours", "Neon Pulse", "Silver Screen", "Golden Hour", "Watercolor", "Cut-Paper Stage", "Cut-Paper Stage" };
+    if (const int style = styleScenarios.indexOf(scenario); style >= 0)
+    {
+        PresetManager presets;
+        const auto preset = presets.getPresetByName(styleNames[style]);
+        for (const auto& control : lookControls)
+            if (auto* parameter = processor.getAPVTS().getParameter(control.id))
+                parameter->setValueNotifyingHost(parameter->convertTo0to1(control.get(preset.look)));
+    }
+
     if (scenario.startsWith("blend"))
     {
         PresetBlendBank bank;
@@ -97,15 +126,6 @@ int main(int argc, char* argv[])
     // welcome and advance the tour that many steps.
     if (scenario.startsWith("tour"))
     {
-        const std::function<juce::Button*(juce::Component&, const juce::String&)> findButton =
-            [&](juce::Component& root, const juce::String& text) -> juce::Button*
-        {
-            if (auto* button = dynamic_cast<juce::TextButton*>(&root); button != nullptr && button->getButtonText() == text && button->isVisible())
-                return button;
-            for (auto* child : root.getChildren())
-                if (auto* found = findButton(*child, text)) return found;
-            return nullptr;
-        };
         if (auto* demo = findButton(editor, "Try the demo")) demo->onClick();
         const int steps = scenario.fromFirstOccurrenceOf("-", false, false).getIntValue();
         for (int i = 0; i < steps; ++i)
@@ -113,27 +133,27 @@ int main(int argc, char* argv[])
         editor.timerCallback();
     }
 
-    const juce::StringArray styleScenarios { "minimal", "afterhours", "neon", "silver", "golden", "ink", "paper", "palette" };
-    const juce::StringArray styleNames { "Soft Minimal", "Afterhours", "Neon Pulse", "Silver Screen", "Golden Hour", "Watercolor", "Cut-Paper Stage", "Cut-Paper Stage" };
-    const int style = styleScenarios.indexOf(scenario);
-    if (style >= 0)
+    if (scenario.startsWith("looks") || scenario == "save")
     {
-        for (auto* child : editor.getChildren())
-            if (auto* combo = dynamic_cast<juce::ComboBox*>(child))
-                for (int index = 0; index < combo->getNumItems(); ++index)
-                    if (combo->getItemText(index) == styleNames[style])
-                        combo->setSelectedItemIndex(index, juce::sendNotificationSync);
-        editor.timerCallback();
+        // The gallery in the rail; "looks-recipes" / "looks-stages" pick a tab.
+        if (auto* looks = findButton(editor, "Looks")) looks->onClick();
+        if (auto* gallery = findChild<LookGallery>(editor))
+        {
+            if (scenario == "looks-recipes") gallery->showTab(LookGallery::Tab::recipes);
+            if (scenario == "looks-stages") gallery->showTab(LookGallery::Tab::stages);
+            juce::Thread::sleep(4000);
+            gallery->collectThumbnails();
+        }
+        if (scenario == "save")
+            if (auto* save = findButton(editor, "Save look...")) save->onClick();
     }
-
-    if (scenario.startsWith("export") || scenario == "focus" || scenario == "presets"
-        || scenario == "save" || scenario == "timing-armed" || designPage >= 0)
+    if (scenario.startsWith("export") || scenario == "focus"
+        || scenario == "timing-armed" || designPage >= 0)
     {
         const auto target = scenario.startsWith("export") ? "Export video"
                           : scenario == "focus" ? "Focus"
                           : scenario == "timing-armed" ? "Start timing"
-                          : designPage >= 0 ? "Design"
-                          : scenario == "save" ? "Save as" : "Library";
+                          : "Design";
         const auto children = editor.getChildren();
         for (auto* child : children)
             if (auto* button = dynamic_cast<juce::TextButton*>(child))

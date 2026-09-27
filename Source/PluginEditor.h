@@ -15,6 +15,10 @@
 #include "NewcomerTour.h"
 #include "PresetBlendBar.h"
 #include "LookAdvice.h"
+#include "LookGallery.h"
+#include "LookHistory.h"
+#include "RenderCost.h"
+#include <optional>
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
 {
@@ -31,10 +35,28 @@ private:
     std::array<float, 3> paintedLevels {}; // Levels as last drawn.
 };
 
+// Preview header: how heavy the look is to render, and which part of it
+// costs the most. Click to open that part on the look stack.
+class RenderCostMeter final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    RenderCostMeter();
+    void setCost(const RenderCost& cost, float quality);
+    std::function<void(int part)> onShowPart;
+    void paint(juce::Graphics&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+
+private:
+    RenderCost cost;
+    bool known = false;
+    float smoothedMs = 0.0f;
+    float paintedLoad = -1.0f;
+    static constexpr float budgetMs = 66.0f; // The preview animates at about 15 frames a second.
+};
+
 class LyricVSTAudioProcessorEditor : public juce::AudioProcessorEditor,
                                      private juce::Timer,
-                                     private juce::AudioProcessorValueTreeState::Listener,
-                                     private juce::ComboBox::Listener
+                                     private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     LyricVSTAudioProcessorEditor(LyricVSTAudioProcessor&);
@@ -47,7 +69,6 @@ public:
     void timerCallback() override;
 
     void parameterChanged(const juce::String& parameterID, float newValue) override;
-    void comboBoxChanged(juce::ComboBox* comboBoxThatHasChanged) override;
 
 private:
     LyricVSTAudioProcessor& processor;
@@ -84,19 +105,32 @@ private:
     juce::TextButton fullscreenButton{"Fullscreen"};
     bool previewFullscreen = false;
 
-    // Presets
+    // Looks: the gallery (in the right rail) and the save dialog.
     PresetManager presetManager;
     PresetBlendBar blendBar { processor, presetManager };
-    juce::ComboBox presetSelector;
-    juce::TextButton savePresetButton{"Save"};
-    juce::TextButton loadPresetButton{"Load"};
+    juce::TextButton looksButton { "Looks" };
+    LookGallery gallery { presetManager };
+    juce::Viewport galleryViewport;
+    bool showGallery = false;
+    std::optional<LookParams> hoverLook; // A gallery card under the pointer.
     std::unique_ptr<juce::Component> presetOverlay;
-    // Templates (all snapshots), preset banks and the newcomer demo/tour.
+    void setGalleryOpen(bool open);
+    void refreshGallery();
+    // Replaces the edited look (one host edit per control) and names the step.
+    void applyLook(const LookParams& look, const juce::String& historyLabel, const juce::String& snapshotName = {});
+    void promptSaveStage();
+    // Project: templates (all snapshots), preset banks, the demo and tour.
     TemplateManager templates { presetManager };
-    juce::TextButton templatesButton { "Templates" };
+    juce::TextButton projectButton { "Project" };
     std::unique_ptr<NewcomerTour> tour;
     std::unique_ptr<juce::FileChooser> bankChooser;
-    void showTemplatesMenu();
+    void showProjectMenu();
+    // History of look edits, with jump-to.
+    LookHistory history;
+    juce::TextButton historyButton { "History" };
+    juce::Component::SafePointer<LookHistoryPanel> historyPanel;
+    void showHistory();
+    void jumpToHistory(int index);
     void promptSaveTemplate();
     void exportPresetBank();
     void importPresetBank();
@@ -119,6 +153,12 @@ private:
     // Preview quality slider (top right)
     juce::Slider previewQualitySlider;
     juce::Label previewQualityLabel;
+    // Auto: lower quality while something changes, full again when idle.
+    juce::TextButton autoQualityButton { "Auto" };
+    RenderCostMeter costMeter;
+    LookParams lastQualityLook;
+    double lastQualityTime = -1.0, lastInteractionMs = 0.0;
+    void updatePreviewQuality();
     AudioMeterStrip audioMeters;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> previewQualityAttachment;
 
@@ -136,9 +176,8 @@ private:
     // moves between them at the section starts.
     void makeSnapshotPerSection();
     void wireParameters();
-    void refreshPresetList();
     void loadPreset(const VisualPreset& preset);
-    void openPresetDialog(bool saveMode);
+    void openSaveLookDialog();
     void setTimingArmed(bool armed);
     void updatePreviewVisibility();
 

@@ -7,26 +7,6 @@ namespace
 {
 const juce::Colour labelColour = LyricTheme::text.withAlpha(0.82f);
 
-juce::String formatValue(const LookControl& control, double value)
-{
-    switch (control.unit)
-    {
-        case ControlUnit::count: return juce::String(juce::roundToInt(value));
-        case ControlUnit::hertz: return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " Hz";
-        case ControlUnit::lufs: return juce::String(juce::roundToInt(value)) + " LUFS";
-        case ControlUnit::percent: return juce::String(juce::roundToInt(value * 100.0)) + "%";
-        case ControlUnit::degrees: return juce::String(juce::roundToInt(value)) + juce::String::charToString(0x00b0);
-        case ControlUnit::pixels: return juce::String(juce::roundToInt(value)) + " px";
-        default: break;
-    }
-    if (std::abs(value) < 0.005) value = 0.0;
-    const auto number = juce::String(value, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
-    if (control.unit == ControlUnit::multiplier) return number + "x";
-    if (control.unit == ControlUnit::stops) return number + " EV";
-    if (control.unit == ControlUnit::seconds) return number + " s";
-    return number;
-}
-
 bool isHueControl(const juce::String& id)
 {
     return id.endsWith("hue") && !id.startsWith("rep_");
@@ -515,7 +495,7 @@ void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
             row->slider->setDoubleClickReturnValue(true, parameter->convertFrom0to1(parameter->getDefaultValue()));
             row->sliderAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
                 apvts, row->id(), *row->slider);
-            row->slider->textFromValueFunction = [&control](double value) { return formatValue(control, value); };
+            row->slider->textFromValueFunction = [&control](double value) { return formatControlValue(control, value); };
             row->slider->valueFromTextFunction = [&control](const juce::String& text)
             {
                 return text.getDoubleValue() / (control.unit == ControlUnit::percent ? 100.0 : 1.0);

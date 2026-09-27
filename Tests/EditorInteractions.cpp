@@ -859,24 +859,47 @@ private:
         processor.setPlayHead(nullptr);
         std::cout << "Passed: timing glow, initial arm, playback stop, missing transport, and rearming\n";
 
-        auto* library = findComponent<juce::TextButton>(*editor, [](auto& button)
+        // Looks opens the gallery in the right rail, beside the preview.
+        auto* looks = findComponent<juce::TextButton>(*editor, [](auto& button)
         {
-            return button.getButtonText() == "Library";
+            return button.getButtonText() == "Looks";
         });
-        require(library != nullptr, "Library button is missing");
-        library->onClick();
-        auto* list = findComponent<juce::ListBox>(*editor, [](auto&) { return true; });
-        require(list != nullptr, "Preset library did not open");
-        list->getParentComponent()->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        require(looks != nullptr, "Looks button is missing");
+        looks->onClick();
+        auto* gallery = findComponent<LookGallery>(*editor, [](auto&) { return true; });
+        require(gallery != nullptr && gallery->isShowing() && gallery->getNumVisibleItems() > 5,
+                "The Looks gallery did not open with the look collection");
+        auto* renderer = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
+        require(renderer != nullptr && renderer->isVisible(), "The preview must stay visible beside the gallery");
+        const auto* tuff = [&]() -> const LookGallery::Item*
+        {
+            for (int i = 0; i < gallery->getNumVisibleItems(); ++i)
+                if (gallery->getVisibleItem(i)->name == "Tuff") return gallery->getVisibleItem(i);
+            return nullptr;
+        }();
+        require(tuff != nullptr, "The gallery lists the factory looks");
+        const float tuffSize = tuff->look.textSize;
+        gallery->onApply(*tuff);
+        require(std::abs(processor.getRawLook().textSize - tuffSize) < 0.01f
+                    && processor.getBlendBank()->slots[(size_t)processor.getBlendBank()->activeSlot].name == "Tuff",
+                "Applying a gallery look did not replace the edited snapshot");
+        gallery->showTab(LookGallery::Tab::recipes);
+        require(gallery->getNumVisibleItems() >= 6 && gallery->getVisibleItem(0)->note.isNotEmpty(),
+                "Recipes list their notes");
+        gallery->showTab(LookGallery::Tab::stages);
+        require(gallery->getNumVisibleItems() >= 20, "Stage looks are listed");
+        checkComponentUiText(*gallery);
+        looks->onClick();
+        require(!gallery->isShowing(), "Looks closes the gallery again");
         schedule([this]
         {
             editor->timerCallback();
             auto* renderer = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
             require(renderer != nullptr && renderer->isVisible(),
-                    "Preview did not return after closing the preset library");
-            closeEditorWithOverlay("Library", false);
+                    "Preview is not visible after closing the gallery");
+            closeEditorWithOverlay("Save look...", false);
             createEditor();
-            closeEditorWithOverlay("Save as", true);
+            closeEditorWithOverlay("Save look...", true);
             // Drain the queued dismissal after its editor has gone.
             schedule([this]
             {

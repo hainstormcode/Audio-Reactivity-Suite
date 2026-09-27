@@ -1,4 +1,5 @@
 #include "LookRenderer.h"
+#include "RenderCost.h"
 #include "AudioVisual.h"
 #include "CutPaperStage.h"
 #include "LetterStyle.h"
@@ -1225,10 +1226,21 @@ juce::Image render(int width, int height, double timeSeconds, const juce::String
                    const LyricRenderContext& context)
 {
     LookFrame frame(width, height, bass, mid, treble, previewQuality, maxThreads, useTextCache, context);
-    frame.resolveLook(params, text, timeSeconds);
-    frame.buildLyricLayers();
-    frame.buildLightLayers();
-    frame.buildMaterials();
+    if (auto* cost = RenderCost::sink()) ++cost->looks;
+    {
+        const RenderCost::Scope timing(RenderCost::words);
+        frame.resolveLook(params, text, timeSeconds);
+        frame.buildLyricLayers();
+    }
+    {
+        const RenderCost::Scope timing(RenderCost::light);
+        frame.buildLightLayers();
+    }
+    {
+        const RenderCost::Scope timing(RenderCost::medium);
+        frame.buildMaterials();
+    }
+    const RenderCost::Scope timing(RenderCost::finish);
     frame.prepareShading();
     return frame.shade();
 }

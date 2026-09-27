@@ -6,6 +6,9 @@
 #include "../Source/PresetBlend.h"
 #include "../Source/LookModifiers.h"
 #include "../Source/LookAdvice.h"
+#include "../Source/LookHistory.h"
+#include "../Source/LookLibrary.h"
+#include "../Source/RenderCost.h"
 #include "../Source/AudioVisual.h"
 #include <array>
 #include <cmath>
@@ -610,6 +613,116 @@ void checkParameterState()
                     std::string("older project loads a new control at its default: ") + control.id);
 }
 
+void checkLookHistory()
+{
+    LookHistory history;
+    LookParams a;
+    history.observe(a, 0, 0.0, true);
+    require(history.getEntries().size() == 1 && !history.canUndo(), "history starts with the opened look");
+    auto b = a;
+    b.glow = 0.9f;
+    history.observe(b, 0, 100.0, true);
+    require(history.getEntries().size() == 1, "a change is recorded once it settles, not mid-drag");
+    history.observe(b, 0, 900.0, true);
+    require(history.getEntries().size() == 2 && history.getEntries().back().label.startsWith("Glow")
+                && history.getEntries().back().label.contains("90%"),
+            "a settled single change is named with its values");
+    history.markJumped(0);
+    history.observe(a, 0, 1000.0, true);
+    require(history.getEntries().size() == 2 && history.getPosition() == 0 && history.canRedo(),
+            "jumping back keeps the later steps for redo");
+    auto c = a;
+    c.bloom = 0.8f;
+    history.observe(c, 0, 1100.0, true);
+    history.observe(c, 0, 1900.0, true);
+    require(history.getEntries().size() == 2 && history.getEntries().back().label.startsWith("Bloom")
+                && !history.canRedo(),
+            "a new change after a jump replaces the redo steps");
+    auto d = c;
+    d.textSize = 300.0f;
+    history.observe(d, 1, 2000.0, true);
+    history.observe(d, 1, 3000.0, true);
+    require(history.getEntries().size() == 2, "entering another snapshot is not an edit");
+    auto e = d;
+    e.shake = 0.7f;
+    history.observe(e, 1, 3100.0, false);
+    history.observe(e, 1, 4000.0, false);
+    require(history.getEntries().size() == 2, "automation during playback is not recorded");
+    auto f = e;
+    f.glow = 0.1f; f.bloom = 0.1f; f.noise = 0.3f; f.warp = 0.4f;
+    history.setNextLabel("Randomised");
+    history.observe(f, 1, 4100.0, true);
+    history.observe(f, 1, 5000.0, true);
+    require(history.getEntries().back().label == "Randomised" && history.getEntries().back().slot == 1,
+            "actions can name their step");
+}
+
+void checkLookLibrary()
+{
+    PresetManager presets;
+    require(LookLibrary::tagsFor(presets.getPresetByName("Watercolor").look).contains("Paper & ink"), "Watercolor is paper & ink");
+    require(LookLibrary::tagsFor(presets.getPresetByName("Tuff").look).contains("Retro CRT"), "Tuff is retro CRT");
+    require(LookLibrary::tagsFor(LookLibrary::cleanBase()).contains("Clean"), "the clean base is clean");
+    std::set<std::string> names;
+    for (const auto& recipe : LookLibrary::recipes())
+    {
+        require(names.insert(recipe.name.toStdString()).second && recipe.note.length() > 40, "recipes are named and explained");
+        // Every recipe keeps the words readable.
+        const auto contrast = LookAdvice::contrastOf(LookAdvice::valuesOf(recipe.look));
+        require(contrast.shown >= 3.0f, "recipe is readable: " + recipe.name.toStdString());
+        require(differentPixels(render(recipe.look), render(LookLibrary::cleanBase())) > 1000,
+                "recipe visibly differs from the clean base: " + recipe.name.toStdString());
+    }
+    for (const auto& stage : LookLibrary::factoryStageLooks())
+        for (const auto& [id, value] : stage.values)
+        {
+            const auto* control = findControl(id);
+            require(control != nullptr && pageInfo(control->page).stage == stage.stage,
+                    "stage look only sets its own stage: " + stage.name.toStdString() + " " + id.toStdString());
+        }
+
+    // Capture one stage from a look and apply it to another.
+    auto source = presets.getPresetByName("Tuff").look;
+    auto target = presets.getPresetByName("Watercolor").look;
+    const auto lens = LookLibrary::capture(source, LookStage::lens, "Tuff lens");
+    auto combined = target;
+    LookLibrary::apply(combined, lens);
+    for (const auto& control : lookControls)
+    {
+        const bool inLens = pageInfo(control.page).stage == LookStage::lens;
+        require(closeEnough(control.get(combined), control.get(inLens ? source : target)),
+                std::string("stage look changes exactly its stage: ") + control.id);
+    }
+    // Saved stage looks round-trip through the library folder.
+    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("lyricvst-stage-check");
+    scratch.deleteRecursively();
+    PresetManager::setLibraryDirectoryForTesting(scratch);
+    require(LookLibrary::saveStageLook(lens), "saving a stage look");
+    const auto loaded = LookLibrary::loadStageLooks();
+    const auto found = std::find_if(loaded.begin(), loaded.end(), [](const auto& s) { return s.name == "Tuff lens"; });
+    require(found != loaded.end() && found->stage == LookStage::lens && !found->isFactory
+                && found->values.size() == lens.values.size(),
+            "a saved stage look loads back");
+    require(LookLibrary::deleteStageLook("Tuff lens"), "deleting a stage look");
+    PresetManager::setLibraryDirectoryForTesting({});
+    scratch.deleteRecursively();
+}
+
+void checkRenderCost()
+{
+    auto look = cleanParams();
+    look.effects.inkAmount = 1.0f;
+    RenderCost cost;
+    RenderCost::sink() = &cost;
+    render(look);
+    RenderCost::sink() = nullptr;
+    require(cost.looks == 1 && cost.totalMs() > 0.0 && cost.ms[RenderCost::medium] > 0.0,
+            "the render cost is measured by stage");
+    RenderCost unmeasured;
+    render(look);
+    require(unmeasured.looks == 0, "renders are only measured when asked");
+}
+
 juce::Image renderInk(const LookParams& p, const LyricRenderContext& context = {},
                        int width = 640, int height = 360, int threads = 1,
                        float bass = 0.0f, float treble = 0.0f,
@@ -1196,6 +1309,9 @@ int main(int argc, char* argv[])
     checkDeterministicRendering();
     checkPreviewQualityConsistency();
     checkParameterState();
+    checkLookHistory();
+    checkLookLibrary();
+    checkRenderCost();
     checkWatercolor(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();

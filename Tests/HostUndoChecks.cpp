@@ -399,11 +399,16 @@ void checkGuiCommitsAndParameters()
     require(std::abs(slider->getValue() - glow->convertFrom0to1(before)) < 0.001,
             "Host parameter undo did not update the GUI");
     parameterEdits.events.clear();
-    auto* presets = find<juce::ComboBox>(editor, [](auto& combo)
-    { return combo.getNumItems() > 8 && combo.getItemText(0) == "Classic CRT"; });
-    require(presets != nullptr, "Preset selector was not found");
-    presets->setSelectedItemIndex(0, juce::sendNotificationSync);
+    // Applying a look from the gallery is one host edit per changed control.
+    auto* looks = find<juce::TextButton>(editor, [](auto& button) { return button.getButtonText() == "Looks"; });
+    require(looks != nullptr, "Looks button was not found");
+    looks->onClick();
+    auto* gallery = find<LookGallery>(editor, [](auto&) { return true; });
+    require(gallery != nullptr && gallery->getNumVisibleItems() > 0
+                && gallery->getVisibleItem(0)->name == "Classic CRT", "Looks gallery was not found");
+    gallery->onApply(*gallery->getVisibleItem(0));
     parameterEdits.requireOneEdit();
+    looks->onClick();
     glow->removeListener(&parameterEdits);
 
     auto* ink = processor.getAPVTS().getParameter("ink_amount");

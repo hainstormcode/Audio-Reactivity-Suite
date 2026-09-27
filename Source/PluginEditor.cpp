@@ -312,33 +312,73 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         repaint();
     };
 
-    // Preset controls
-    addAndMakeVisible(presetSelector);
-    presetSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
-    presetSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
-    presetSelector.setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
-    presetSelector.setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
-    presetSelector.addListener(this);
-    refreshPresetList();
-
-    addAndMakeVisible(savePresetButton);
-    savePresetButton.setButtonText("Save as");
-    savePresetButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    savePresetButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-    savePresetButton.onClick = [this] { openPresetDialog(true); };
-
-    addAndMakeVisible(templatesButton);
-    templatesButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    templatesButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-    templatesButton.setTooltip("Templates save and load every snapshot at once. Also: the newcomer demo and tour, and preset banks for sharing your library.");
-    templatesButton.onClick = [this] { showTemplatesMenu(); };
+    // Toolbar: Project (every snapshot, templates, banks, the tour) and
+    // Looks (one look: the gallery, recipes, stage looks, saving).
+    for (auto* button : { &projectButton, &looksButton, &historyButton })
+    {
+        addAndMakeVisible(button);
+        button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        button->setColour(juce::TextButton::buttonOnColourId, LyricTheme::accent.withAlpha(0.3f));
+        button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+        button->setColour(juce::TextButton::textColourOnId, LyricTheme::text);
+    }
+    projectButton.setTooltip("Project: load or save a template (every snapshot at once), share your library as a preset bank, or take the tour.");
+    projectButton.onClick = [this] { showProjectMenu(); };
+    looksButton.setTooltip("Looks: browse looks, recipes and stage looks with your own lyric; hover to preview, click to apply. Save yours here too.");
+    looksButton.onClick = [this] { setGalleryOpen(!showGallery); };
+    historyButton.setTooltip("History: every step of look editing, named. Click one to go back to it.");
+    historyButton.onClick = [this] { showHistory(); };
     previewWelcome.onTryDemo = [this] { startNewcomerDemo(); };
 
-    addAndMakeVisible(loadPresetButton);
-    loadPresetButton.setButtonText("Library");
-    loadPresetButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    loadPresetButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-    loadPresetButton.onClick = [this] { openPresetDialog(false); };
+    galleryViewport.setViewedComponent(&gallery, false);
+    galleryViewport.setScrollBarThickness(6);
+    galleryViewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+    addChildComponent(galleryViewport);
+    gallery.onClose = [this] { setGalleryOpen(false); };
+    gallery.onLayoutChanged = [this]
+    {
+        gallery.setSize(juce::jmax(100, galleryViewport.getMaximumVisibleWidth()), gallery.getContentHeight());
+    };
+    gallery.onHover = [this](const LookGallery::Item* item)
+    {
+        if (item == nullptr) hoverLook.reset();
+        else hoverLook = item->look;
+    };
+    gallery.onApply = [this](const LookGallery::Item& item)
+    {
+        hoverLook.reset();
+        if (item.kind == LookGallery::Tab::stages)
+        {
+            auto look = processor.getRawLook();
+            LookLibrary::apply(look, item.stage);
+            applyLook(look, "Applied stage look " + item.name);
+            hoverHelp.showNotice("Applied " + item.name + " to " + item.tags.joinIntoString("") + (item.note.isNotEmpty() ? ": " + item.note : juce::String()));
+        }
+        else
+        {
+            applyLook(item.look, (item.kind == LookGallery::Tab::recipes ? "Recipe " : "Applied look ") + item.name, item.name);
+            hoverHelp.showNotice(item.kind == LookGallery::Tab::recipes ? item.name + ": " + item.note
+                                                                        : "Applied " + item.name + " to this snapshot");
+        }
+        // Stage thumbnails show the new look underneath; rebuild after this click.
+        juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+        juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->refreshGallery(); });
+    };
+    gallery.onDelete = [this](const LookGallery::Item& item)
+    {
+        juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+        juce::NativeMessageBox::showOkCancelBox(juce::AlertWindow::WarningIcon, "Delete?",
+            "Delete \"" + item.name + "\" from your library?", this,
+            juce::ModalCallbackFunction::create([safe, item](int result)
+            {
+                if (safe == nullptr || result != 1) return;
+                if (item.kind == LookGallery::Tab::stages) LookLibrary::deleteStageLook(item.name);
+                else safe->presetManager.deletePreset(item.name);
+                safe->refreshGallery();
+            }));
+    };
+    gallery.onSaveLook = [this] { openSaveLookDialog(); };
+    gallery.onSaveStage = [this] { promptSaveStage(); };
 
     // Status
     addAndMakeVisible(statusLabel);
@@ -372,6 +412,34 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     previewQualitySlider.setTooltip("Preview quality: lower = lighter on CPU. Export not affected by preview quality.");
     previewQualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor.getAPVTS(), "render_scale", previewQualitySlider);
+    addAndMakeVisible(autoQualityButton);
+    autoQualityButton.setClickingTogglesState(true);
+    autoQualityButton.setToggleState((bool)processor.getAPVTS().state.getProperty("auto_quality", true), juce::dontSendNotification);
+    autoQualityButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    autoQualityButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::accent.withAlpha(0.3f));
+    autoQualityButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
+    autoQualityButton.setColour(juce::TextButton::textColourOnId, LyricTheme::text);
+    autoQualityButton.setTooltip("Auto quality: the preview drops to a light draft while you drag a control or scrub, and returns to your quality when you stop.");
+    autoQualityButton.onClick = [this]
+    {
+        processor.getAPVTS().state.setProperty("auto_quality", autoQualityButton.getToggleState(), nullptr);
+        updatePreviewQuality();
+    };
+    addAndMakeVisible(costMeter);
+    costMeter.onShowPart = [this](int part)
+    {
+        const auto on = [this](LookPage page) { return LookAdvice::pageOn(pageInfo(page), [this](const juce::String& id) { return inspector.valueOf(id); }); };
+        LookPage page = LookPage::type;
+        if (part == RenderCost::medium) page = on(LookPage::watercolor) ? LookPage::watercolor : LookPage::cutPaper;
+        else if (part == RenderCost::light) page = LookPage::light;
+        else if (part == RenderCost::finish) page = on(LookPage::crt) ? LookPage::crt : on(LookPage::prism) ? LookPage::prism : LookPage::backdrop;
+        else
+            for (auto candidate : { LookPage::living, LookPage::audioViz, LookPage::ransom, LookPage::decode, LookPage::melisma })
+                if (on(candidate)) { page = candidate; break; }
+        setGalleryOpen(false);
+        if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) { compactDesignPage = true; resized(); }
+        inspector.showPage(DesignPanel::pageId(page));
+    };
 
     addAndMakeVisible(audioMeters);
     audioMeters.setTitle("Low, mid and high audio levels");
@@ -469,140 +537,57 @@ LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
     setLookAndFeel(nullptr);
 }
 
-void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
+void LyricVSTAudioProcessorEditor::openSaveLookDialog()
 {
     setTimingArmed(false);
 
-    class PresetNameDialog : public juce::Component, public juce::ListBoxModel
+    // Names the look being edited; picking an existing name updates that look.
+    class SaveLookDialog : public juce::Component, public juce::ListBoxModel
     {
     public:
-        PresetNameDialog(LyricVSTAudioProcessorEditor* ed, bool isSaveMode)
-            : saveMode(isSaveMode), editor(ed)
+        explicit SaveLookDialog(LyricVSTAudioProcessorEditor* ed) : editor(ed)
         {
-            auto& presets = editor->presetManager.getPresets();
-            for (const auto& p : presets)
-            {
-                if (p.isFactory)
-                    factoryNames.add(p.name);
-                else
-                    userNames.add(p.name);
-            }
-            buildFlatList();
+            for (const auto& p : editor->presetManager.getPresets())
+                if (!p.isFactory) userNames.add(p.name);
 
-            addAndMakeVisible(hoverHelp);
-            if (saveMode)
-            {
-                addAndMakeVisible(nameEditor);
-                nameEditor.setText("My look");
-                nameEditor.setFont(juce::FontOptions(14.0f));
-                nameEditor.setIndents(12, 10);
-                nameEditor.selectAll();
-                nameEditor.onReturnKey = [this] { dismiss(true); };
-                nameEditor.onEscapeKey = [this] { dismiss(false); };
-                nameEditor.onTextChange = [this]
-                {
-                    okBtn.setEnabled(nameEditor.getText().trim().isNotEmpty());
-                };
-                nameEditor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
-                nameEditor.setColour(juce::TextEditor::textColourId, LyricTheme::text);
-                nameEditor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
-                nameEditor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
+            addAndMakeVisible(nameEditor);
+            nameEditor.setText("My look");
+            nameEditor.setFont(juce::FontOptions(14.0f));
+            nameEditor.setIndents(12, 10);
+            nameEditor.selectAll();
+            nameEditor.onReturnKey = [this] { dismiss(true); };
+            nameEditor.onEscapeKey = [this] { dismiss(false); };
+            nameEditor.onTextChange = [this] { okBtn.setEnabled(nameEditor.getText().trim().isNotEmpty()); };
+            nameEditor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+            nameEditor.setColour(juce::TextEditor::textColourId, LyricTheme::text);
+            nameEditor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
+            nameEditor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
 
-                addAndMakeVisible(okBtn);
-                okBtn.setButtonText("Save look");
-                okBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
-                okBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
-                okBtn.onClick = [this] { dismiss(true); };
+            addAndMakeVisible(okBtn);
+            okBtn.setButtonText("Save look");
+            okBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+            okBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+            okBtn.onClick = [this] { dismiss(true); };
 
-                addAndMakeVisible(cancelBtn);
-                cancelBtn.setButtonText("Cancel");
-                cancelBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-                cancelBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-                cancelBtn.onClick = [this] { dismiss(false); };
-            }
-            else
-            {
-                addAndMakeVisible(closeBtn);
-                closeBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-                closeBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-                closeBtn.setTooltip("Close preset library - Escape");
-                closeBtn.onClick = [this] { dismiss(false); };
-
-                addAndMakeVisible(presetNameLabel);
-                presetNameLabel.setColour(juce::Label::textColourId, LyricTheme::text);
-                presetNameLabel.setFont(juce::FontOptions(22.0f, juce::Font::bold));
-                presetNameLabel.setBorderSize(juce::BorderSize<int>(0));
-
-                addAndMakeVisible(presetSourceLabel);
-                presetSourceLabel.setColour(juce::Label::textColourId, LyricTheme::accent);
-                presetSourceLabel.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-                presetSourceLabel.setBorderSize(juce::BorderSize<int>(0));
-
-                addAndMakeVisible(createdLabel);
-                createdLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
-                createdLabel.setFont(juce::FontOptions(11.5f));
-                createdLabel.setBorderSize(juce::BorderSize<int>(0));
-
-                addAndMakeVisible(openInFinderBtn);
-                openInFinderBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-                openInFinderBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-                openInFinderBtn.onClick = [this]
-                {
-                    int row = listBox.getSelectedRow();
-                    if (row < 0 || row >= flatItems.size() || flatItems.getReference(row).isHeader) return;
-                    auto name = flatItems.getReference(row).text;
-                    auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                        .getChildFile("Hainstorm").getChildFile("LyricVST").getChildFile("Presets");
-                    auto file = dir.getChildFile(name + ".xml");
-                    if (file.existsAsFile()) file.revealToUser();
-                };
-
-                addAndMakeVisible(loadPresetBtn);
-                loadPresetBtn.setButtonText("Apply look");
-                loadPresetBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
-                loadPresetBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
-                loadPresetBtn.onClick = [this] { loadSelectedPreset(); };
-
-                addAndMakeVisible(placeholderLabel);
-                placeholderLabel.setText("Select a preset", juce::dontSendNotification);
-                placeholderLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
-                placeholderLabel.setJustificationType(juce::Justification::centred);
-                presetNameLabel.setVisible(false);
-                presetSourceLabel.setVisible(false);
-                createdLabel.setVisible(false);
-                openInFinderBtn.setVisible(false);
-                loadPresetBtn.setVisible(false);
-            }
+            addAndMakeVisible(cancelBtn);
+            cancelBtn.setButtonText("Cancel");
+            cancelBtn.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+            cancelBtn.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+            cancelBtn.onClick = [this] { dismiss(false); };
 
             addAndMakeVisible(listBox);
             listBox.setModel(this);
-            listBox.setRowHeight(38);
+            listBox.setRowHeight(34);
             listBox.setOutlineThickness(0);
             listBox.setColour(juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
             listBox.setColour(juce::ListBox::textColourId, LyricTheme::text);
-            listBox.setMultipleSelectionEnabled(false);
             listBox.getViewport()->setScrollBarThickness(5);
 
-            if (saveMode)
-                renderPreview(nullptr);
-            else
-            {
-                int initialRow = -1;
-                const auto currentName = editor->presetSelector.getText();
-                for (int row = 0; row < flatItems.size(); ++row)
-                {
-                    if (flatItems.getReference(row).isHeader)
-                        continue;
-                    if (initialRow < 0)
-                        initialRow = row;
-                    if (flatItems.getReference(row).text == currentName)
-                    {
-                        initialRow = row;
-                        break;
-                    }
-                }
-                listBox.selectRow(initialRow);
-            }
+            // A small still of the current look, rendered once.
+            auto look = editor->processor.getRawLook();
+            previewImage = juce::Image(juce::Image::RGB, 320, 180, true);
+            juce::Graphics previewGraphics(previewImage);
+            FrameRenderer::render(previewGraphics, 320, 180, 2.0, "Words in motion", look, 0.10f, 0.05f, 0.03f, 1.0f, 1, false);
         }
 
         void parentSizeChanged() override
@@ -611,116 +596,37 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
                 setBounds(parent->getLocalBounds());
         }
 
-        void focusInitialControl()
-        {
-            if (saveMode)
-                nameEditor.grabKeyboardFocus();
-            else
-                listBox.grabKeyboardFocus();
-        }
+        void focusInitialControl() { nameEditor.grabKeyboardFocus(); }
 
         bool keyPressed(const juce::KeyPress& key) override
         {
-            if (key == juce::KeyPress::escapeKey)
-            {
-                dismiss(false);
-                return true;
-            }
+            if (key == juce::KeyPress::escapeKey) { dismiss(false); return true; }
             return juce::Component::keyPressed(key);
         }
 
-        int getNumRows() override { return flatItems.size(); }
+        int getNumRows() override { return userNames.size(); }
 
         void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool rowIsSelected) override
         {
-            if (row < 0 || row >= flatItems.size()) return;
-            const auto& item = flatItems.getReference(row);
+            if (row < 0 || row >= userNames.size()) return;
             auto rowBounds = juce::Rectangle<int>(width, height).reduced(4, 3);
-            if (rowIsSelected && !item.isHeader)
+            if (rowIsSelected)
             {
                 g.setColour(LyricTheme::accent.withAlpha(0.13f));
                 g.fillRoundedRectangle(rowBounds.toFloat(), 6.0f);
-                g.setColour(LyricTheme::accent);
-                g.fillRoundedRectangle((float)rowBounds.getX() + 1.0f,
-                                       (float)rowBounds.getY() + 9.0f, 2.0f,
-                                       (float)rowBounds.getHeight() - 18.0f, 1.0f);
             }
-            g.setColour(item.isHeader ? LyricTheme::subtle
-                                     : rowIsSelected ? LyricTheme::text : LyricTheme::muted);
-            g.setFont(item.isHeader ? juce::Font(juce::FontOptions(10.0f, juce::Font::bold))
-                                    : juce::Font(juce::FontOptions(12.5f)));
-            g.drawText(item.isHeader ? item.text.toUpperCase() : item.text,
-                       16, item.isHeader ? 5 : 0, width - 36, height - (item.isHeader ? 5 : 0),
-                       juce::Justification::centredLeft, true);
+            g.setColour(rowIsSelected ? LyricTheme::text : LyricTheme::muted);
+            g.setFont(juce::FontOptions(12.5f));
+            g.drawText(userNames[row], 16, 0, width - 36, height, juce::Justification::centredLeft, true);
         }
 
-        void selectedRowsChanged(int) override
+        void selectedRowsChanged(int row) override
         {
-            if (saveMode)
-            {
-                int row = listBox.getSelectedRow();
-                if (row >= 0 && row < flatItems.size() && !flatItems.getReference(row).isHeader)
-                    nameEditor.setText(flatItems.getReference(row).text, juce::dontSendNotification);
-                return;
-            }
-            int row = listBox.getSelectedRow();
-            if (row < 0 || row >= flatItems.size() || flatItems.getReference(row).isHeader)
-            {
-                presetNameLabel.setVisible(false);
-                presetSourceLabel.setVisible(false);
-                createdLabel.setVisible(false);
-                openInFinderBtn.setVisible(false);
-                loadPresetBtn.setVisible(false);
-                placeholderLabel.setVisible(true);
-                previewImage = {};
-                repaint();
-                return;
-            }
-
-            auto name = flatItems.getReference(row).text;
-            const auto preset = editor->presetManager.getPresetByName(name);
-            presetNameLabel.setText(name, juce::dontSendNotification);
-            presetNameLabel.setVisible(true);
-            presetSourceLabel.setText(preset.isFactory ? "HAINSTORM COLLECTION" : "YOUR COLLECTION",
-                                      juce::dontSendNotification);
-            presetSourceLabel.setVisible(true);
-            loadPresetBtn.setVisible(true);
-            placeholderLabel.setVisible(false);
-
-            auto dir = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                .getChildFile("Hainstorm").getChildFile("LyricVST").getChildFile("Presets");
-            auto file = dir.getChildFile(name + ".xml");
-
-            if (file.existsAsFile())
-            {
-                auto modTime = file.getLastModificationTime();
-                createdLabel.setText("Saved " + modTime.formatted("%b %d, %Y"), juce::dontSendNotification);
-                createdLabel.setVisible(true);
-                openInFinderBtn.setVisible(true);
-            }
-            else
-            {
-                createdLabel.setText("Included with lyricVST", juce::dontSendNotification);
-                createdLabel.setVisible(true);
-                openInFinderBtn.setVisible(false);
-            }
-            renderPreview(&preset);
-            repaint();
+            if (row >= 0 && row < userNames.size())
+                nameEditor.setText(userNames[row], juce::dontSendNotification);
         }
 
-        void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override
-        {
-            if (!saveMode && row >= 0 && row < flatItems.size() && !flatItems.getReference(row).isHeader)
-                loadSelectedPreset();
-        }
-
-        void returnKeyPressed(int) override
-        {
-            if (saveMode)
-                dismiss(true);
-            else
-                loadSelectedPreset();
-        }
+        void returnKeyPressed(int) override { dismiss(true); }
 
         void paint(juce::Graphics& g) override
         {
@@ -730,243 +636,132 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             g.fillRoundedRectangle(panel.toFloat(), 12.0f);
             g.setColour(LyricTheme::border);
             g.drawRoundedRectangle(panel.toFloat().reduced(0.5f), 12.0f, 1.0f);
-
             g.setColour(LyricTheme::text);
             g.setFont(juce::FontOptions(23.0f, juce::Font::bold));
-            g.drawText(saveMode ? "Save your look" : "Preset library",
-                       panel.getX() + 26, panel.getY() + 20, panel.getWidth() - 130, 31,
+            g.drawText("Save your look", panel.getX() + 26, panel.getY() + 20, panel.getWidth() - 130, 31,
                        juce::Justification::centredLeft);
             g.setColour(LyricTheme::muted);
             g.setFont(juce::FontOptions(12.5f));
-            g.drawText(saveMode ? "Keep this design for your next video."
-                               : "Find a starting point. Make it yours.",
-                       panel.getX() + 26, panel.getY() + 54, panel.getWidth() - 52, 20,
-                       juce::Justification::centredLeft);
+            g.drawText("Keep this design for your next video. It appears under Looks.",
+                       panel.getX() + 26, panel.getY() + 54, panel.getWidth() - 52, 20, juce::Justification::centredLeft);
             g.setColour(LyricTheme::borderSoft);
-            g.drawHorizontalLine(panel.getY() + 88, (float)panel.getX() + 1.0f,
-                                  (float)panel.getRight() - 1.0f);
-            g.drawHorizontalLine(panel.getBottom() - 66, (float)panel.getX() + 1.0f,
-                                  (float)panel.getRight() - 1.0f);
-            g.drawVerticalLine(listBox.getRight() + 13, (float)panel.getY() + 106.0f,
-                                (float)panel.getBottom() - 83.0f);
-
-            auto detail = getDetailBounds();
-
-            if (saveMode)
-            {
-                g.setColour(LyricTheme::muted);
-                g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-                g.drawText("LOOK NAME", detail.withHeight(16), juce::Justification::centredLeft);
-                g.setFont(juce::FontOptions(11.5f));
-                g.drawFittedText("Choose an existing name to update a saved look.",
-                                 detail.withY(detail.getY() + 75).withHeight(34),
-                                 juce::Justification::topLeft, 2);
-            }
-
-            if (previewImage.isValid())
-            {
-                g.setColour(LyricTheme::canvas);
-                g.fillRoundedRectangle(previewBounds.toFloat(), 7.0f);
-                {
-                    juce::Graphics::ScopedSaveState state(g);
-                    juce::Path clip;
-                    clip.addRoundedRectangle(previewBounds.toFloat(), 7.0f);
-                    g.reduceClipRegion(clip);
-                    g.drawImageWithin(previewImage, previewBounds.getX(), previewBounds.getY(),
-                                       previewBounds.getWidth(), previewBounds.getHeight(),
-                                       juce::RectanglePlacement::centred);
-                }
-                g.setColour(LyricTheme::borderSoft);
-                g.drawRoundedRectangle(previewBounds.toFloat().reduced(0.5f), 7.0f, 1.0f);
-                g.setColour(LyricTheme::subtle);
-                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-                g.drawText(saveMode ? "CURRENT LOOK  /  STILL PREVIEW" : "STILL PREVIEW",
-                           previewBounds.withY(previewBounds.getBottom() + 10).withHeight(16),
-                           juce::Justification::centredLeft);
-            }
-
+            g.drawHorizontalLine(panel.getY() + 88, (float)panel.getX() + 1.0f, (float)panel.getRight() - 1.0f);
+            g.drawHorizontalLine(panel.getBottom() - 66, (float)panel.getX() + 1.0f, (float)panel.getRight() - 1.0f);
             g.setColour(LyricTheme::subtle);
-            g.setFont(juce::FontOptions(11.0f));
-            g.drawText(saveMode ? "Stored in your preset library"
-                               : "Double-click a look to apply",
-                       panel.getX() + 26, panel.getBottom() - 47, listBox.getWidth(), 24,
+            g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+            g.drawText(userNames.isEmpty() ? "NO SAVED LOOKS YET" : "YOUR LOOKS", listBox.getBounds().withHeight(16).translated(0, -20),
                        juce::Justification::centredLeft);
+            const auto detail = getDetailBounds();
+            g.setColour(LyricTheme::muted);
+            g.drawText("LOOK NAME", detail.withHeight(16), juce::Justification::centredLeft);
+            g.setFont(juce::FontOptions(11.5f));
+            g.drawFittedText("Choose one of your looks to update it.", detail.withY(detail.getY() + 75).withHeight(34),
+                             juce::Justification::topLeft, 2);
+            g.setColour(LyricTheme::canvas);
+            g.fillRoundedRectangle(previewBounds.toFloat(), 7.0f);
+            {
+                juce::Graphics::ScopedSaveState state(g);
+                juce::Path clip;
+                clip.addRoundedRectangle(previewBounds.toFloat(), 7.0f);
+                g.reduceClipRegion(clip);
+                g.drawImageWithin(previewImage, previewBounds.getX(), previewBounds.getY(), previewBounds.getWidth(),
+                                  previewBounds.getHeight(), juce::RectanglePlacement::centred);
+            }
+            g.setColour(LyricTheme::borderSoft);
+            g.drawRoundedRectangle(previewBounds.toFloat().reduced(0.5f), 7.0f, 1.0f);
         }
 
         void resized() override
         {
             const auto panel = getPanelBounds();
             const auto detail = getDetailBounds();
-            listBox.setBounds(panel.getX() + 18, panel.getY() + 98,
-                               getListWidth(), panel.getHeight() - 176);
+            listBox.setBounds(panel.getX() + 18, panel.getY() + 118, getListWidth(), panel.getHeight() - 196);
             const int previewHeight = juce::jmin(180, (int)(detail.getWidth() * 9.0 / 16.0));
-            previewBounds = juce::Rectangle<int>(detail.getX(), detail.getY() + (saveMode ? 121 : 92),
-                                                 detail.getWidth(), previewHeight);
+            previewBounds = { detail.getX(), detail.getY() + 121, detail.getWidth(), previewHeight };
+            nameEditor.setBounds(detail.getX(), detail.getY() + 24, detail.getWidth(), 42);
             const int actionY = panel.getBottom() - 50;
-            hoverHelp.setBounds(detail.getX(), previewBounds.getBottom() + 30, detail.getWidth(), 46);
-            if (saveMode)
-            {
-                nameEditor.setBounds(detail.getX(), detail.getY() + 24, detail.getWidth(), 42);
-                okBtn.setBounds(panel.getRight() - 154, actionY, 128, 34);
-                cancelBtn.setBounds(panel.getRight() - 248, actionY, 84, 34);
-            }
-            else
-            {
-                closeBtn.setBounds(panel.getRight() - 98, panel.getY() + 24, 72, 32);
-                presetSourceLabel.setBounds(detail.withHeight(16));
-                presetNameLabel.setBounds(detail.getX(), detail.getY() + 25, detail.getWidth(), 54);
-                createdLabel.setBounds(detail.getX(), previewBounds.getBottom() + 78, detail.getWidth(), 22);
-                openInFinderBtn.setBounds(panel.getRight() - 288, actionY, 124, 34);
-                loadPresetBtn.setBounds(panel.getRight() - 154, actionY, 128, 34);
-                placeholderLabel.setBounds(detail);
-            }
+            okBtn.setBounds(panel.getRight() - 154, actionY, 128, 34);
+            cancelBtn.setBounds(panel.getRight() - 248, actionY, 84, 34);
         }
 
         void mouseUp(const juce::MouseEvent& e) override
         {
-            const auto panel = getPanelBounds();
-            if (!panel.toFloat().contains(e.getPosition().toFloat()))
+            if (!getPanelBounds().toFloat().contains(e.getPosition().toFloat()))
                 dismiss(false);
         }
 
         void dismiss(bool confirmed)
         {
-            if (closing || editor == nullptr)
-                return;
-
-            if (confirmed && saveMode)
+            if (closing || editor == nullptr) return;
+            if (confirmed)
             {
-                if (confirmationPending)
-                    return;
-
-                auto name = nameEditor.getText().trim();
-                if (name.isEmpty())
+                if (confirmationPending) return;
+                const auto name = nameEditor.getText().trim();
+                if (name.isEmpty()) { nameEditor.grabKeyboardFocus(); return; }
+                // Preset files share one folder on a case-insensitive disk:
+                // "my look" would replace "My Look" too.
+                bool exists = false;
+                for (const auto& p : editor->presetManager.getPresets())
+                    if (p.name.equalsIgnoreCase(name)) { exists = true; break; }
+                if (exists)
                 {
-                    nameEditor.grabKeyboardFocus();
+                    confirmationPending = true;
+                    juce::Component::SafePointer<SaveLookDialog> safeThis(this);
+                    juce::NativeMessageBox::showOkCancelBox(juce::AlertWindow::WarningIcon, "Overwrite Preset?",
+                        "A preset named \"" + name + "\" already exists.\nDo you want to overwrite it?", this,
+                        juce::ModalCallbackFunction::create([safeThis, name](int result)
+                        {
+                            if (safeThis == nullptr || safeThis->closing || safeThis->editor == nullptr) return;
+                            safeThis->confirmationPending = false;
+                            if (result == 1) { safeThis->performSave(name); safeThis->close(); }
+                        }));
                     return;
                 }
-                if (name.isNotEmpty())
-                {
-                    // Preset files share one folder on a case-insensitive
-                    // disk: "my look" would replace "My Look" too.
-                    bool exists = false;
-                    for (const auto& p : editor->presetManager.getPresets())
-                    {
-                        if (p.name.equalsIgnoreCase(name)) { exists = true; break; }
-                    }
-
-                    if (exists)
-                    {
-                        confirmationPending = true;
-                        juce::Component::SafePointer<PresetNameDialog> safeThis(this);
-                        juce::NativeMessageBox::showOkCancelBox(
-                            juce::AlertWindow::WarningIcon,
-                            "Overwrite Preset?",
-                            "A preset named \"" + name + "\" already exists.\nDo you want to overwrite it?",
-                            this,
-                            juce::ModalCallbackFunction::create([safeThis, name](int result)
-                            {
-                                if (safeThis == nullptr || safeThis->closing
-                                    || safeThis->editor == nullptr)
-                                    return;
-
-                                safeThis->confirmationPending = false;
-                                if (result == 1)
-                                {
-                                    safeThis->performSave(name);
-                                    safeThis->close();
-                                }
-                            }));
-                        return;
-                    }
-
-                    performSave(name);
-                }
+                performSave(name);
             }
             close();
         }
 
         void performSave(const juce::String& name)
         {
-            if (editor == nullptr)
-                return;
-
-            const auto p = PresetBlend::toPreset(editor->processor.getRawLook(), name);
-            editor->presetManager.savePreset(p);
-            editor->refreshPresetList();
-            int id = 1;
-            for (const auto& preset : editor->presetManager.getPresets())
-            {
-                if (preset.name == name) { editor->presetSelector.setSelectedId(id, juce::dontSendNotification); break; }
-                ++id;
-            }
+            if (editor == nullptr) return;
+            editor->presetManager.savePreset(PresetBlend::toPreset(editor->processor.getRawLook(), name));
+            editor->hoverHelp.showNotice("Saved look \"" + name + "\" (find it under Looks)");
+            editor->refreshGallery();
         }
 
     private:
-        struct FlatItem { juce::String text; bool isHeader = false; };
-        juce::Array<FlatItem> flatItems;
-        juce::StringArray factoryNames, userNames;
-        bool saveMode;
-        bool closing = false;
-        bool confirmationPending = false;
+        juce::StringArray userNames;
+        bool closing = false, confirmationPending = false;
         juce::Image previewImage;
         juce::Rectangle<int> previewBounds;
-        HoverHelp hoverHelp;
 
         juce::Rectangle<int> getPanelBounds() const
         {
             const auto available = getLocalBounds().reduced(24, 32);
-            return available.withSizeKeepingCentre(juce::jmin(760, available.getWidth()),
-                                                    juce::jmin(582, available.getHeight()));
+            return available.withSizeKeepingCentre(juce::jmin(760, available.getWidth()), juce::jmin(560, available.getHeight()));
         }
-
-        int getListWidth() const
-        {
-            return juce::jlimit(190, 268, (int)(getPanelBounds().getWidth() * 0.35));
-        }
-
+        int getListWidth() const { return juce::jlimit(190, 268, (int)(getPanelBounds().getWidth() * 0.35)); }
         juce::Rectangle<int> getDetailBounds() const
         {
             const auto panel = getPanelBounds();
             const int left = panel.getX() + 18 + getListWidth() + 36;
-            return {left, panel.getY() + 107, panel.getRight() - 26 - left,
-                    panel.getHeight() - 190};
-        }
-
-        void renderPreview(const VisualPreset* preset)
-        {
-            if (editor == nullptr)
-                return;
-
-            // A small still is rendered only when selection changes. The
-            // processor, live preview, and global font selection are untouched.
-            auto p = editor->processor.getRawLook();
-            if (preset != nullptr)
-                PresetBlend::applyPreset(p, *preset);
-            previewImage = juce::Image(juce::Image::RGB, 320, 180, true);
-            juce::Graphics previewGraphics(previewImage);
-            FrameRenderer::render(previewGraphics, 320, 180, 2.0,
-                                             "Words in motion", p, 0.10f, 0.05f, 0.03f,
-                                             1.0f, 1, false);
+            return { left, panel.getY() + 107, panel.getRight() - 26 - left, panel.getHeight() - 190 };
         }
 
         void close()
         {
-            if (closing)
-                return;
-
+            if (closing) return;
             closing = true;
             setVisible(false);
             const auto safeEditor = editor;
-            juce::Component::SafePointer<PresetNameDialog> safeThis(this);
-            // Destruction runs after the button/list/text-editor callback that
-            // requested dismissal has returned.
+            juce::Component::SafePointer<SaveLookDialog> safeThis(this);
+            // Destruction runs after the callback that requested dismissal has returned.
             juce::MessageManager::callAsync([safeEditor, safeThis]
             {
                 if (safeEditor == nullptr || safeThis == nullptr
                     || safeEditor->presetOverlay.get() != safeThis.getComponent())
                     return;
-
                 safeEditor->presetOverlay.reset();
                 safeEditor->resized();
                 safeEditor->repaint();
@@ -974,53 +769,13 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             });
         }
 
-        void buildFlatList()
-        {
-            flatItems.clear();
-            if (factoryNames.size() > 0)
-            {
-                flatItems.add({ "Hainstorm  /  " + juce::String(factoryNames.size()), true });
-                for (const auto& n : factoryNames)
-                    flatItems.add({ n, false });
-            }
-            if (userNames.size() > 0)
-            {
-                flatItems.add({ "Your looks  /  " + juce::String(userNames.size()), true });
-                for (const auto& n : userNames)
-                    flatItems.add({ n, false });
-            }
-        }
-
-        void loadSelectedPreset()
-        {
-            if (closing || editor == nullptr)
-                return;
-
-            int row = listBox.getSelectedRow();
-            if (row < 0 || row >= flatItems.size() || flatItems.getReference(row).isHeader) return;
-            auto name = flatItems.getReference(row).text;
-            auto preset = editor->presetManager.getPresetByName(name);
-            editor->loadPreset(preset);
-            int id = 1;
-            for (const auto& p : editor->presetManager.getPresets())
-            {
-                if (p.name == name) { editor->presetSelector.setSelectedId(id, juce::dontSendNotification); break; }
-                ++id;
-            }
-            close();
-        }
-
         LyricTextEditor nameEditor;
         juce::TextButton okBtn, cancelBtn;
         juce::ListBox listBox;
-        juce::Label presetNameLabel, presetSourceLabel, createdLabel, placeholderLabel;
-        juce::TextButton openInFinderBtn{"Open in Finder"};
-        juce::TextButton loadPresetBtn{"Load Preset"};
-        juce::TextButton closeBtn{"Close"};
         juce::Component::SafePointer<LyricVSTAudioProcessorEditor> editor;
     };
 
-    auto dialogOwner = std::make_unique<PresetNameDialog>(this, saveMode);
+    auto dialogOwner = std::make_unique<SaveLookDialog>(this);
     auto* dialog = dialogOwner.get();
     presetOverlay = std::move(dialogOwner);
     dialog->setBounds(getLocalBounds());
@@ -1094,10 +849,11 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     const int totalSeconds = juce::jmax(0, (int)transportTime);
     stageDetail += juce::String(totalSeconds / 60) + ":"
                 + juce::String(totalSeconds % 60).paddedLeft('0', 2);
-    drawSectionTitle(g, regions.previewCard, "Preview",
-                     regions.previewCard.getWidth() >= 560 ? stageDetail : juce::String{}, 254);
+    drawSectionTitle(g, regions.previewCard, hoverLook.has_value() ? "Preview  /  trying a look" : "Preview",
+                     regions.previewCard.getWidth() >= 560 ? stageDetail : juce::String{},
+                     regions.previewCard.getWidth() >= 640 ? 444 : 302);
     if (!regions.compact)
-        drawSectionTitle(g, regions.inspectorCard, "Design");
+        drawSectionTitle(g, regions.inspectorCard, showGallery ? "Looks" : "Design");
     drawSectionTitle(g, regions.timelineCard, "Timeline",
                      juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 358);
 
@@ -1131,10 +887,10 @@ void LyricVSTAudioProcessorEditor::resized()
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
         settingsViewport.setVisible(false);
-        presetSelector.setVisible(false);
-        savePresetButton.setVisible(false);
-        loadPresetButton.setVisible(false);
-        templatesButton.setVisible(false);
+        for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton })
+            button->setVisible(false);
+        costMeter.setVisible(false);
+        galleryViewport.setVisible(false);
         statusLabel.setVisible(false);
         clearTimingButton.setVisible(false);
         exportButton.setVisible(false);
@@ -1156,10 +912,10 @@ void LyricVSTAudioProcessorEditor::resized()
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
         settingsViewport.setVisible(false);
-        presetSelector.setVisible(false);
-        savePresetButton.setVisible(false);
-        loadPresetButton.setVisible(false);
-        templatesButton.setVisible(false);
+        for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton })
+            button->setVisible(false);
+        costMeter.setVisible(false);
+        galleryViewport.setVisible(false);
         statusLabel.setVisible(false);
         exportButton.setVisible(false);
         fullscreenButton.setVisible(false);
@@ -1179,11 +935,11 @@ void LyricVSTAudioProcessorEditor::resized()
     updatePreviewVisibility();
     lyricEditor.setVisible(!regions.scriptCard.isEmpty());
     timeline.setVisible(true);
-    settingsViewport.setVisible(!regions.inspectorCard.isEmpty());
-    presetSelector.setVisible(true);
-    savePresetButton.setVisible(true);
-    loadPresetButton.setVisible(true);
-    templatesButton.setVisible(true);
+    settingsViewport.setVisible(!regions.inspectorCard.isEmpty() && !showGallery);
+    galleryViewport.setVisible(!regions.inspectorCard.isEmpty() && showGallery);
+    for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton })
+        button->setVisible(true);
+    looksButton.setToggleState(showGallery, juce::dontSendNotification);
     statusLabel.setVisible(true);
     clearTimingButton.setVisible(true);
     exportButton.setVisible(true);
@@ -1201,13 +957,10 @@ void LyricVSTAudioProcessorEditor::resized()
     toolbar.removeFromLeft(205);
     exportButton.setBounds(toolbar.removeFromRight(122));
     toolbar.removeFromRight(12);
-    presetSelector.setBounds(toolbar.removeFromLeft(juce::jmin(250, toolbar.getWidth() - 250)));
+    historyButton.setBounds(toolbar.removeFromRight(80));
+    projectButton.setBounds(toolbar.removeFromLeft(88));
     toolbar.removeFromLeft(8);
-    loadPresetButton.setBounds(toolbar.removeFromLeft(68));
-    toolbar.removeFromLeft(6);
-    savePresetButton.setBounds(toolbar.removeFromLeft(70));
-    toolbar.removeFromLeft(6);
-    templatesButton.setBounds(toolbar.removeFromLeft(92));
+    looksButton.setBounds(toolbar.removeFromLeft(88));
     if (tour != nullptr)
     {
         tour->setBounds(getLocalBounds());
@@ -1228,9 +981,16 @@ void LyricVSTAudioProcessorEditor::resized()
     auto previewHeader = regions.previewCard.withHeight(cardHeaderHeight).reduced(10, 7);
     fullscreenButton.setBounds(previewHeader.removeFromRight(62));
     previewHeader.removeFromRight(7);
+    autoQualityButton.setBounds(previewHeader.removeFromRight(44));
+    previewHeader.removeFromRight(4);
     previewQualitySlider.setBounds(previewHeader.removeFromRight(78));
     previewHeader.removeFromRight(5);
     previewQualityLabel.setBounds(previewHeader.removeFromRight(100));
+    // The cost meter needs room left of the title and transport time.
+    const bool roomForCost = regions.previewCard.getWidth() >= 640;
+    costMeter.setVisible(roomForCost);
+    previewHeader.removeFromRight(8);
+    costMeter.setBounds(previewHeader.removeFromRight(118));
 
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
     clearTimingButton.setBounds(timelineHeader.removeFromRight(90));
@@ -1256,9 +1016,13 @@ void LyricVSTAudioProcessorEditor::resized()
         lyricEditor.setBounds(cardContent(regions.scriptCard, 5));
     timeline.setBounds(cardContent(regions.timelineCard, 7));
     if (!regions.inspectorCard.isEmpty())
+    {
         settingsViewport.setBounds(cardContent(regions.inspectorCard, 5));
+        galleryViewport.setBounds(settingsViewport.getBounds());
+    }
     const int viewportContentWidth = juce::jmax(100, settingsViewport.getMaximumVisibleWidth());
     inspector.setSize(viewportContentWidth, inspector.getContentHeight());
+    gallery.setSize(juce::jmax(100, galleryViewport.getMaximumVisibleWidth()), gallery.getContentHeight());
 
     statusLabel.setBounds(regions.footer.reduced(16, 5));
 }
@@ -1381,6 +1145,27 @@ void LyricVSTAudioProcessorEditor::timerCallback()
 
     if (hasTransportPosition && !isPlaying)
         processor.setPreviewTime(currentTime); // The Blend lane follows the playhead while stopped too.
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        // Scrubbing while stopped also drafts the preview (Auto quality).
+        if (!isPlaying && hasTransportPosition)
+        {
+            if (lastQualityTime >= 0.0 && std::abs(currentTime - lastQualityTime) > 1.0e-3)
+                lastInteractionMs = now;
+            lastQualityTime = currentTime;
+        }
+        else if (lastQualityTime < 0.0)
+            lastQualityTime = 0.0;
+        updatePreviewQuality();
+        const auto bank = processor.getBlendBank();
+        const auto entriesBefore = history.getEntries().size();
+        const int positionBefore = history.getPosition();
+        history.observe(processor.getRawLook(), bank->activeSlot, now, !isPlaying);
+        if (historyPanel != nullptr && (history.getEntries().size() != entriesBefore || history.getPosition() != positionBefore))
+            historyPanel->refresh();
+        historyButton.setButtonText(history.canUndo() ? "History (" + juce::String(history.getPosition()) + ")" : "History");
+        costMeter.setCost(lyricPreview.getLastCost(), lyricPreview.getRenderScale());
+    }
     {
         // Hold backslash for before/after on the open Design page.
         auto* focused = juce::Component::getCurrentlyFocusedComponent();
@@ -1587,16 +1372,11 @@ void LyricVSTAudioProcessorEditor::parameterChanged(const juce::String& paramete
     // The look itself is read from the processor; only preview quality needs
     // pushing into the renderer.
     if (parameterID == "render_scale")
-        lyricPreview.setRenderScale(newValue);
-}
-
-void LyricVSTAudioProcessorEditor::comboBoxChanged(juce::ComboBox* combo)
-{
-    auto name = combo->getText();
-    if (name.isNotEmpty())
     {
-        auto preset = presetManager.getPresetByName(name);
-        loadPreset(preset);
+        juce::ignoreUnused(newValue);
+        if (juce::MessageManager::getInstance()->isThisTheMessageThread()) updatePreviewQuality();
+        else juce::MessageManager::callAsync([safe = juce::Component::SafePointer<LyricVSTAudioProcessorEditor>(this)]
+                                             { if (safe != nullptr) safe->updatePreviewQuality(); });
     }
 }
 
@@ -1611,6 +1391,22 @@ void LyricVSTAudioProcessorEditor::wireParameters()
 void LyricVSTAudioProcessorEditor::updateLook()
 {
     auto look = processor.getPreviewLook();
+    // Auto quality: any change to the look while stopped is an interaction.
+    if (!transportPlaying && !(look == lastQualityLook))
+    {
+        if (lastQualityTime >= 0.0) lastInteractionMs = juce::Time::getMillisecondCounterHiRes();
+        lastQualityLook = look;
+    }
+    if (hoverLook.has_value())
+    {
+        // Trying a look from the gallery: shown alone, nothing is changed.
+        auto trying = *hoverLook;
+        trying.blendBank.reset();
+        trying.blendPosition = 0.0f;
+        trying.customFont = look.customFont;
+        lyricPreview.setParams(trying);
+        return;
+    }
     // Preview-only views from the look stack: solo an effect, or hold
     // Before / after (or the backslash key) to hide the open page.
     auto view = inspector.getPreviewOverride();
@@ -1641,31 +1437,20 @@ void LyricVSTAudioProcessorEditor::updateLook()
     lyricPreview.setParams(look);
 }
 
-void LyricVSTAudioProcessorEditor::refreshPresetList()
-{
-    const auto previousSelection = presetSelector.getText();
-    presetSelector.clear();
-    presetSelector.setTextWhenNothingSelected("Custom look");
-    int id = 1;
-    int restoredId = 0;
-    for (auto& p : presetManager.getPresets())
-    {
-        presetSelector.addItem(p.name, id++);
-        if (p.name == previousSelection)
-            restoredId = id - 1;
-    }
-    presetSelector.setSelectedId(restoredId, juce::dontSendNotification);
-}
-
 void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
 {
-    auto& apvts = processor.getAPVTS();
+    applyLook(preset.look, "Applied look " + preset.name, preset.name);
+}
 
-    auto setParam = [&](const juce::String& id, float val)
-    {
-        if (auto* param = apvts.getParameter(id))
+void LyricVSTAudioProcessorEditor::applyLook(const LookParams& look, const juce::String& historyLabel,
+                                             const juce::String& snapshotName)
+{
+    history.setNextLabel(historyLabel);
+    auto& apvts = processor.getAPVTS();
+    for (const auto& control : lookControls)
+        if (auto* param = apvts.getParameter(control.id))
         {
-            const auto normalized = param->convertTo0to1(val);
+            const auto normalized = param->convertTo0to1(control.get(look));
             if (param->getValue() != normalized)
             {
                 param->beginChangeGesture();
@@ -1673,18 +1458,128 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
                 param->endChangeGesture();
             }
         }
-    };
-
+    // A host value may already equal the look's while the layer (the entered
+    // snapshot) differs; make sure the whole look reaches the edited snapshot.
+    auto edited = processor.getRawLook();
     for (const auto& control : lookControls)
-        setParam(control.id, control.get(preset.look));
-    // A host value may already equal the preset's while the layer (the entered
-    // snapshot) differs; make sure the whole preset reaches the edited look.
-    auto look = processor.getRawLook();
-    PresetBlend::applyPreset(look, preset);
-    processor.loadLayer(look);
+        control.ref(edited) = control.get(look);
+    processor.loadLayer(edited);
+    if (snapshotName.isNotEmpty())
+    {
+        // The snapshot takes the look's name.
+        auto bank = *processor.getBlendBank();
+        if (bank.activeSlot >= 0 && bank.activeSlot < (int)bank.slots.size())
+        {
+            bank.slots[(size_t)bank.activeSlot].name = snapshotName;
+            bank.slots[(size_t)bank.activeSlot].look = edited;
+            bank.slots[(size_t)bank.activeSlot].look.customFont.reset();
+            processor.setBlendBank(std::move(bank));
+        }
+    }
 }
 
-void LyricVSTAudioProcessorEditor::showTemplatesMenu()
+void LyricVSTAudioProcessorEditor::setGalleryOpen(bool open)
+{
+    if (open == showGallery) return;
+    showGallery = open;
+    hoverLook.reset();
+    if (open)
+    {
+        setTimingArmed(false);
+        if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) compactDesignPage = true;
+        refreshGallery();
+        galleryViewport.setViewPosition(0, 0);
+    }
+    resized();
+    repaint();
+}
+
+void LyricVSTAudioProcessorEditor::refreshGallery()
+{
+    const auto& events = processor.getLyricManager().getEvents();
+    juce::String lyric = lastLyricText;
+    if (lyric.isEmpty() && !events.empty()) lyric = events.front().text;
+    gallery.refresh(processor.getRawLook(), lyric);
+    gallery.setSize(juce::jmax(100, galleryViewport.getMaximumVisibleWidth()), gallery.getContentHeight());
+}
+
+void LyricVSTAudioProcessorEditor::promptSaveStage()
+{
+    auto* window = new juce::AlertWindow("Save a stage",
+        "Saves one stage of the look you are editing, for example just the Lens or the Colour. "
+        "Apply it on top of any other look from Looks > Stages.",
+        juce::MessageBoxIconType::NoIcon, this);
+    window->setLookAndFeel(&lookAndFeel);
+    juce::StringArray stageNames;
+    std::vector<LookStage> stages;
+    for (const auto& info : lookStages)
+        if (LookLibrary::stageCanBeSaved(info.stage)) { stageNames.add(info.name); stages.push_back(info.stage); }
+    window->addComboBox("stage", stageNames, "Stage");
+    window->addTextEditor("name", "My stage", "Name");
+    window->addButton("Save stage", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, stages](int result)
+    {
+        if (safe == nullptr || result != 1) return;
+        const auto name = window->getTextEditorContents("name").trim();
+        const int choice = window->getComboBoxComponent("stage")->getSelectedItemIndex();
+        if (name.isEmpty() || choice < 0 || choice >= (int)stages.size()) return;
+        const auto stageLook = LookLibrary::capture(safe->processor.getRawLook(), stages[(size_t)choice], name);
+        safe->hoverHelp.showNotice(LookLibrary::saveStageLook(stageLook)
+                                       ? "Saved stage look \"" + name + "\" (Looks > Stages)"
+                                       : "Could not save that stage look");
+        safe->refreshGallery();
+        safe->gallery.showTab(LookGallery::Tab::stages);
+    }), true);
+}
+
+void LyricVSTAudioProcessorEditor::showHistory()
+{
+    auto panel = std::make_unique<LookHistoryPanel>(history, [this](int index) { jumpToHistory(index); });
+    panel->setLookAndFeel(&lookAndFeel);
+    historyPanel = panel.get();
+    juce::CallOutBox::launchAsynchronously(std::move(panel), historyButton.getScreenBounds(), nullptr);
+}
+
+void LyricVSTAudioProcessorEditor::jumpToHistory(int index)
+{
+    const auto& entries = history.getEntries();
+    if (index < 0 || index >= (int)entries.size()) return;
+    const auto entry = entries[(size_t)index];
+    if (const auto bank = processor.getBlendBank();
+        entry.slot != bank->activeSlot && entry.slot >= 0 && entry.slot < (int)bank->slots.size())
+        processor.enterBlendSlot(entry.slot);
+    auto look = processor.getRawLook();
+    LookHistory::applyValues(look, entry.values);
+    auto& apvts = processor.getAPVTS();
+    for (const auto& control : lookControls)
+        if (auto* param = apvts.getParameter(control.id))
+        {
+            const auto normalized = param->convertTo0to1(control.get(look));
+            if (param->getValue() != normalized)
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost(normalized);
+                param->endChangeGesture();
+            }
+        }
+    processor.loadLayer(look);
+    history.markJumped(index);
+    hoverHelp.showNotice("Back to: " + entry.label);
+}
+
+void LyricVSTAudioProcessorEditor::updatePreviewQuality()
+{
+    const float chosen = processor.getAPVTS().getRawParameterValue("render_scale")->load();
+    const bool drafting = autoQualityButton.getToggleState()
+                       && juce::Time::getMillisecondCounterHiRes() - lastInteractionMs < 450.0;
+    const float scale = drafting ? juce::jmin(chosen, 0.3f) : chosen;
+    if (std::abs(lyricPreview.getRenderScale() - scale) > 1.0e-4f)
+        lyricPreview.setRenderScale(scale);
+}
+
+void LyricVSTAudioProcessorEditor::showProjectMenu()
 {
     juce::PopupMenu menu, load, remove;
     menu.setLookAndFeel(&lookAndFeel);
@@ -1694,18 +1589,20 @@ void LyricVSTAudioProcessorEditor::showTemplatesMenu()
         load.addItem(100 + (int)i, entries[i].name + (entries[i].isFactory ? "  (factory)" : ""));
         if (!entries[i].isFactory) remove.addItem(300 + (int)i, entries[i].name);
     }
-    menu.addItem(1, "Newcomer demo && tour");
-    menu.addItem(2, "Take the tour");
-    menu.addSeparator();
-    menu.addSubMenu("Load template", load);
+    menu.addSectionHeader("Templates: every snapshot at once");
+    menu.addSubMenu("New from template", load);
     menu.addItem(3, "Save as template...");
     menu.addSubMenu("Delete template", remove, remove.getNumItems() > 0);
     menu.addSeparator();
+    menu.addSectionHeader("Your library");
     menu.addItem(4, "Export preset bank...");
     menu.addItem(5, "Import preset bank...");
     menu.addItem(6, "Show library folder");
+    menu.addSeparator();
+    menu.addItem(1, "Newcomer demo && tour");
+    menu.addItem(2, "Take the tour");
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&templatesButton),
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectButton),
         [safe, entries](int choice)
         {
             if (safe == nullptr || choice == 0) return;
@@ -1795,7 +1692,7 @@ void LyricVSTAudioProcessorEditor::importPresetBank()
             const auto file = chooser.getResult();
             if (safe == nullptr || !file.existsAsFile()) return;
             safe->hoverHelp.showNotice(safe->templates.importBank(file));
-            safe->refreshPresetList();
+            safe->refreshGallery();
         });
 }
 
@@ -1876,10 +1773,10 @@ void LyricVSTAudioProcessorEditor::startTour()
           "Automate Blend in your DAW to travel between snapshots during the song, so a chorus can melt from Tuff into Night "
           "Signal. The dots between snapshots choose the transition: blend, weighted swipe or CRT channel.",
           [this] { return blendBar.getBounds(); }, {} },
-        { "8. Save your work",
-          "Save as keeps one look as a preset and Library browses them. Templates saves every snapshot at once, and can export "
-          "your whole library as a preset bank to share or back up.",
-          [this] { return presetSelector.getBounds().getUnion(templatesButton.getBounds()).expanded(4); }, {} },
+        { "8. Looks and your project",
+          "Looks opens a gallery of looks, recipes and single stages, drawn with your own lyric: hover to try one, click to apply "
+          "it, and save your own there. Project saves every snapshot at once as a template and shares your library.",
+          [this] { return projectButton.getBounds().getUnion(looksButton.getBounds()).expanded(4); }, {} },
         { "9. Export",
           "Export video arms the exporter. Then bounce the song in your DAW: the video renders alongside the audio, frame-perfect, "
           "with every effect and Blend automation.",
@@ -1909,4 +1806,60 @@ void LyricVSTAudioProcessorEditor::startTour()
 void LyricVSTAudioProcessorEditor::makeSnapshotPerSection()
 {
     hoverHelp.showNotice("Tag sections in the script first (right-click a line > Section)");
+}
+
+// --- Render cost meter ---------------------------------------------------------------------
+
+RenderCostMeter::RenderCostMeter()
+{
+    setTitle("Render cost");
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setTooltip("Render cost: how heavy this look is to draw. It appears once the preview has drawn a frame.");
+}
+
+void RenderCostMeter::setCost(const RenderCost& newCost, float quality)
+{
+    if (newCost.looks == 0) return;
+    cost = newCost;
+    known = true;
+    const float ms = (float)cost.totalMs();
+    smoothedMs = smoothedMs <= 0.0f ? ms : smoothedMs + (ms - smoothedMs) * 0.25f;
+    const float load = smoothedMs / budgetMs;
+    juce::String parts;
+    for (int i = 0; i < RenderCost::partCount; ++i)
+        parts << (i > 0 ? ", " : "") << RenderCost::partName(i) << " " << juce::String(cost.ms[(size_t)i], 1) << " ms";
+    const float exportFactor = 1.0f / juce::jmax(0.05f, quality * quality);
+    setTooltip("Render cost: the last preview frame took " + juce::String(ms, 1) + " ms at "
+               + juce::String(juce::roundToInt(quality * 100.0f)) + "% quality (" + parts + "). Heaviest: "
+               + RenderCost::partName(cost.heaviest()) + ". Click to open it on the look stack. "
+               + "An export frame at full quality takes roughly " + juce::String(juce::roundToInt(exportFactor)) + "x as long."
+               + (cost.looks > 1 ? " Two looks are drawn while a transition runs." : ""));
+    if (std::abs(load - paintedLoad) > 0.02f) repaint();
+}
+
+void RenderCostMeter::paint(juce::Graphics& g)
+{
+    auto area = getLocalBounds().toFloat().reduced(0.0f, 6.0f);
+    const float load = known ? smoothedMs / budgetMs : 0.0f;
+    paintedLoad = load;
+    g.setColour(LyricTheme::subtle);
+    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+    g.drawText("LOAD", area.removeFromLeft(32.0f), juce::Justification::centredLeft, false);
+    auto bar = area.removeFromLeft(40.0f).withSizeKeepingCentre(40.0f, 5.0f);
+    g.setColour(LyricTheme::border);
+    g.fillRoundedRectangle(bar, 2.0f);
+    const auto colour = load < 0.5f ? LyricTheme::success : load < 1.0f ? LyricTheme::warning : LyricTheme::danger;
+    g.setColour(colour.withAlpha(known ? 0.9f : 0.3f));
+    g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * juce::jlimit(0.04f, 1.0f, load)), 2.0f);
+    area.removeFromLeft(6.0f);
+    g.setColour(LyricTheme::muted);
+    g.setFont(juce::FontOptions(10.0f));
+    const juce::String label = !known ? juce::String() : load < 0.5f ? juce::String("Light")
+                             : juce::String(RenderCost::partName(cost.heaviest())).upToFirstOccurrenceOf(" ", false, false);
+    g.drawText(label, area, juce::Justification::centredLeft, true);
+}
+
+void RenderCostMeter::mouseUp(const juce::MouseEvent&)
+{
+    if (known && onShowPart) onShowPart(cost.heaviest());
 }

@@ -1100,9 +1100,25 @@ juce::Image LookFrame::shade() const
     juce::Image::BitmapData outBitmap(outputImg, juce::Image::BitmapData::writeOnly);
     const auto letterboxPixel = pal.backgroundColour().getPixelARGB();
     const float materialWeight = juce::jmax(ink ? effects.inkAmount : 0.0f, cutPaper ? effects.cutAmount : 0.0f);
-    // RGB split resamples the materials twice more, so only when the split
-    // is at least half a pixel (anything smaller cannot be seen).
-    const bool materialSplit = params.chromatic > 0.005f && chromaticOffset * (float)width >= 0.5f;
+    // CRT texture > RGB split reaches the materials too. It is applied after
+    // them, as a sideways shift of the material colours along the row (the
+    // red channel from one side, blue from the other), so the materials are
+    // sampled once per pixel rather than three times. The CRT surface keeps
+    // its own split, which it applies to the lyric light.
+    const bool materials = ink != nullptr || cutPaper != nullptr;
+    const bool materialSplit = materials && params.chromatic > 0.005f;
+    // The share of the CRT colour left after the materials are laid over it
+    // (each material mixes linearly over what is below).
+    const float crtShare = (ink ? 1.0f - effects.inkAmount : 1.0f) * (cutPaper ? 1.0f - effects.cutAmount : 1.0f);
+    const float splitPixels = chromaticOffset * (float)width * (needCamZoom ? params.cameraZoom : 1.0f);
+
+    struct Sample
+    {
+        Rgb crt;                  // CRT colour share left under the materials.
+        Rgb material;             // The materials' contribution.
+        MaterialColour paperBase {};
+        float tubeU = 0.0f, tubeV = 0.0f;
+    };
 
     const auto processRow = [&](int py)
     {
@@ -1114,6 +1130,9 @@ juce::Image LookFrame::shade() const
             return;
         }
         const float baseV = (float)py / (float)height + cosShake;
+        // Pass 1: the CRT surface and the materials, for the whole row.
+        static thread_local std::vector<Sample> row;
+        row.resize((size_t)width);
         for (int px = 0; px < width; ++px)
         {
             // Camera: shake, zoom and rotation.
@@ -1135,7 +1154,10 @@ juce::Image LookFrame::shade() const
             // The CRT surface, from light coverage to palette colour.
             const Rgb light = materialOnly ? Rgb {} : shadeCrt(u, v, px, py);
             const auto base = pal.mapCoverage(light.r, light.g, light.b);
-            Rgb c { base[0], base[1], base[2] };
+            auto& sample = row[(size_t)px];
+            sample.crt = { base[0], base[1], base[2] };
+            sample.material = {};
+            sample.paperBase = pal.background;
 
             // Materials are pigment and paper on the shared background, not
             // more light added to the CRT. They keep the camera framing and
@@ -1151,24 +1173,41 @@ juce::Image LookFrame::shade() const
                 paperU += (tubeU - u) * signal;
                 paperV += (tubeV - v) * signal;
             }
-            MaterialColour paperBase = pal.background;
-            if (ink || cutPaper)
+            sample.tubeU = tubeU;
+            sample.tubeV = tubeV;
+            if (materials)
             {
-                const MaterialColour crt { c.r, c.g, c.b };
-                auto mixed = materialAt(materialU, materialV, paperU, paperV, crt, paperBase);
-                if (materialSplit)
-                {
-                    // CRT texture > RGB split reaches the materials too.
-                    const float split = chromaticOffset;
-                    mixed[0] = materialAt(materialU + split, materialV, paperU + split, paperV, crt, paperBase)[0];
-                    mixed[2] = materialAt(materialU - split, materialV, paperU - split, paperV, crt, paperBase)[2];
-                }
-                c = { mixed[0], mixed[1], mixed[2] };
+                const MaterialColour crt { sample.crt.r, sample.crt.g, sample.crt.b };
+                const auto mixed = materialAt(materialU, materialV, paperU, paperV, crt, sample.paperBase);
+                sample.crt = { crt[0] * crtShare, crt[1] * crtShare, crt[2] * crtShare };
+                sample.material = { mixed[0] - sample.crt.r, mixed[1] - sample.crt.g, mixed[2] - sample.crt.b };
+            }
+        }
+
+        // Pass 2: RGB split on the materials, then the tube, the scene,
+        // framing and grade.
+        const auto materialAtX = [&](float x, int channel)
+        {
+            const float clamped = juce::jlimit(0.0f, (float)(width - 1), x);
+            const int x0 = (int)clamped, x1 = juce::jmin(x0 + 1, width - 1);
+            const float f = clamped - (float)x0;
+            const auto pick = [channel](const Rgb& c) { return channel == 0 ? c.r : c.b; };
+            return pick(row[(size_t)x0].material) * (1.0f - f) + pick(row[(size_t)x1].material) * f;
+        };
+        for (int px = 0; px < width; ++px)
+        {
+            const auto& sample = row[(size_t)px];
+            Rgb c { sample.crt.r + sample.material.r, sample.crt.g + sample.material.g,
+                    sample.crt.b + sample.material.b };
+            if (materialSplit)
+            {
+                c.r = sample.crt.r + materialAtX((float)px + splitPixels, 0);
+                c.b = sample.crt.b + materialAtX((float)px - splitPixels, 2);
             }
             if (signal > 0.0f)
-                applyTubeSignal(c, tubeU, tubeV, paperBase);
+                applyTubeSignal(c, sample.tubeU, sample.tubeV, sample.paperBase);
             if (materialWeight > 0.0f)
-                applySceneToMaterials(c, tubeU, tubeV, px, py, materialWeight);
+                applySceneToMaterials(c, sample.tubeU, sample.tubeV, px, py, materialWeight);
 
             finish(c, px, py);
             outRow[px].setARGB(255, (uint8_t)(std::clamp(c.r, 0.0f, 1.0f) * 255.0f),

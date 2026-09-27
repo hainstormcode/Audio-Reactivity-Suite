@@ -49,25 +49,25 @@ public:
     // Export lives in the processor so it remains armed when the editor is
     // closed. Audio/video are streamed from the DAW's offline process calls.
     bool armDawExport(const VideoExporter::ExportSettings& settings,
-                      const CrtParams& crtParams);
+                      const LookParams& crtParams);
     bool isExporting() const { return exporter.isActive(); }
     void requestExportCancel() { exporter.requestCancel(); }
     VideoExporter::ExportProgress getExportProgress() const { return exporter.getProgress(); }
     VideoExporter& getExporter() { return exporter; }
 
-    CrtParams getCurrentCrtParams() const;
+    LookParams getCurrentLook() const;
     // The look being edited, read from the look layer (see below).
-    CrtParams getRawCrtParams() const;
+    LookParams getRawLook() const;
     // The host-visible parameter values (only differ from the layer after a
     // snapshot was entered, until the user or host changes a parameter).
-    CrtParams readHostLook() const;
+    LookParams readHostLook() const;
 
     // Look layer: an internal copy of every visual parameter. It is what
     // renders and what Design shows. Host parameter changes (slider drags,
     // automation, presets) are copied into it; entering snapshots (clicks,
     // Blend moving between snapshots, removal) reloads it silently, so Blend
     // never writes parameter values, gestures or undo steps to the DAW.
-    void loadLayer(const CrtParams& look);
+    void loadLayer(const LookParams& look);
     float getLayerValue(const juce::String& parameterID) const; // NaN if not a look parameter.
     int getLayerVersion() const { return layerVersion.load(); }
     // The bank and custom font are immutable snapshots, swapped under a
@@ -90,7 +90,7 @@ public:
     // snapshot is entered (keeping the edits of the one being left).
     int getHomeSnapshot() const;
     void followBlendHome();
-    CrtParams getPreviewCrtParams() const;
+    LookParams getPreviewLook() const;
     // Store the live parameters in the entered slot, then load another slot's
     // look into the parameters so Design edits that slot.
     void enterBlendSlot(int index);
@@ -99,7 +99,7 @@ public:
     // Replaces every snapshot (undoable), loads the entered one into the look
     // layer and moves Blend. Used by templates.
     void applyTemplateBank(PresetBlendBank bank, float blend);
-    const CrtParams& getDefaultLook() const { return defaultLook; }
+    const LookParams& getDefaultLook() const { return defaultLook; }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     // Non-numeric content is represented to the host by an append-only edit
@@ -121,18 +121,18 @@ private:
     // Loads the custom font whenever the project's font path changes.
     void refreshCustomFont();
     // Parameter value pointers resolved once, instead of a string lookup per
-    // field on every getRawCrtParams call.
-    std::vector<std::pair<float CrtParams::*, std::atomic<float>*>> rawFields;
+    // field on every getRawLook call.
+    std::vector<std::pair<float LookParams::*, std::atomic<float>*>> rawFields;
     std::vector<std::pair<float CreativeEffects::*, std::atomic<float>*>> rawEffects;
     std::atomic<float>* rawFontChoice = nullptr;
     std::atomic<float>* rawBlend = nullptr;
     // Look layer storage: one value per visual field, effect and the font.
-    std::vector<std::pair<float CrtParams::*, std::unique_ptr<std::atomic<float>>>> layerFields;
+    std::vector<std::pair<float LookParams::*, std::unique_ptr<std::atomic<float>>>> layerFields;
     std::vector<std::pair<float CreativeEffects::*, std::unique_ptr<std::atomic<float>>>> layerEffects;
     std::atomic<float> layerFontChoice { 0.0f };
     std::map<juce::String, std::atomic<float>*> layerById; // Built once; read-only after.
     std::atomic<int> layerVersion { 0 };
-    CrtParams defaultLook;
+    LookParams defaultLook;
     float blendAtEnter = 0.0f;
     void restoreBlendBank(const juce::ValueTree& state);
     juce::CriticalSection contentLock;

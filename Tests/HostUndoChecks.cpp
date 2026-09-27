@@ -410,7 +410,7 @@ void checkGuiCommitsAndParameters()
     auto* inkSlider = find<juce::Slider>(editor, [](auto& component)
     { return component.getTitle() == "Watercolor blend"; });
     require(inkSlider != nullptr, "Ink blend slider was not found");
-    auto* inspector = find<PropertyInspector>(editor, [](auto&) { return true; });
+    auto* inspector = find<DesignPanel>(editor, [](auto&) { return true; });
     require(inspector != nullptr, "Design inspector was not found");
     inspector->showPage(9); // Creative Effects > Ink Bloom
     EditLog inkEdits;

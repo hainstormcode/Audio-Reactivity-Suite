@@ -45,12 +45,20 @@ target_sources(LyricVST PRIVATE
     Source/LyricManager.h
     Source/AudioAnalyzer.cpp
     Source/AudioAnalyzer.h
-    Source/CrtRenderer.cpp
-    Source/CrtRenderer.h
+    Source/FrameRenderer.cpp
+    Source/LookRenderer.cpp
+    Source/LyricPreview.cpp
+    Source/LyricText.cpp
+    Source/LookParams.h
+    Source/RenderKit.h
+    Source/FrameRenderer.h
+    Source/LookRenderer.h
+    Source/LyricPreview.h
+    Source/LyricText.h
     Source/TimelineComponent.cpp
     Source/TimelineComponent.h
-    Source/PropertyInspector.cpp
-    Source/PropertyInspector.h
+    Source/DesignPanel.cpp
+    Source/DesignPanel.h
     Source/VideoExporter.cpp
     Source/VideoExporter.h
     Source/ExportPanel.cpp
@@ -64,12 +72,12 @@ target_sources(LyricVST PRIVATE
     Source/PreviewWelcome.h
     Source/CreativeEffects.h
     Source/LyricRenderContext.h
-    Source/InkBloom.cpp
-    Source/InkBloom.h
+    Source/Watercolor.cpp
+    Source/Watercolor.h
     Source/CutPaperStage.cpp
     Source/CutPaperStage.h
-    Source/StyleLayout.cpp
-    Source/StyleLayout.h
+    Source/PosedLayout.cpp
+    Source/PosedLayout.h
     Source/LetterStyle.cpp
     Source/LetterStyle.h
     Source/AudioVisual.cpp

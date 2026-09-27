@@ -3,7 +3,9 @@
 // One sheet per effect and moment: that effect combined with each other one.
 // Not a test: it only writes PNGs. See also CreativeEffectsChecks.
 #include "../Source/PluginProcessor.h"
-#include "../Source/CrtRenderer.h"
+#include "../Source/FrameRenderer.h"
+#include "../Source/LyricPreview.h"
+#include "../Source/LyricText.h"
 #include "../Source/PresetBlend.h"
 #include "../Source/PresetManager.h"
 #include "../Source/LookModifiers.h"
@@ -18,7 +20,7 @@ struct Effect
 {
     const char* id;
     const char* name;
-    std::function<void(CrtParams&)> apply;
+    std::function<void(LookParams&)> apply;
 };
 
 int targetIndex(const char* id)
@@ -32,28 +34,28 @@ int targetIndex(const char* id)
 std::vector<Effect> effects()
 {
     return {
-        { "none", "(alone)", [](CrtParams&) {} },
-        { "crt", "CRT texture", [](CrtParams& p) { p.scanlines = 0.6f; p.warp = 0.6f; p.noise = 0.08f; p.crtStatic = 0.2f; p.chromatic = 0.3f; } },
-        { "water", "Watercolor", [](CrtParams& p) { p.effects.inkAmount = 1.0f; } },
-        { "paper", "Cut-Paper", [](CrtParams& p) { p.effects.cutAmount = 1.0f; } },
-        { "prism", "Prism & echo", [](CrtParams& p) { p.effects.prismAmount = 0.5f; p.effects.echoAmount = 0.5f; } },
-        { "mix", "Paper 40%", [](CrtParams& p) { p.effects.cutAmount = juce::jmax(p.effects.cutAmount, 0.4f); } },
-        { "rep", "Repetition", [](CrtParams& p) { p.effects.repAmount = 1.0f; } },
-        { "mel", "Melisma", [](CrtParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; } },
-        { "ribbon", "Melisma ribbon", [](CrtParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; p.effects.melRibbon = 1.0f; } },
-        { "beat", "Beat", [](CrtParams& p)
+        { "none", "(alone)", [](LookParams&) {} },
+        { "crt", "CRT texture", [](LookParams& p) { p.scanlines = 0.6f; p.warp = 0.6f; p.noise = 0.08f; p.crtStatic = 0.2f; p.chromatic = 0.3f; } },
+        { "water", "Watercolor", [](LookParams& p) { p.effects.inkAmount = 1.0f; } },
+        { "paper", "Cut-Paper", [](LookParams& p) { p.effects.cutAmount = 1.0f; } },
+        { "prism", "Prism & echo", [](LookParams& p) { p.effects.prismAmount = 0.5f; p.effects.echoAmount = 0.5f; } },
+        { "mix", "Paper 40%", [](LookParams& p) { p.effects.cutAmount = juce::jmax(p.effects.cutAmount, 0.4f); } },
+        { "rep", "Repetition", [](LookParams& p) { p.effects.repAmount = 1.0f; } },
+        { "mel", "Melisma", [](LookParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; } },
+        { "ribbon", "Melisma ribbon", [](LookParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; p.effects.melRibbon = 1.0f; } },
+        { "beat", "Beat", [](LookParams& p)
           {
               p.effects.beat1Target = (float)targetIndex("text_size"); p.effects.beat1Depth = 0.15f;
               p.effects.beat2Target = (float)targetIndex("glow"); p.effects.beat2Depth = 0.3f;
           } },
-        { "dec", "Decode", [](CrtParams& p) { p.effects.decAmount = 1.0f; p.effects.decTime = 1.2f; } },
-        { "ran", "Ransom", [](CrtParams& p) { p.effects.ranChaos = 0.8f; } },
-        { "liv", "Living Letters", [](CrtParams& p) { p.effects.livAmount = 1.0f; p.effects.livTime = 1.4f; } },
-        { "hotglow", "Strong glow", [](CrtParams& p) { p.glow = 1.6f; p.bloom = 0.5f; p.sensitivity = 1.5f; } },
-        { "small", "Small text", [](CrtParams& p) { p.textSize = 40.0f; } },
-        { "nowrap", "Auto wrap off", [](CrtParams& p) { p.effects.autoWrap = 0.0f; } },
-        { "grad", "Gradient", [](CrtParams& p) { p.effects.gradientAmount = 0.8f; p.effects.gradientHue = 200.0f; } },
-        { "viz", "Audio viz", [](CrtParams& p) { p.effects.scAmount = 0.8f; p.effects.wfAmount = 0.8f; p.effects.luAmount = 0.6f; } },
+        { "dec", "Decode", [](LookParams& p) { p.effects.decAmount = 1.0f; p.effects.decTime = 1.2f; } },
+        { "ran", "Ransom", [](LookParams& p) { p.effects.ranChaos = 0.8f; } },
+        { "liv", "Living Letters", [](LookParams& p) { p.effects.livAmount = 1.0f; p.effects.livTime = 1.4f; } },
+        { "hotglow", "Strong glow", [](LookParams& p) { p.glow = 1.6f; p.bloom = 0.5f; p.sensitivity = 1.5f; } },
+        { "small", "Small text", [](LookParams& p) { p.textSize = 40.0f; } },
+        { "nowrap", "Auto wrap off", [](LookParams& p) { p.effects.autoWrap = 0.0f; } },
+        { "grad", "Gradient", [](LookParams& p) { p.effects.gradientAmount = 0.8f; p.effects.gradientHue = 200.0f; } },
+        { "viz", "Audio viz", [](LookParams& p) { p.effects.scAmount = 0.8f; p.effects.wfAmount = 0.8f; p.effects.luAmount = 0.6f; } },
     };
 }
 
@@ -88,7 +90,7 @@ int main(int argc, char* argv[])
     const juce::String baseName = argc > 3 ? juce::String(argv[3]) : juce::String("default");
 
     LyricVSTAudioProcessor processor;
-    CrtParams base = processor.getRawCrtParams();
+    LookParams base = processor.getRawLook();
     if (baseName != "default")
     {
         // "minimal" or any factory preset name.
@@ -142,7 +144,7 @@ int main(int argc, char* argv[])
             juce::Image frame(juce::Image::ARGB, 1280, 720, true);
             {
                 juce::Graphics g(frame);
-                CrtRenderer::renderSoftwareFrame(g, 1280, 720, 11.0, "hold the night", look,
+                FrameRenderer::render(g, 1280, 720, 11.0, "hold the night", look,
                                                  0.5f, 0.4f, 0.3f, 1.0f, 0, false, contextAt(1.0));
             }
             const auto file = directory.getChildFile("transition" + parts[1] + "_" + (parts.size() > 2 ? parts[2] : "1")
@@ -167,7 +169,7 @@ int main(int argc, char* argv[])
         {
             juce::Graphics g(frame);
             const double elapsed = 0.2 + i * 0.1;
-            CrtRenderer::renderSoftwareFrame(g, 1920, 1080, 10.0 + elapsed, "hold the night", look,
+            FrameRenderer::render(g, 1920, 1080, 10.0 + elapsed, "hold the night", look,
                                              0.7f, 0.45f, 0.35f, 1.0f, 0, false, contextAt(elapsed));
         }
         std::cout << only << ": " << (juce::Time::getMillisecondCounterHiRes() - start) / frames << " ms/frame\n";
@@ -185,7 +187,7 @@ int main(int argc, char* argv[])
             juce::Image frame(juce::Image::ARGB, 1280, 720, true);
             {
                 juce::Graphics g(frame);
-                CrtRenderer::renderSoftwareFrame(g, 1280, 720, 10.0 + elapsed, "hold the night", look,
+                FrameRenderer::render(g, 1280, 720, 10.0 + elapsed, "hold the night", look,
                                                  0.7f, 0.45f, 0.35f, 1.0f, 0, false, contextAt(elapsed));
             }
             const auto file = directory.getChildFile(only.replace("+", "_") + "-" + juce::String(elapsed, 2) + ".png");
@@ -216,7 +218,7 @@ int main(int argc, char* argv[])
                 juce::Image cell(juce::Image::ARGB, cellW, cellH, true);
                 {
                     juce::Graphics g(cell);
-                    CrtRenderer::renderSoftwareFrame(g, cellW, cellH, 10.0 + elapsed, "hold the night", look,
+                    FrameRenderer::render(g, cellW, cellH, 10.0 + elapsed, "hold the night", look,
                                                      0.7f, 0.45f, 0.35f, 1.0f, 0, false, context);
                 }
                 const int x = (int)(i % columns) * cellW, y = (int)(i / columns) * cellH;

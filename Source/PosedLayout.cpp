@@ -1,4 +1,5 @@
-#include "StyleLayout.h"
+#include "PosedLayout.h"
+#include "LyricText.h"
 #include "MaterialGlyphField.h"
 #include "MaterialMath.h"
 #include "LetterStyle.h"
@@ -19,7 +20,7 @@ juce::StringArray PosedLayout::pieces(const juce::String& text)
     return result;
 }
 
-PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params,
+PosedLayout PosedLayout::stage(const juce::String& text, const LookParams& params,
                                const LyricRenderContext& context, int width, int height,
                                float bass, float treble, const juce::String& fontKey)
 {
@@ -53,7 +54,7 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
                 return match.field;
             }
         }
-        if (!textFont) textFont = CrtRenderer::createTextFont(params, params.textSize);
+        if (!textFont) textFont = LyricText::createFont(params, params.textSize);
         auto glyphParams = params;
         const float measuredWidth = juce::GlyphArrangement::getStringWidth(*textFont, word);
         // Rasterise the entire word before fitting it to the stage. A long
@@ -129,7 +130,7 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
             word.width += params.textSize * 0.22f * effects.ranChaos * (0.5f + effects.ranSize * 0.5f + effects.ranScraps * 0.4f);
             if (holding)
             {
-                if (!textFont) textFont = CrtRenderer::createTextFont(params, params.textSize);
+                if (!textFont) textFont = LyricText::createFont(params, params.textSize);
                 auto wordFrame = letters;
                 wordFrame.wordOffset = word.piece;
                 wordFrame.cueWords = pieces.size();

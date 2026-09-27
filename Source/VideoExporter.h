@@ -2,7 +2,8 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LyricManager.h"
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include "AudioVisual.h"
 #include <atomic>
 #include <condition_variable>
@@ -60,7 +61,7 @@ public:
     // starts the video; the worker finishes it after the offline bounce ends.
     bool armExport(const ExportSettings& settings,
                    const LyricManager& lyricManager,
-                   const CrtParams& initialParams,
+                   const LookParams& initialParams,
                    double sampleRate);
 
     // Called by AudioProcessor::processBlock. During an offline bounce the
@@ -71,7 +72,7 @@ public:
                            double timelineStartSeconds,
                            bool isOfflineRender,
                            float bass, float mid, float treble,
-                           const CrtParams& params,
+                           const LookParams& params,
                            double ppqStart = std::numeric_limits<double>::quiet_NaN(),
                            double bpm = 0.0);
 
@@ -91,7 +92,7 @@ private:
         float bass = 0.0f;
         float mid = 0.0f;
         float treble = 0.0f;
-        CrtParams params;
+        LookParams params;
         double ppqStart = 0.0, bpm = 0.0; // Musical time at timelineStart (if known).
         bool hasBeat = false;
     };
@@ -120,7 +121,7 @@ private:
 
     ExportSettings armedSettings;
     std::vector<LyricEvent> armedEvents;
-    CrtParams armedInitialParams;
+    LookParams armedInitialParams;
     double armedSampleRate = 44100.0;
 
     AVFormatContext* formatContext = nullptr;
@@ -165,7 +166,7 @@ private:
     void renderFrameToBuffer(uint8_t* buffer, int width, int height,
                              double timelineSeconds,
                              const std::vector<LyricEvent>& events,
-                             const CrtParams& crtParams,
+                             const LookParams& crtParams,
                              float bass, float mid, float treble,
                              int maxThreads, const AudioChunk& chunk);
 

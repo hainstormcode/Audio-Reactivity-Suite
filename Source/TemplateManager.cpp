@@ -7,7 +7,7 @@ constexpr const char* bankMagic = "LYRICVSTBANK";
 constexpr int bankMagicLength = 12;
 constexpr int bankVersion = 1;
 
-bool sameLook(const CrtParams& a, const CrtParams& b)
+bool sameLook(const LookParams& a, const LookParams& b)
 {
     if (a.fontChoice != b.fontChoice) return false;
     for (const auto& field : PresetBlend::fields)
@@ -18,7 +18,7 @@ bool sameLook(const CrtParams& a, const CrtParams& b)
 }
 
 // Full snapshot properties for one slot (as PresetBlend::toState writes them).
-juce::ValueTree slotState(const juce::String& name, const CrtParams& look, PresetTransition transition,
+juce::ValueTree slotState(const juce::String& name, const LookParams& look, PresetTransition transition,
                           float transitionAmount = 1.0f)
 {
     PresetBlendBank single;
@@ -79,7 +79,7 @@ juce::ValueTree TemplateManager::capture(const LyricVSTAudioProcessor& processor
     auto bank = *processor.getBlendBank();
     // The entered snapshot's look is the look layer.
     auto& entered = bank.slots[(size_t)bank.activeSlot].look;
-    entered = processor.getRawCrtParams();
+    entered = processor.getRawLook();
     entered.customFont.reset();
 
     auto blendState = PresetBlend::toState(bank);
@@ -162,7 +162,7 @@ juce::ValueTree TemplateManager::resolveReferences(const juce::ValueTree& blendS
         auto name = child.getProperty("name", presetName).toString();
         const auto transition = (PresetTransition)juce::jlimit(0, lastTransition, (int)child.getProperty("transition", 0));
         const float transitionAmount = juce::jlimit(0.0f, 1.0f, (float)child.getProperty("transition_amount", 1.0f));
-        CrtParams look;
+        LookParams look;
         if (const auto* preset = findPreset(presetName, (bool)child.getProperty("preset_factory", false)))
             look = PresetBlend::fromPreset(*preset, font);
         else

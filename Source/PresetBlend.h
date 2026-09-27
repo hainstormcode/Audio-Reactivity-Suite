@@ -1,5 +1,6 @@
 #pragma once
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include "PresetManager.h"
 #include <cmath>
 
@@ -9,7 +10,7 @@ inline constexpr int lastTransition = (int)PresetTransition::tear;
 struct PresetBlendSlot
 {
     juce::String name { "Default" };
-    CrtParams look;
+    LookParams look;
     PresetTransition transition = PresetTransition::blend; // To the next slot.
     // Strength of that transition's effect: CRT channel static opacity, Tape
     // tear displacement. 1 is the original look.
@@ -34,52 +35,52 @@ struct PresetBlendBank
 namespace PresetBlend
 {
 // Every visual field once: parameter ID, preset-file attribute, and the
-// matching CrtParams / VisualPreset members. Code that copies looks between
-// parameters, presets and CrtParams loops over this table.
+// matching LookParams / VisualPreset members. Code that copies looks between
+// parameters, presets and LookParams loops over this table.
 struct Field
 {
     const char* id;
     const char* presetAttribute;
-    float CrtParams::* member;
+    float LookParams::* member;
     float VisualPreset::* presetMember;
     bool circular;
 };
 inline constexpr Field fields[] {
-    { "glow", "glow", &CrtParams::glow, &VisualPreset::glow, false },
-    { "bloom", "bloom", &CrtParams::bloom, &VisualPreset::bloom, false },
-    { "scanlines", "scanlines", &CrtParams::scanlines, &VisualPreset::scanlines, false },
-    { "warp", "warp", &CrtParams::warp, &VisualPreset::warp, false },
-    { "noise", "noise", &CrtParams::noise, &VisualPreset::noise, false },
-    { "chromatic", "chromatic", &CrtParams::chromatic, &VisualPreset::chromatic, false },
-    { "bg_brightness", "bgBrightness", &CrtParams::bgBrightness, &VisualPreset::bgBrightness, false },
-    { "text_size", "textSize", &CrtParams::textSize, &VisualPreset::textSize, false },
-    { "text_brightness", "textBrightness", &CrtParams::textBrightness, &VisualPreset::textBrightness, false },
-    { "opacity", "opacity", &CrtParams::opacity, &VisualPreset::opacity, false },
-    { "shake", "shake", &CrtParams::shake, &VisualPreset::shake, false },
-    { "sensitivity", "sensitivity", &CrtParams::sensitivity, &VisualPreset::sensitivity, false },
-    { "crt_static", "crtStatic", &CrtParams::crtStatic, &VisualPreset::crtStatic, false },
-    { "static_brightness", "staticBrightness", &CrtParams::staticBrightness, &VisualPreset::staticBrightness, false },
-    { "text_hue", "textHue", &CrtParams::textHue, &VisualPreset::textHue, true },
-    { "text_saturation", "textSaturation", &CrtParams::textSaturation, &VisualPreset::textSaturation, false },
-    { "bg_rotation", "bgRotation", &CrtParams::bgRotation, &VisualPreset::bgRotation, true },
-    { "bg_scale", "bgScale", &CrtParams::bgScale, &VisualPreset::bgScale, false },
-    { "bg_blur", "bgBlur", &CrtParams::bgBlur, &VisualPreset::bgBlur, false },
-    { "tracking", "tracking", &CrtParams::tracking, &VisualPreset::tracking, false },
-    { "camera_zoom", "cameraZoom", &CrtParams::cameraZoom, &VisualPreset::cameraZoom, false },
-    { "camera_rotation", "cameraRotation", &CrtParams::cameraRotation, &VisualPreset::cameraRotation, true },
-    { "spectrum_influence", "spectrumInfluence", &CrtParams::spectrumInfluence, &VisualPreset::spectrumInfluence, false },
-    { "bass_sens", "bassSens", &CrtParams::bassSens, &VisualPreset::bassSens, false },
-    { "mid_sens", "midSens", &CrtParams::midSens, &VisualPreset::midSens, false },
-    { "treble_sens", "trebleSens", &CrtParams::trebleSens, &VisualPreset::trebleSens, false },
-    { "color_tint", "colorTint", &CrtParams::colorTint, &VisualPreset::colorTint, false },
-    { "shadow_offset_x", "shadowOffsetX", &CrtParams::shadowOffsetX, &VisualPreset::shadowOffsetX, false },
-    { "shadow_offset_y", "shadowOffsetY", &CrtParams::shadowOffsetY, &VisualPreset::shadowOffsetY, false },
-    { "shadow_blur", "shadowBlur", &CrtParams::shadowBlur, &VisualPreset::shadowBlur, false },
-    { "shadow_brightness", "shadowBrightness", &CrtParams::shadowBrightness, &VisualPreset::shadowBrightness, false },
-    { "film_grain", "filmGrain", &CrtParams::filmGrain, &VisualPreset::filmGrain, false },
-    { "light_leak", "lightLeak", &CrtParams::lightLeak, &VisualPreset::lightLeak, false },
-    { "light_leak_hue", "lightLeakHue", &CrtParams::lightLeakHue, &VisualPreset::lightLeakHue, true },
-    { "line_spacing", "lineSpacing", &CrtParams::lineSpacing, &VisualPreset::lineSpacing, false },
+    { "glow", "glow", &LookParams::glow, &VisualPreset::glow, false },
+    { "bloom", "bloom", &LookParams::bloom, &VisualPreset::bloom, false },
+    { "scanlines", "scanlines", &LookParams::scanlines, &VisualPreset::scanlines, false },
+    { "warp", "warp", &LookParams::warp, &VisualPreset::warp, false },
+    { "noise", "noise", &LookParams::noise, &VisualPreset::noise, false },
+    { "chromatic", "chromatic", &LookParams::chromatic, &VisualPreset::chromatic, false },
+    { "bg_brightness", "bgBrightness", &LookParams::bgBrightness, &VisualPreset::bgBrightness, false },
+    { "text_size", "textSize", &LookParams::textSize, &VisualPreset::textSize, false },
+    { "text_brightness", "textBrightness", &LookParams::textBrightness, &VisualPreset::textBrightness, false },
+    { "opacity", "opacity", &LookParams::opacity, &VisualPreset::opacity, false },
+    { "shake", "shake", &LookParams::shake, &VisualPreset::shake, false },
+    { "sensitivity", "sensitivity", &LookParams::sensitivity, &VisualPreset::sensitivity, false },
+    { "crt_static", "crtStatic", &LookParams::crtStatic, &VisualPreset::crtStatic, false },
+    { "static_brightness", "staticBrightness", &LookParams::staticBrightness, &VisualPreset::staticBrightness, false },
+    { "text_hue", "textHue", &LookParams::textHue, &VisualPreset::textHue, true },
+    { "text_saturation", "textSaturation", &LookParams::textSaturation, &VisualPreset::textSaturation, false },
+    { "bg_rotation", "bgRotation", &LookParams::bgRotation, &VisualPreset::bgRotation, true },
+    { "bg_scale", "bgScale", &LookParams::bgScale, &VisualPreset::bgScale, false },
+    { "bg_blur", "bgBlur", &LookParams::bgBlur, &VisualPreset::bgBlur, false },
+    { "tracking", "tracking", &LookParams::tracking, &VisualPreset::tracking, false },
+    { "camera_zoom", "cameraZoom", &LookParams::cameraZoom, &VisualPreset::cameraZoom, false },
+    { "camera_rotation", "cameraRotation", &LookParams::cameraRotation, &VisualPreset::cameraRotation, true },
+    { "spectrum_influence", "spectrumInfluence", &LookParams::spectrumInfluence, &VisualPreset::spectrumInfluence, false },
+    { "bass_sens", "bassSens", &LookParams::bassSens, &VisualPreset::bassSens, false },
+    { "mid_sens", "midSens", &LookParams::midSens, &VisualPreset::midSens, false },
+    { "treble_sens", "trebleSens", &LookParams::trebleSens, &VisualPreset::trebleSens, false },
+    { "color_tint", "colorTint", &LookParams::colorTint, &VisualPreset::colorTint, false },
+    { "shadow_offset_x", "shadowOffsetX", &LookParams::shadowOffsetX, &VisualPreset::shadowOffsetX, false },
+    { "shadow_offset_y", "shadowOffsetY", &LookParams::shadowOffsetY, &VisualPreset::shadowOffsetY, false },
+    { "shadow_blur", "shadowBlur", &LookParams::shadowBlur, &VisualPreset::shadowBlur, false },
+    { "shadow_brightness", "shadowBrightness", &LookParams::shadowBrightness, &VisualPreset::shadowBrightness, false },
+    { "film_grain", "filmGrain", &LookParams::filmGrain, &VisualPreset::filmGrain, false },
+    { "light_leak", "lightLeak", &LookParams::lightLeak, &VisualPreset::lightLeak, false },
+    { "light_leak_hue", "lightLeakHue", &LookParams::lightLeakHue, &VisualPreset::lightLeakHue, true },
+    { "line_spacing", "lineSpacing", &LookParams::lineSpacing, &VisualPreset::lineSpacing, false },
 };
 
 inline const char* transitionName(PresetTransition mode)
@@ -93,9 +94,9 @@ inline const char* transitionName(PresetTransition mode)
     }
 }
 
-inline CrtParams fromPreset(const VisualPreset& preset, int fontChoice)
+inline LookParams fromPreset(const VisualPreset& preset, int fontChoice)
 {
-    CrtParams result;
+    LookParams result;
     for (const auto& field : fields)
         result.*(field.member) = preset.*(field.presetMember);
     result.fontChoice = fontChoice;
@@ -103,7 +104,7 @@ inline CrtParams fromPreset(const VisualPreset& preset, int fontChoice)
     return result;
 }
 
-inline VisualPreset toPreset(const CrtParams& look, const juce::String& name)
+inline VisualPreset toPreset(const LookParams& look, const juce::String& name)
 {
     VisualPreset preset;
     preset.name = name;
@@ -114,7 +115,7 @@ inline VisualPreset toPreset(const CrtParams& look, const juce::String& name)
 }
 
 // Overwrites every preset-stored field of a look (font etc. are kept).
-inline void applyPreset(CrtParams& look, const VisualPreset& preset)
+inline void applyPreset(LookParams& look, const VisualPreset& preset)
 {
     for (const auto& field : fields)
         look.*(field.member) = preset.*(field.presetMember);
@@ -130,11 +131,11 @@ inline float interpolate(float a, float b, float t, bool circular = false)
     return std::fmod(a + delta * t + 720.0f, 360.0f);
 }
 
-inline CrtParams interpolate(const CrtParams& a, const CrtParams& b, float t)
+inline LookParams interpolate(const LookParams& a, const LookParams& b, float t)
 {
     if (t <= 0.0f) return a;
     if (t >= 1.0f) return b;
-    CrtParams result;
+    LookParams result;
     for (const auto& field : fields)
         result.*(field.member) = interpolate(a.*(field.member), b.*(field.member), t, field.circular);
     for (const auto& effect : creativeEffectDefinitions)
@@ -154,15 +155,15 @@ inline CrtParams interpolate(const CrtParams& a, const CrtParams& b, float t)
 
 struct Segment
 {
-    CrtParams first, second;
+    LookParams first, second;
     float fraction = 0.0f;
     PresetTransition transition = PresetTransition::blend;
     float amount = 1.0f;
 };
 
-inline Segment resolve(const CrtParams& recipe)
+inline Segment resolve(const LookParams& recipe)
 {
-    CrtParams live = recipe;
+    LookParams live = recipe;
     live.blendBank.reset();
     live.blendPosition = 0.0f;
     Segment result { live, live };

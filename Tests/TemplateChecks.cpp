@@ -40,7 +40,7 @@ int main()
                     && bank->slots[2].name == "Night Signal" && !message.contains("missing"),
                 "the newcomer demo loads Tuff, Minimalist CRT and Night Signal");
         require(bank->slots[0].look.textSize == presets.getPresetByName("Tuff").textSize
-                    && processor.getRawCrtParams().textSize == presets.getPresetByName("Tuff").textSize,
+                    && processor.getRawLook().textSize == presets.getPresetByName("Tuff").textSize,
                 "the entered demo snapshot is loaded into the edited look");
 
         // Unmodified snapshots are stored as references; edited ones in full.
@@ -58,7 +58,7 @@ int main()
         LyricVSTAudioProcessor other;
         templates.loadTemplate(other, "My set");
         auto expected = *processor.getBlendBank();
-        expected.slots[(size_t)expected.activeSlot].look = processor.getRawCrtParams();
+        expected.slots[(size_t)expected.activeSlot].look = processor.getRawLook();
         expected.slots[(size_t)expected.activeSlot].look.customFont.reset();
         require(sameLooks(*other.getBlendBank(), expected), "a saved template restores every snapshot");
 

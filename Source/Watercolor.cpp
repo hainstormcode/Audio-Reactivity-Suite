@@ -1,4 +1,4 @@
-#include "InkBloom.h"
+#include "Watercolor.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -7,7 +7,7 @@
 
 using namespace MaterialMath;
 
-InkBloomFrame::InkBloomFrame(const juce::String& text, const CrtParams& params,
+WatercolorFrame::WatercolorFrame(const juce::String& text, const LookParams& params,
                              const LyricRenderContext& context, int width, int height,
                              float bass, float treble, const juce::String& fontKey,
                              const juce::Image* styledMask, float mid)
@@ -74,7 +74,7 @@ InkBloomFrame::InkBloomFrame(const juce::String& text, const CrtParams& params,
                     * effects.inkAudio;
 }
 
-std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float paperV,
+std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, float paperV,
                                            const MaterialLayers* layers) const
 {
     // Stationary, smoothly filtered fibres on a fixed paper coordinate system.

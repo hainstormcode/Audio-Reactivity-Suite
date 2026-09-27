@@ -1,6 +1,7 @@
 #pragma once
 
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include <vector>
 
 // Letter-level lyric effects (Creative Effects: Melisma, Decode, Ransom &
@@ -13,7 +14,7 @@ namespace LetterStyle
 {
 struct Frame
 {
-    const CrtParams& params;
+    const LookParams& params;
     const LyricRenderContext& context;
     float bass = 0.0f, treble = 0.0f;
     // Where this drawn line starts within the cue's words, and how many words
@@ -35,10 +36,10 @@ struct LetterShape
 };
 
 // True when any letter-level effect changes the text in this look.
-bool active(const CrtParams& params);
+bool active(const LookParams& params);
 // True when the letters themselves change shape or character (Melisma,
 // Decode, Ransom), not only grow vines. Materials then use drawn letters.
-bool reshapes(const CrtParams& params);
+bool reshapes(const LookParams& params);
 
 // Draws one line (or one posed word) centred in `box` like Graphics::drawText
 // would, applying letter effects. `toImage` maps the box into the image (for

@@ -286,13 +286,13 @@ ExportPanel::~ExportPanel()
     fileChooser.reset();
 }
 
-void ExportPanel::setExportData(const CrtParams& params, double sampleRate)
+void ExportPanel::setExportData(const LookParams& params, double sampleRate)
 {
     crtParams = params;
     audioSampleRate = sampleRate;
 }
 
-void ExportPanel::updateCrtParams(const CrtParams& params)
+void ExportPanel::updateLook(const LookParams& params)
 {
     crtParams = params;
 }

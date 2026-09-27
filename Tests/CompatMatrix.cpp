@@ -7,7 +7,9 @@
 //   unreadable - with A and B both active the lyric nearly disappears.
 // Each parameter is tested with the effect that owns it switched on.
 #include "../Source/PluginProcessor.h"
-#include "../Source/CrtRenderer.h"
+#include "../Source/FrameRenderer.h"
+#include "../Source/LyricPreview.h"
+#include "../Source/LyricText.h"
 #include "../Source/PresetBlend.h"
 #include "../Source/LookModifiers.h"
 #include "../Source/AudioVisual.h"
@@ -27,10 +29,10 @@ const juce::String lyric = "we hold the night under city lights";
 struct Param
 {
     juce::String id;
-    float CrtParams::* field = nullptr;
+    float LookParams::* field = nullptr;
     float CreativeEffects::* effect = nullptr;
     float testValue = 0.0f;
-    float& ref(CrtParams& p) const { return field != nullptr ? p.*field : p.effects.*effect; }
+    float& ref(LookParams& p) const { return field != nullptr ? p.*field : p.effects.*effect; }
 };
 
 int targetIndex(const char* id)
@@ -42,7 +44,7 @@ int targetIndex(const char* id)
 }
 
 // Switches on whatever effect `id` belongs to, so the parameter can show.
-void enable(CrtParams& p, const juce::String& id)
+void enable(LookParams& p, const juce::String& id)
 {
     auto& e = p.effects;
     // An effect's own amount is the parameter under test: leave it alone.
@@ -109,7 +111,7 @@ std::vector<Param> parameters(const juce::AudioProcessorValueTreeState& apvts)
             return current + 1.0f <= range.end ? current + 1.0f : range.start;
         return std::abs(high - current) >= std::abs(low - current) ? high : low;
     };
-    const CrtParams defaults = [] { CrtParams p; return p; }();
+    const LookParams defaults = [] { LookParams p; return p; }();
     for (const auto& field : PresetBlend::fields)
     {
         if (LookModifiers::retired(field.id)) continue;
@@ -144,7 +146,7 @@ struct Renderer
 {
     std::shared_ptr<const AudioVisualFrame> audio;
 
-    juce::Image frame(const CrtParams& p, double elapsed, const juce::String& text) const
+    juce::Image frame(const LookParams& p, double elapsed, const juce::String& text) const
     {
         LyricRenderContext c;
         c.timed = true; c.cueIndex = 4; c.elapsed = elapsed; c.timelineTime = 20.0 + elapsed; c.duration = 3.0;
@@ -152,7 +154,7 @@ struct Renderer
         c.repeatIndex = 3; c.wordCount = 7; c.beat = (20.0 + elapsed) * 2.0; c.beatValid = true; c.audio = audio;
         juce::Image image(juce::Image::ARGB, W, H, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, W, H, 20.0 + elapsed, text, p, 0.6f, 0.5f, 0.4f, 1.0f, 1, false, c);
+        FrameRenderer::render(g, W, H, 20.0 + elapsed, text, p, 0.6f, 0.5f, 0.4f, 1.0f, 1, false, c);
         return image;
     }
 };
@@ -195,7 +197,7 @@ int main(int argc, char* argv[])
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
     if (argc < 2) { std::cerr << "usage: LyricVSTCompatMatrix <report> [B id]\n"; return 1; }
     LyricVSTAudioProcessor processor;
-    CrtParams base = processor.getRawCrtParams();
+    LookParams base = processor.getRawLook();
     base.blendBank.reset();
     // A neutral, readable starting point: every effect off.
     base.glow = 0.2f; base.bloom = 0.1f; base.scanlines = base.warp = base.noise = base.chromatic = 0.0f;
@@ -222,7 +224,7 @@ int main(int argc, char* argv[])
 
     // How much each A shows on its own (with its effect enabled).
     std::vector<int> alone(params.size());
-    const auto effectOf = [&](const CrtParams& look, const Param& a)
+    const auto effectOf = [&](const LookParams& look, const Param& a)
     {
         auto off = look; enable(off, a.id);
         auto on = off; a.ref(on) = a.testValue;

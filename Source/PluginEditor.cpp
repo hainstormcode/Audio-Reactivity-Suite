@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "FrameRenderer.h"
 #include "LyricTextEditor.h"
 
 namespace
@@ -184,7 +185,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     setSize(juce::jlimit(760, 3280, savedWidth), juce::jlimit(620, 2340, savedHeight));
 
     // CRT preview - added directly, no viewport wrapper
-    addAndMakeVisible(crtRenderer);
+    addAndMakeVisible(lyricPreview);
     addAndMakeVisible(previewWelcome);
     previewWelcome.onAddLyrics = [this]
     {
@@ -213,7 +214,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
             const int selected = lyricEditor.getSelectedRow();
             lastLyricText = events.empty() ? juce::String{}
                 : events[juce::jlimit(0, (int)events.size() - 1, selected)].text;
-            crtRenderer.setLyricText(lastLyricText.isEmpty() && events.empty()
+            lyricPreview.setLyricText(lastLyricText.isEmpty() && events.empty()
                                        ? "lyricVST" : lastLyricText);
         }
         repaint();
@@ -225,7 +226,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         if (!transportPlaying && index >= 0 && index < (int)events.size())
         {
             lastLyricText = events[index].text;
-            crtRenderer.setLyricText(lastLyricText);
+            lyricPreview.setLyricText(lastLyricText);
         }
     };
 
@@ -265,7 +266,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     {
         setTimingArmed(false);
         showExportPanel = true;
-        exportPanel.setExportData(processor.getCurrentCrtParams(), processor.getAudioSampleRate());
+        exportPanel.setExportData(processor.getCurrentLook(), processor.getAudioSampleRate());
         exportPanel.setProcessor(&processor);
         resized();
         repaint();
@@ -874,7 +875,7 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
             if (editor == nullptr)
                 return;
 
-            const auto p = PresetBlend::toPreset(editor->processor.getRawCrtParams(), name);
+            const auto p = PresetBlend::toPreset(editor->processor.getRawLook(), name);
             editor->presetManager.savePreset(p);
             editor->refreshPresetList();
             int id = 1;
@@ -923,12 +924,12 @@ void LyricVSTAudioProcessorEditor::openPresetDialog(bool saveMode)
 
             // A small still is rendered only when selection changes. The
             // processor, live preview, and global font selection are untouched.
-            auto p = editor->processor.getRawCrtParams();
+            auto p = editor->processor.getRawLook();
             if (preset != nullptr)
                 PresetBlend::applyPreset(p, *preset);
             previewImage = juce::Image(juce::Image::RGB, 320, 180, true);
             juce::Graphics previewGraphics(previewImage);
-            CrtRenderer::renderSoftwareFrame(previewGraphics, 320, 180, 2.0,
+            FrameRenderer::render(previewGraphics, 320, 180, 2.0,
                                              "Words in motion", p, 0.10f, 0.05f, 0.03f,
                                              1.0f, 1, false);
         }
@@ -1107,8 +1108,8 @@ void LyricVSTAudioProcessorEditor::resized()
     {
         updatePreviewVisibility();
         fullscreenButton.setVisible(true);
-        crtRenderer.setBounds(fitSixteenByNine(bounds.reduced(24, 54)));
-        previewWelcome.setBounds(crtRenderer.getBounds());
+        lyricPreview.setBounds(fitSixteenByNine(bounds.reduced(24, 54)));
+        previewWelcome.setBounds(lyricPreview.getBounds());
         hoverHelp.setBounds(24, getHeight() - 50, getWidth() - 48, 44);
         fullscreenButton.setBounds(bounds.getWidth() - 112, 14, 96, 32);
         lyricEditor.setVisible(false);
@@ -1135,7 +1136,7 @@ void LyricVSTAudioProcessorEditor::resized()
     if (showExportPanel)
     {
         previewWelcome.setVisible(false);
-        crtRenderer.setVisible(false);
+        lyricPreview.setVisible(false);
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
         settingsViewport.setVisible(false);
@@ -1231,7 +1232,7 @@ void LyricVSTAudioProcessorEditor::resized()
     hoverHelp.setBounds(previewContent.removeFromBottom(46));
     previewContent.removeFromBottom(7);
     const auto stageBounds = fitSixteenByNine(previewContent);
-    crtRenderer.setBounds(stageBounds);
+    lyricPreview.setBounds(stageBounds);
     previewWelcome.setBounds(stageBounds);
     audioMeters.setBounds(meterBounds.withSizeKeepingCentre(stageBounds.getWidth(), meterBounds.getHeight()));
 
@@ -1264,7 +1265,7 @@ void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
     // Native preview surfaces must stay hidden for the entire overlay lifetime,
     // including timer refreshes and its deferred dismissal.
     const bool unobstructed = !showExportPanel && presetOverlay == nullptr;
-    crtRenderer.setVisible(unobstructed && !empty);
+    lyricPreview.setVisible(unobstructed && !empty);
     previewWelcome.setVisible(unobstructed && empty);
     hoverHelp.setVisible(unobstructed);
 }
@@ -1329,13 +1330,13 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     float bass = analyzer.getBassLevel();
     float mid = analyzer.getMidLevel();
     float treble = analyzer.getTrebleLevel();
-    crtRenderer.setAudioData(bass, mid, treble);
+    lyricPreview.setAudioData(bass, mid, treble);
     {
         // Only copy audio for the preview when some look shows a visualization.
-        bool visualize = AudioVisual::active(processor.getRawCrtParams().effects);
+        bool visualize = AudioVisual::active(processor.getRawLook().effects);
         for (const auto& slot : processor.getBlendBank()->slots)
             visualize = visualize || AudioVisual::active(slot.look.effects);
-        crtRenderer.setAudioVisual(visualize ? processor.getAudioVisualFrame() : nullptr);
+        lyricPreview.setAudioVisual(visualize ? processor.getAudioVisualFrame() : nullptr);
     }
     audioMeters.setLevels(analyzer.getBassMeterLevel(), analyzer.getMidMeterLevel(),
                           analyzer.getTrebleMeterLevel());
@@ -1358,7 +1359,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
                 timeline.setPlayheadPosition(currentTime);
             }
             const auto ppq = position->getPpqPosition();
-            crtRenderer.setBeat(ppq.hasValue() ? *ppq : 0.0, ppq.hasValue());
+            lyricPreview.setBeat(ppq.hasValue() ? *ppq : 0.0, ppq.hasValue());
         }
     }
 
@@ -1377,7 +1378,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     transportPlaying = isPlaying;
     transportTime = currentTime;
     audioMeters.setTransportRunning(isPlaying);
-    crtRenderer.setAnimationActive(isPlaying);
+    lyricPreview.setAnimationActive(isPlaying);
     if (transportDisplayChanged && !previewFullscreen && !showExportPanel)
     {
         // Only the preview header shows the transport state and time.
@@ -1391,7 +1392,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     {
         exportPanelAutoShown = true;
         showExportPanel = true;
-        exportPanel.setExportData(processor.getCurrentCrtParams(), processor.getAudioSampleRate());
+        exportPanel.setExportData(processor.getCurrentLook(), processor.getAudioSampleRate());
         exportPanel.setProcessor(&processor);
         resized();
         repaint();
@@ -1401,7 +1402,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     // the DAW bounce begins, parameter automation is sampled per audio block
     // directly by the processor.
     if (showExportPanel)
-        exportPanel.updateCrtParams(processor.getCurrentCrtParams());
+        exportPanel.updateLook(processor.getCurrentLook());
 
     // Timing shortcuts are intentionally scoped to an explicit timing mode.
     // This prevents changing a menu/slider with an arrow key from recording a
@@ -1478,23 +1479,23 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             auto context = cueContext;
             context.elapsed = currentTime - events[(size_t)idx].startTime;
             context.timelineTime = currentTime;
-            crtRenderer.setLyricFrame(events[idx].text, context);
+            lyricPreview.setLyricFrame(events[idx].text, context);
         }
         else
         {
             lastLyricText.clear();
-            crtRenderer.setLyricText("");
+            lyricPreview.setLyricText("");
         }
     }
     else
     {
         // Frozen on last lyric, or placeholder if no lyrics yet
         if (lastLyricText.isNotEmpty())
-            crtRenderer.setLyricText(lastLyricText);
+            lyricPreview.setLyricText(lastLyricText);
         else if (!events.empty())
-            crtRenderer.setLyricText(events[0].text);
+            lyricPreview.setLyricText(events[0].text);
         else
-            crtRenderer.setLyricText("lyricVST");
+            lyricPreview.setLyricText("lyricVST");
     }
 
     if (exportPanel.isExportActive())
@@ -1550,7 +1551,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
                                 juce::dontSendNotification);
     }
 
-    updateCrtParams();
+    updateLook();
 
 }
 
@@ -1559,7 +1560,7 @@ void LyricVSTAudioProcessorEditor::parameterChanged(const juce::String& paramete
     // The look itself is read from the processor; only preview quality needs
     // pushing into the renderer.
     if (parameterID == "render_scale")
-        crtRenderer.setRenderScale(newValue);
+        lyricPreview.setRenderScale(newValue);
 }
 
 void LyricVSTAudioProcessorEditor::comboBoxChanged(juce::ComboBox* combo)
@@ -1580,9 +1581,9 @@ void LyricVSTAudioProcessorEditor::wireParameters()
         parameterChanged("render_scale", rangedParam->convertFrom0to1(rangedParam->getValue()));
 }
 
-void LyricVSTAudioProcessorEditor::updateCrtParams()
+void LyricVSTAudioProcessorEditor::updateLook()
 {
-    crtRenderer.setParams(processor.getPreviewCrtParams());
+    lyricPreview.setParams(processor.getPreviewLook());
 }
 
 void LyricVSTAudioProcessorEditor::refreshPresetList()
@@ -1625,7 +1626,7 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
         setParam(effect.id, preset.effects.*(effect.member));
     // A host value may already equal the preset's while the layer (the entered
     // snapshot) differs; make sure the whole preset reaches the edited look.
-    auto look = processor.getRawCrtParams();
+    auto look = processor.getRawLook();
     PresetBlend::applyPreset(look, preset);
     processor.loadLayer(look);
 }
@@ -1760,7 +1761,7 @@ void LyricVSTAudioProcessorEditor::startNewcomerDemo()
     timeline.refreshEvents();
     updatePreviewVisibility();
     if (lastLyricText.isEmpty() && manager.getNumEvents() > 0)
-        crtRenderer.setLyricText(lastLyricText = manager.getEvents()[0].text);
+        lyricPreview.setLyricText(lastLyricText = manager.getEvents()[0].text);
     startTour();
 }
 

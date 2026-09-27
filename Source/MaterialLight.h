@@ -1,6 +1,7 @@
 #pragma once
 
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include <cmath>
 
 // Typography Glow and Bloom for the materials (Watercolor, Cut-Paper). The
@@ -16,7 +17,7 @@ struct MaterialLight
     // Same bands as the CRT glow: bass widens it, mids brighten it, treble
     // brightens the bloom. Glow above 100% keeps intensifying but saturates,
     // so letters, vines and paper detail stay visible through the halo.
-    MaterialLight(const CrtParams& p, float bass, float mid, float treble)
+    MaterialLight(const LookParams& p, float bass, float mid, float treble)
     {
         const float sensitivity = p.sensitivity;
         const float low = juce::jlimit(0.0f, 1.0f, bass * p.bassSens) * sensitivity;

@@ -386,7 +386,7 @@ private:
                 {
                     const auto& preset = available[(size_t)(choice - 100)];
                     slot.name = preset.name;
-                    slot.look = PresetBlend::fromPreset(preset, entered ? processor.getRawCrtParams().fontChoice
+                    slot.look = PresetBlend::fromPreset(preset, entered ? processor.getRawLook().fontChoice
                                                                         : slot.look.fontChoice);
                 }
                 else return;

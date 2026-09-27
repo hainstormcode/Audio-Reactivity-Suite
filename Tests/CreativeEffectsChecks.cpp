@@ -1,6 +1,8 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/StartupDefaults.h"
-#include "../Source/CrtRenderer.h"
+#include "../Source/FrameRenderer.h"
+#include "../Source/LyricPreview.h"
+#include "../Source/LyricText.h"
 #include "../Source/PresetBlend.h"
 #include "../Source/LookModifiers.h"
 #include "../Source/AudioVisual.h"
@@ -30,9 +32,9 @@ bool closeEnough(float actual, float expected)
     return std::isfinite(actual) && std::abs(actual - expected) < 0.0001f;
 }
 
-CrtParams cleanParams()
+LookParams cleanParams()
 {
-    CrtParams params;
+    LookParams params;
     params.textSize = 180.0f;
     params.textBrightness = 0.68f;
     params.textHue = 24.0f;
@@ -55,11 +57,11 @@ CrtParams cleanParams()
     return params;
 }
 
-juce::Image render(const CrtParams& params, bool useCache = false, int threads = 1)
+juce::Image render(const LookParams& params, bool useCache = false, int threads = 1)
 {
     juce::Image image(juce::Image::ARGB, frameWidth, frameHeight, true);
     juce::Graphics graphics(image);
-    CrtRenderer::renderSoftwareFrame(graphics, frameWidth, frameHeight, 1.25,
+    FrameRenderer::render(graphics, frameWidth, frameHeight, 1.25,
                                     "LYRIC", params, 0.0f, 0.0f, 0.0f,
                                     1.0f, threads, useCache);
     return image;
@@ -230,13 +232,13 @@ void checkMaterialCompatibility()
     cue.timelineTime = 11.6;
     cue.duration = 3.0;
     cue.audio = feed.snapshot();
-    const auto frame = [&](const CrtParams& p, double elapsed)
+    const auto frame = [&](const LookParams& p, double elapsed)
     {
         auto context = cue;
         context.elapsed = elapsed;
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, 320, 180, 10.0 + elapsed, "hold the night", p,
+        FrameRenderer::render(g, 320, 180, 10.0 + elapsed, "hold the night", p,
                                          0.3f, 0.3f, 0.3f, 1.0f, 2, false, context);
         return image;
     };
@@ -295,13 +297,13 @@ void checkMelismaTiming()
     // reach it: words arrive evenly, the last one taking the longest share.
     LyricRenderContext cue;
     cue.timed = true; cue.cueIndex = 1; cue.duration = 4.0;
-    const auto frame = [&](const CrtParams& p, double elapsed)
+    const auto frame = [&](const LookParams& p, double elapsed)
     {
         auto context = cue;
         context.elapsed = elapsed; context.timelineTime = 10.0 + elapsed;
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, 320, 180, 10.0 + elapsed, "we could hold the night", p,
+        FrameRenderer::render(g, 320, 180, 10.0 + elapsed, "we could hold the night", p,
                                          0.2f, 0.2f, 0.2f, 1.0f, 2, false, context);
         return image;
     };
@@ -323,21 +325,21 @@ void checkBypass()
     // A bypassed effect renders as if it were off, while its settings stay.
     LyricRenderContext cue;
     cue.timed = true; cue.cueIndex = 1; cue.elapsed = 1.0; cue.timelineTime = 11.0; cue.duration = 3.0;
-    const auto frame = [&](const CrtParams& p)
+    const auto frame = [&](const LookParams& p)
     {
         juce::Image image(juce::Image::ARGB, 240, 135, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, 240, 135, 11.0, "hold the night", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, cue);
+        FrameRenderer::render(g, 240, 135, 11.0, "hold the night", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, cue);
         return image;
     };
     const auto base = cleanParams();
-    struct Case { const char* name; void (*on)(CrtParams&); float CreativeEffects::* bypass; };
+    struct Case { const char* name; void (*on)(LookParams&); float CreativeEffects::* bypass; };
     const Case cases[] {
-        { "Watercolor", [](CrtParams& p) { p.effects.inkAmount = 1.0f; }, &CreativeEffects::bypInk },
-        { "Cut-Paper", [](CrtParams& p) { p.effects.cutAmount = 1.0f; }, &CreativeEffects::bypCut },
-        { "Ransom", [](CrtParams& p) { p.effects.ranChaos = 1.0f; }, &CreativeEffects::bypRan },
-        { "CRT texture", [](CrtParams& p) { p.scanlines = 0.8f; p.warp = 0.6f; }, &CreativeEffects::bypCrt },
-        { "Prism & echo", [](CrtParams& p) { p.effects.prismAmount = 0.6f; p.effects.echoAmount = 0.5f; }, &CreativeEffects::bypPrism },
+        { "Watercolor", [](LookParams& p) { p.effects.inkAmount = 1.0f; }, &CreativeEffects::bypInk },
+        { "Cut-Paper", [](LookParams& p) { p.effects.cutAmount = 1.0f; }, &CreativeEffects::bypCut },
+        { "Ransom", [](LookParams& p) { p.effects.ranChaos = 1.0f; }, &CreativeEffects::bypRan },
+        { "CRT texture", [](LookParams& p) { p.scanlines = 0.8f; p.warp = 0.6f; }, &CreativeEffects::bypCrt },
+        { "Prism & echo", [](LookParams& p) { p.effects.prismAmount = 0.6f; p.effects.echoAmount = 0.5f; }, &CreativeEffects::bypPrism },
     };
     for (const auto& c : cases)
     {
@@ -356,8 +358,8 @@ void checkBackgroundControls()
     // and the light leak. Without either, they have nothing to move.
     auto bare = cleanParams();
     const auto bareFrame = render(bare);
-    const std::array<std::pair<const char*, float CrtParams::*>, 3> controls {{
-        { "rotation", &CrtParams::bgRotation }, { "scale", &CrtParams::bgScale }, { "blur", &CrtParams::bgBlur } }};
+    const std::array<std::pair<const char*, float LookParams::*>, 3> controls {{
+        { "rotation", &LookParams::bgRotation }, { "scale", &LookParams::bgScale }, { "blur", &LookParams::bgBlur } }};
     const std::array<float, 3> values { 40.0f, 1.6f, 0.8f };
     for (size_t i = 0; i < controls.size(); ++i)
     {
@@ -420,7 +422,7 @@ void checkDeterministicRendering()
             "effect edits remain correct after the text cache has been populated");
 }
 
-juce::Image renderPreview(const CrtParams& params, float quality, bool reduceSize = true,
+juce::Image renderPreview(const LookParams& params, float quality, bool reduceSize = true,
                           bool useCache = false, const juce::String& text = "test")
 {
     constexpr int displayWidth = 640;
@@ -429,7 +431,7 @@ juce::Image renderPreview(const CrtParams& params, float quality, bool reduceSiz
     const int height = juce::roundToInt(displayHeight * (reduceSize ? quality : 1.0f));
     juce::Image image(juce::Image::ARGB, width, height, true);
     juce::Graphics graphics(image);
-    CrtRenderer::renderSoftwareFrame(graphics, width, height, 1.25, text, params,
+    FrameRenderer::render(graphics, width, height, 1.25, text, params,
                                     0.0f, 0.0f, 0.0f, quality, 2, useCache);
     return image;
 }
@@ -531,7 +533,7 @@ void checkPreviewQualityConsistency()
 void checkParameterState()
 {
     LyricVSTAudioProcessor processor;
-    const auto initial = processor.getCurrentCrtParams().effects;
+    const auto initial = processor.getCurrentLook().effects;
     CreativeEffects expected;
     int index = 0;
     for (const auto& definition : creativeEffectDefinitions)
@@ -561,7 +563,7 @@ void checkParameterState()
         expected.*(definition.member) = raw;
         parameter->setValueNotifyingHost(parameter->convertTo0to1(raw));
     }
-    const auto changed = processor.getCurrentCrtParams().effects;
+    const auto changed = processor.getCurrentLook().effects;
     for (const auto& definition : creativeEffectDefinitions)
         require(closeEnough(changed.*(definition.member), expected.*(definition.member)),
                 std::string("parameter reaches renderer: ") + definition.id);
@@ -571,7 +573,7 @@ void checkParameterState()
     require(state.getSize() > 0, "processor serializes effect state");
     LyricVSTAudioProcessor restored;
     restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    const auto restoredEffects = restored.getCurrentCrtParams().effects;
+    const auto restoredEffects = restored.getCurrentLook().effects;
     for (const auto& definition : creativeEffectDefinitions)
     {
         const std::string id = definition.id;
@@ -603,19 +605,19 @@ void checkParameterState()
         juce::AudioProcessor::copyXmlToBinary(*oldXml, legacy);
         restored.setStateInformation(legacy.getData(), static_cast<int>(legacy.getSize()));
         for (const auto& definition : creativeEffectDefinitions)
-            require(closeEnough(restored.getCurrentCrtParams().effects.*(definition.member), definition.defaultValue),
+            require(closeEnough(restored.getCurrentLook().effects.*(definition.member), definition.defaultValue),
                     std::string("legacy project resets new effect: ") + definition.id);
     }
 }
 
-juce::Image renderInk(const CrtParams& p, const LyricRenderContext& context = {},
+juce::Image renderInk(const LookParams& p, const LyricRenderContext& context = {},
                        int width = 640, int height = 360, int threads = 1,
                        float bass = 0.0f, float treble = 0.0f,
                        double wallTime = 1.25, const juce::String& text = "Ink bloom")
 {
     juce::Image image(juce::Image::ARGB, width, height, true);
     juce::Graphics g(image);
-    CrtRenderer::renderSoftwareFrame(g, width, height, wallTime, text, p, bass, 0.0f, treble,
+    FrameRenderer::render(g, width, height, wallTime, text, p, bass, 0.0f, treble,
                                     (float)width / 640.0f, threads, true, context);
     return image;
 }
@@ -943,14 +945,14 @@ void checkCustomFontsPerInstance()
     LyricVSTAudioProcessor first, second;
     first.setCustomFontPath(georgia.getFullPathName());
     second.setCustomFontPath(impact.getFullPathName());
-    auto a = first.getRawCrtParams(), b = second.getRawCrtParams();
+    auto a = first.getRawLook(), b = second.getRawLook();
     a.fontChoice = b.fontChoice = 6;
     a.textSize = b.textSize = 160.0f;
-    const auto frame = [](const CrtParams& p)
+    const auto frame = [](const LookParams& p)
     {
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, 320, 180, 1.0, "Custom type", p, 0, 0, 0, 1.0f, 1, true);
+        FrameRenderer::render(g, 320, 180, 1.0, "Custom type", p, 0, 0, 0, 1.0f, 1, true);
         return image;
     };
     require(a.customFont != nullptr && a.customFont->typeface != nullptr, "custom font file loads into its processor");
@@ -984,15 +986,15 @@ void checkCustomFontsPerInstance()
 void checkStyleCombiner()
 {
     LyricVSTAudioProcessor processor;
-    auto base = processor.getRawCrtParams();
+    auto base = processor.getRawLook();
     base.textBrightness = 0.8f; base.textSize = 110.0f; base.glow = 0.6f;
     LyricRenderContext cue;
     cue.timed = true; cue.cueIndex = 2; cue.elapsed = 0.3; cue.timelineTime = 4.0; cue.duration = 3.0;
-    const auto frame = [&](const CrtParams& p)
+    const auto frame = [&](const LookParams& p)
     {
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, 320, 180, 4.0, "turn it gold", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, true, cue);
+        FrameRenderer::render(g, 320, 180, 4.0, "turn it gold", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, true, cue);
         return image;
     };
     const auto plain = frame(base);
@@ -1037,15 +1039,15 @@ void checkRepetition()
     require(adLib.repeatIndex == 1 && adLib.wordCount == 1, "single-word repeats are counted with their word count");
 
     LyricVSTAudioProcessor processor;
-    auto base = processor.getRawCrtParams();
+    auto base = processor.getRawLook();
     base.textBrightness = 0.8f; base.textSize = 90.0f;
     auto on = base;
     on.effects.repAmount = 1.0f; on.effects.repBuild = 2.0f;
-    const auto frame = [&](const CrtParams& p, const LyricRenderContext& c, const juce::String& text)
+    const auto frame = [&](const LookParams& p, const LyricRenderContext& c, const juce::String& text)
     {
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, 320, 180, 1.0, text, p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, c);
+        FrameRenderer::render(g, 320, 180, 1.0, text, p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, c);
         return image;
     };
     require(differentPixels(frame(base, first, "hold on to me"), frame(on, first, "hold on to me")) == 0,
@@ -1075,7 +1077,7 @@ void checkBeatChoreography()
             "1/4 is every beat, 1/2 every other beat, 1/8 triplets three per beat");
 
     LyricVSTAudioProcessor processor;
-    auto look = processor.getRawCrtParams();
+    auto look = processor.getRawLook();
     int sizeTarget = -1;
     for (size_t i = 0; i < LookModifiers::targets().size(); ++i)
         if (LookModifiers::targets()[i].id == "text_size") sizeTarget = (int)i;
@@ -1101,7 +1103,7 @@ void checkBeatChoreography()
     look.effects.beatAmount = 0.0f;
     require(std::abs(sizeAt(2.03) - base) < 0.001f, "Amount 0 switches every pulse off");
 
-    auto blended = PresetBlend::interpolate(look, processor.getRawCrtParams(), 0.4f);
+    auto blended = PresetBlend::interpolate(look, processor.getRawLook(), 0.4f);
     require(blended.effects.beat1Target == look.effects.beat1Target, "snapshot blends never pass through other targets");
 }
 
@@ -1110,16 +1112,16 @@ void checkBeatChoreography()
 void checkLetterEffects()
 {
     LyricVSTAudioProcessor processor;
-    auto base = processor.getRawCrtParams();
+    auto base = processor.getRawLook();
     base.textBrightness = 0.8f; base.textSize = 110.0f;
     LyricRenderContext cue;
     cue.timed = true; cue.cueIndex = 3; cue.duration = 4.0; cue.timelineTime = 9.0;
-    const auto frame = [&](const CrtParams& p, double elapsed, double beat = 0.0)
+    const auto frame = [&](const LookParams& p, double elapsed, double beat = 0.0)
     {
         auto c = cue; c.elapsed = elapsed; c.beat = beat; c.beatValid = true;
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, 320, 180, 9.0, "hold the night", p, 0.3f, 0.2f, 0.2f, 1.0f, 2, true, c);
+        FrameRenderer::render(g, 320, 180, 9.0, "hold the night", p, 0.3f, 0.2f, 0.2f, 1.0f, 2, true, c);
         return image;
     };
 
@@ -1164,14 +1166,14 @@ void checkAudioVisualization()
             "the feed keeps recent samples and 100 waveform columns per second");
 
     LyricVSTAudioProcessor processor;
-    auto look = processor.getRawCrtParams();
+    auto look = processor.getRawLook();
     LyricRenderContext context;
     context.audio = frame;
-    const auto render = [&](const CrtParams& p)
+    const auto render = [&](const LookParams& p)
     {
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        CrtRenderer::renderSoftwareFrame(g, 320, 180, 1.0, "sound", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, context);
+        FrameRenderer::render(g, 320, 180, 1.0, "sound", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, context);
         return image;
     };
     const auto plain = render(look);

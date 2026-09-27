@@ -1,6 +1,7 @@
 #pragma once
 
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include "MaterialPalette.h"
 #include "MaterialLight.h"
 #include <array>
@@ -10,13 +11,13 @@ struct MaterialGlyphField;
 
 // One immutable frame of a procedural ink material. Distance fields are cached
 // per render thread; time/audio only change how the fields are sampled.
-class InkBloomFrame
+class WatercolorFrame
 {
 public:
     // `styledMask`, when given, is the lyric as the letter effects drew it
     // (Melisma, Decode, Ransom), on the reference raster of referenceWidth()
     // by 700; the paint then soaks into those letters instead of plain type.
-    InkBloomFrame(const juce::String& text, const CrtParams& params,
+    WatercolorFrame(const juce::String& text, const LookParams& params,
                   const LyricRenderContext& context, int width, int height,
                   float bass, float treble, const juce::String& fontKey,
                   const juce::Image* styledMask = nullptr, float mid = 0.0f);

@@ -1,8 +1,9 @@
 #pragma once
 
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include "MaterialPalette.h"
-#include "StyleLayout.h"
+#include "PosedLayout.h"
 #include "LetterStyle.h"
 #include "MaterialLight.h"
 #include <memory>
@@ -12,13 +13,13 @@
 class CutPaperStageFrame
 {
 public:
-    CutPaperStageFrame(const juce::String& text, const CrtParams& params,
+    CutPaperStageFrame(const juce::String& text, const LookParams& params,
                       const LyricRenderContext& context, int width, int height,
                       float bass, float treble, const juce::String& fontKey);
     // Draws an already staged layout (shared with the posed CRT text). With
     // `letters`, each word is cut from the letters as Melisma, Decode and
     // Ransom draw them.
-    CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height,
+    CutPaperStageFrame(const PosedLayout& layout, const LookParams& params, int width, int height,
                        const LetterStyle::Frame* letters = nullptr, const LetterStyle::Frame* leaving = nullptr,
                        float bass = 0.0f, float treble = 0.0f, float mid = 0.0f);
     // `layers` adds visualizations beneath and vines above, as card cutouts.
@@ -43,7 +44,7 @@ private:
     float prismX = 0, prismY = 0, echoX = 0, echoY = 0;
     juce::Point<float> shadow;
 
-    void prepare(const CrtParams& params, int width, int height);
+    void prepare(const LookParams& params, int width, int height);
     // Distance (stage units) from the stage point to the nearest cutout edge,
     // looking no farther than `reach` beyond each word.
     float nearestEdge(float x, float y, float reach) const;

@@ -1,4 +1,5 @@
 #include "VideoExporter.h"
+#include "FrameRenderer.h"
 #include "PresetBlend.h"
 #include <cmath>
 #include <cstring>
@@ -18,7 +19,7 @@ VideoExporter::~VideoExporter()
 
 bool VideoExporter::armExport(const ExportSettings& settings,
                               const LyricManager& lyricManager,
-                              const CrtParams& initialParams,
+                              const LookParams& initialParams,
                               double sampleRate)
 {
     if (active.load() || settings.outputPath.trim().isEmpty())
@@ -70,7 +71,7 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
                                       double timelineStartSeconds,
                                       bool isOfflineRender,
                                       float bass, float mid, float treble,
-                                      const CrtParams& params,
+                                      const LookParams& params,
                                       double ppqStart, double bpm)
 {
     if (!active.load())
@@ -699,7 +700,7 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
 void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
                                         double timelineSeconds,
                                         const std::vector<LyricEvent>& events,
-                                        const CrtParams& crtParams,
+                                        const LookParams& crtParams,
                                         float bass, float mid, float treble,
                                         int maxThreads, const AudioChunk& chunk)
 {
@@ -742,7 +743,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
         frameImage.clear(frameImage.getBounds());
     {
         juce::Graphics graphics(frameImage);
-        CrtRenderer::renderSoftwareFrame(graphics, width, height, timelineSeconds,
+        FrameRenderer::render(graphics, width, height, timelineSeconds,
                                          text, crtParams, bass, mid, treble,
                                          1.0f, maxThreads, true, context);
     }

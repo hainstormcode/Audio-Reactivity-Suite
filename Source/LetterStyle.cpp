@@ -1,4 +1,5 @@
 #include "LetterStyle.h"
+#include "LyricText.h"
 #include "MaterialMath.h"
 #include <cmath>
 
@@ -139,13 +140,13 @@ int wordsIn(const juce::String& text)
     return words.size();
 }
 
-bool active(const CrtParams& params)
+bool active(const LookParams& params)
 {
     const auto& e = params.effects;
     return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f || e.livAmount > 0.0f;
 }
 
-bool reshapes(const CrtParams& params)
+bool reshapes(const LookParams& params)
 {
     const auto& e = params.effects;
     return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f;
@@ -230,7 +231,7 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
             scale = 1.0f + (hash(letterSeed, key + 3) - 0.5f) * 1.1f * e.ranSize;
             lift = (hash(letterSeed, key + 4) - 0.5f) * 0.35f * fontHeight * e.ranBaseline;
             angle = (hash(letterSeed, key + 5) - 0.5f) * 0.55f * e.ranTilt;
-            letterFont = CrtRenderer::createTextFont(fontParams, fontHeight);
+            letterFont = LyricText::createFont(fontParams, fontHeight);
             if (hash(letterSeed, key + 6) < e.ranCase)
                 character = juce::CharacterFunctions::isUpperCase(character)
                     ? juce::CharacterFunctions::toLowerCase(character)

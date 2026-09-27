@@ -1,4 +1,5 @@
 #include "../Source/PluginProcessor.h"
+#include "../Source/FrameRenderer.h"
 #include <cmath>
 #include <iostream>
 
@@ -54,7 +55,7 @@ int main(int argc, char* argv[])
     {
         PresetBlendBank bank;
         bank.slots.resize(2);
-        for (auto& slot : bank.slots) { slot.pendingDefault = false; slot.look = processor.getRawCrtParams(); }
+        for (auto& slot : bank.slots) { slot.pendingDefault = false; slot.look = processor.getRawLook(); }
         bank.slots[1].look.effects.backgroundValue = 1.0f;
         bank.slots[1].look.effects.foregroundValue = 0.0f;
         bank.slots[1].look.textSize = 260.0f;
@@ -62,7 +63,7 @@ int main(int argc, char* argv[])
                                 : juce::String(argv[1]) == "--blend-crt" ? PresetTransition::crt : PresetTransition::blend;
         processor.setBlendBank(std::move(bank));
     }
-    CrtParams expectedBlend;
+    LookParams expectedBlend;
 
     // /private/tmp is writable in the sandbox used by the automated smoke run.
     juce::File tempDirectory("/private/tmp");
@@ -77,7 +78,7 @@ int main(int argc, char* argv[])
     settings.outputPath = output.getFullPathName();
     std::cout << "Destination: " << settings.outputPath << "\n";
 
-    if (!processor.armDawExport(settings, processor.getCurrentCrtParams()))
+    if (!processor.armDawExport(settings, processor.getCurrentLook()))
     {
         std::cerr << "Could not arm exporter\n";
         return 1;
@@ -96,7 +97,7 @@ int main(int argc, char* argv[])
             setParameter("preset_blend", (float)block / 43.0f);
             if ((double)block * blockSize / sampleRate <= 0.4
                 && (double)(block + 1) * blockSize / sampleRate > 0.4)
-                expectedBlend = processor.getCurrentCrtParams();
+                expectedBlend = processor.getCurrentLook();
         }
         for (int sample = 0; sample < blockSize; ++sample)
         {
@@ -154,8 +155,8 @@ int main(int argc, char* argv[])
         // time, allowing only codec colour conversion/compression error.
         juce::Image expected(juce::Image::ARGB, settings.width, settings.height, true);
         juce::Graphics graphics(expected);
-        CrtRenderer::renderSoftwareFrame(graphics, settings.width, settings.height, 0.4,
-            blendTest ? "OFFLINE EXPORT" : "INK BLOOM", blendTest ? expectedBlend : processor.getCurrentCrtParams(),
+        FrameRenderer::render(graphics, settings.width, settings.height, 0.4,
+            blendTest ? "OFFLINE EXPORT" : "INK BLOOM", blendTest ? expectedBlend : processor.getCurrentLook(),
             0.0f, 0.0f, 0.0f, 1.0f, 1, true,
             LyricRenderContext::atTime(lyrics.getEvents(), 0.4, blendTest ? 0 : 1));
         double error = 0.0;

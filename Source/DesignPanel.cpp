@@ -1,4 +1,4 @@
-#include "PropertyInspector.h"
+#include "DesignPanel.h"
 #include "LyricLookAndFeel.h"
 #include "CreativeEffects.h"
 #include "MaterialPalette.h"
@@ -61,7 +61,7 @@ public:
     }
 };
 
-class PropertyInspector::CreativeRow final : public juce::Button
+class DesignPanel::CreativeRow final : public juce::Button
 {
 public:
     CreativeRow(const CreativeItem& source, std::function<bool()> activeState, std::function<bool()> bypassState,
@@ -130,7 +130,7 @@ private:
 };
 
 // "< Creative Effects" link shown above an effect's controls.
-class PropertyInspector::BackButton final : public juce::Button
+class DesignPanel::BackButton final : public juce::Button
 {
 public:
     BackButton() : juce::Button("Back to Creative Effects")
@@ -171,7 +171,7 @@ public:
     }
 };
 
-PropertyInspector::PropertyInspector()
+DesignPanel::DesignPanel()
 {
     addAndMakeVisible(pageSelector);
     pageSelector.addItem("Typography", (int)Page::type);
@@ -189,7 +189,7 @@ PropertyInspector::PropertyInspector()
     // list shows which ones are active in the current look.
     creativeItems = {
         { Page::crt, "CRT texture", "Scanlines, curvature, noise and static", { "scanlines", "warp", "noise", "crt_static", "chromatic" }, "byp_crt" },
-        { Page::ink, "Watercolor", "Wet paint that soaks into paper", { "ink_amount" }, "byp_ink" },
+        { Page::watercolor, "Watercolor", "Wet paint that soaks into paper", { "ink_amount" }, "byp_ink" },
         { Page::cutPaper, "Cut-Paper Stage", "Posed paper cutouts with stop-motion", { "cut_amount" }, "byp_cut" },
         { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" }, "byp_prism" },
         { Page::repetition, "Repetition", "Repeated lines evolve each time they return", { "rep_amount" }, "byp_rep" },
@@ -288,7 +288,7 @@ PropertyInspector::PropertyInspector()
     {
         const auto page = effect.page == CreativeEffectPage::grade ? Page::grade
                         : effect.page == CreativeEffectPage::prism ? Page::prism
-                        : effect.page == CreativeEffectPage::ink ? Page::ink
+                        : effect.page == CreativeEffectPage::watercolor ? Page::watercolor
                         : effect.page == CreativeEffectPage::palette ? Page::palette
                         : effect.page == CreativeEffectPage::cutPaper ? Page::cutPaper
                         : effect.page == CreativeEffectPage::combine ? Page::combine
@@ -311,12 +311,12 @@ PropertyInspector::PropertyInspector()
     updatePageVisibility();
 }
 
-PropertyInspector::~PropertyInspector()
+DesignPanel::~DesignPanel()
 {
     detachFromParameters();
 }
 
-void PropertyInspector::paint(juce::Graphics& g)
+void DesignPanel::paint(juce::Graphics& g)
 {
     g.fillAll(LyricTheme::panel);
 
@@ -373,7 +373,7 @@ void PropertyInspector::paint(juce::Graphics& g)
     }
 }
 
-juce::Rectangle<int> PropertyInspector::controlBounds(const juce::String& paramId) const
+juce::Rectangle<int> DesignPanel::controlBounds(const juce::String& paramId) const
 {
     for (const auto& entry : sliders)
         if (entry->paramId == paramId && entry->slider->isVisible())
@@ -384,7 +384,7 @@ juce::Rectangle<int> PropertyInspector::controlBounds(const juce::String& paramI
     return {};
 }
 
-void PropertyInspector::revealControl(const juce::String& paramId)
+void DesignPanel::revealControl(const juce::String& paramId)
 {
     auto page = Page::type;
     bool found = false;
@@ -404,7 +404,7 @@ void PropertyInspector::revealControl(const juce::String& paramId)
     repaint();
 }
 
-void PropertyInspector::timerCallback()
+void DesignPanel::timerCallback()
 {
     const double age = juce::Time::getMillisecondCounterHiRes() / 1000.0 - highlightStart;
     if (highlightedControl.isEmpty() || age > highlightSeconds)
@@ -415,7 +415,7 @@ void PropertyInspector::timerCallback()
     repaint();
 }
 
-void PropertyInspector::paintOverChildren(juce::Graphics& g)
+void DesignPanel::paintOverChildren(juce::Graphics& g)
 {
     if (highlightedControl.isEmpty()) return;
     const auto bounds = controlBounds(highlightedControl);
@@ -432,7 +432,7 @@ void PropertyInspector::paintOverChildren(juce::Graphics& g)
     g.drawRoundedRectangle(box, 6.0f, 2.0f);
 }
 
-int PropertyInspector::audioRoutesTop() const
+int DesignPanel::audioRoutesTop() const
 {
     int y = topPadding + selectorHeight + descriptionHeight;
     forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
@@ -442,7 +442,7 @@ int PropertyInspector::audioRoutesTop() const
     return y + sectionHeight;
 }
 
-void PropertyInspector::resized()
+void DesignPanel::resized()
 {
     auto bounds = getLocalBounds();
     pageSelector.setBounds(8, topPadding, bounds.getWidth() - 16, selectorHeight);
@@ -472,7 +472,7 @@ void PropertyInspector::resized()
         audioRoutes->setBounds(8, audioRoutesTop(), bounds.getWidth() - 16, audioRoutesHeight);
 }
 
-int PropertyInspector::getContentHeight() const
+int DesignPanel::getContentHeight() const
 {
     int height = topPadding + selectorHeight + descriptionHeight + 8
                + (isCreativePage(currentPage) ? backRowHeight : 0)
@@ -486,7 +486,7 @@ int PropertyInspector::getContentHeight() const
     return height;
 }
 
-void PropertyInspector::addSlider(Page page, const juce::String& paramId,
+void DesignPanel::addSlider(Page page, const juce::String& paramId,
                                   const juce::String& label, const juce::String& tooltip,
                                   const juce::String& sectionHeading)
 {
@@ -528,7 +528,7 @@ void PropertyInspector::addSlider(Page page, const juce::String& paramId,
     sliders.push_back(std::move(entry));
 }
 
-void PropertyInspector::addChoice(Page page, const CreativeEffectDefinition& effect)
+void DesignPanel::addChoice(Page page, const CreativeEffectDefinition& effect)
 {
     auto entry = std::make_unique<ChoiceEntry>();
     entry->page = page;
@@ -578,7 +578,7 @@ void PropertyInspector::addChoice(Page page, const CreativeEffectDefinition& eff
     choices.push_back(std::move(entry));
 }
 
-void PropertyInspector::addFontSelector(Page page, const juce::String& paramId,
+void DesignPanel::addFontSelector(Page page, const juce::String& paramId,
                                         const juce::String& label)
 {
     auto entry = std::make_unique<FontEntry>();
@@ -636,7 +636,7 @@ void PropertyInspector::addFontSelector(Page page, const juce::String& paramId,
         auto chooser = std::make_shared<juce::FileChooser>(
             "Choose a font", juce::File::getSpecialLocation(juce::File::userHomeDirectory),
             "*.ttf;*.otf");
-        juce::Component::SafePointer<PropertyInspector> safeThis(this);
+        juce::Component::SafePointer<DesignPanel> safeThis(this);
         juce::Component::SafePointer<juce::ComboBox> safeCombo(combo);
         chooser->launchAsync(juce::FileBrowserComponent::openMode
                              | juce::FileBrowserComponent::canSelectFiles,
@@ -670,7 +670,7 @@ void PropertyInspector::addFontSelector(Page page, const juce::String& paramId,
     fontEntries.push_back(std::move(entry));
 }
 
-void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
+void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
 {
     parameters = &apvts;
     for (auto& entry : sliders)
@@ -763,7 +763,7 @@ void PropertyInspector::attachToParameters(juce::AudioProcessorValueTreeState& a
     }
 }
 
-void PropertyInspector::showValues(const std::function<float(const juce::String&)>& valueFor)
+void DesignPanel::showValues(const std::function<float(const juce::String&)>& valueFor)
 {
     for (auto& entry : sliders)
         if (const float value = valueFor(entry->paramId); std::isfinite(value))
@@ -785,7 +785,7 @@ void PropertyInspector::showValues(const std::function<float(const juce::String&
     repaint();
 }
 
-void PropertyInspector::detachFromParameters()
+void DesignPanel::detachFromParameters()
 {
     for (auto& entry : sliders)
         entry->attachment.reset();
@@ -800,7 +800,7 @@ void PropertyInspector::detachFromParameters()
 }
 
 
-void PropertyInspector::updatePageVisibility()
+void DesignPanel::updatePageVisibility()
 {
     for (auto& entry : sliders)
     {
@@ -834,26 +834,26 @@ void PropertyInspector::updatePageVisibility()
     repaint();
 }
 
-bool PropertyInspector::isCreativePage(Page page) const
+bool DesignPanel::isCreativePage(Page page) const
 {
     return creativeItemFor(page) != nullptr;
 }
 
-const PropertyInspector::CreativeItem* PropertyInspector::creativeItemFor(Page page) const
+const DesignPanel::CreativeItem* DesignPanel::creativeItemFor(Page page) const
 {
     for (const auto& item : creativeItems)
         if (item.page == page) return &item;
     return nullptr;
 }
 
-bool PropertyInspector::isBypassed(const juce::String& bypassId) const
+bool DesignPanel::isBypassed(const juce::String& bypassId) const
 {
     if (parameters == nullptr) return false;
     const auto* value = parameters->getRawParameterValue(bypassId);
     return value != nullptr && value->load() >= 0.5f;
 }
 
-void PropertyInspector::toggleBypass(const juce::String& bypassId)
+void DesignPanel::toggleBypass(const juce::String& bypassId)
 {
     if (parameters == nullptr) return;
     if (auto* parameter = parameters->getParameter(bypassId))
@@ -865,7 +865,7 @@ void PropertyInspector::toggleBypass(const juce::String& bypassId)
     }
 }
 
-float PropertyInspector::controlValue(const juce::String& paramId) const
+float DesignPanel::controlValue(const juce::String& paramId) const
 {
     for (const auto& entry : sliders)
         if (entry->paramId == paramId) return (float)entry->slider->getValue();
@@ -876,7 +876,7 @@ float PropertyInspector::controlValue(const juce::String& paramId) const
     return 0.0f;
 }
 
-void PropertyInspector::showPage(int pageId)
+void DesignPanel::showPage(int pageId)
 {
     currentPage = (Page)pageId;
     // Inside an effect the dropdown reads as a breadcrumb; choosing Creative
@@ -891,14 +891,14 @@ void PropertyInspector::showPage(int pageId)
         onLayoutChanged();
 }
 
-void PropertyInspector::refreshCreativeList()
+void DesignPanel::refreshCreativeList()
 {
     if (currentPage == Page::creativeHub)
         for (auto& row : creativeRows)
             row->refresh();
 }
 
-void PropertyInspector::forEachVisibleControl(
+void DesignPanel::forEachVisibleControl(
     const std::function<void(juce::Label&, juce::Component&, const juce::String&)>& visitor) const
 {
     // One traversal drives painting, child bounds and scroll height, keeping the
@@ -923,7 +923,7 @@ void PropertyInspector::forEachVisibleControl(
     }
 }
 
-juce::String PropertyInspector::getPageDescription() const
+juce::String DesignPanel::getPageDescription() const
 {
     switch (currentPage)
     {
@@ -935,7 +935,7 @@ juce::String PropertyInspector::getPageDescription() const
         case Page::grade:  return "Grade the whole frame. Try muted tones for intimate tracks or vivid colour for pop.";
         case Page::prism:  return "Split colour and layer offset echoes for electronic, psychedelic or dream-pop looks.";
         case Page::atmosphere: return "Build a coloured backdrop, soften the edges or add a cinematic frame.";
-        case Page::ink: return "Paint follows your foreground and background. Timed words soak in and leave a fading stain.";
+        case Page::watercolor: return "Paint follows your foreground and background. Timed words soak in and leave a fading stain.";
         case Page::palette: return "Colours shared by every effect. Value: 0% black, 100% white (at zero Saturation).";
         case Page::cutPaper: return "Cut, layer and pose each word. Record cue timing for a stop-motion slide and tumble.";
         case Page::combine: return "Make the styles act on each other. All mixes are continuous, so snapshots blend between them.";

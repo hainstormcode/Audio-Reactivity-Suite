@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "LyricText.h"
 #include "PluginEditor.h"
 #include "StartupDefaults.h"
 #include <limits>
@@ -182,7 +183,7 @@ void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
     {
         if (slot.legacyLive)
         {
-            slot.look = getRawCrtParams();
+            slot.look = getRawLook();
             slot.look.customFont.reset();
             if (slot.name == "Live look") slot.name = "Custom look";
         }
@@ -195,7 +196,7 @@ void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
         blendAtEnter = blend->load();
 }
 
-void LyricVSTAudioProcessor::loadLayer(const CrtParams& look)
+void LyricVSTAudioProcessor::loadLayer(const LookParams& look)
 {
     for (auto& [member, value] : layerFields)
         value->store(look.*member);
@@ -217,7 +218,7 @@ void LyricVSTAudioProcessor::enterBlendSlot(int index)
     auto bank = *getBlendBank();
     if (index < 0 || index >= (int)bank.slots.size() || index == bank.activeSlot) return;
     auto& previous = bank.slots[(size_t)bank.activeSlot];
-    previous.look = getRawCrtParams();
+    previous.look = getRawLook();
     previous.look.customFont.reset(); // Stored looks take the project font when rendered.
     if (previous.name == "Default" && !(previous.look == defaultLook)) previous.name = "Custom look";
     bank.activeSlot = index;
@@ -287,12 +288,12 @@ void LyricVSTAudioProcessor::followBlendHome()
     if (getBlendBank()->activeSlot != home) enterBlendSlot(home);
 }
 
-CrtParams LyricVSTAudioProcessor::getPreviewCrtParams() const
+LookParams LyricVSTAudioProcessor::getPreviewLook() const
 {
     // While a snapshot other than home is entered, the preview shows it alone
     // so its edits are visible. Export and automation use the full bank.
-    if (getBlendBank()->activeSlot != getHomeSnapshot()) return getRawCrtParams();
-    return getCurrentCrtParams();
+    if (getBlendBank()->activeSlot != getHomeSnapshot()) return getRawLook();
+    return getCurrentLook();
 }
 
 void LyricVSTAudioProcessor::setBlendBank(PresetBlendBank bank, bool undoable)
@@ -330,7 +331,7 @@ void LyricVSTAudioProcessor::refreshCustomFont()
     if (path == loadedCustomFontPath) return;
     loadedCustomFontPath = path;
     const juce::File file = path.isNotEmpty() ? juce::File(path) : juce::File();
-    auto loaded = file.existsAsFile() ? CrtRenderer::loadCustomFont(file) : nullptr;
+    auto loaded = file.existsAsFile() ? LyricText::loadCustomFont(file) : nullptr;
     const juce::SpinLock::ScopedLockType lock(snapshotLock);
     customFont = std::move(loaded);
 }
@@ -434,7 +435,7 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     if (exporter.isActive())
     {
         const bool offline = isNonRealtime();
-        const auto renderParams = offline ? getCurrentCrtParams() : CrtParams{};
+        const auto renderParams = offline ? getCurrentLook() : LookParams{};
         exporter.processAudioBlock(buffer, timelineStart, offline,
                                    analyzer.getBassLevel(), analyzer.getMidLevel(),
                                    analyzer.getTrebleLevel(), renderParams, ppqStart, bpm);
@@ -462,7 +463,7 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
         // The entered snapshot's look lives in the layer; save it into the bank.
         auto bank = *getBlendBank();
         auto& entered = bank.slots[(size_t)bank.activeSlot].look;
-        entered = getRawCrtParams();
+        entered = getRawLook();
         entered.customFont.reset();
         auto bankState = PresetBlend::toState(bank);
         bankState.setProperty("layer", true, nullptr);
@@ -627,7 +628,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     {
         const juce::String group = effect.page == CreativeEffectPage::grade ? "Grade "
                                  : effect.page == CreativeEffectPage::prism ? "Prism "
-                                 : effect.page == CreativeEffectPage::ink ? "Watercolor "
+                                 : effect.page == CreativeEffectPage::watercolor ? "Watercolor "
                                  : effect.page == CreativeEffectPage::palette
                                      ? (juce::String(effect.id).startsWith("foreground") ? "Foreground " : "Background ")
                                  : effect.page == CreativeEffectPage::cutPaper ? "Paper "
@@ -665,22 +666,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
 }
 
 bool LyricVSTAudioProcessor::armDawExport(const VideoExporter::ExportSettings& settings,
-                                         const CrtParams& crtParams)
+                                         const LookParams& crtParams)
 {
     return exporter.armExport(settings, lyricManager, crtParams, getSampleRate());
 }
 
-CrtParams LyricVSTAudioProcessor::getCurrentCrtParams() const
+LookParams LyricVSTAudioProcessor::getCurrentLook() const
 {
-    auto result = getRawCrtParams();
+    auto result = getRawLook();
     result.blendBank = getBlendBank();
     result.blendPosition = rawBlend->load();
     return result;
 }
 
-CrtParams LyricVSTAudioProcessor::getRawCrtParams() const
+LookParams LyricVSTAudioProcessor::getRawLook() const
 {
-    CrtParams result;
+    LookParams result;
     for (const auto& [member, value] : layerFields)
         result.*member = value->load();
     result.fontChoice = (int)std::lround(layerFontChoice.load());
@@ -690,9 +691,9 @@ CrtParams LyricVSTAudioProcessor::getRawCrtParams() const
     return result;
 }
 
-CrtParams LyricVSTAudioProcessor::readHostLook() const
+LookParams LyricVSTAudioProcessor::readHostLook() const
 {
-    CrtParams result;
+    LookParams result;
     for (const auto& [member, value] : rawFields)
         result.*member = value->load();
     result.fontChoice = (int)std::lround(rawFontChoice->load());

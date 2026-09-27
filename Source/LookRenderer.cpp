@@ -1,1107 +1,23 @@
-#include "CrtRenderer.h"
-#include "PresetBlend.h"
-#include "InkBloom.h"
-#include "CutPaperStage.h"
-#include "StyleLayout.h"
-#include "LookModifiers.h"
-#include "LetterStyle.h"
+#include "LookRenderer.h"
 #include "AudioVisual.h"
+#include "CutPaperStage.h"
+#include "LetterStyle.h"
+#include "LookModifiers.h"
+#include "LyricText.h"
 #include "MaterialGlyphField.h"
-#include <optional>
 #include "MaterialMath.h"
-#include <thread>
-#include <deque>
-#include <functional>
-#include <algorithm>
+#include "PosedLayout.h"
+#include "RenderKit.h"
+#include "Watercolor.h"
+#include <optional>
 
-static juce::String getFontName(int fontChoice)
+using namespace RenderKit;
+
+namespace LookRenderer
 {
-    const juce::String fonts[] = {
-        juce::Font::getDefaultSansSerifFontName(),
-        "Courier",
-        "American Typewriter",
-        "Monaco",
-        "Impact",
-        "Georgia"
-    };
-    int idx = std::clamp(fontChoice, 0, 5);
-    return fonts[idx];
-}
-
-std::shared_ptr<const CustomFontState> CrtRenderer::loadCustomFont(const juce::File& file)
-{
-    auto state = std::make_shared<CustomFontState>();
-    state->file = file;
-    state->key = file.getFullPathName() + ":"
-               + juce::String(file.getLastModificationTime().toMilliseconds());
-    juce::FileInputStream stream(file);
-    const auto size = stream.getTotalLength();
-    if (size > 0)
-    {
-        juce::HeapBlock<char> data((size_t)size);
-        stream.read(data, (int)size);
-        state->typeface = juce::Typeface::createSystemTypefaceFor(data, (int)size);
-    }
-    return state;
-}
-
-static juce::Font getCustomFont(const CustomFontState& state, float fontSize)
-{
-    if (state.typeface != nullptr)
-        return juce::Font(juce::FontOptions(state.typeface).withHeight(fontSize));
-    return juce::Font(juce::FontOptions(fontSize));
-}
-
-CrtRenderer::CrtRenderer()
-{
-    setOpaque(true);
-    startTimerHz(15);
-    renderThread = std::thread([this] { renderThreadEntry(); });
-}
-
-CrtRenderer::~CrtRenderer()
-{
-    stopTimer();
-    {
-        std::lock_guard<std::mutex> lock(renderMutex);
-        renderThreadShouldExit = true;
-        renderRequested = true;
-    }
-    renderCV.notify_all();
-    if (renderThread.joinable())
-        renderThread.join();
-}
-
-void CrtRenderer::requestRender()
-{
-    {
-        std::lock_guard<std::mutex> lock(renderMutex);
-        renderRequested = true;
-    }
-    renderCV.notify_one();
-}
-
-void CrtRenderer::renderThreadEntry()
-{
-    for (;;)
-    {
-        {
-            std::unique_lock<std::mutex> lock(renderMutex);
-            renderCV.wait(lock, [this] { return renderRequested || renderThreadShouldExit; });
-            if (renderThreadShouldExit)
-                return;
-            renderRequested = false;
-        }
-
-        int compW = previewSizeW.load();
-        int compH = previewSizeH.load();
-        if (compW <= 0 || compH <= 0)
-            continue;
-
-        // Snapshot the current state so the render is consistent.
-        juce::String text;
-        LyricRenderContext context;
-        {
-            juce::CriticalSection::ScopedLockType lock(textLock);
-            text = currentLyricText;
-            context = lyricContext;
-            context.audio = audioFrame;
-        }
-        context.beat = beatPosition.load();
-        context.beatValid = beatKnown.load();
-        CrtParams p;
-        {
-            juce::CriticalSection::ScopedLockType lock(paramLock);
-            p = params;
-        }
-        float bass = bassLevel.load();
-        float mid = midLevel.load();
-        float treble = trebleLevel.load();
-        bool anim = animationActive.load();
-        bool texUpdate = textureNeedsUpdate.load();
-
-        float scale = renderScale.load();
-        int sw = std::max((int)(compW * scale), 1);
-        int sh = std::max((int)(compH * scale), 1);
-
-        bool needsRender = false;
-        {
-            juce::CriticalSection::ScopedLockType lock(frameLock);
-            needsRender = !cachedFrameValid || cachedW != sw || cachedH != sh
-                          || cachedText != text || !(cachedParams == p)
-                          || texUpdate || anim;
-
-            // Rate-limit animation-only re-renders: if the only reason to
-            // redraw is the transport animating (nothing actually changed),
-            // cap it so a slow preview frame can't keep the machine saturated.
-            // Real changes (dirty flag, text/size/params) still render at once.
-            if (needsRender && anim && cachedFrameValid
-                && !texUpdate && cachedText == text
-                && cachedParams == p && cachedW == sw && cachedH == sh)
-            {
-                auto now = juce::Time::getMillisecondCounterHiRes();
-                if (now - lastAnimRenderMs < animationRenderIntervalMs)
-                    needsRender = false;
-            }
-        }
-
-        if (!needsRender)
-            continue;
-
-        auto nowMs = juce::Time::getMillisecondCounterHiRes();
-        float t = (float)(nowMs * 0.001);
-
-        int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
-        if (previewThreads < 1) previewThreads = 1;
-
-        juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
-        {
-            juce::Graphics smallG(smallImg);
-            // The text/shadow layer only depends on text, look and size, so
-            // animated frames reuse it (per-thread cache, as export does).
-            renderSoftwareFrame(smallG, sw, sh, t, text, p,
-                                bass, mid, treble,
-                                scale, previewThreads, true, context);
-        }
-
-        {
-            juce::CriticalSection::ScopedLockType lock(frameLock);
-            cachedFrame = smallImg;
-            cachedW = sw;
-            cachedH = sh;
-            cachedText = text;
-            cachedParams = p;
-            cachedFrameValid = true;
-            textureNeedsUpdate.store(false);
-            lastAnimRenderMs = nowMs;
-        }
-        frameReady.store(true);
-
-        // The message-thread timer presents completed frames. Calling
-        // Component::repaint from this worker can race a closing editor.
-    }
-}
-
-void CrtRenderer::timerCallback()
-{
-    // Ask the worker for a frame (it skips unchanged ones) and present only
-    // when a new frame has actually been produced.
-    if (isShowing())
-        requestRender();
-    if (frameReady.exchange(false))
-        repaint();
-}
-
-void CrtRenderer::paint(juce::Graphics& g)
-{
-    auto b = getLocalBounds();
-    previewSizeW.store(b.getWidth());
-    previewSizeH.store(b.getHeight());
-    paintSoftware(g);
-}
-
-void CrtRenderer::resized()
-{
-    previewSizeW.store(getWidth());
-    previewSizeH.store(getHeight());
-    textureNeedsUpdate = true;
-}
-
-void CrtRenderer::setLyricText(const juce::String& text)
-{
-    {
-        juce::CriticalSection::ScopedLockType lock(textLock);
-        if (text == currentLyricText)
-            return;
-        currentLyricText = text;
-        lyricContext = {};
-    }
-    textureNeedsUpdate = true;
-}
-
-void CrtRenderer::setLyricFrame(const juce::String& text, const LyricRenderContext& context)
-{
-    juce::CriticalSection::ScopedLockType lock(textLock);
-    if (currentLyricText == text && lyricContext == context)
-        return;
-    const bool newCue = lyricContext.cueIndex != context.cueIndex
-                    || lyricContext.timed != context.timed || currentLyricText != text;
-    // Snapshot text and cue phase together; the render worker must never see
-    // a new word with the previous word's elapsed time for one frame.
-    currentLyricText = text;
-    lyricContext = context;
-    // Stopped, a scrub within the cue must redraw too (no animation ticks).
-    if (newCue || !animationActive.load())
-        textureNeedsUpdate = true;
-}
-
-void CrtRenderer::setParams(const CrtParams& p)
-{
-    // Any change re-renders: the worker compares against the cached frame's params.
-    juce::CriticalSection::ScopedLockType lock(paramLock);
-    params = p;
-}
-
-void CrtRenderer::setAudioData(float bass, float mid, float treble)
-{
-    bassLevel.store(bass);
-    midLevel.store(mid);
-    trebleLevel.store(treble);
-}
-
-void CrtRenderer::setAnimationActive(bool active)
-{
-    if (animationActive == active)
-        return;
-    animationActive = active;
-    if (!active)
-        textureNeedsUpdate = true;
-}
-
-// ============================================================
-// Software rendering - pixel-accurate GLSL re-implementation
-// ============================================================
-
-static float hwRandom(float x, float y)
-{
-    float val = std::sin(x * 12.9898f + y * 78.233f) * 43758.5453123f;
-    return val - std::floor(val);
-}
-
-static float hwNoise2d(float x, float y)
-{
-    float ix = std::floor(x);
-    float iy = std::floor(y);
-    float fx = x - ix;
-    float fy = y - iy;
-    fx = fx * fx * (3.0f - 2.0f * fx);
-    fy = fy * fy * (3.0f - 2.0f * fy);
-
-    float a = hwRandom(ix, iy);
-    float b = hwRandom(ix + 1.0f, iy);
-    float c = hwRandom(ix, iy + 1.0f);
-    float d = hwRandom(ix + 1.0f, iy + 1.0f);
-
-    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
-}
-
-// Block-quantized noise: sample once per `cell`-sized block, much cheaper for
-// preview. cell <= 1.0f passes through with no overhead.
-static float hwNoise2dQ(float x, float y, float cell)
-{
-    if (cell > 1.0f)
-    {
-        x = std::floor(x / cell) * cell;
-        y = std::floor(y / cell) * cell;
-    }
-    return hwNoise2d(x, y);
-}
-
-static void hwHsv2rgb(float h, float s, float v, float& r, float& g, float& b)
-{
-    float c = v * s;
-    float x = c * (1.0f - std::fabs(std::fmod(h * 6.0f, 2.0f) - 1.0f));
-    float m = v - c;
-
-    if (h < 1.0f / 6.0f)       { r = c; g = x; b = 0; }
-    else if (h < 2.0f / 6.0f)  { r = x; g = c; b = 0; }
-    else if (h < 3.0f / 6.0f)  { r = 0; g = c; b = x; }
-    else if (h < 4.0f / 6.0f)  { r = 0; g = x; b = c; }
-    else if (h < 5.0f / 6.0f)  { r = x; g = 0; b = c; }
-    else                         { r = c; g = 0; b = x; }
-
-    r += m; g += m; b += m;
-}
-
-static void hwCrtWarp(float u, float v, float amount, float& outU, float& outV)
-{
-    float cx = u - 0.5f;
-    float cy = v - 0.5f;
-    float dist = cx * cx + cy * cy;
-    outU = 0.5f + cx * (1.0f + dist * amount * 4.0f);
-    outV = 0.5f + cy * (1.0f + dist * amount * 4.0f);
-}
-
-struct FloatRgb {
-    std::vector<float> r, g, b;
-    int w = 0, h = 0;
-
-    void resize(int width, int height) { w = width; h = height; r.resize(w * h, 0.0f); g.resize(w * h, 0.0f); b.resize(w * h, 0.0f); }
-
-    // Clamped bilinear footprint, shared by every channel lookup.
-    struct Tap
-    {
-        int i00 = 0, i10 = 0, i01 = 0, i11 = 0;
-        float fx = 0.0f, fy = 0.0f;
-        bool valid = false;
-    };
-
-    Tap tapAt(float u, float v) const
-    {
-        Tap tap;
-        if (w <= 0 || h <= 0 || r.empty()) return tap;
-        u = std::clamp(u, 0.0f, 1.0f);
-        v = std::clamp(v, 0.0f, 1.0f);
-        float px = u * (float)(w - 1);
-        float py = v * (float)(h - 1);
-        int x0 = (int)px, y0 = (int)py;
-        int x1 = std::min(x0 + 1, w - 1);
-        int y1 = std::min(y0 + 1, h - 1);
-        tap.fx = px - (float)x0; tap.fy = py - (float)y0;
-        tap.i00 = y0 * w + x0; tap.i10 = y0 * w + x1;
-        tap.i01 = y1 * w + x0; tap.i11 = y1 * w + x1;
-        tap.valid = true;
-        return tap;
-    }
-
-    static float channel(const std::vector<float>& c, const Tap& tap)
-    {
-        if (!tap.valid) return 0.0f;
-        const float x0 = c[tap.i00] + (c[tap.i10] - c[tap.i00]) * tap.fx;
-        const float x1 = c[tap.i01] + (c[tap.i11] - c[tap.i01]) * tap.fx;
-        return x0 + (x1 - x0) * tap.fy;
-    }
-
-    void sampleBilinear(float u, float v, float& outR, float& outG, float& outB) const
-    {
-        const auto tap = tapAt(u, v);
-        outR = channel(r, tap); outG = channel(g, tap); outB = channel(b, tap);
-    }
-    void sampleBilinearR(float u, float v, float& out) const { out = channel(r, tapAt(u, v)); }
-    void sampleBilinearG(float u, float v, float& out) const { out = channel(g, tapAt(u, v)); }
-    void sampleBilinearB(float u, float v, float& out) const { out = channel(b, tapAt(u, v)); }
-};
-
-// Coloured artwork keeps its hue in any palette (see MaterialPalette::dyeFor).
-static void keepArtworkHue(FloatRgb& layer, const MaterialPalette& palette)
-{
-    for (size_t i = 0; i < layer.r.size(); ++i)
-    {
-        if (layer.r[i] == layer.g[i] && layer.g[i] == layer.b[i]) continue; // Neutral: unchanged.
-        const auto mapped = palette.coverageFor({ layer.r[i], layer.g[i], layer.b[i] });
-        layer.r[i] = mapped[0]; layer.g[i] = mapped[1]; layer.b[i] = mapped[2];
-    }
-}
-
-static void textImageToFloatRgb(const juce::Image& img, FloatRgb& out)
-{
-    int w = img.getWidth(), h = img.getHeight();
-    out.resize(w, h);
-    // One bitmap lock and direct rows, instead of a lock per getPixelAt call.
-    const juce::Image::BitmapData pixels(img, juce::Image::BitmapData::readOnly);
-    jassert(pixels.pixelFormat == juce::Image::ARGB);
-    for (int y = 0; y < h; ++y)
-    {
-        const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
-        for (int x = 0; x < w; ++x)
-        {
-            const auto c = row[x].getUnpremultiplied(); // As Colour/getPixelAt reports it.
-            int i = y * w + x;
-            out.r[i] = (float)c.getRed() / 255.0f;
-            out.g[i] = (float)c.getGreen() / 255.0f;
-            out.b[i] = (float)c.getBlue() / 255.0f;
-        }
-    }
-}
-
-// Box-filter downsample used to compute preview glow/bloom cheaply.
-static void downsampleBox(const FloatRgb& src, FloatRgb& dst, int factor)
-{
-    if (factor < 1) factor = 1;
-    if (src.w <= 0 || src.h <= 0) { dst.resize(0, 0); return; }
-    if (factor <= 1) { dst = src; return; }
-    int dw = (src.w + factor - 1) / factor;
-    int dh = (src.h + factor - 1) / factor;
-    dst.resize(dw, dh);
-    for (int y = 0; y < dh; ++y)
-        for (int x = 0; x < dw; ++x)
-        {
-            int y0 = y * factor, y1 = std::min(y0 + factor, src.h);
-            int x0 = x * factor, x1 = std::min(x0 + factor, src.w);
-            float r = 0, g = 0, b = 0;
-            int count = 0;
-            for (int sy = y0; sy < y1; ++sy)
-                for (int sx = x0; sx < x1; ++sx)
-                {
-                    int i = sy * src.w + sx;
-                    r += src.r[i]; g += src.g[i]; b += src.b[i];
-                    ++count;
-                }
-            int i = y * dw + x;
-            dst.r[i] = r / (float)count;
-            dst.g[i] = g / (float)count;
-            dst.b[i] = b / (float)count;
-        }
-}
-
-// Persistent workers shared by every render (preview, export, other plugin
-// instances). Starting and joining threads for each of the 5-6 passes in a
-// frame cost more than the rows themselves at preview sizes. The caller always
-// works on its own batch too, so a busy pool can never stall a render.
-class RowThreadPool
-{
-public:
-    static RowThreadPool& instance()
-    {
-        static RowThreadPool pool;
-        return pool;
-    }
-
-    void run(const std::function<void(int)>& fn, int height, int numThreads)
-    {
-        auto batch = std::make_shared<Batch>();
-        batch->fn = &fn;
-        batch->height = height;
-        batch->rowsPerChunk = (height + numThreads - 1) / numThreads;
-        batch->chunks = (height + batch->rowsPerChunk - 1) / batch->rowsPerChunk;
-        const int helpers = juce::jmin(batch->chunks - 1, maximumWorkers());
-        {
-            const std::lock_guard<std::mutex> lock(mutex);
-            while ((int)workers.size() < helpers)
-                workers.emplace_back([this] { workerLoop(); });
-            for (int i = 0; i < helpers; ++i)
-                queue.push_back(batch);
-        }
-        wake.notify_all();
-        work(*batch);
-        std::unique_lock<std::mutex> lock(batch->mutex);
-        batch->finished.wait(lock, [&] { return batch->completed == batch->chunks; });
-    }
-
-    ~RowThreadPool()
-    {
-        {
-            const std::lock_guard<std::mutex> lock(mutex);
-            quit = true;
-        }
-        wake.notify_all();
-        for (auto& worker : workers)
-            worker.join();
-    }
-
-private:
-    struct Batch
-    {
-        const std::function<void(int)>* fn = nullptr;
-        int height = 0, rowsPerChunk = 1, chunks = 0;
-        std::atomic<int> nextChunk { 0 };
-        std::mutex mutex;
-        std::condition_variable finished;
-        int completed = 0;
-    };
-
-    static int maximumWorkers()
-    {
-        return juce::jmax(1, (int)std::thread::hardware_concurrency() - 1);
-    }
-
-    // Claims chunks until none are left. A chunk is only claimed while the
-    // caller is still waiting, so the caller's function is always alive.
-    static void work(Batch& batch)
-    {
-        for (;;)
-        {
-            const int chunk = batch.nextChunk.fetch_add(1);
-            if (chunk >= batch.chunks) return;
-            const int start = chunk * batch.rowsPerChunk;
-            const int end = std::min(start + batch.rowsPerChunk, batch.height);
-            for (int row = start; row < end; ++row)
-                (*batch.fn)(row);
-            const std::lock_guard<std::mutex> lock(batch.mutex);
-            if (++batch.completed == batch.chunks)
-                batch.finished.notify_all();
-        }
-    }
-
-    void workerLoop()
-    {
-        for (;;)
-        {
-            std::shared_ptr<Batch> batch;
-            {
-                std::unique_lock<std::mutex> lock(mutex);
-                wake.wait(lock, [this] { return quit || !queue.empty(); });
-                if (quit) return;
-                batch = std::move(queue.front());
-                queue.pop_front();
-            }
-            work(*batch);
-        }
-    }
-
-    std::mutex mutex;
-    std::condition_variable wake;
-    std::deque<std::shared_ptr<Batch>> queue;
-    std::vector<std::thread> workers;
-    bool quit = false;
-};
-
-static int renderThreadCount(int maxThreads)
-{
-    int numThreads = (int)std::thread::hardware_concurrency();
-    if (numThreads < 1) numThreads = 4;
-    if (maxThreads > 0) numThreads = juce::jmin(numThreads, maxThreads);
-    return numThreads;
-}
-
-template <typename RowFn>
-static void runRowsParallel(const RowFn& fn, int height, int numThreads)
-{
-    if (numThreads < 2 || height < 2)
-    {
-        for (int py = 0; py < height; ++py)
-            fn(py);
-        return;
-    }
-    // Rows are independent, so any partition gives identical pixels.
-    const std::function<void(int)> rowFunction = std::cref(fn);
-    RowThreadPool::instance().run(rowFunction, height, numThreads);
-}
-
-// Box glow of 7x7 bilinear taps. Bilinear sampling factors into an x and a y
-// interpolation with per-axis clamping, so the 49-tap grid is computed exactly
-// as a 7-tap horizontal pass followed by a 7-tap vertical pass.
-// Samples each side of a blur tap line so neighbouring taps stay within about
-// a pixel: 3 at small radii (the original kernel), more as the radius grows,
-// so a large glow or bloom never breaks into visible stripes.
-static int blurHalfTaps(float reach, int size)
-{
-    return juce::jlimit(3, 48, (int)std::ceil(std::abs(reach) * (float)size / 1.25f));
-}
-
-// Separable blur with `weight(x)` over x in [-1, 1] (the kernel's reach).
-// `reachX`/`reachY` are the kernel half-widths in normalized UV.
-template <typename Weight>
-static void separableBlur(const FloatRgb& src, FloatRgb& dst, float reachX, float reachY,
-                          const Weight& weight, int numThreads)
-{
-    // A very soft blur loses nothing on a smaller copy; callers sample the
-    // result in UV, so it may come back smaller than the source.
-    const int factor = (int)std::floor(juce::jmax(std::abs(reachX) * (float)src.w,
-                                                  std::abs(reachY) * (float)src.h) / 24.0f);
-    if (factor > 1 && src.w / factor >= 8 && src.h / factor >= 8)
-    {
-        FloatRgb small;
-        downsampleBox(src, small, factor);
-        separableBlur(small, dst, reachX, reachY, weight, numThreads);
-        return;
-    }
-    const int sw = src.w, sh = src.h;
-    dst.resize(sw, sh);
-    if (sw <= 0 || sh <= 0) return;
-
-    struct Tap { int i0, i1; float f, w; };
-    const auto makeTap = [](float coordinate, int size, float w)
-    {
-        const float p = std::clamp(coordinate, 0.0f, 1.0f) * (float)(size - 1);
-        const int i0 = (int)p;
-        return Tap { i0, std::min(i0 + 1, size - 1), p - (float)i0, w };
-    };
-    const int kx = blurHalfTaps(reachX, sw), ky = blurHalfTaps(reachY, sh);
-    std::vector<float> wx((size_t)(2 * kx + 1)), wy((size_t)(2 * ky + 1));
-    float sumX = 0.0f, sumY = 0.0f;
-    for (int i = -kx; i <= kx; ++i) sumX += wx[(size_t)(i + kx)] = weight((float)i / (float)kx);
-    for (int j = -ky; j <= ky; ++j) sumY += wy[(size_t)(j + ky)] = weight((float)j / (float)ky);
-
-    // Horizontal pass.
-    const int nx = 2 * kx + 1;
-    std::vector<Tap> xTaps((size_t)sw * (size_t)nx);
-    for (int px = 0; px < sw; ++px)
-        for (int i = -kx; i <= kx; ++i)
-            xTaps[(size_t)px * nx + (size_t)(i + kx)] = makeTap((float)px / (float)sw + reachX * (float)i / (float)kx,
-                                                                sw, wx[(size_t)(i + kx)] / sumX);
-    FloatRgb rows;
-    rows.resize(sw, sh);
-    runRowsParallel([&](int y)
-    {
-        const int off = y * sw;
-        for (int px = 0; px < sw; ++px)
-        {
-            float sr = 0, sg = 0, sb = 0;
-            for (int k = 0; k < nx; ++k)
-            {
-                const auto& tap = xTaps[(size_t)px * nx + (size_t)k];
-                const int a = off + tap.i0, b = off + tap.i1;
-                sr += (src.r[a] + (src.r[b] - src.r[a]) * tap.f) * tap.w;
-                sg += (src.g[a] + (src.g[b] - src.g[a]) * tap.f) * tap.w;
-                sb += (src.b[a] + (src.b[b] - src.b[a]) * tap.f) * tap.w;
-            }
-            rows.r[off + px] = sr; rows.g[off + px] = sg; rows.b[off + px] = sb;
-        }
-    }, sh, numThreads);
-
-    // Vertical pass over the horizontal result.
-    const int ny = 2 * ky + 1;
-    runRowsParallel([&](int py)
-    {
-        std::vector<Tap> yTaps((size_t)ny);
-        for (int j = -ky; j <= ky; ++j)
-            yTaps[(size_t)(j + ky)] = makeTap((float)py / (float)sh + reachY * (float)j / (float)ky,
-                                              sh, wy[(size_t)(j + ky)] / sumY);
-        const int off = py * sw;
-        for (int px = 0; px < sw; ++px)
-        {
-            float sr = 0, sg = 0, sb = 0;
-            for (const auto& tap : yTaps)
-            {
-                const int a = tap.i0 * sw + px, b = tap.i1 * sw + px;
-                sr += (rows.r[a] + (rows.r[b] - rows.r[a]) * tap.f) * tap.w;
-                sg += (rows.g[a] + (rows.g[b] - rows.g[a]) * tap.f) * tap.w;
-                sb += (rows.b[a] + (rows.b[b] - rows.b[a]) * tap.f) * tap.w;
-            }
-            dst.r[off + px] = sr; dst.g[off + px] = sg; dst.b[off + px] = sb;
-        }
-    }, sh, numThreads);
-}
-
-// Box glow reaching 3 radii each way.
-static void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadius, int numThreads)
-{
-    separableBlur(src, dst, 3.0f * glowRadius, 3.0f * glowRadius, [](float) { return 1.0f; }, numThreads);
-}
-
-// Gaussian bloom (sigma 1.5 radii) reaching 3 radii; vertically 0.7 as far.
-static void computeBloomFloat(const FloatRgb& src, FloatRgb& dst, float bloomRadius, int numThreads)
-{
-    separableBlur(src, dst, 3.0f * bloomRadius, 3.0f * bloomRadius * 0.7f,
-                  [](float x) { return std::exp(-0.5f * (x * 2.0f) * (x * 2.0f)); }, numThreads);
-}
-
-juce::Font CrtRenderer::createTextFont(const CrtParams& params, float fontSize)
-{
-    const auto& custom = params.fontChoice >= 6 ? params.customFont : nullptr;
-    auto font = custom != nullptr
-        ? getCustomFont(*custom, fontSize)
-        : juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
-    font.setHorizontalScale(1.0f + params.tracking * 0.005f);
-    return font;
-}
-
-juce::Image CrtRenderer::renderTextToImage(const juce::String& text, int width, int height,
-                                             const CrtParams& params)
-{
-    juce::Image img(juce::Image::ARGB, width, height, true);
-    juce::Graphics g(img);
-    g.fillAll(juce::Colours::black);
-    drawPlainLyrics(g, text, width, height, params);
-    return img;
-}
-
-void CrtRenderer::drawPlainLyrics(juce::Graphics& g, const juce::String& text, int width, int height,
-                                  const CrtParams& params)
-{
-    if (text.isNotEmpty())
-    {
-        float fontSize = params.textSize * ((float)height / 700.0f);
-        const auto font = createTextFont(params, fontSize);
-        g.setFont(font);
-        float tb = juce::jmax(0.1f, params.textBrightness);
-        g.setColour(juce::Colours::white.withAlpha(tb));
-
-        // Handle line spacing for multiline text
-        auto lines = juce::StringArray::fromLines(text);
-        if (lines.size() > 1)
-        {
-            float totalHeight = fontSize * params.lineSpacing * (float)lines.size();
-            float startY = (float)height * 0.5f - totalHeight * 0.5f;
-            float lineH = fontSize * params.lineSpacing;
-            for (int i = 0; i < lines.size(); ++i)
-            {
-                float y = startY + (float)i * lineH;
-                g.drawText(lines[i], 0, (int)y, width, (int)lineH,
-                           juce::Justification::centred, false);
-            }
-        }
-        else
-        {
-            g.drawText(text, juce::Rectangle<int>(0, 0, width, height), juce::Justification::centred, false);
-        }
-    }
-}
-
-void CrtRenderer::paintSoftware(juce::Graphics& g)
-{
-    auto bounds = getLocalBounds();
-    if (bounds.isEmpty()) return;
-
-    g.fillAll(juce::Colours::black);
-
-    // Hand the render to the background thread; the UI thread only blits the
-    // latest frame, so heavy software rendering can't block slider drags.
-    requestRender();
-
-    juce::Image frameToDraw;
-    {
-        juce::CriticalSection::ScopedLockType lock(frameLock);
-        frameToDraw = cachedFrame;
-    }
-
-    if (frameToDraw.isValid())
-    {
-        g.setOpacity(1.0f);
-        g.drawImage(frameToDraw, bounds.toFloat());
-    }
-}
-
-void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
-                                       double timeSeconds, const juce::String& text,
-                                       const CrtParams& params,
-                                       float bass, float mid, float treble,
-                                       float previewQuality,
-                                       int maxThreads,
-                                       bool useTextCache,
-                                       const LyricRenderContext& context)
-{
-    juce::Rectangle<int> bounds(0, 0, width, height);
-    if (bounds.isEmpty()) return;
-
-    if (params.blendBank != nullptr)
-    {
-        const auto segment = PresetBlend::resolve(params);
-        const float position = segment.fraction;
-        // Ease both ends so automation can park on a verse/chorus slot without
-        // a hard velocity change. No time-based smoothing: seeking is exact.
-        const float eased = position * position * position * (position * (position * 6.0f - 15.0f) + 10.0f);
-        // Scenes are rendered straight to images and composited from those;
-        // no intermediate full-frame copies.
-        const auto scene = [&](const CrtParams& look)
-        {
-            return renderLookImage(width, height, context.timed ? context.timelineTime : timeSeconds, text, look,
-                                   bass, mid, treble, previewQuality, maxThreads, useTextCache, context);
-        };
-        const auto present = [&](const juce::Image& image)
-        {
-            g.setOpacity(1.0f);
-            g.drawImage(image, bounds.toFloat());
-        };
-        if (position <= 0.0f || position >= 1.0f
-            || (segment.transition == PresetTransition::blend && segment.first == segment.second))
-        {
-            present(scene(position >= 1.0f ? segment.second : segment.first));
-            return;
-        }
-        if (segment.transition == PresetTransition::blend && segment.first.fontChoice == segment.second.fontChoice)
-        {
-            present(scene(PresetBlend::interpolate(segment.first, segment.second, eased)));
-            return;
-        }
-
-        auto firstLook = segment.first, secondLook = segment.second;
-        if (segment.transition == PresetTransition::blend)
-        {
-            // Fonts cannot interpolate numerically; dissolve glyphs while all
-            // numeric settings still move continuously between the two looks.
-            firstLook = secondLook = PresetBlend::interpolate(segment.first, segment.second, eased);
-            firstLook.fontChoice = segment.first.fontChoice;
-            secondLook.fontChoice = segment.second.fontChoice;
-        }
-        const auto first = scene(firstLook);
-        const auto second = scene(secondLook);
-        if (segment.transition == PresetTransition::swipe)
-        {
-            // A weighted push: accelerate, carry through, then gently settle.
-            const int displacement = juce::roundToInt(eased * (float)width);
-            g.drawImageAt(first, -displacement, 0);
-            g.drawImageAt(second, width - displacement, 0);
-        }
-        else if (segment.transition == PresetTransition::tear)
-        {
-            // Tape tear: the picture is torn into horizontal strips like a
-            // chewed VHS tape. Each strip flips to the next look at its own
-            // moment, and is dragged sideways, with a colour-fringed edge, as
-            // it passes through the tear. Strips come from fixed seeds and the
-            // Blend position alone, so seeking and export agree.
-            const float strength = juce::jlimit(0.0f, 1.0f, segment.amount);
-            const auto hash = [](uint32_t v) { v ^= v >> 16; v *= 0x7feb352dU; v ^= v >> 15;
-                                               v *= 0x846ca68bU; return v ^ (v >> 16); };
-            const auto unit = [&](uint32_t v) { return (float)(hash(v) & 0xffffU) / 65535.0f; };
-            // Strip boundaries on a 720-row reference, uneven heights.
-            std::vector<int> edges { 0 };
-            for (uint32_t k = 0; edges.back() < 720; ++k)
-                edges.push_back(edges.back() + 6 + (int)(unit(k * 31U + 7U) * 46.0f));
-            const juce::Image::BitmapData firstPixels(first, juce::Image::BitmapData::readOnly);
-            const juce::Image::BitmapData secondPixels(second, juce::Image::BitmapData::readOnly);
-            juce::Image torn(juce::Image::ARGB, width, height, true);
-            juce::Image::BitmapData pixels(torn, juce::Image::BitmapData::writeOnly);
-            runRowsParallel([&](int y)
-            {
-                const int referenceY = y * 720 / height;
-                const auto strip = (uint32_t)(std::upper_bound(edges.begin(), edges.end(), referenceY) - edges.begin());
-                // When this strip switches (spread over the middle 80%).
-                const float moment = 0.1f + 0.8f * unit(strip * 2654435761U + 11U);
-                const float distance = (eased - moment) / 0.16f;
-                const float pull = std::exp(-distance * distance) * strength;
-                const float side = unit(strip * 97U + 3U) < 0.5f ? -1.0f : 1.0f;
-                const int shift = juce::roundToInt(side * pull * (0.06f + 0.22f * unit(strip * 13U + 5U)) * (float)width);
-                const int fringe = juce::roundToInt(pull * 0.012f * (float)width) + (pull > 0.05f ? 1 : 0);
-                const bool next = eased >= moment;
-                const auto& source = next ? secondPixels : firstPixels;
-                const auto* row = reinterpret_cast<const juce::PixelARGB*>(source.getLinePointer(y));
-                auto* outRow = reinterpret_cast<juce::PixelARGB*>(pixels.getLinePointer(y));
-                const auto at = [&](int x) { return row[((x % width) + width) % width].getUnpremultiplied(); };
-                // A torn edge: the strip's top rows flare and lose sync.
-                const float flare = pull * (referenceY - edges[strip - 1] < 3 ? 0.55f : 0.0f);
-                for (int x = 0; x < width; ++x)
-                {
-                    const int sx = x + shift;
-                    const auto centre = at(sx);
-                    auto r = (float)at(sx + fringe).getRed(), gr = (float)centre.getGreen(), b = (float)at(sx - fringe).getBlue();
-                    r += (255.0f - r) * flare; gr += (255.0f - gr) * flare; b += (255.0f - b) * flare;
-                    outRow[x].setARGB(255, (uint8_t)juce::jlimit(0.0f, 255.0f, r), (uint8_t)juce::jlimit(0.0f, 255.0f, gr),
-                                      (uint8_t)juce::jlimit(0.0f, 255.0f, b));
-                }
-            }, height, renderThreadCount(maxThreads));
-            g.drawImageAt(torn, 0, 0);
-        }
-        else if (segment.transition == PresetTransition::blend)
-        {
-            g.drawImageAt(first, 0, 0);
-            const juce::Graphics::ScopedSaveState save(g);
-            g.setOpacity(eased);
-            g.drawImageAt(second, 0, 0);
-        }
-        else
-        {
-            // The two looks crossfade underneath a detuned channel: faint snow
-            // over the whole frame, with fully opaque static only in glitched
-            // horizontal bars. Everything is seeded from song time so preview,
-            // export and a seek back to the same frame agree.
-            const double timeline = context.timed ? context.timelineTime : timeSeconds;
-            const auto tick = (uint32_t)std::fmod(std::abs(timeline) * 30.0, 4294967295.0);
-            const float envelope = std::sin(position * juce::MathConstants<float>::pi);
-            // Static opacity (the node's amount) scales the snow and the bars.
-            const float staticOpacity = juce::jlimit(0.0f, 1.0f, segment.amount);
-            const float snow = 0.16f * juce::jmin(1.0f, envelope * 4.0f) * staticOpacity;
-            const float barChance = 0.34f * envelope * std::sqrt(envelope);
-            const auto hash = [](uint32_t v) { v ^= v >> 16; v *= 0x7feb352dU; v ^= v >> 15;
-                                               v *= 0x846ca68bU; return v ^ (v >> 16); };
-            const juce::Image::BitmapData firstPixels(first, juce::Image::BitmapData::readOnly);
-            const juce::Image::BitmapData secondPixels(second, juce::Image::BitmapData::readOnly);
-            juce::Image channel(juce::Image::ARGB, width, height, true);
-            juce::Image::BitmapData pixels(channel, juce::Image::BitmapData::writeOnly);
-            // Every row depends only on its y, x and the tick: rows run in parallel.
-            runRowsParallel([&](int y)
-            {
-                const int referenceY = y * 720 / height;
-                // Bars are built from uneven row bands; neighbouring hits merge
-                // into thicker tears. Some only cover part of the scanline.
-                const uint32_t band = (uint32_t)(referenceY / (18 + (int)(hash(tick * 7919U) % 30U)));
-                const auto barSeed = hash(band * 2654435761U ^ tick);
-                const bool bar = (float)(barSeed % 1000U) / 1000.0f < barChance;
-                const int barStart = bar && (barSeed & 0x10000U) ? (int)((barSeed >> 20) % (uint32_t)width) : 0;
-                const int barEnd = bar ? ((barSeed & 0x20000U) ? juce::jmin(width, barStart + width / 3
-                                              + (int)((barSeed >> 8) % (uint32_t)juce::jmax(1, width / 2))) : width) : 0;
-                const int shift = juce::roundToInt(((int)(hash((uint32_t)(referenceY / 14) ^ tick) % 101) - 50)
-                                                       * envelope * width / (bar ? 400.0f : 1000.0f));
-                const auto* firstRow = reinterpret_cast<const juce::PixelARGB*>(firstPixels.getLinePointer(y));
-                const auto* secondRow = reinterpret_cast<const juce::PixelARGB*>(secondPixels.getLinePointer(y));
-                auto* outRow = reinterpret_cast<juce::PixelARGB*>(pixels.getLinePointer(y));
-                for (int x = 0; x < width; ++x)
-                {
-                    const auto seed = hash((uint32_t)(x * 1280 / width) + (uint32_t)referenceY * 1280U + tick * 1664525U);
-                    const float noise = (float)(seed & 255U) / 255.0f;
-                    const auto colour = juce::Colour::fromFloatRGBA(noise, noise, noise, 1.0f);
-                    const int sourceX = (x + shift + width) % width;
-                    const auto scene = juce::Colour(firstRow[sourceX].getUnpremultiplied())
-                                           .interpolatedWith(juce::Colour(secondRow[sourceX].getUnpremultiplied()), eased);
-                    const bool inBar = x >= barStart && x < barEnd;
-                    outRow[x] = scene.interpolatedWith(colour, inBar ? staticOpacity : snow).getPixelARGB();
-                }
-            }, height, renderThreadCount(maxThreads));
-            g.drawImageAt(channel, 0, 0);
-        }
-        return;
-    }
-
-    g.setOpacity(1.0f);
-    g.drawImage(renderLookImage(width, height, timeSeconds, text, params, bass, mid, treble,
-                                previewQuality, maxThreads, useTextCache, context),
-                bounds.toFloat());
-}
-
-// Posed layout (automatic with Cut-Paper). Draws the lyric layer with each word moved from
-// its place in the centred CRT line (amount 0) to its Cut-Paper stage pose
-// (amount 1): position, angle and size interpolate, so snapshots can blend
-// words smoothly between the two layouts. Outgoing words fade in with amount.
-static void drawPosedLyrics(juce::Graphics& g, int width, int height, const juce::String& text,
-                            const CrtParams& params, const PosedLayout& layout, float alpha,
-                            const LetterStyle::Frame& frame, std::vector<LetterStyle::LetterShape>* shapes,
-                            juce::Graphics* matte = nullptr, const LetterStyle::Frame* leaving = nullptr,
-                            std::vector<LetterStyle::LetterShape>* leavingShapes = nullptr)
-{
-    const bool letters = LetterStyle::active(params);
-    int lastPiece = -1, lastLeavingPiece = -1;
-    for (const auto& word : layout.words)
-        (word.outgoing ? lastLeavingPiece : lastPiece) = juce::jmax(word.outgoing ? lastLeavingPiece : lastPiece, word.piece);
-    const float amount = juce::jlimit(0.0f, 1.0f, params.effects.layoutPose);
-    const float unit = (float)height / 700.0f;
-    const float fontSize = params.textSize * unit;
-    const auto lineFont = CrtRenderer::createTextFont(params, fontSize);
-
-    // Advance-centre of every token in the centred layout, matching how the
-    // regular text layer places lines (see renderTextToImage).
-    struct Point { float x = 0, y = 0; };
-    std::vector<Point> tokens;
-    auto lines = juce::StringArray::fromLines(text);
-    const bool spaced = lines.size() > 1;
-    if (!spaced) lines = juce::StringArray(text);
-    const float lineH = fontSize * params.lineSpacing;
-    const float startY = (float)height * 0.5f - lineH * (float)lines.size() * 0.5f;
-    for (int li = 0; li < lines.size(); ++li)
-    {
-        const auto& line = lines[li];
-        const float centreY = spaced ? (float)(int)(startY + (float)li * lineH) + (float)(int)lineH * 0.5f
-                                     : (float)height * 0.5f;
-        const float startX = ((float)width - juce::GlyphArrangement::getStringWidth(lineFont, line)) * 0.5f;
-        for (int i = 0; i < line.length();)
-        {
-            if (juce::CharacterFunctions::isWhitespace(line[i])) { ++i; continue; }
-            int end = i;
-            while (end < line.length() && !juce::CharacterFunctions::isWhitespace(line[end])) ++end;
-            const float x0 = startX + juce::GlyphArrangement::getStringWidth(lineFont, line.substring(0, i));
-            const float w = juce::GlyphArrangement::getStringWidth(lineFont, line.substring(i, end));
-            tokens.push_back({ x0 + w * 0.5f, centreY });
-            i = end;
-        }
-    }
-    const int tokenCount = (int)tokens.size();
-    const int groupSize = juce::jmax(1, (tokenCount + 31) / 32);
-    const auto restOf = [&](int piece)
-    {
-        const int first = juce::jmin(tokenCount - 1, piece * groupSize);
-        const int last = juce::jmin(tokenCount - 1, first + groupSize - 1);
-        if (first < 0) return Point { (float)width * 0.5f, (float)height * 0.5f };
-        if (tokens[(size_t)first].y != tokens[(size_t)last].y) return tokens[(size_t)first];
-        return Point { (tokens[(size_t)first].x + tokens[(size_t)last].x) * 0.5f, tokens[(size_t)first].y };
-    };
-
-    for (const auto& word : layout.words)
-    {
-        const auto& glyph = *word.glyph;
-        const float glyphWidth = (float)glyph.width;
-        // Stage position of the glyph box centre (the pose places the ink centre).
-        const float offsetX = glyphWidth * 0.5f - (glyph.left + glyph.right) * 0.5f * glyphWidth;
-        const float offsetY = 350.0f - (glyph.top + glyph.bottom) * 0.5f * 700.0f;
-        const float stageX = word.x + (offsetX * word.cosine - offsetY * word.sine) * word.scale;
-        const float stageY = word.y + (offsetX * word.sine + offsetY * word.cosine) * word.scale;
-        juce::Point<float> posed { (float)width * 0.5f + stageX * unit, (float)height * 0.5f + stageY * unit };
-        const float posedScale = word.scale * unit;
-
-        juce::Point<float> centre = posed;
-        float scale = posedScale, angle = word.angle, wordAlpha = word.alpha;
-        if (word.outgoing)
-            wordAlpha *= amount;
-        else
-        {
-            const auto rest = restOf(word.piece);
-            const float restScale = params.textSize / juce::jmax(1.0f, glyph.textSize) * unit;
-            centre = { rest.x + (posed.x - rest.x) * amount, rest.y + (posed.y - rest.y) * amount };
-            scale = restScale + (posedScale - restScale) * amount;
-            angle = word.angle * amount;
-            wordAlpha = 1.0f + (word.alpha - 1.0f) * amount;
-        }
-        if (wordAlpha <= 0.0f) continue;
-        const auto toImage = juce::AffineTransform::translation(-glyphWidth * 0.5f, -350.0f)
-                                 .scaled(scale).rotated(angle).translated(centre);
-        if (letters)
-        {
-            // Leaving words keep their own cue's letters (a resolved Decode
-            // stays resolved, Ransom keeps its fonts) and carry their vines.
-            auto wordFrame = word.outgoing && leaving != nullptr ? *leaving : frame;
-            wordFrame.wordOffset = word.piece;
-            wordFrame.cueWords = (word.outgoing ? lastLeavingPiece : lastPiece) + 1;
-            LetterStyle::drawLine(g, word.text, CrtRenderer::createTextFont(params, glyph.textSize),
-                                  { 0.0f, 0.0f, glyphWidth, 700.0f }, toImage,
-                                  juce::Colours::white.withAlpha(alpha * wordAlpha),
-                                  wordFrame,
-                                  word.outgoing && leaving == nullptr ? word.piece + 1000 : word.piece,
-                                  !word.outgoing && word.piece == lastPiece,
-                                  word.outgoing ? leavingShapes : shapes, matte);
-            continue;
-        }
-        const juce::Graphics::ScopedSaveState save(g);
-        g.addTransform(toImage);
-        g.setFont(CrtRenderer::createTextFont(params, glyph.textSize));
-        g.setColour(juce::Colours::white.withAlpha(alpha * wordAlpha));
-        g.drawText(word.text, juce::Rectangle<float>(0.0f, 0.0f, glyphWidth, 700.0f),
-                   juce::Justification::centred, false);
-    }
-}
-
-// The centred lyric lines (as renderTextToImage places them), drawn letter by
-// letter with the letter effects of LetterStyle.
-static void drawStyledLyrics(juce::Graphics& g, int width, int height, const juce::String& text,
-                             const CrtParams& params, float alpha, const LetterStyle::Frame& frame,
-                             std::vector<LetterStyle::LetterShape>* shapes, juce::Graphics* matte = nullptr)
-{
-    if (text.isEmpty()) return;
-    const float fontSize = params.textSize * ((float)height / 700.0f);
-    const auto font = CrtRenderer::createTextFont(params, fontSize);
-    const auto colour = juce::Colours::white.withAlpha(alpha);
-    auto lines = juce::StringArray::fromLines(text);
-    if (lines.size() > 1)
-    {
-        const float lineH = fontSize * params.lineSpacing;
-        const float startY = (float)height * 0.5f - lineH * (float)lines.size() * 0.5f;
-        auto lineFrame = frame;
-        lineFrame.cueWords = LetterStyle::wordsIn(text);
-        for (int i = 0; i < lines.size(); ++i)
-        {
-            LetterStyle::drawLine(g, lines[i], font,
-                                  { 0.0f, (float)(int)(startY + (float)i * lineH), (float)width, (float)(int)lineH },
-                                  {}, colour, lineFrame, i, i == lines.size() - 1, shapes, matte);
-            lineFrame.wordOffset += LetterStyle::wordsIn(lines[i]);
-        }
-    }
-    else
-        LetterStyle::drawLine(g, text, font, { 0.0f, 0.0f, (float)width, (float)height }, {}, colour, frame, 0, true,
-                              shapes, matte);
-}
-
-// Renders one look (no blend bank) to a new opaque image.
-// Typography > Auto wrap: long lines break onto rows that fit 80% of the
-// visible frame width, and the type shrinks if the rows still do not fit, as
-// on the Cut-Paper stage. A line that already fits is left untouched.
-static juce::String wrapToFrame(const juce::String& text, CrtParams& params, int width, int height)
-{
-    if (params.effects.autoWrap < 0.5f || text.trim().isEmpty()) return text;
-    const float zoom = juce::jmax(1.0f, params.cameraZoom);
-    const float available = (float)width * 0.8f / zoom;
-    const float fontSize = params.textSize * ((float)height / 700.0f);
-    const auto font = CrtRenderer::createTextFont(params, fontSize);
-    const auto widthOf = [&font](const juce::String& s) { return juce::GlyphArrangement::getStringWidth(font, s); };
-    juce::StringArray rows;
-    float widest = 0.0f;
-    for (const auto& line : juce::StringArray::fromLines(text))
-    {
-        auto words = juce::StringArray::fromTokens(line, " \t", "");
-        words.removeEmptyStrings();
-        juce::String row;
-        for (const auto& word : words)
-        {
-            const auto candidate = row.isEmpty() ? word : row + " " + word;
-            if (row.isNotEmpty() && widthOf(candidate) > available)
-            {
-                rows.add(row);
-                widest = juce::jmax(widest, widthOf(row));
-                row = word;
-            }
-            else
-                row = candidate;
-        }
-        rows.add(row);
-        widest = juce::jmax(widest, widthOf(row));
-    }
-    const float lineHeight = fontSize * juce::jmax(0.5f, params.lineSpacing);
-    const float fit = juce::jmin(1.0f, available / juce::jmax(1.0f, widest),
-                                 (float)height * 0.63f / zoom / juce::jmax(1.0f, lineHeight * (float)rows.size()));
-    params.textSize *= fit;
-    return rows.size() > 1 || fit < 1.0f ? rows.joinIntoString("\n") : text;
-}
-
-juce::Image CrtRenderer::renderLookImage(int width, int height,
+juce::Image render(int width, int height,
                                          double timeSeconds, const juce::String& cueText,
-                                         const CrtParams& lookParams,
+                                         const LookParams& lookParams,
                                          float bass, float mid, float treble,
                                          float previewQuality,
                                          int maxThreads,
@@ -1110,7 +26,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
 {
     // Look modifiers (repetition, beat choreography) adjust this look's
     // numbers for this frame only; host parameters are never touched.
-    CrtParams params = lookParams;
+    LookParams params = lookParams;
     // Bypassed Creative Effects are muted first (their modifiers included).
     applyBypass(params);
     // Audio response > Spectrum is retired: every look uses the former
@@ -1120,7 +36,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     // repetition size pulses still pulse (and never reflow the rows).
     // The fitted size goes in first, so a pulse is not lost to the size
     // control's upper limit.
-    const juce::String text = wrapToFrame(cueText, params, width, height);
+    const juce::String text = LyricText::wrapToFrame(cueText, params, width, height);
     LookModifiers::apply(params, context);
     // Effects combine automatically as soon as they are both on (the old
     // Style mix controls are retired): Cut-Paper poses the CRT lyric in step
@@ -1164,7 +80,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     // can render concurrently in one DAW process without racing over a single
     // global text buffer.
     static thread_local juce::String cacheText;
-    static thread_local CrtParams cacheParams;
+    static thread_local LookParams cacheParams;
     static thread_local int cacheW = 0, cacheH = 0;
     static thread_local float cacheQuality = 1.0f;
     static thread_local FloatRgb cacheShadowRgb;
@@ -1249,14 +165,14 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 sg.addTransform(juce::AffineTransform::translation(
                     params.shadowOffsetX * quality, params.shadowOffsetY * quality));
                 if (posedText && posedLayout)
-                    drawPosedLyrics(sg, width, height, text, params, *posedLayout, params.shadowBrightness,
+                    LyricText::drawPosed(sg, width, height, text, params, *posedLayout, params.shadowBrightness,
                                     letterFrame, nullptr, nullptr, &leavingFrame);
                 else if (styledLetters)
-                    drawStyledLyrics(sg, width, height, text, params, params.shadowBrightness, letterFrame, nullptr);
+                    LyricText::drawStyled(sg, width, height, text, params, params.shadowBrightness, letterFrame, nullptr);
                 else if (text.isNotEmpty())
                 {
                     float fontSize = params.textSize * ((float)height / 700.0f);
-                    sg.setFont(createTextFont(params, fontSize));
+                    sg.setFont(LyricText::createFont(params, fontSize));
                     sg.setColour(juce::Colours::white.withAlpha(params.shadowBrightness));
                     auto lines = juce::StringArray::fromLines(text);
                     if (lines.size() > 1)
@@ -1338,12 +254,12 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             }
             auto* matte = paperLetters ? &*unlit : nullptr;
             if (posedText && posedLayout)
-                drawPosedLyrics(tg, width, height, text, params, *posedLayout, textAlpha, letterFrame, growth, matte,
+                LyricText::drawPosed(tg, width, height, text, params, *posedLayout, textAlpha, letterFrame, growth, matte,
                                 &leavingFrame, growth != nullptr ? &leavingShapes : nullptr);
             else if (styledLetters)
-                drawStyledLyrics(tg, width, height, text, params, textAlpha, letterFrame, growth, matte);
+                LyricText::drawStyled(tg, width, height, text, params, textAlpha, letterFrame, growth, matte);
             else
-                drawPlainLyrics(tg, text, width, height, params);
+                LyricText::drawPlain(tg, text, width, height, params);
             if (unlit)
             {
                 if (growth != nullptr)
@@ -1374,7 +290,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             }
         }
         else
-            textImg = renderTextToImage(text, width, height, params);
+            textImg = LyricText::renderToImage(text, width, height, params);
         textImageToFloatRgb(textImg, textRgb);
 
         if (useTextCache)
@@ -1491,7 +407,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                        || effects.gradeSaturation != 1.0f || effects.gradeWarmth != 0.0f;
     const int letterboxPixels = juce::roundToInt(effects.letterboxAmount * height);
 
-    std::unique_ptr<InkBloomFrame> ink;
+    std::unique_ptr<WatercolorFrame> ink;
     std::unique_ptr<CutPaperStageFrame> cutPaper;
     // Materials take part in the letter effects too: Watercolor soaks into
     // the drawn letters, Cut-Paper cuts them out, and both lay the audio
@@ -1512,21 +428,21 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             std::optional<juce::Image> styledMask;
             if (LetterStyle::reshapes(params) || inkPosed)
             {
-                const int referenceWidth = InkBloomFrame::referenceWidth(width, height);
+                const int referenceWidth = WatercolorFrame::referenceWidth(width, height);
                 styledMask = juce::Image(juce::Image::ARGB, referenceWidth, 700, true);
                 juce::Graphics mg(*styledMask);
                 mg.fillAll(juce::Colours::black);
                 if (inkPosed)
-                    drawPosedLyrics(mg, referenceWidth, 700, text, inkLayout, *posedLayout, 1.0f, letterFrame,
+                    LyricText::drawPosed(mg, referenceWidth, 700, text, inkLayout, *posedLayout, 1.0f, letterFrame,
                                     nullptr, nullptr, &leavingFrame);
                 else
-                    drawStyledLyrics(mg, referenceWidth, 700, text, params, 1.0f, letterFrame, nullptr);
+                    LyricText::drawStyled(mg, referenceWidth, 700, text, params, 1.0f, letterFrame, nullptr);
             }
             // Posed, the leaving words already carry the previous cue away;
             // a centred stain of it would sit in the wrong place.
             auto inkContext = context;
             if (inkPosed) inkContext.previousText = {};
-            ink = std::make_unique<InkBloomFrame>(text, params, inkContext, width, height,
+            ink = std::make_unique<WatercolorFrame>(text, params, inkContext, width, height,
                                                  bass, treble, materialFontKey,
                                                  styledMask ? &*styledMask : nullptr, mid);
         }
@@ -1564,10 +480,10 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             {
                 std::vector<LetterStyle::LetterShape> shapes, leavingShapes;
                 if (inkPosed)
-                    drawPosedLyrics(sg, width, height, text, inkLayout, *posedLayout, 1.0f, letterFrame, &shapes,
+                    LyricText::drawPosed(sg, width, height, text, inkLayout, *posedLayout, 1.0f, letterFrame, &shapes,
                                     nullptr, &leavingFrame, &leavingShapes);
                 else
-                    drawStyledLyrics(sg, width, height, text, params, 1.0f, letterFrame, &shapes);
+                    LyricText::drawStyled(sg, width, height, text, params, 1.0f, letterFrame, &shapes);
                 layer([&](juce::Graphics& lg)
                 {
                     LetterStyle::drawGrowth(lg, shapes, fontHeight, 1.0f, letterFrame);
@@ -1581,7 +497,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 auto posed = params;
                 posed.effects.layoutPose = 1.0f;
                 std::vector<LetterStyle::LetterShape> shapes, leavingShapes;
-                drawPosedLyrics(sg, width, height, text, posed, *posedLayout, 1.0f, letterFrame, &shapes,
+                LyricText::drawPosed(sg, width, height, text, posed, *posedLayout, 1.0f, letterFrame, &shapes,
                                 nullptr, &leavingFrame, &leavingShapes);
                 layer([&](juce::Graphics& lg)
                 {
@@ -2157,4 +1073,5 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     }
 
     return outputImg;
+}
 }

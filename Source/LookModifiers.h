@@ -1,6 +1,7 @@
 #pragma once
 
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include "PresetBlend.h"
 #include "MaterialMath.h"
 #include <cmath>
@@ -16,13 +17,13 @@ namespace LookModifiers
 struct Target
 {
     juce::String id, name;
-    float CrtParams::* field = nullptr;
+    float LookParams::* field = nullptr;
     float CreativeEffects::* effect = nullptr;
     float minimum = 0.0f, maximum = 1.0f;
     bool circular = false; // Hues and angles wrap instead of clamping.
 
-    float get(const CrtParams& p) const { return field != nullptr ? p.*field : p.effects.*effect; }
-    void set(CrtParams& p, float v) const
+    float get(const LookParams& p) const { return field != nullptr ? p.*field : p.effects.*effect; }
+    void set(LookParams& p, float v) const
     {
         if (circular)
         {
@@ -69,7 +70,7 @@ inline const std::vector<Target>& targets()
         for (const auto& effect : creativeEffectDefinitions)
         {
             if (isSteppedUnit(effect.unit) || effect.page == CreativeEffectPage::beat) continue;
-            const juce::String group = effect.page == CreativeEffectPage::ink ? "Watercolor: "
+            const juce::String group = effect.page == CreativeEffectPage::watercolor ? "Watercolor: "
                                      : effect.page == CreativeEffectPage::cutPaper ? "Paper: "
                                      : effect.page == CreativeEffectPage::grade ? "Grade: "
                                      : effect.page == CreativeEffectPage::palette ? "Palette: "
@@ -105,18 +106,18 @@ inline const Target* targetById(const char* id)
     return nullptr;
 }
 
-inline void add(CrtParams& p, const char* id, float delta)
+inline void add(LookParams& p, const char* id, float delta)
 {
     if (const auto* target = targetById(id)) target->set(p, target->get(p) + delta);
 }
 
-inline void scale(CrtParams& p, const char* id, float factor)
+inline void scale(LookParams& p, const char* id, float factor)
 {
     if (const auto* target = targetById(id)) target->set(p, target->get(p) * factor);
 }
 
 // Repetition awareness: the k-th return of a line intensifies or degrades.
-inline void applyRepetition(CrtParams& p, const LyricRenderContext& context)
+inline void applyRepetition(LookParams& p, const LyricRenderContext& context)
 {
     const auto& e = p.effects;
     if (e.repAmount <= 0.0f || !context.timed || context.repeatIndex <= 0) return;
@@ -171,7 +172,7 @@ inline double stepBeats(float rateIndex, bool triplet)
 }
 
 // Beat choreography: each pulse slot pushes its target on the tempo grid.
-inline void applyBeat(CrtParams& p, const LyricRenderContext& context)
+inline void applyBeat(LookParams& p, const LyricRenderContext& context)
 {
     auto& e = p.effects;
     if (e.beatAmount <= 0.0f) return;
@@ -199,7 +200,7 @@ inline void applyBeat(CrtParams& p, const LyricRenderContext& context)
 }
 
 // Applied to every look before it renders.
-inline void apply(CrtParams& p, const LyricRenderContext& context)
+inline void apply(LookParams& p, const LyricRenderContext& context)
 {
     applyRepetition(p, context);
     applyBeat(p, context);

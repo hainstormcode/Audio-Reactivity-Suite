@@ -28,7 +28,7 @@ int main(int argc, char* argv[])
     const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
     const juce::StringArray designPages { "Typography", "Audio response", "Motion",
                                           "CRT texture", "Scene & light", "Colour grade", "Prism & echo", "Atmosphere", "Watercolor", "Background / Foreground", "Cut-Paper Stage", "Style mix" };
-    // Scenario -> inspector page ID (see PropertyInspector::showPage).
+    // Scenario -> inspector page ID (see DesignPanel::showPage).
     const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene", "grade", "prism", "atmosphere", "ink", "palette", "paper",
                                             "mix", "repetition", "melisma", "beat", "decode", "ransom", "living", "audioviz" };
     const int designPage = scenario == "creative" ? 99 : pageScenarios.indexOf(scenario);
@@ -149,7 +149,7 @@ int main(int argc, char* argv[])
     {
         for (auto* child : editor.getChildren())
             if (auto* viewport = dynamic_cast<juce::Viewport*>(child))
-                if (auto* inspector = dynamic_cast<PropertyInspector*>(viewport->getViewedComponent()))
+                if (auto* inspector = dynamic_cast<DesignPanel*>(viewport->getViewedComponent()))
                     inspector->showPage(designPage + 1);
     }
     if (scenario == "export-custom")

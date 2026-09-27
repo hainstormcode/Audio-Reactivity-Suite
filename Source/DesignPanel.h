@@ -14,15 +14,15 @@ public:
     }
 };
 
-class PropertyInspector : public juce::Component, private juce::Timer
+class DesignPanel : public juce::Component, private juce::Timer
 {
 public:
-    PropertyInspector();
+    DesignPanel();
     // Opens the page holding this control, scrolls it into view and outlines
     // it with a border that pulses and fades out over five seconds.
     void revealControl(const juce::String& paramId);
     void paintOverChildren(juce::Graphics& g) override;
-    ~PropertyInspector() override;
+    ~DesignPanel() override;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -54,7 +54,7 @@ private:
         grade,
         prism,
         atmosphere,
-        ink,
+        watercolor,
         palette,
         cutPaper,
         combine,
@@ -165,5 +165,5 @@ private:
     static constexpr int rowHeight = 40;
     static constexpr int topPadding = 4;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PropertyInspector)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DesignPanel)
 };

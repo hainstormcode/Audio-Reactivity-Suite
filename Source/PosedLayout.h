@@ -1,6 +1,7 @@
 #pragma once
 
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include <memory>
 
 struct MaterialGlyphField;
@@ -26,7 +27,7 @@ struct PosedLayout
 {
     std::vector<PosedWord> words; // Outgoing words first (drawn underneath).
 
-    static PosedLayout stage(const juce::String& text, const CrtParams& params,
+    static PosedLayout stage(const juce::String& text, const LookParams& params,
                              const LyricRenderContext& context, int width, int height,
                              float bass, float treble, const juce::String& fontKey);
 

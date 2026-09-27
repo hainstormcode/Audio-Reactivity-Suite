@@ -265,7 +265,7 @@ void checkPublishedParameters(LyricVSTAudioProcessor& processor)
 void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
 {
     LyricLookAndFeel lookAndFeel;
-    PropertyInspector inspector;
+    DesignPanel inspector;
     inspector.setLookAndFeel(&lookAndFeel);
     inspector.attachToParameters(processor.getAPVTS());
     inspector.setVisible(true);
@@ -511,7 +511,7 @@ private:
                     "Displaying a font changed the host parameter");
         }
 
-        auto* inspector = findComponent<PropertyInspector>(*editor, [](auto&) { return true; });
+        auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
         require(inspector != nullptr, "Property inspector was not found");
         inspector->detachFromParameters();
         inspector->attachToParameters(processor.getAPVTS());
@@ -853,7 +853,7 @@ private:
         schedule([this]
         {
             editor->timerCallback();
-            auto* renderer = findComponent<CrtRenderer>(*editor, [](auto&) { return true; });
+            auto* renderer = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
             require(renderer != nullptr && renderer->isVisible(),
                     "Preview did not return after closing the preset library");
             closeEditorWithOverlay("Library", false);
@@ -888,7 +888,7 @@ private:
         require(overlay != nullptr && overlay->getParentComponent() == editor.get(),
                 "Preset library is not owned by an editor overlay");
         checkComponentUiText(*overlay);
-        auto* renderer = findComponent<CrtRenderer>(*editor, [](auto&) { return true; });
+        auto* renderer = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
         auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
         require(renderer != nullptr && welcome != nullptr, "Preview components are missing");
         for (int refresh = 0; refresh < 3; ++refresh)

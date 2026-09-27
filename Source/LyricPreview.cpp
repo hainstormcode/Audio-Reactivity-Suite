@@ -1,0 +1,236 @@
+#include "LyricPreview.h"
+#include "FrameRenderer.h"
+
+LyricPreview::LyricPreview()
+{
+    setOpaque(true);
+    startTimerHz(15);
+    renderThread = std::thread([this] { renderThreadEntry(); });
+}
+
+LyricPreview::~LyricPreview()
+{
+    stopTimer();
+    {
+        std::lock_guard<std::mutex> lock(renderMutex);
+        renderThreadShouldExit = true;
+        renderRequested = true;
+    }
+    renderCV.notify_all();
+    if (renderThread.joinable())
+        renderThread.join();
+}
+
+void LyricPreview::requestRender()
+{
+    {
+        std::lock_guard<std::mutex> lock(renderMutex);
+        renderRequested = true;
+    }
+    renderCV.notify_one();
+}
+
+void LyricPreview::renderThreadEntry()
+{
+    for (;;)
+    {
+        {
+            std::unique_lock<std::mutex> lock(renderMutex);
+            renderCV.wait(lock, [this] { return renderRequested || renderThreadShouldExit; });
+            if (renderThreadShouldExit)
+                return;
+            renderRequested = false;
+        }
+
+        int compW = previewSizeW.load();
+        int compH = previewSizeH.load();
+        if (compW <= 0 || compH <= 0)
+            continue;
+
+        // Snapshot the current state so the render is consistent.
+        juce::String text;
+        LyricRenderContext context;
+        {
+            juce::CriticalSection::ScopedLockType lock(textLock);
+            text = currentLyricText;
+            context = lyricContext;
+            context.audio = audioFrame;
+        }
+        context.beat = beatPosition.load();
+        context.beatValid = beatKnown.load();
+        LookParams p;
+        {
+            juce::CriticalSection::ScopedLockType lock(paramLock);
+            p = params;
+        }
+        float bass = bassLevel.load();
+        float mid = midLevel.load();
+        float treble = trebleLevel.load();
+        bool anim = animationActive.load();
+        bool texUpdate = textureNeedsUpdate.load();
+
+        float scale = renderScale.load();
+        int sw = std::max((int)(compW * scale), 1);
+        int sh = std::max((int)(compH * scale), 1);
+
+        bool needsRender = false;
+        {
+            juce::CriticalSection::ScopedLockType lock(frameLock);
+            needsRender = !cachedFrameValid || cachedW != sw || cachedH != sh
+                          || cachedText != text || !(cachedParams == p)
+                          || texUpdate || anim;
+
+            // Rate-limit animation-only re-renders: if the only reason to
+            // redraw is the transport animating (nothing actually changed),
+            // cap it so a slow preview frame can't keep the machine saturated.
+            // Real changes (dirty flag, text/size/params) still render at once.
+            if (needsRender && anim && cachedFrameValid
+                && !texUpdate && cachedText == text
+                && cachedParams == p && cachedW == sw && cachedH == sh)
+            {
+                auto now = juce::Time::getMillisecondCounterHiRes();
+                if (now - lastAnimRenderMs < animationRenderIntervalMs)
+                    needsRender = false;
+            }
+        }
+
+        if (!needsRender)
+            continue;
+
+        auto nowMs = juce::Time::getMillisecondCounterHiRes();
+        float t = (float)(nowMs * 0.001);
+
+        int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
+        if (previewThreads < 1) previewThreads = 1;
+
+        juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
+        {
+            juce::Graphics smallG(smallImg);
+            // The text/shadow layer only depends on text, look and size, so
+            // animated frames reuse it (per-thread cache, as export does).
+            FrameRenderer::render(smallG, sw, sh, t, text, p,
+                                bass, mid, treble,
+                                scale, previewThreads, true, context);
+        }
+
+        {
+            juce::CriticalSection::ScopedLockType lock(frameLock);
+            cachedFrame = smallImg;
+            cachedW = sw;
+            cachedH = sh;
+            cachedText = text;
+            cachedParams = p;
+            cachedFrameValid = true;
+            textureNeedsUpdate.store(false);
+            lastAnimRenderMs = nowMs;
+        }
+        frameReady.store(true);
+
+        // The message-thread timer presents completed frames. Calling
+        // Component::repaint from this worker can race a closing editor.
+    }
+}
+
+void LyricPreview::timerCallback()
+{
+    // Ask the worker for a frame (it skips unchanged ones) and present only
+    // when a new frame has actually been produced.
+    if (isShowing())
+        requestRender();
+    if (frameReady.exchange(false))
+        repaint();
+}
+
+void LyricPreview::paint(juce::Graphics& g)
+{
+    auto b = getLocalBounds();
+    previewSizeW.store(b.getWidth());
+    previewSizeH.store(b.getHeight());
+    paintSoftware(g);
+}
+
+void LyricPreview::resized()
+{
+    previewSizeW.store(getWidth());
+    previewSizeH.store(getHeight());
+    textureNeedsUpdate = true;
+}
+
+void LyricPreview::setLyricText(const juce::String& text)
+{
+    {
+        juce::CriticalSection::ScopedLockType lock(textLock);
+        if (text == currentLyricText)
+            return;
+        currentLyricText = text;
+        lyricContext = {};
+    }
+    textureNeedsUpdate = true;
+}
+
+void LyricPreview::setLyricFrame(const juce::String& text, const LyricRenderContext& context)
+{
+    juce::CriticalSection::ScopedLockType lock(textLock);
+    if (currentLyricText == text && lyricContext == context)
+        return;
+    const bool newCue = lyricContext.cueIndex != context.cueIndex
+                    || lyricContext.timed != context.timed || currentLyricText != text;
+    // Snapshot text and cue phase together; the render worker must never see
+    // a new word with the previous word's elapsed time for one frame.
+    currentLyricText = text;
+    lyricContext = context;
+    // Stopped, a scrub within the cue must redraw too (no animation ticks).
+    if (newCue || !animationActive.load())
+        textureNeedsUpdate = true;
+}
+
+void LyricPreview::setParams(const LookParams& p)
+{
+    // Any change re-renders: the worker compares against the cached frame's params.
+    juce::CriticalSection::ScopedLockType lock(paramLock);
+    params = p;
+}
+
+void LyricPreview::setAudioData(float bass, float mid, float treble)
+{
+    bassLevel.store(bass);
+    midLevel.store(mid);
+    trebleLevel.store(treble);
+}
+
+void LyricPreview::setAnimationActive(bool active)
+{
+    if (animationActive == active)
+        return;
+    animationActive = active;
+    if (!active)
+        textureNeedsUpdate = true;
+}
+
+// ============================================================
+// Software rendering - pixel-accurate GLSL re-implementation
+// ============================================================
+
+void LyricPreview::paintSoftware(juce::Graphics& g)
+{
+    auto bounds = getLocalBounds();
+    if (bounds.isEmpty()) return;
+
+    g.fillAll(juce::Colours::black);
+
+    // Hand the render to the background thread; the UI thread only blits the
+    // latest frame, so heavy software rendering can't block slider drags.
+    requestRender();
+
+    juce::Image frameToDraw;
+    {
+        juce::CriticalSection::ScopedLockType lock(frameLock);
+        frameToDraw = cachedFrame;
+    }
+
+    if (frameToDraw.isValid())
+    {
+        g.setOpacity(1.0f);
+        g.drawImage(frameToDraw, bounds.toFloat());
+    }
+}

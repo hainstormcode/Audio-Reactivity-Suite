@@ -1,12 +1,13 @@
 #include "CutPaperStage.h"
+#include "LyricText.h"
 #include "MaterialGlyphField.h"
-#include "StyleLayout.h"
+#include "PosedLayout.h"
 #include "MaterialMath.h"
 #include <optional>
 
 using namespace MaterialMath;
 
-CutPaperStageFrame::CutPaperStageFrame(const juce::String& text, const CrtParams& params,
+CutPaperStageFrame::CutPaperStageFrame(const juce::String& text, const LookParams& params,
                                      const LyricRenderContext& context, int width, int height,
                                      float bass, float treble, const juce::String& fontKey)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
@@ -16,7 +17,7 @@ CutPaperStageFrame::CutPaperStageFrame(const juce::String& text, const CrtParams
     prepare(params, width, height);
 }
 
-CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height,
+CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const LookParams& params, int width, int height,
                                        const LetterStyle::Frame* letters, const LetterStyle::Frame* leaving,
                                        float bass, float treble, float mid)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
@@ -64,7 +65,7 @@ CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const CrtParam
             auto wordFrame = word.outgoing && leaving != nullptr ? *leaving : *letters;
             wordFrame.wordOffset = word.piece;
             wordFrame.cueWords = (word.outgoing ? lastLeavingPiece : lastPiece) + 1;
-            LetterStyle::drawLine(g, word.text, CrtRenderer::createTextFont(params, glyph.textSize),
+            LetterStyle::drawLine(g, word.text, LyricText::createFont(params, glyph.textSize),
                                   { 0.0f, 0.0f, (float)glyph.width, 700.0f }, {}, juce::Colours::white,
                                   wordFrame,
                                   word.outgoing && leaving == nullptr ? word.piece + 1000 : word.piece,
@@ -81,7 +82,7 @@ CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const CrtParam
     }
 }
 
-void CutPaperStageFrame::prepare(const CrtParams& params, int width, int height)
+void CutPaperStageFrame::prepare(const LookParams& params, int width, int height)
 {
     aspect = (float)width / height;
     pixelWidth = juce::jmax(0.65f, 700.0f / height);

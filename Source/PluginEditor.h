@@ -1,9 +1,10 @@
 #pragma once
 
 #include "PluginProcessor.h"
-#include "CrtRenderer.h"
+#include "LyricPreview.h"
+#include "LookParams.h"
 #include "TimelineComponent.h"
-#include "PropertyInspector.h"
+#include "DesignPanel.h"
 #include "ExportPanel.h"
 #include "PresetManager.h"
 #include "LyricLineEditor.h"
@@ -54,12 +55,12 @@ private:
 
     // Top panel: CRT preview + lyrics input
     LyricLineEditorComponent lyricEditor;
-    CrtRenderer crtRenderer;
+    LyricPreview lyricPreview;
     PreviewWelcome previewWelcome;
     
     // Bottom panel: Timeline + Inspector
     TimelineComponent timeline;
-    PropertyInspector inspector;
+    DesignPanel inspector;
     juce::Viewport settingsViewport;
 
     // Export
@@ -126,7 +127,7 @@ private:
     juce::TextButton designTabButton{"Design"};
     bool compactDesignPage = false;
 
-    void updateCrtParams();
+    void updateLook();
     void wireParameters();
     void refreshPresetList();
     void loadPreset(const VisualPreset& preset);

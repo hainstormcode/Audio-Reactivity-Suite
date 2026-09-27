@@ -1,4 +1,5 @@
 #include "../Source/PluginEditor.h"
+#include "../Source/FrameRenderer.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -18,13 +19,13 @@ struct Listener : juce::AudioProcessorParameter::Listener
     void parameterValueChanged(int, float) override { ++changes; }
     void parameterGestureChanged(int, bool starting) override { starting ? ++begins : ++ends; }
 };
-juce::Image render(CrtParams params)
+juce::Image render(LookParams params)
 {
     juce::Image image(juce::Image::ARGB, 256, 144, true);
     juce::Graphics g(image);
     LyricRenderContext context;
     context.timed = true; context.elapsed = 1.0; context.timelineTime = 1.0; context.duration = 4.0;
-    CrtRenderer::renderSoftwareFrame(g, 256, 144, 1.0, "CHORUS", params, 0, 0, 0, 1.0, 1, false, context);
+    FrameRenderer::render(g, 256, 144, 1.0, "CHORUS", params, 0, 0, 0, 1.0, 1, false, context);
     return image;
 }
 double difference(const juce::Image& a, const juce::Image& b)
@@ -60,11 +61,11 @@ int main(int argc, char** argv)
         require(blend != nullptr && blend->getParameterIndex() == 77 && blend->isAutomatable(), "Blend must append an automatable parameter at index 77");
         require(blend->getNumSteps() > 10000, "Blend must not quantise intermediate values");
         require(processor.getBlendBank()->slots.size() == 3, "Expected three default slots");
-        const auto initial = processor.getRawCrtParams();
+        const auto initial = processor.getRawLook();
         for (float position : {0.0f, 0.17f, 0.5f, 0.89f, 1.0f})
         {
             blend->setValueNotifyingHost(position);
-            const auto segment = PresetBlend::resolve(processor.getCurrentCrtParams());
+            const auto segment = PresetBlend::resolve(processor.getCurrentLook());
             require(segment.first == initial && segment.second == initial, "Unassigned slots must preserve the live/default look");
         }
 
@@ -83,16 +84,16 @@ int main(int argc, char** argv)
         bank.slots[1].look.effects.backgroundHue = 10;
         processor.setBlendBank(bank);
         blend->setValueNotifyingHost(0.125f);
-        auto segment = PresetBlend::resolve(processor.getCurrentCrtParams());
+        auto segment = PresetBlend::resolve(processor.getCurrentLook());
         require(close(segment.fraction, 0.25f), "Wrong position within first pair");
         const auto halfway = PresetBlend::interpolate(segment.first, segment.second, 0.5f);
         require(close(halfway.textHue, 0) && close(halfway.effects.backgroundHue, 0), "Hue must take the short route across zero");
         for (const auto& field : PresetBlend::fields)
             if (!field.circular)
                 require(close(halfway.*(field.member), (segment.first.*(field.member) + segment.second.*(field.member)) * 0.5f), "A numeric preset field failed interpolation");
-        require(processor.getRawCrtParams() == initial, "Blending must not overwrite ordinary automation parameters");
+        require(processor.getRawLook() == initial, "Blending must not overwrite ordinary automation parameters");
 
-        const auto frozen = processor.getCurrentCrtParams();
+        const auto frozen = processor.getCurrentLook();
         auto* content = apvts.getParameter("content_revision");
         const auto beforeTransitions = content->getValue();
         bank.slots[0].transition = PresetTransition::swipe;
@@ -120,10 +121,10 @@ int main(int argc, char** argv)
         restored.setStateInformation(state.getData(), (int)state.getSize());
         // The entered snapshot's look is the look layer; that is what a project saves.
         auto expectedBank = *processor.getBlendBank();
-        expectedBank.slots[(size_t)expectedBank.activeSlot].look = processor.getRawCrtParams();
+        expectedBank.slots[(size_t)expectedBank.activeSlot].look = processor.getRawLook();
         expectedBank.slots[(size_t)expectedBank.activeSlot].look.customFont.reset();
         require(PresetBlend::toState(*restored.getBlendBank()).isEquivalentTo(PresetBlend::toState(expectedBank)), "Project reload lost slot snapshots or transitions");
-        require(restored.getRawCrtParams() == processor.getRawCrtParams(), "Project reload lost the edited look layer");
+        require(restored.getRawLook() == processor.getRawLook(), "Project reload lost the edited look layer");
         require(close(restored.getAPVTS().getRawParameterValue("preset_blend")->load(), 0.125f), "Project reload lost automation position");
         // Old projects cannot inherit a previously loaded bank or automation.
         auto oldState = processor.getAPVTS().copyState();
@@ -137,7 +138,7 @@ int main(int argc, char** argv)
 
         // Endpoint identity, deterministic scrubbing and meaningful midpoint.
         const juce::File gallery = argc > 1 ? juce::File(argv[1]) : juce::File{};
-        CrtParams plain;
+        LookParams plain;
         plain.textSize = 200; plain.glow = plain.bloom = plain.noise = plain.warp = plain.scanlines = plain.chromatic = 0;
         plain.shadowBrightness = plain.bgBrightness = plain.sensitivity = 0;
         bank.slots.resize(2); // activeSlot stays 2: neither render recipe endpoint is live.
@@ -151,7 +152,7 @@ int main(int argc, char** argv)
         for (auto mode : { PresetTransition::blend, PresetTransition::swipe, PresetTransition::crt })
         {
             bank.slots[0].transition = mode;
-            CrtParams recipe;
+            LookParams recipe;
             recipe.blendBank = std::make_shared<const PresetBlendBank>(bank);
             require(difference(render(recipe), a) == 0, "Transition start is not exact");
             recipe.blendPosition = 1;
@@ -169,7 +170,7 @@ int main(int argc, char** argv)
 
         bank.slots[1].look = bank.slots[0].look;
         bank.slots[0].transition = PresetTransition::crt;
-        CrtParams sameLookChannel;
+        LookParams sameLookChannel;
         sameLookChannel.blendBank = std::make_shared<const PresetBlendBank>(bank);
         sameLookChannel.blendPosition = 0.5f;
         require(difference(render(sameLookChannel), a) > 0.1, "CRT static must work even between identical looks");
@@ -212,7 +213,7 @@ int main(int argc, char** argv)
         uiProcessor.followBlendHome();
         require(uiProcessor.getHomeSnapshot() == 0 && uiProcessor.getBlendBank()->activeSlot == 0, "Blend at 0 must be home at snapshot 1");
         auto* glow = uiProcessor.getAPVTS().getParameter("glow");
-        const auto layerGlow = [&] { return uiProcessor.getRawCrtParams().glow; };
+        const auto layerGlow = [&] { return uiProcessor.getRawLook().glow; };
         const float defaultGlow = layerGlow();
         glow->setValueNotifyingHost(0.9f); // A real host edit reaches the layer.
         const float editedGlow = layerGlow();
@@ -224,7 +225,7 @@ int main(int argc, char** argv)
                 && uiBlend->getValue() == 0.0f, "Entering a snapshot must swap looks without moving Blend");
         require(hostEdits.count == 0 && close(glow->getValue(), 0.9f),
                 "Entering a snapshot must not report parameter values or gestures to the host");
-        require(uiProcessor.getPreviewCrtParams().blendBank == nullptr, "Preview must show a non-home snapshot alone");
+        require(uiProcessor.getPreviewLook().blendBank == nullptr, "Preview must show a non-home snapshot alone");
         uiProcessor.followBlendHome();
         require(uiProcessor.getBlendBank()->activeSlot == 1, "Snapshot left without Blend moving");
         glow->setValueNotifyingHost(0.4f);
@@ -232,7 +233,7 @@ int main(int argc, char** argv)
         uiBlend->setValueNotifyingHost(0.45f); // Nearest snapshot 2: the entered one becomes home.
         uiProcessor.followBlendHome();
         require(uiProcessor.getBlendBank()->activeSlot == 1 && close(layerGlow(), glow->convertFrom0to1(0.4f))
-                && uiProcessor.getPreviewCrtParams().blendBank != nullptr, "The snapshot nearest Blend must be home");
+                && uiProcessor.getPreviewLook().blendBank != nullptr, "The snapshot nearest Blend must be home");
         uiBlend->setValueNotifyingHost(1.0f);
         uiProcessor.followBlendHome();
         require(uiProcessor.getBlendBank()->activeSlot == 2 && close(layerGlow(), defaultGlow)
@@ -275,7 +276,7 @@ int main(int argc, char** argv)
         uiProcessor.removeSnapshot(0);
         require(uiProcessor.getBlendBank()->slots.size() == 1 && uiProcessor.getBlendBank()->activeSlot == 0,
                 "Snapshots must be removable down to exactly one");
-        require(PresetBlend::resolve(uiProcessor.getCurrentCrtParams()).first == uiProcessor.getRawCrtParams(),
+        require(PresetBlend::resolve(uiProcessor.getCurrentLook()).first == uiProcessor.getRawLook(),
                 "A single snapshot must render the live look");
         juce::MemoryBlock single;
         uiProcessor.getStateInformation(single);

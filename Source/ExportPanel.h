@@ -3,7 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "VideoExporter.h"
-#include "CrtRenderer.h"
+#include "LookParams.h"
+#include "LyricRenderContext.h"
 #include "LyricTextEditor.h"
 #include "HoverHelp.h"
 
@@ -42,8 +43,8 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
 
-    void setExportData(const CrtParams& params, double sampleRate = 44100.0);
-    void updateCrtParams(const CrtParams& params);
+    void setExportData(const LookParams& params, double sampleRate = 44100.0);
+    void updateLook(const LookParams& params);
     void setProcessor(LyricVSTAudioProcessor* processor);
     bool isExportActive() const;
 
@@ -100,7 +101,7 @@ private:
     ExportProgressBar progressBar;
 
     LyricVSTAudioProcessor* processorPtr = nullptr;
-    CrtParams crtParams;
+    LookParams crtParams;
     double audioSampleRate = 44100.0;
     VideoExporter::State displayedState = VideoExporter::State::idle;
     juce::String completedOutputPath;

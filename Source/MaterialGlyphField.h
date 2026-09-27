@@ -1,5 +1,5 @@
 #pragma once
-#include "CrtRenderer.h"
+#include "LyricText.h"
 #include "MaterialMath.h"
 #include <memory>
 
@@ -18,7 +18,7 @@ struct MaterialGlyphField
     bool solid = false;
     std::vector<float> shade;
 
-    bool matches(const juce::String& value, const CrtParams& p, int w,
+    bool matches(const juce::String& value, const LookParams& p, int w,
                  const juce::String& key, int margin = 48) const
     {
         return text == value && width == w && textSize == p.textSize
@@ -26,13 +26,13 @@ struct MaterialGlyphField
             && fontChoice == p.fontChoice && fontKey == key && padding == margin;
     }
 
-    MaterialGlyphField(const juce::String& value, const CrtParams& p, int w, const juce::String& key, int margin = 48)
+    MaterialGlyphField(const juce::String& value, const LookParams& p, int w, const juce::String& key, int margin = 48)
         : width(w), padding(margin), text(value), fontKey(key), textSize(p.textSize),
           tracking(p.tracking), lineSpacing(p.lineSpacing), fontChoice(p.fontChoice)
     {
         auto maskParams = p;
         maskParams.textBrightness = 1.0f;
-        build(CrtRenderer::renderTextToImage(value, width, height, maskParams));
+        build(LyricText::renderToImage(value, width, height, maskParams));
     }
 
     // A field of already drawn coverage (letter effects draw their own

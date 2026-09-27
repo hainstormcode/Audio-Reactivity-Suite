@@ -24,10 +24,17 @@ public:
         detail.setColour(juce::Label::textColourId, LyricTheme::muted);
         detail.setJustificationType(juce::Justification::centred);
 
+        addAndMakeVisible(quickStart);
+        quickStart.setButtonText("Quick start");
+        quickStart.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+        quickStart.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+        quickStart.setTooltip("Six guided steps from lyrics to a finished video");
+        quickStart.onClick = [this] { if (onQuickStart) onQuickStart(); };
+
         addAndMakeVisible(addLyrics);
         addLyrics.setButtonText("Add lyrics");
-        addLyrics.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
-        addLyrics.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+        addLyrics.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        addLyrics.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
         addLyrics.setTooltip("Move to the script and add your first lyric line");
         addLyrics.onClick = [this] { if (onAddLyrics) onAddLyrics(); };
 
@@ -80,15 +87,18 @@ public:
         heading.setFont(juce::FontOptions(getWidth() < 460 ? 21.0f : 24.0f, juce::Font::bold));
         detail.setBounds(content.removeFromTop(37));
         content.removeFromTop(12);
-        auto buttons = content.removeFromTop(32).withSizeKeepingCentre(116 + 8 + 124, 32);
-        addLyrics.setBounds(buttons.removeFromLeft(116));
+        auto buttons = content.removeFromTop(32).withSizeKeepingCentre(juce::jmin(getWidth() - 16, 110 + 8 + 100 + 8 + 116), 32);
+        const int each = (buttons.getWidth() - 16) / 3;
+        quickStart.setBounds(buttons.removeFromLeft(each));
+        buttons.removeFromLeft(8);
+        addLyrics.setBounds(buttons.removeFromLeft(each));
         buttons.removeFromLeft(8);
         tryDemo.setBounds(buttons);
     }
 
-    std::function<void()> onAddLyrics, onTryDemo;
+    std::function<void()> onAddLyrics, onTryDemo, onQuickStart;
 
 private:
     juce::Label heading, detail;
-    juce::TextButton addLyrics, tryDemo;
+    juce::TextButton quickStart, addLyrics, tryDemo;
 };

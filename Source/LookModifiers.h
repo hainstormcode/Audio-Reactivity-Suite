@@ -194,25 +194,34 @@ inline void applyMacros(LookParams& p)
         p.textBrightness = juce::jlimit(0.0f, 2.0f, p.textBrightness * (1.0f + 0.25f * x));
         e.beatAmount = juce::jlimit(0.0f, 1.8f, e.beatAmount * (1.0f + 0.8f * x));
     }
+    // Grit, Warmth and Chaos move each control part of the way towards the
+    // end of its range, so the control itself keeps working at any setting.
+    const auto toward = [](float v, float amount, float lo = 0.0f, float hi = 1.0f)
+    {
+        return amount >= 0.0f ? v + (hi - v) * amount : v + (v - lo) * amount;
+    };
     if (const float x = e.macroGrit; x != 0.0f)
     {
-        p.noise = clamp01(p.noise + 0.25f * x);
-        p.crtStatic = clamp01(p.crtStatic + 0.3f * x);
-        p.filmGrain = clamp01(p.filmGrain + 0.35f * x);
-        e.inkPaper = clamp01(e.inkPaper + 0.5f * x);
-        e.cutGrain = clamp01(e.cutGrain + 0.5f * x);
-        e.cutRoughness = clamp01(e.cutRoughness + 0.5f * x);
-        e.inkBleed = clamp01(e.inkBleed + 0.2f * x);
+        // On paint and paper, grit roughens the medium rather than adding
+        // TV snow over it (which would hide the paper's own texture).
+        const float screen = x > 0.0f ? 1.0f - clamp01(juce::jmax(e.inkAmount, e.cutAmount)) : 1.0f;
+        p.noise = toward(p.noise, 0.25f * x * screen);
+        p.crtStatic = toward(p.crtStatic, 0.3f * x * screen);
+        p.filmGrain = toward(p.filmGrain, 0.35f * x);
+        e.inkPaper = toward(e.inkPaper, 0.5f * x);
+        e.cutGrain = toward(e.cutGrain, 0.5f * x);
+        e.cutRoughness = toward(e.cutRoughness, 0.5f * x);
+        e.inkBleed = toward(e.inkBleed, 0.2f * x);
     }
     if (const float x = e.macroWarmth; x != 0.0f)
-        e.gradeWarmth = juce::jlimit(-1.0f, 1.0f, e.gradeWarmth + 0.6f * x);
+        e.gradeWarmth = toward(e.gradeWarmth, 0.6f * x, -1.0f, 1.0f);
     if (const float x = e.macroChaos; x != 0.0f)
     {
-        e.ranChaos = clamp01(e.ranChaos + 0.6f * x);
-        e.cutScatter = clamp01(e.cutScatter + 0.6f * x);
-        e.cutTumble = clamp01(e.cutTumble + 0.6f * x);
-        e.decSymbols = clamp01(e.decSymbols + 0.5f * x);
-        e.livCurl = clamp01(e.livCurl + 0.5f * x);
+        e.ranChaos = toward(e.ranChaos, 0.6f * x);
+        e.cutScatter = toward(e.cutScatter, 0.6f * x);
+        e.cutTumble = toward(e.cutTumble, 0.6f * x);
+        e.decSymbols = toward(e.decSymbols, 0.5f * x);
+        e.livCurl = toward(e.livCurl, 0.5f * x);
         p.shake = clamp01(p.shake + 0.15f * juce::jmax(0.0f, x));
     }
 }

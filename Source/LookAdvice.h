@@ -3,6 +3,7 @@
 #include "LookControls.h"
 #include "MaterialPalette.h"
 #include <functional>
+#include <vector>
 
 // What the look stack tells people about their look: why a control has no
 // visible effect (and the one-click fix), how a page combines with the other
@@ -126,8 +127,16 @@ inline Hint whyInactive(const LookControl& control, const ValueOf& value, bool s
         return { "Opacity is 0: the lyric is invisible", "opacity", 1.0f, "Restore Opacity" };
     if (control.page == LookPage::beat && id.startsWith("beat") && id.length() > 5
         && juce::CharacterFunctions::isDigit(id[4]) && !id.endsWith("_target"))
-        if (value("beat" + juce::String::charToString(id[4]) + "_target") < 0.5f)
+    {
+        const auto slot = "beat" + juce::String::charToString(id[4]);
+        if (value(slot + "_target") < 0.5f)
             return { "Choose a Target for this pulse first", {}, 0.0f, {} };
+        // Following a band level has no tempo grid.
+        const bool gridControl = id.endsWith("_rate") || id.endsWith("_triplet") || id.endsWith("_attack")
+                              || id.endsWith("_curve") || id.endsWith("_offset");
+        if (gridControl && value(slot + "_source") >= 0.5f)
+            return { "Only for pulses on the beat (this one follows a level)", slot + "_source", 0.0f, "Pulse on the beat" };
+    }
     return {};
 }
 
@@ -205,6 +214,36 @@ inline juce::String interactionBadge(LookPage page, const ValueOf& value)
             return material && value("gradient_amount") > 0.0f ? "Colours the paper" : juce::String();
         default: return {};
     }
+}
+
+// Short tips for combinations, shown once the first time they happen:
+// (key, text). `timed` says whether any script line has a cue time.
+inline std::vector<std::pair<juce::String, juce::String>> firstUseTips(const ValueOf& value, bool timed)
+{
+    std::vector<std::pair<juce::String, juce::String>> tips;
+    const auto on = [&](LookPage page) { return pageOn(pageInfo(page), value) && !pageBypassed(pageInfo(page), value); };
+    const bool ink = on(LookPage::watercolor), paper = on(LookPage::cutPaper);
+    if (paper && value("glow") > 0.05f && value("background_value") > 0.5f)
+        tips.push_back({ "paper-glow", "Cut-Paper is on: glow now lifts the cutouts off the page instead of shining" });
+    if (ink && paper)
+        tips.push_back({ "ink-paper", "Watercolor and Cut-Paper together: the cutouts sit on a painting of themselves" });
+    if ((ink || paper) && on(LookPage::crt))
+        tips.push_back({ "crt-material", "CRT texture films the paint and paper too: scanlines and curvature go over them" });
+    if (on(LookPage::melisma) && !timed)
+        tips.push_back({ "melisma-timing", "Melisma stretches held notes on timed lines: record the timing to see it move" });
+    if (on(LookPage::decode) && !timed)
+        tips.push_back({ "decode-timing", "Decode resolves each line as it arrives: time the script to see it in place" });
+    if (on(LookPage::repetition))
+        tips.push_back({ "repetition", "Repetition changes a line each time it comes back: try it on a chorus" });
+    if (on(LookPage::living) && value("glow") > 0.05f)
+        tips.push_back({ "vines-glow", "Living Letters' vines take the Light page's glow as well" });
+    if (on(LookPage::audioViz) && (ink || paper))
+        tips.push_back({ "viz-material", "Visualizations are drawn in the medium: painted on Watercolor, cut as card on paper" });
+    if (on(LookPage::beat))
+        tips.push_back({ "beat-tempo", "Beat pulses follow your DAW's tempo while it plays (120 BPM when it has none)" });
+    if (value("contrast_guard") >= 0.5f && contrastOf(value).adjusted())
+        tips.push_back({ "guard", "Keep readable adjusted the lyric colour so it reads: turn it off on the Colour page to use it as set" });
+    return tips;
 }
 
 // The value that removes a control's contribution (before/after views).

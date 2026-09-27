@@ -116,7 +116,7 @@ int main()
         require(fourth.getAPVTS().getParameter("content_revision")->getValue() != before, "loading a template is undoable");
 
         // The welcome panel's demo button loads the demo, adds demo lines to
-        // an empty script and starts the 12-step tour.
+        // an empty script and starts the 11-step tour.
         {
             LyricVSTAudioProcessor fresh;
             LyricVSTAudioProcessorEditor editor(fresh);
@@ -141,13 +141,13 @@ int main()
             require(demo != nullptr, "the empty-project welcome offers the demo");
             demo->onClick();
             auto* tour = dynamic_cast<NewcomerTour*>(find(editor, [](juce::Component& c) { return dynamic_cast<NewcomerTour*>(&c) != nullptr; }));
-            require(tour != nullptr && tour->getNumSteps() == 12 && tour->getStepIndex() == 0, "the demo starts the tour");
+            require(tour != nullptr && tour->getNumSteps() == 11 && tour->getStepIndex() == 0, "the demo starts the tour");
             require(fresh.getLyricManager().getNumEvents() == (int)TemplateManager::newcomerDemoLyrics().size()
                         && fresh.getBlendBank()->slots[1].name == "Minimalist CRT",
                     "the demo loads its looks and fills an empty script");
             for (int i = 1; i < tour->getNumSteps(); ++i)
                 button("Next")->onClick();
-            require(tour->getStepIndex() == 11 && button("Start creating") != nullptr, "the tour ends on its last step");
+            require(tour->getStepIndex() == 10 && button("Start creating") != nullptr, "the tour ends on its last step");
         }
 
         scratch.deleteRecursively();

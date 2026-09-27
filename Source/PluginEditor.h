@@ -19,6 +19,7 @@
 #include "LookHistory.h"
 #include "RenderCost.h"
 #include "FrameFormats.h"
+#include "QuickStart.h"
 #include <optional>
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
@@ -144,6 +145,15 @@ private:
     int lastPreviewState = 0;
     std::unique_ptr<juce::Component> presetOverlay;
     void setGalleryOpen(bool open);
+    // Quick start: the guided first run, in the right rail.
+    QuickStartPanel quickStart { processor.getAPVTS() };
+    juce::Viewport quickStartViewport;
+    bool showQuickStart = false;
+    bool quickStartLookPicked = false, quickStartSectionsTried = false;
+    void setQuickStartOpen(bool open);
+    // First-use tips for effect combinations (each shown once per project).
+    double lastTipMs = 0.0;
+    void showCombinationTips();
     void refreshGallery();
     // Replaces the edited look (one host edit per control) and names the step.
     void applyLook(const LookParams& look, const juce::String& historyLabel, const juce::String& snapshotName = {});

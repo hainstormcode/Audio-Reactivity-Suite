@@ -12,32 +12,47 @@ lyric_vst_opus/
 ├── CMakeLists.txt, HANDOFF.md, plan.md, UX_PLAN.md
 ├── Source/
 │   ├── PluginProcessor / PluginEditor     host state, snapshots, editor layout
-│   ├── LyricManager, LyricRenderContext   script, cue timing, per-frame cue facts
+│   ├── LyricManager, LyricRenderContext   script (sections, word marks), cue timing,
+│   │                                      drops, Blend lane; per-frame cue facts
 │   ├── AudioAnalyzer, AudioVisual         band levels, scope/waveform/loudness feed
 │   │
+│   │   The look
+│   ├── LookParams.h        every visual setting of one look
+│   ├── CreativeEffects.h   the effect values inside a look (data only)
+│   ├── LookControls.h      THE registry: every control once, in look stack order
+│   │                       (ID, name, page, section, range, unit, field). Parameters,
+│   │                       presets, snapshots, search, randomise, beat targets and
+│   │                       history all read it.
+│   ├── LookAdvice.h        why a control does nothing (+ fix), interaction badges,
+│   │                       first-use tips, contrast, solo / before-after, randomise ranges
+│   ├── LookModifiers.h     per-frame changes: macros, Repetition, Beat choreography, drops
+│   ├── LookLibrary         mood tags, stage looks (one stage applied on top), recipes
+│   ├── PaletteTools.h      palette from an image, colour harmonies (kept readable)
+│   ├── FrameFormats.h      16:9 / 9:16 / 1:1 / 4:5: preview shape, safe areas, export sizes
+│   │
 │   │   Rendering (see "Rendering engine" below)
-│   ├── LookParams.h        every visual setting of one look (was LookParams)
 │   ├── FrameRenderer       one output frame: a look, or two snapshots + transition
 │   ├── Transitions         dissolve, weighted swipe, CRT channel, tape tear
 │   ├── LookRenderer        one look to an image, in named stages (LookFrame)
+│   ├── RenderCost.h        per-stage timing of preview frames (the LOAD meter)
 │   ├── LyricText           fonts, plain / letter-effect / posed layout, auto wrap
 │   ├── RenderKit.h         float layers, blurs, noise, CRT warp, row thread pool
 │   ├── LyricPreview        the preview component and its render thread
-│   │
-│   │   Creative Effects
-│   ├── CreativeEffects.h   the effect registry (IDs, ranges, pages, bypass)
-│   ├── LookModifiers.h     Repetition and Beat choreography (per-frame changes)
-│   ├── LetterStyle         Melisma, Decode, Ransom, Living Letters vines
+│   ├── LetterStyle         Melisma, Decode, Ransom, Living Letters vines, word marks
 │   ├── PosedLayout         the Cut-Paper stage: word poses, stop-motion arrival
-│   ├── Watercolor          the Watercolor material (was InkBloom)
-│   ├── CutPaperStage       the Cut-Paper material
+│   ├── Watercolor, CutPaperStage   the two materials
 │   ├── MaterialPalette, MaterialLight, MaterialGlyphField, MaterialMath
 │   │
 │   │   Editor
-│   ├── DesignPanel         the Design rail and Creative Effects list (was DesignPanel)
+│   ├── DesignPanel         the look stack (stages > pages > controls)
+│   ├── LookGallery         Looks: looks, recipes and stage looks with live thumbnails
+│   ├── LookHistory.h       named look edits with jump-to (History button)
+│   ├── QuickStart.h        the six-step guided first run
 │   ├── AudioRoutes.h       Audio response > "Moved by audio" list
-│   ├── PresetBlendBar.h    Blend slider, snapshot strip, transition nodes
-│   ├── TimelineComponent, LyricLineEditor, ExportPanel, NewcomerTour, ...
+│   ├── PresetBlendBar.h    Blend slider, snapshot strip + snapshot tools, transition nodes
+│   ├── TimelineComponent   cues, section band, drops, heard vocals, Blend lane
+│   ├── LyricLineEditor     script rows, sections, word marks, reading-speed warnings
+│   ├── ExportPanel, NewcomerTour, PreviewWelcome, HoverHelp, ...
 │   ├── PresetManager, TemplateManager, PresetBlend.h, StartupDefaults.h
 │   └── VideoExporter       offline export during the DAW bounce
 └── Tests/                  checks (ctest) plus review tools:
@@ -51,9 +66,10 @@ snapshot bank it renders one look with `LookRenderer::render`; with one it
 renders the two snapshots either side of Blend and combines them with the
 node's transition (`Transitions`). `LookRenderer` runs a `LookFrame` through:
 
-1. `resolveLook`: bypass, auto wrap, Repetition/Beat modifiers, automatic
-   effect combination (Cut-Paper poses the CRT lyric; CRT texture reaches
-   the materials).
+1. `resolveLook`: quick macros (`LookModifiers::applyMacros`), bypass, type
+   sized to the frame's shorter side (vertical frames), auto wrap, then
+   Repetition / Beat / drop modifiers and the automatic effect combination
+   (Cut-Paper poses the CRT lyric; CRT texture reaches the materials).
 2. `buildLyricLayers`: shadow, lyric light, visualizations, unlit artwork
    (vines, Ransom scraps), with a per-thread cache for export.
 3. `buildLightLayers`: glow, bloom, the vines' own glow.
@@ -62,6 +78,12 @@ node's transition (`Transitions`). `LookRenderer` runs a `LookFrame` through:
 5. `prepareShading`: per-frame constants.
 6. `shade`: per pixel, `shadeCrt` (coverage) -> palette -> `materialAt` ->
    `applyTubeSignal` -> `applySceneToMaterials` -> `finish` (vignette, grade).
+   RGB split on the materials is a per-row horizontal shift of the material
+   term after they are sampled once (full quality, no extra material samples).
+
+Each stage is wrapped in a `RenderCost::Scope`; the preview's render thread
+points `RenderCost::sink()` at a local cost so the LOAD meter and the export
+estimate see real stage timings. Nothing else pays for it.
 
 Everything depends only on cue time, song time, audio and seeds, so seeking,
 preview and export agree. Refactors should keep renders byte-identical:
@@ -92,121 +114,41 @@ render the EffectGallery sheets before and after and compare them.
 - `RowThreadPool` (RenderKit.h) is a persistent worker pool shared by all renders; `runRowsParallel` hands it row chunks and the caller works too. Glow is a separable 7+7-tap pass, mathematically equal to the old 7×7 bilinear grid.
 - **Custom fonts are per processor:** `refreshCustomFont` loads `CustomFontState` (file, key, typeface) whenever `custom_font_path` changes (selection, undo, any state restore via `restoreContentHistory`). `getRawLookParams` puts it in `LookParams::customFont`; `PresetBlend::resolve`/`interpolate` pass it to stored looks. The editor never sets fonts on the renderer. Thread-local caches compare the look without its font pointer plus the font key, so no typeface outlives its processor. The preview uses the per-thread text/shadow cache (`useTextCache = true`).
 - The preview component is plain software (no OpenGL): the worker renders, sets `frameReady`, and the 15 Hz timer repaints only then. Scenes render through `LookRenderer::render`; `FrameRenderer::render` composites transitions from those images.
-- `PresetBlend::fields` is the single list of visual fields (parameter ID, preset XML attribute, LookParams and VisualPreset members). Preset load/save, preset apply/save/preview (`toPreset`, `applyPreset`) and `getRawLookParams` loop over it; add new visual fields there.
+- `LookControls.h` (`lookControls`) is the single list of look controls. Parameters, preset XML (`PresetManager::toXml/fromXml`, which also reads older camelCase attributes), snapshot state and interpolation (`PresetBlend`), templates, the look layer, randomise, beat targets, search and history loop over it. Add a new control there (in its page's place) and it appears everywhere.
 - `processBlock` must not read `LyricManager` (the message thread edits it).
 
 ### Templates, preset banks and the newcomer demo
 - **Library folder:** `PresetManager::getLibraryDirectory()` = `~/Library/Hainstorm/LyricVST` (presets in `Presets/*.xml`, templates in `Templates/*.lyrictemplate`). Tests call `PresetManager::setLibraryDirectoryForTesting(scratch)` and must never touch the real library. `PresetManager::toXml/fromXml` is the preset format shared with banks.
 - **Templates** (`TemplateManager`): an XML `LyricVSTTemplate` (name, version, blend, custom_font_path) containing a `PresetBlend` state with every snapshot, transition and the entered index; the entered snapshot is taken from the look layer. Lyrics are not included. A snapshot whose look (fields, effects, font choice) exactly equals an existing preset is stored as a reference (`preset`, `preset_factory`) instead of full values, preferring factory presets. On load, references resolve by name; a missing preset gives a default look named "… (missing)" and the status message lists it. `LyricVSTAudioProcessor::applyTemplateBank` applies it as one undoable content edit, loads the look layer, sets Blend (one gesture) and keeps the template's entered snapshot until Blend moves.
 - **Preset banks** (`.lyricbank`): a 12-byte `LYRICVSTBANK` header, an int version (1), then gzip XML `LyricVSTBank` with `Presets` (user presets) and `Templates` (user templates). Import skips identical presets, renames clashes ("name (2)"), rewrites user-preset references in imported templates to match, and renames template clashes.
-- **Newcomer demo:** a factory template referencing three factory presets: **Tuff** (a copy of the user's "tuff"), **Minimalist CRT** and **Night Signal**, with transitions CRT channel then Blend. Loading it adds `newcomerDemoLyrics()` to an empty script and starts `NewcomerTour` (12 steps: welcome, script, timing, preview, Typography, colours, Creative Effects, snapshots, Blend, saving, export, "make it yours"). The tour dims the editor except the highlighted area, which stays clickable; Esc/arrows/Back/Next/Skip. It is reachable from **Templates > Newcomer demo & tour / Take the tour** and from the empty-project welcome ("Try the demo").
-- **Toolbar Templates menu:** load, save (themed AlertWindow name prompt), delete, export/import preset bank (native file choosers), show library folder. Results appear as accent notices in the help strip (`HoverHelp::showNotice`).
+- **Newcomer demo:** a factory template referencing three factory presets: **Tuff** (a copy of the user's "tuff"), **Minimalist CRT** and **Night Signal**, with transitions CRT channel then Blend. Loading it adds `newcomerDemoLyrics()` to an empty script and starts `NewcomerTour` (11 steps: welcome, script, timing, preview, the look stack, Words, Colour, Looks, snapshots and Blend, export, "make it yours"). The tour dims the editor except the highlighted area, which stays clickable; Esc/arrows/Back/Next/Skip. It is reachable from **Project > Newcomer demo & tour / Take the tour** and from the empty-project welcome ("Try the demo"). **Project > Quick start** (and the welcome's primary button; it opens by itself in a new empty project) shows `QuickStartPanel` in the right rail: six steps that each do their step (add lyrics and tag the chorus, arm timing, browse looks, Size/Colour/Energy sliders, one look per section, export) and tick off when done.
+- **Toolbar Project menu:** new from template, save (themed AlertWindow name prompt), delete, export/import preset bank (native file choosers), show library folder, Quick start, demo and tour. Results appear as accent notices in the help strip (`HoverHelp::showNotice`).
+- **Looks** (toolbar) opens `LookGallery` in the right rail (the preview stays visible). Tabs: Looks (factory and user presets, filtered by `LookLibrary::tagsFor` mood tags), Recipes (`LookLibrary::recipes()`: a starting look plus a note) and Stages (`LookLibrary` stage looks: factory ones set a few controls, saved ones every control of one stage, stored in `Library/Stages/*.xml`). Thumbnails render on a one-thread pool with the project's lyric and font; hovering a card sets the editor's `hoverLook` preview override, clicking applies it to the edited snapshot (`applyLook`, one host gesture per changed control, snapshot renamed).
 
-### Creative Effects (Design)
-- **Navigation:** the Design menu lists Typography, Audio response, Motion, Scene & light, Background / Foreground, Colour grade, Atmosphere, then **Creative Effects**. That opens a landing list (`CreativeRow`, with a dot when the effect is active in the look). Each effect page has a "< Creative Effects / name" back link (`BackButton`) and a breadcrumb in the menu. `DesignPanel::showPage(id)`: main pages 1–11, the hub 100, effect pages CRT 4, Prism 7, Ink 9, Paper 11, Style mix 12, Repetition 13, Melisma 14, Beat 15, Decode 16, Ransom 17, Living 18, Audio visualization 19. Tests and snapshots navigate with `showPage`.
-- **Registry units:** `count`, `toggle` (checkbox), `choice` (menu; labels in `choices`, `"@targets"` = modulation targets), `hertz`, `lufs`. Stepped units are published with interval 1. Choice menus use a direct index `ParameterAttachment` (item index == value). Snapshot blends switch choice/toggle values at the midpoint.
-- **Look modifiers** (`LookModifiers.h`): applied to each look at the start of `renderLookImage` (per frame, per snapshot scene). They never write host parameters. `targets()` is the append-only list of modulation targets with ranges (index 0 = None; hues/angles wrap).
-- **Repetition:** `LyricRenderContext::repeatIndex`/`wordCount` come from `atTime` (earlier script lines with the same normalised words). One-word lines are ignored unless *Single words* is on. Intensify (size/glow/brightness/tremor) or degrade (grain/noise/contrast/saturation/warmth/skew); echo stack and hue drift either way; *Build over* repeats reach full strength.
-- **Beat choreography:** `context.beat` (PPQ) comes from the editor's playhead (preview) and from `AudioChunk::ppqStart`/`bpm` per export block, with a 120 BPM fallback on song time. Four slots: target, depth (±range), rate (2 bars…1/16), triplet, attack, curve (sharp decay ↔ smooth), offset. Envelope in `pulseEnvelope`.
-- **Letter engine** (`LetterStyle`): when Melisma/Decode/Ransom/Living is active, the CRT text layer, shadow and posed words are drawn letter by letter (`drawLine`). The text cache is bypassed. Ink and paper keep their own glyphs.
-  - *Melisma*: held letters widen ≤1.4× then repeat across their cell ("niiight"); stretch is measured against max(letter width, half the font height); vibrato ripple; ribbon; release spring.
-  - *Decode*: per-letter random characters until a staggered settle time; split-flap tiles fold with the flip phase; reel rolls vertically.
-  - *Ransom*: seeded rebels (font pool, size, baseline, tilt, case, scraps, knockouts); reshuffle by line/bar/beat/half-beat.
-  - *Living Letters*: tendrils from letter outlines (`LetterShape`), curl/branch/leaves/bloom/wilt, coloured in the RGB text layer.
-- **Audio visualization** (`AudioVisual.h/.cpp`): `AudioVisualFeed` (scope ring, 100 Hz colour columns from one-pole splits, BS.1770 K-weighted 100 ms blocks → momentary/short-term/gated integrated LUFS). The processor feeds it live (spin lock, no allocation); the editor passes a snapshot to the renderer only when some look shows a visualization. The exporter has its own feed from the bounced audio (deterministic). Drawn into the lyric light layer behind the text: scope (time ↔ circle ↔ Lissajous, trails), waveform (band ↔ ring morph, colour coding, mirror), loudness (sun ↔ horizon, target flare, readout). Not visible when a material fully replaces the CRT.
+### The look stack (Design)
+- `DesignPanel` home (page id 100, `DesignPanel::stackPageId`) lists the stages of `lookStages` in render order: Quick (the four macro knobs, right on the stack), Words, Colour, Medium, Artwork, Light, Lens, Scene & frame, Movement. Each stage has Dice (randomise that stage) and Lock (Randomise/Vary leave it alone); each page row (`StackRow`) has a bypass dot (lit = on, Alt-click = solo in the preview) and an interaction badge from `LookAdvice::interactionBadge`. Search (top) lists matching pages and controls; a result reveals its control with a pulsing outline.
+- Pages: `DesignPanel::pageId(LookPage)` = enum index + 1. Each page has a back link, its blurb and a "Try" line (`LookPageInfo::tryThis`), and Before/after (hold; or the backslash key anywhere) which shows the look without that page. The Colour page adds the contrast meter, "Colours from an image" and harmony buttons (`PaletteTools`).
+- Hints: `LookAdvice::whyInactive` explains a control that currently does nothing ("Needs Saturation", "Watercolor is bypassed"...); the row dims and the hint's fix is one click. Repeated identical hints on a page show once.
+- Right-click any control (slider or name): Reset, Pulse on the beat (bar...eighth), Follow the level of bass/mids/treble (fills a free Beat choreography slot), Stop pulsing, Show in Moved by audio, Different per section (snapshot per section).
+- Preview overrides (`PreviewOverride`: solo page, hidden page) are applied by the editor to the look and a cached copy of the bank; they are never saved or sent to the host.
+- **Registry units:** `count`, `toggle` (checkbox), `choice` (menu; labels in `choices`, `"@targets"` = modulation targets grouped by page), `hertz`, `lufs`. Stepped units are published with interval 1. Snapshot blends switch stepped values at the midpoint.
+- **Look modifiers** (`LookModifiers.h`): macros first (Energy: glow/bloom/shake/sensitivity/brightness/beat amount; Grit: noise/static/grain/paper tooth/grain/roughness/bleed; Warmth: grade warmth; Chaos: ransom/scatter/tumble/decode symbols/curl/shake), then per frame Repetition, Beat choreography and drops. They never write host parameters. `targets()` lists every continuous control (index 0 = None).
+- **Repetition:** `LyricRenderContext::repeatIndex`/`wordCount` come from `atTime` (earlier script lines with the same normalised words). One-word lines are ignored unless *Single words* is on.
+- **Beat choreography:** four slots: target, *Follows* (on the beat, or the bass/mids/treble level), depth (fraction of the target's range), rate, triplet, attack, curve, offset. `context.beat` (PPQ) comes from the playhead (preview) and per export block, with a 120 BPM fallback. *Drop hits* scales drop markers.
+- **Word marks** (script right-click): `e` emphasise (Emphasis size/light on Type & layout), `h` hold (Melisma's held word), `x` hide. `LetterStyle::active/reshapes` take the context, so marked lines use the letter engine.
+- **Letter engine** (`LetterStyle`): Melisma, Decode, Ransom, Living Letters (see the page tooltips); the text cache is bypassed while they are active.
+- **Audio visualization** (`AudioVisual.h/.cpp`): scope, waveform and loudness art from `AudioVisualFeed`, drawn behind the text in the chosen medium.
 
-### Style combiner (first stage of RENDER_STYLES.md)
-- **Design > Style mix** page, three continuous controls (snapshots blend them like any field). Their parameters are appended **after** `preset_blend` (index 77): `layout_pose` 78, `signal_over_materials` 79, `ink_glow_stain` 80. `preBlendCreativeEffectCount` (38) marks where the registry crosses the Blend parameter; new effects must be appended at the end.
-- **Shared Layout & Motion** (`StyleLayout.h/.cpp`, `PosedLayout::stage`): the Cut-Paper staging (rows, scatter, stop-motion poses, arrival, fly-off exit, audio nudges) extracted unchanged; it owns the thread-local word glyph-field cache. `renderLookImage` stages once per frame and gives the result to Cut-Paper (`CutPaperStageFrame(const PosedLayout&, ...)`) and, with Posed layout, to the CRT text layer.
-- **Posed layout** (`drawPosedLyrics`): draws the CRT text and shadow word by word, interpolating each piece's position, angle and size from its advance-centre in the centred CRT line to its stage pose. Outgoing words fade in with the amount. The text cache is bypassed while posed (words move with cue time). About +2.6 ms per 640×360 preview frame. Near 0 the result differs from the regular layer only by sub-pixel glyph placement (and glyphs that the regular layer clips at the frame edge).
-- **CRT over materials**: materials are sampled through the tube curvature in proportion (`materialU/V`, `paperU/V`), then scanlines, noise and static pull material colours toward the palette background/noise; outside the tube goes to the background. RGB split is not applied to materials.
-- **Glow stains ink**: the text/glow passes also run when ink fully replaces the CRT. A dedicated `stainField` (text blurred at ~1/30 height resolution) deposits the ink pigment as a translucent halo (`WatercolorFrame::depositPigment`).
-- Curvature warps the CRT layer but not materials, so posed CRT glow lines up exactly with paper cutouts only with CRT over materials at 100% or Curvature at 0.
+### Automatic combination (formerly the Style mix page)
+The Style mix page and its parameters are gone. `layoutPose` and `signalOverMaterials` remain internal `CreativeEffects` members set in `resolveLook`: Cut-Paper poses the CRT lyric in proportion to its own amount, and the CRT texture always reaches the materials. The shared Layout & Motion stage is `PosedLayout::stage`.
 
-### LookParams (36 original fields, 38 creative values, and blend recipe)
-```cpp
-struct LookParams {
-    // Original 17
-    float glow, bloom, scanlines, warp, noise, chromatic, bgBrightness;
-    float textSize, opacity, shake, sensitivity, crtStatic, staticBrightness, textBrightness;
-    int fontChoice;        // 0-5 = built-in, 6/7 = custom from file
-    float textHue, textSaturation;
+### LookParams
+`LookParams` holds the base look fields (glow, bloom, scanlines, warp, noise, chromatic, text size/brightness/opacity, shake, sensitivity, static, text hue/saturation, background transform, tracking, camera, band sensitivities, tint, shadow, grain, light leak, line spacing), `fontChoice` (0-5 built in, 6 custom), `CreativeEffects effects` (every effect value, the palette, macros, emphasis, beat slots, drop amount, contrast guard), and for rendering the immutable `blendBank`, `blendPosition` and `customFont`. Which member each control uses is in `LookControls.h`.
 
-    // Additional visual controls (11)
-    float bgRotation, bgScale, bgBlur;
-    float tracking;
-    float cameraZoom, cameraRotation;
-    float spectrumInfluence;
-    float bassSens, midSens, trebleSens;
-    float colorTint;
-
-    // Additional effects (8)
-    float shadowOffsetX, shadowOffsetY;
-    float shadowBlur, shadowBrightness;
-    float filmGrain;
-    float lightLeak, lightLeakHue;
-    float lineSpacing;
-    CreativeEffects effects;
-    std::shared_ptr<const PresetBlendBank> blendBank;
-    float blendPosition;
-};
-```
-
-### Architecture
-- Inherits: `juce::Component`, `juce::OpenGLRenderer`, `juce::Timer`
-- Timer at 15 Hz calls `repaint()` -> `paint()` -> `paintSoftware()`
-- `openGLContext` is a public member
-- **paint() always calls paintSoftware()**. The GLSL path exists but is NOT used for display.
-- `renderScale = 0.5f` (default) — preview renders at 50% resolution, adjustable in the preview header (0.2-1.0)
-- A dedicated render thread snapshots visual/audio state and renders into a cached frame; the UI thread presents the latest completed image
-
-### Software Renderer — renderSoftwareFrame() (static method)
-**This is the critical code.** Static method, called by BOTH preview and export.
-
-Per-pixel pipeline order:
-1. UV from pixel coords
-2. Camera zoom (scales UV)
-3. Camera rotation (rotates UV)
-4. Tracking (stretches UV horizontally)
-5. CRT warp (barrel distortion)
-6. Shadow sample (offset + blur + brightness)
-7. Text sample (additive on shadow)
-8. Scanlines
-9. Glow/bloom (7x7 box blur + separable Gaussian in float domain)
-10. Noise (hwNoise2d)
-11. Vignette
-12. Bass multiplier (brightness boost), background brightness, final brightness (opacity × text brightness)
-13. CRT static: applied after the brightness stage so Static / Static level are absolute (full static reaches roughly 0.4–0.75 brightness). It is kept off the letters by a text mask normalised by Text Brightness.
-14. Background gradient (two-color at configurable angle, replaces flat purple)
-15. Color tint (HSV blend toward sepia/cool)
-16. Light leak (radial gradients from corners, configurable hue)
-17. Film grain (per-pixel monochrome noise)
-
-Noise, static and film grain are not scrolled: every 1/30 s the noise lattice jumps to an offset hashed from the frame number (`noiseJump`, `staticJump`, `grainJump`), giving fresh random snow with no drift. Seeded by render time, so seeking and export repeat exactly. Between snapshots, Blend interpolates Static like any other field, so a neighbouring snapshot's static shows during a blend.
-18. Output
-
-### Software Renderer — LyricPreview::paintSoftware()
-Called by paint(). Requests background work, copies the most recent cached frame under a short lock, and draws it scaled to the widget bounds. The worker creates an image at `(width * renderScale, height * renderScale)` and calls `renderSoftwareFrame()`. Idle, unchanged previews reuse the cache; animation-only renders are limited to roughly 15 Hz.
-
-### Key helper functions
-- `hwCrtWarp(u, v, amount, outU, outV)` — barrel distortion
-- `hwHsv2rgb(h, s, v, r, g, b)` — HSV to RGB
-- `hwNoise2d(x, y)` — procedural noise with bilinear interpolation
-- `hwRandom(x, y)` — hash-based random
-- `FloatRgb` struct with `sampleBilinear()`, `sampleBilinearR/G/B()` for texture sampling
-- `computeGlowFloat()` — 7x7 box blur
-- `computeBloomFloat()` — Two-pass separable Gaussian
-
-### Text Rendering
-- Font size: `textSize * (height / 700.0f)` — scales with render height
-- Font selection: index 0-5 = DefaultSans, Courier, AmericanTypewriter, Monaco, Impact, Georgia. Index 6+ = custom font from file.
-- Text color: white with alpha = `textBrightness`
-- Custom font stored in file-scope statics: `customFontExists`, `customFontFileGlobal`
-- **Line spacing:** Custom multiline rendering with `lineH = fontSize * lineSpacing`
-
-### Settings Panel
-- Preview quality slider in the main header (renderScale 0.2-1.0)
-- Focus Preview button hides the editing workspace and expands the CRT preview
+### LyricPreview
+- Plain software component (no OpenGL): a dedicated render thread snapshots the look, text, context and audio, renders at `renderScale` (0.2-1.0, lowered by Auto quality while editing) and hands the finished image to the 15 Hz timer, which repaints only when a frame is ready. Animation-only re-renders are rate limited.
+- Each frame is timed per stage (`RenderCost`), read by the LOAD meter and the export estimate.
+- Text: font size is `textSize * height / 700` (after the look's text size is scaled to the frame's shorter side), fonts 0-5 are built in and 6 is the project's custom font (`CustomFontState`, per processor); line height is `fontSize * lineSpacing`.
 
 ---
 
@@ -280,19 +222,10 @@ struct LyricEvent {
 
 ## PluginProcessor — State and Parameters
 
-### APVTS Parameters (78 total)
+### APVTS Parameters
+In host order: `preset_blend` (**Blend**) first, then every `lookControls` entry in look stack order with `font_choice` just before `text_size`, then `render_scale`, `content_revision`, `script_revision`. Host names carry the page for effect controls ("Watercolor Edge bleed", "Beat 2 Depth"). The layout changed on purpose (pre-release; see UX_PLAN.md); do not add compatibility shims unless asked.
 
-**Original 17 (connected to renderer):** glow (0-3), bloom (0-1), scanlines (0-1), warp (0-1), noise (0-1), chromatic (0-1), bg_brightness (0-1), text_size (30-400), text_brightness (0-2), opacity (0-1), shake (0-1), sensitivity (0-2), crt_static (0-1), static_brightness (0-1), font_choice (int 0-7), text_hue (0-360), text_saturation (0-1)
-
-**Additional visual controls (11):** bg_rotation (0-360), bg_scale (0.1-2), bg_blur (0-1), tracking (-10-50), camera_zoom (0.5-2), camera_rotation (-180-180), spectrum_influence (0-1), bass_sens (0-2), mid_sens (0-2), treble_sens (0-2), color_tint (0-1)
-
-**Additional effects (8):** shadow_offset_x (-20-20), shadow_offset_y (-20-20), shadow_blur (0-20), shadow_brightness (0-1), film_grain (0-1), light_leak (0-1), light_leak_hue (0-360), line_spacing (0.5-3)
-
-**Creative effects (38):** `CreativeEffects.h` is the shared registry for field names, IDs, ranges, defaults, units, pages and preset attributes. The first 13 are Colour grade, Prism & echo and Atmosphere. Ink Bloom adds 10, the shared palette adds 4 (foreground Hue/Saturation retain their original IDs), and Cut-Paper Stage adds 11. All are persisted in presets/projects and attached through normal host gestures.
-
-Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDefaults.h` (48 saved visual parameters). These are also the host/slider reset defaults; no runtime preset-file access is needed. Font and preview quality are unchanged because visual presets do not store them. Existing project state still overrides startup values. Missing material blends default off and missing palette values default to white foreground on black. Parameter order is fixed: original 37, first 13 creative controls, content_revision at 50, script_revision at 51, then Ink Bloom, palette and Cut-Paper parameters. Never insert new IDs before any shipped parameter.
-
-**Preset Blend (index 77):** `preset_blend`, continuous 0–1, default 0, host name **Blend**. All previous parameter IDs/indices are unchanged.
+Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDefaults.h`. These are also the host/slider reset defaults. Existing project state overrides them; controls missing from an older project load at their defaults.
 
 ### Preset blending
 
@@ -339,16 +272,14 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ### Layout
 - Default size: 1280x820, resizable from 760x620 to 3280x2340; editor size is restored from project state
-- `LyricLookAndFeel` and the shared `LyricTheme` palette provide charcoal surfaces, lavender accents, restrained borders, consistent rounded controls, and visible keyboard focus
-- A 64px toolbar contains branding, preset selection, Library, Save as, and Export video; there is no redundant preset overflow menu
-- At widths of 1100px and above, the workspace has a script rail, central 16:9 preview, and a focused design inspector; narrower windows combine Script/Design into one tabbed rail
-- A fixed "Preview quality" label and quality slider (without percentage text) sit beside Focus in the preview header; calibrated logarithmic low/mid/high audio meters sit below the video
-- Empty projects show a separate first-use preview with an Add lyrics action and a short script/timing/export guide. This UI is never rendered into video
-- A full-width timeline has adaptive time markings, selected/hovered cues, edge resize handles, zoom, and Fit. Fitted views remain fitted on resize; manual zoom is preserved
-- A 34px footer contains contextual timing guidance
-- **Focus mode:** Letterboxed 16:9 preview with an Exit focus control
-- **Export panel mode:** Replaces the workspace with a three-step Arm/Bounce/Deliver flow, export settings, live state, and cancel control
-- Export progress uses a non-animated bar painted directly from the current state, without JUCE's timer interpolation or an indeterminate sweep. During capture the DAW does not supply its bounce end time, so the bar shows stage completion while rendered time/frame counts show actual work; final audio mux progress advances the final stage
+- Toolbar: branding, **Project**, **Looks**, then **History** (named look edits with undo/redo and jump-to, `LookHistory`) and **Export video**
+- The snapshot strip (Blend slider, snapshots with their lane colours, transition nodes) sits below the toolbar. Right-click a snapshot for Duplicate, Vary a little, Copy a stage from, Compare side by side (split-screen preview until the next click), looks, reset, remove. Hovering a node loops that transition in the preview
+- At widths of 1100px and above: script rail, central preview in the project's frame shape, right rail; narrower windows combine Script/Design into one tabbed rail. The right rail shows the look stack, the Looks gallery or the Quick start
+- Preview header: LOAD (render cost meter; click opens the heaviest part), the frame menu (16:9, 9:16, 1:1, 4:5, safe areas; stored as `frame_format`/`safe_areas` state properties), Preview quality with **Auto** (drafts at 30% while the look changes or the playhead scrubs), Focus. The title names previews ("trying a look", "1 | 3", "transition 2 > 3")
+- Timeline: section band, cues (right-click opens the line menu), heard vocal ticks, drop markers on the ruler (right-click to add/change/delete, drag to move), and the Blend lane (one row per snapshot; traces the DAW's Blend during playback; once followed, click to add points that snap to snapshots, Alt for any value, drag, double-click to delete; diamonds mark snapshot changes: hover previews, click picks the transition). "Make a snapshot for each section" builds snapshots from section kinds (Verse 1/2 share "Verse") and writes the lane
+- Empty projects show a first-use preview (Quick start, Add lyrics, Try the demo). This UI is never rendered into video
+- **Export panel:** Arm/Bounce/Deliver steps, settings (sizes follow the frame), and "Before you bounce" (timed and readable lines, frame, lyric end, render estimate from the preview's stage timings, Blend source). A finished video can be played or shown in Finder
+- First-use tips (`LookAdvice::firstUseTips`) appear once per project in the help strip when a combination first happens (e.g. Cut-Paper + glow)
 - UI separator text is ASCII (slashes/hyphens). Deliberate symbols use explicit UTF-8 conversion or Unicode code points to avoid JUCE narrow-string mojibake
 
 ### Timer Callback (15 Hz)
@@ -361,44 +292,24 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 7. Checks `lyricManager.getStateVersion()` for state changes from setStateInformation
 
 ### Parameter Wiring
-- `wireParameters()` adds listeners for the 37 retained parameter IDs; preview quality also uses a slider attachment. The 13 creative values are read from APVTS atomics when composing each preview/export parameter snapshot
-- `parameterChanged()` stores values in `std::atomic<float>` members
-- `getCurrentLookParams()` builds LookParams from all atomics
-- Initial sync reads current values on wire
+- The processor's look layer holds one atomic per look control; host parameter changes are copied into it, entering a snapshot reloads it silently (`loadLayer`). `getRawLook` reads it; `getCurrentLook` adds the bank and the effective Blend (the Blend lane when followed).
+- The editor's timer calls `updateLook()`, which applies preview-only overrides (gallery hover, compare, transition loop, solo, before/after) before `LyricPreview::setParams`.
 
 ### Recording Mode
-- Start timing explicitly arms Down Arrow and Delete/Backspace shortcuts. Timing is recorded only during DAW playback, with focus on the editor, timeline, or lyric row selector—not a text field, slider, or menu
-- Down Arrow assigns the first untimed line at the DAW playhead; Delete/Backspace clears the selected line's timing. Clicking a lyric row also selects its timeline cue and updates the stopped preview
-- Opening the preset library disarms timing. Rendering and export continue independently of the editor window
-- Armed timing has a subtle red breathing outline around the timeline card. It stays armed while waiting for the DAW to start, then disarms on the first observed playback stop; temporarily unavailable transport information does not disarm it
-- Clicking a blank surface returns keyboard focus to the editor. Timing keys also work with focused buttons, but never while editing text, adjusting a slider/dropdown, or inside the preset/export views
+- Start timing arms Down Arrow (and the timeline's **Tap** button). While armed the timeline header shows a beat metronome from the host tempo and a one-bar count-in after playback starts. Delete/Backspace clears the selected line's timing
+- **Tools** (timeline header): move every cue earlier/later, snap to the nearest beat or half beat (host tempo), snap to vocal starts heard during playback (the processor's onset ring; asks first), time word by word (splits words, arms timing), clear all timing
+- Armed timing has a subtle red breathing outline around the timeline card; it disarms on the first observed playback stop
 
 ---
 
 ## LyricLineEditor — Per-Line Editor
 
-### Architecture
-- `juce::Viewport` containing a `listContent` component
-- Each 38px row has a minimal number selector, timed-state dot, editable text, and a discreet delete control. Wider rails also show timestamps
-- Special "+" add row accepts a single line or a pasted multiline verse; blank pasted lines are skipped
-- Empty-state guidance and accessibility titles describe the controls. Dragging selects text rather than scrolling the viewport
-
-### Key Handling
-- **RowKeyListener (on each TextEditor):** Down = select next + onDownArrowPressed. Up = select prev. Return = select next.
-- **AddRowKeyListener:** Up = select last event. Return = handleAddRowReturn. Down = swallowed.
-- With focus on the lyric row selector (not the text editor), the main editor's armed timing shortcuts handle cue recording
-
-### Row Selection
-- `selectRow(row, focusEditor=true)`: Updates selectedRow, highlights the row/number in lavender, optionally grabs keyboard focus on the text editor, and notifies the linked timeline
-- Number buttons are clickable: clicking calls `grabKeyboardFocus()` on the component (NOT the text editor), then `selectRow(idx, false)`
-- This means clicking a number selects the row for recording WITHOUT focusing the text editor, so spacebar goes to Ableton for playback
-
-### Text Handling
-- Single-line TextEditors, `onTextChange` -> `updateEventText()` (preserves timing)
-- Paste with newlines detected -> `handlePaste()` splits into multiple events, rebuilds rows
-- Delete button -> `handleDelete()` removes event, rebuilds
-- `commitPendingText()` flushes queued edits and appends non-empty text from the new-line field on focus loss or an outside click. Appending keeps existing row components stable and does not move focus back into a textbox
-- Shared `LyricTextEditor` supports macOS Cmd-Backspace to delete the selection or text from the caret to the start of its line, preserving the suffix. It is used for lyrics, preset names, export settings, and slider-value text fields
+- `juce::Viewport` containing a `listContent` component; each 38px row has a number selector, timed-state dot, editable text, a status icon and a delete control. Wider rails show timestamps
+- Sections: a heading above the first line of each section and a coloured bar on its rows (`LyricTheme::sectionColour`). Row positions come from `rowTops` (headings add space)
+- Right-click a line (text or number): Section starts here (Intro, Verse n, Pre-chorus, Chorus, Bridge, Outro, custom, none; suggest from repeats via `suggestSections`; clear all), Mark a word (emphasise / hold / hide), Split line (evenly via `balancedSplit`, or after any word), Clear this line's timing
+- Lines that are too long or too fast to read (`isHardToRead`: over 20 characters a second or 48 characters) show a "!" that splits the line in one click; a marked line shows an accent dot. Tooltips list the section, reading speed and marks
+- Keys: Down/Up/Return move between rows; the "+" row accepts a line or a pasted verse; `commitPendingText()` flushes edits on focus loss
+- Shared `LyricTextEditor` supports macOS Cmd-Backspace
 
 ---
 
@@ -415,32 +326,14 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ## DesignPanel — Visual Parameters
 
-Eleven focused pages contain 73 sliders and the typeface selector:
-1. **Typography:** size, brightness, opacity, tracking, line height, typeface, glow and bloom
-2. **Audio response:** master and band sensitivity, spectrum influence
-3. **Motion:** shake and camera zoom/rotation
-4. **CRT texture:** scanlines, curvature, noise, chromatic separation, static, film grain
-5. **Scene & light:** background, shadow, light-leak, and scene-tint settings
-6. **Colour grade:** exposure, contrast, saturation and warmth applied to the finished frame
-7. **Prism & echo:** directional channel separation and coloured spatial text copies (not temporal trails)
-8. **Atmosphere:** coloured background gradient, edge shading and letterboxing
-9. **Ink Bloom:** cue-relative watercolor arrival, expanding translucent wash, edge bleed, two pigment tints, paper tooth, previous-word stain and audio spread
-10. **Background / foreground:** shared HSV colours with live swatches/hex readouts; foreground Hue/Saturation are the original text parameters
-11. **Cut-Paper Stage:** individual word cutouts, rough edges, layered relief, print registration, layout scatter, quantized directional slide/tumble and audio nudges. When the cue advances, the previous cue's words (from `previousText`/`previousCueIndex`/`previousDuration` in the context) keep their settled pose and fly off in the arrival direction on the new cue's stop-motion clock, gone by the time the new words settle, drawn underneath them
-
-The effects share `renderSoftwareFrame()` for preview/export. `LyricRenderContext` supplies seekable cue time and previous text. `MaterialPalette` maps contrast to the selected foreground/background; ink/paper never force their own palette. Vignette fades toward the background; letterboxing uses that colour. `MaterialGlyphField` caches cropped distance fields; Ink Bloom uses a wider margin for its wash. Cut-Paper wraps/scales words to the stage, grouping huge cues into at most 32 fragments without dropping words. Controls use grouped headings and percentage/multiplier/degree/EV/second units. See `CREATIVE_DIRECTIONS.md` for behaviour and usage.
-
-Controls carry their page metadata; no parallel section-index arrays are required. Values use percentages or degrees where appropriate; hue sliders display a colour spectrum, and double-click restores defaults. `NonScrollSlider` forwards wheel gestures to the surrounding viewport instead of accidentally changing values.
-
-The typeface selector uses `ParameterAttachment` to preserve the published 0..7 font automation range: values 0..5 are built-ins, and both 6 and legacy 7 display Custom. Host restoration never opens a chooser. A separate Choose font file action lets the user replace a custom font repeatedly; cancellation leaves the original value unchanged. The chosen path is saved as `custom_font_path` in project state.
+See "The look stack (Design)" above. Values use percentages, degrees, x, EV, seconds, px, Hz or LUFS (`formatControlValue` in LookControls.h, also used for history labels); hue sliders show a spectrum; double-click restores defaults. `NonScrollSlider` forwards wheel gestures to the viewport. The typeface row (`font_choice`, 0-6) never opens a chooser on restore; Choose font file loads a custom font (`custom_font_path`).
 
 ---
 
 ## PresetManager
 
-- 14 built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal, Afterhours, Neon Pulse, Silver Screen, Golden Hour, Ink Bloom, Tuff, Minimalist CRT, Night Signal and Cut-Paper Stage
-- User presets stored in `~/Library/Hainstorm/LyricVST/Presets/` as XML on macOS (JUCE's `userApplicationDataDirectory` is `~/Library`)
-- Presets persist visual, reactivity, shadow, film, light-leak, line-spacing and all 38 creative/palette/material values
+- Built-in presets: Classic CRT, Dreamy Glow, Retro Terminal, Glitch Wave, Soft Minimal, Afterhours, Neon Pulse, Silver Screen, Golden Hour, Watercolor, Tuff, Minimalist CRT, Night Signal and Cut-Paper Stage
+- User presets are stored in `~/Library/Hainstorm/LyricVST/Presets/` as XML with one attribute per look control; stage looks in `Stages/`, templates in `Templates/`
 
 ---
 
@@ -472,7 +365,7 @@ The typeface selector uses `ParameterAttachment` to preserve the published 0..7 
 
 Configure with `LYRICVST_BUILD_TESTS=ON` and `LYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF` for local checks without installing a plugin.
 
-- `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `minimal`, `empty`, `design`, `react`, `motion`, `crt`, `scene`, `focus`, `export`, `export-custom`, `export-armed`, `timing-armed`, `presets`, and `save`
+- `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `empty`, `stack` (look stack), any page name (`design`, `palette`, `light`, `crt`, `beat`, ...), `looks`, `looks-recipes`, `looks-stages`, `save`, `script-tools`, `arrangement`, `blend`, `blend-compare`, `blend-transition`, `vertical`, `vertical-export`, `focus`, `export`, `export-custom`, `export-armed`, `timing-armed`, `tour-N`, and look names (`minimal`, `neon`, `ink`, `paper`, ...)
 - `LyricVSTEditorInteractions` (also registered with CTest) checks non-animated progress painting and direct value updates, clean UI text/branding, export navigation, saved preview quality, legacy font automation mapping and silent restoration, multiline lyric paste, linked selection, responsive timeline fitting, Command-Backspace, outside-click commits and native focus release, timing glow/transport-stop disarming, and safe teardown with preset overlays. Native focus checks require a macOS desktop session and window-services access; the command-line test registers itself as a UI process
 - `LyricVSTExporterSmoke` feeds synthetic stereo audio through an offline processor pass and verifies decoded video frames. Default checks grading/gradient/letterboxing; `--ink`, `--paper` and `--paper-dark` compare actual encoded cue frames with the shared renderer. `--blend`, `--blend-swipe`, and `--blend-crt` automate Blend per offline block and compare the later encoded frame with its captured recipe (not the arm-time or final value). Each removes its temporary output. All seven modes are registered with CTest
 - `LyricVSTAudioAnalyzerChecks` checks calibrated band levels across 44.1/48/96 kHz, different block sizes, input levels, mono/stereo/antiphase audio, silence, and reset

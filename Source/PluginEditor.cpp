@@ -362,6 +362,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     gallery.onApply = [this](const LookGallery::Item& item)
     {
         hoverLook.reset();
+        quickStartLookPicked = true;
         if (item.kind == LookGallery::Tab::stages)
         {
             auto look = processor.getRawLook();
@@ -393,6 +394,40 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
             }));
     };
     gallery.onSaveLook = [this] { openSaveLookDialog(); };
+
+    quickStartViewport.setViewedComponent(&quickStart, false);
+    quickStartViewport.setScrollBarThickness(6);
+    quickStartViewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+    addChildComponent(quickStartViewport);
+    quickStart.onClose = [this] { setQuickStartOpen(false); };
+    previewWelcome.onQuickStart = [this] { setQuickStartOpen(true); };
+    quickStart.setSteps({
+        { "Add your lyrics", "Paste the whole song into Script: each line becomes a cue, and repeated lines are tagged as the chorus.",
+          "Add lyrics", [this] { return !processor.getLyricManager().getEvents().empty(); },
+          [this] { if (previewWelcome.onAddLyrics) previewWelcome.onAddLyrics(); } },
+        { "Tap the timing", "Play your DAW and tap as each line starts. A one-bar count-in, a beat metronome and a Tap button help.",
+          "Arm timing", [this]
+          {
+              const auto& events = processor.getLyricManager().getEvents();
+              if (events.empty()) return false;
+              for (const auto& event : events) if (event.startTime < 0.0) return false;
+              return true;
+          },
+          [this] { setTimingArmed(true); resized(); } },
+        { "Pick a look", "Browse looks drawn with your own lyric: hover to try one in the preview, click to use it.",
+          "Browse looks", [this] { return quickStartLookPicked; }, [this] { setGalleryOpen(true); } },
+        { "Make it yours", "The three quickest changes: how big, what colour, how lively.",
+          {}, [this] { return quickStart.tweaked; }, {} },
+        { "A look per section", "Give the chorus and verses their own snapshots; the timeline's Blend lane moves between them.",
+          "One look per section", [this]
+          {
+              return processor.getLyricManager().isFollowingBlendLane() && !processor.getLyricManager().getBlendLane().empty();
+          },
+          [this] { makeSnapshotPerSection(); } },
+        { "Preview and export", "Play the song through once to check it, then export: the video renders while your DAW bounces.",
+          "Export video", [this] { return processor.getExportProgress().state == VideoExporter::State::complete; },
+          [this] { if (exportButton.onClick) exportButton.onClick(); } },
+    });
     gallery.onSaveStage = [this] { promptSaveStage(); };
 
     // Status
@@ -546,6 +581,9 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     resized();
     timeline.fitToEvents();
     timeline.selectEvent(lyricEditor.getSelectedRow());
+    // A new, empty project starts with the guided quick start beside the preview.
+    if (processor.getLyricManager().getEvents().empty() && !(bool)processor.getAPVTS().state.getProperty("quick_start_seen", false))
+        setQuickStartOpen(true);
     startTimerHz(15);
     setWantsKeyboardFocus(true);
     addMouseListener(this, true);
@@ -884,7 +922,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
                      regions.previewCard.getWidth() >= 560 ? stageDetail : juce::String{},
                      regions.previewCard.getWidth() >= 640 ? 498 : 356);
     if (!regions.compact)
-        drawSectionTitle(g, regions.inspectorCard, showGallery ? "Looks" : "Design");
+        drawSectionTitle(g, regions.inspectorCard, showGallery ? "Looks" : showQuickStart ? "Quick start" : "Design");
     drawSectionTitle(g, regions.timelineCard, "Timeline",
                      juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 358);
     if (timingModeActive)
@@ -968,6 +1006,7 @@ void LyricVSTAudioProcessorEditor::resized()
         costMeter.setVisible(false);
         formatButton.setVisible(false);
         galleryViewport.setVisible(false);
+        quickStartViewport.setVisible(false);
         statusLabel.setVisible(false);
         clearTimingButton.setVisible(false);
         tapButton.setVisible(false);
@@ -995,6 +1034,7 @@ void LyricVSTAudioProcessorEditor::resized()
         costMeter.setVisible(false);
         formatButton.setVisible(false);
         galleryViewport.setVisible(false);
+        quickStartViewport.setVisible(false);
         statusLabel.setVisible(false);
         exportButton.setVisible(false);
         fullscreenButton.setVisible(false);
@@ -1016,8 +1056,10 @@ void LyricVSTAudioProcessorEditor::resized()
     updatePreviewVisibility();
     lyricEditor.setVisible(!regions.scriptCard.isEmpty());
     timeline.setVisible(true);
-    settingsViewport.setVisible(!regions.inspectorCard.isEmpty() && !showGallery);
+    const bool railQuickStart = showQuickStart && !showGallery;
+    settingsViewport.setVisible(!regions.inspectorCard.isEmpty() && !showGallery && !railQuickStart);
     galleryViewport.setVisible(!regions.inspectorCard.isEmpty() && showGallery);
+    quickStartViewport.setVisible(!regions.inspectorCard.isEmpty() && railQuickStart);
     for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton, &formatButton })
         button->setVisible(true);
     looksButton.setToggleState(showGallery, juce::dontSendNotification);
@@ -1108,10 +1150,12 @@ void LyricVSTAudioProcessorEditor::resized()
     {
         settingsViewport.setBounds(cardContent(regions.inspectorCard, 5));
         galleryViewport.setBounds(settingsViewport.getBounds());
+        quickStartViewport.setBounds(settingsViewport.getBounds());
     }
     const int viewportContentWidth = juce::jmax(100, settingsViewport.getMaximumVisibleWidth());
     inspector.setSize(viewportContentWidth, inspector.getContentHeight());
     gallery.setSize(juce::jmax(100, galleryViewport.getMaximumVisibleWidth()), gallery.getContentHeight());
+    quickStart.setSize(juce::jmax(100, quickStartViewport.getMaximumVisibleWidth()), quickStart.getContentHeight());
 
     statusLabel.setBounds(regions.footer.reduced(16, 5));
 }
@@ -1272,6 +1316,20 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             historyPanel->refresh();
         historyButton.setButtonText(history.canUndo() ? "History (" + juce::String(history.getPosition()) + ")" : "History");
         costMeter.setCost(lyricPreview.getLastCost(), lyricPreview.getRenderScale());
+        if (showQuickStart)
+        {
+            // Step 1 also tags the chorus from repeated lines, once.
+            auto& manager = processor.getLyricManager();
+            if (!quickStartSectionsTried && manager.getNumEvents() >= 4)
+            {
+                quickStartSectionsTried = true;
+                bool tagged = false;
+                for (const auto& event : manager.getEvents()) tagged = tagged || event.section.isNotEmpty();
+                if (!tagged) lyricEditor.suggestSectionsFromRepeats();
+            }
+            quickStart.refresh();
+        }
+        if (now - lastTipMs > 1000.0) showCombinationTips();
         // A project load can change the frame while the editor is open.
         if (formatButton.getButtonText() != FrameFormats::shortName(frameFormat()))
         {
@@ -1756,6 +1814,7 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
     menu.addItem(5, "Import preset bank...");
     menu.addItem(6, "Show library folder");
     menu.addSeparator();
+    menu.addItem(7, "Quick start");
     menu.addItem(1, "Newcomer demo && tour");
     menu.addItem(2, "Take the tour");
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
@@ -1763,7 +1822,8 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
         [safe, entries](int choice)
         {
             if (safe == nullptr || choice == 0) return;
-            if (choice == 1) safe->startNewcomerDemo();
+            if (choice == 7) safe->setQuickStartOpen(true);
+            else if (choice == 1) safe->startNewcomerDemo();
             else if (choice == 2) safe->startTour();
             else if (choice == 3) safe->promptSaveTemplate();
             else if (choice == 4) safe->exportPresetBank();
@@ -1875,6 +1935,9 @@ void LyricVSTAudioProcessorEditor::startNewcomerDemo()
 void LyricVSTAudioProcessorEditor::startTour()
 {
     setTimingArmed(false);
+    // The tour points at the look stack: the rail shows Design.
+    setGalleryOpen(false);
+    if (showQuickStart) setQuickStartOpen(false);
     const auto region = [this](int which)
     {
         return [this, which]
@@ -1896,52 +1959,48 @@ void LyricVSTAudioProcessorEditor::startTour()
     std::vector<NewcomerTour::Step> steps {
         { "Welcome to lyricVST",
           "The demo loaded three looks into snapshots: Tuff, Minimalist CRT and Night Signal. In a few steps you will see "
-          "how lyrics, timing, design and export fit together, and then build a look of your own. Use the arrow keys or Next.",
+          "how lyrics, timing, looks and export fit together. Use the arrow keys or Next.",
           {}, {} },
         { "1. Write the script",
-          "Every line here becomes one cue on screen. Type a line and press Return, or paste a whole verse at once. "
-          "Split words turns each word into its own cue for word-by-word videos.",
+          "Every line becomes one cue on screen: type a line and press Return, or paste a whole verse. Right-click a line to "
+          "mark where a section starts, emphasise or hold a word, or split a line that goes by too fast.",
           region(0), showScript },
         { "2. Time it to the song",
-          "Click Start timing, press play in your DAW and tap Down Arrow as each line is sung. Cues land on the timeline, "
-          "where you can drag them, resize their edges or double-click to clear them.",
+          "Click Start timing, play your DAW and tap Down Arrow (or Tap) as each line is sung. Tools can move every cue, snap "
+          "them to the beat or to the vocals heard while playing. Right-click the ruler to add a drop.",
           region(3), {} },
         { "3. Watch it live",
-          "The preview shows exactly what you will export, reacting to your audio as it plays. Lower Preview quality if your "
-          "computer struggles: the export always renders at full quality.",
+          "The preview shows what you will export. The frame menu switches to 9:16, 1:1 or 4:5 with platform safe areas; "
+          "LOAD shows how heavy the look is, and Auto drafts the preview while you drag.",
           region(1), {} },
-        { "4. The foundations",
-          "Design holds the basic controls every look starts from. Typography sets size, brightness, glow and the typeface. "
-          "Try dragging Size and Glow now: the preview updates instantly.",
+        { "4. The look stack",
+          "Design lists every part of a look in the order it is built: Words, Colour, Medium, Artwork, Light, Lens, Scene & "
+          "frame, then Movement. A lit dot means that effect is on; click it to bypass, Alt-click to solo. Search finds any control.",
+          region(2), showDesign(DesignPanel::stackPageId) },
+        { "Words",
+          "Type & layout sets the typeface, size and wrapping. Controls that currently do nothing say why, and clicking the "
+          "hint fixes it. Right-click any control to reset it, pulse it on the beat or make it follow the bass.",
           region(2), showDesign(DesignPanel::pageId(LookPage::type)) },
-        { "Colours",
-          "Background / Foreground sets the palette every effect uses. Swap the two Values for black on white, "
-          "or raise Saturation for colour.",
+        { "Colour",
+          "The palette every medium and effect uses. Take the colours from your cover art, try a harmony, and watch the "
+          "contrast meter: Keep readable protects the words.",
           region(2), showDesign(DesignPanel::pageId(LookPage::colour)) },
-        { "5. Creative Effects",
-          "Bigger ideas live here: CRT texture, Watercolor, Cut-Paper, Melisma, Decode, Ransom, Living Letters, beat choreography "
-          "and audio visualization. A lit dot means the effect is on in this look; click the dot to bypass it. Click a row to open it; the back arrow returns here.",
-          region(2), showDesign(100) },
-        { "6. Snapshots",
-          "Each box is a snapshot: a complete look. Click one to edit it in Design (a blinking outline means a temporary edit). "
-          "The snapshot nearest the Blend slider is home; right-click a snapshot for presets or to remove it.",
+        { "5. Looks",
+          "Looks opens a gallery drawn with your own lyric: whole looks, recipes that combine effects, and single stages "
+          "(a Lens, a palette) to put on top of yours. Hover to try one, click to use it. History undoes any step.",
+          [this] { return looksButton.getBounds().getUnion(historyButton.getBounds().withX(looksButton.getRight())).expanded(4); }, {} },
+        { "6. Snapshots and Blend",
+          "Each box is a snapshot: a complete look. Right-click one to duplicate, vary, copy a stage or compare. Blend moves "
+          "between them, from DAW automation or from the Blend lane on the timeline; diamonds there preview each transition.",
           [this] { return blendBar.getBounds(); }, {} },
-        { "7. Blend between looks",
-          "Automate Blend in your DAW to travel between snapshots during the song, so a chorus can melt from Tuff into Night "
-          "Signal. The dots between snapshots choose the transition: blend, weighted swipe or CRT channel.",
-          [this] { return blendBar.getBounds(); }, {} },
-        { "8. Looks and your project",
-          "Looks opens a gallery of looks, recipes and single stages, drawn with your own lyric: hover to try one, click to apply "
-          "it, and save your own there. Project saves every snapshot at once as a template and shares your library.",
-          [this] { return projectButton.getBounds().getUnion(looksButton.getBounds()).expanded(4); }, {} },
-        { "9. Export",
-          "Export video arms the exporter. Then bounce the song in your DAW: the video renders alongside the audio, frame-perfect, "
-          "with every effect and Blend automation.",
+        { "7. Export",
+          "Export video checks the project before you bounce (timing, readability, frame, render time), then renders the "
+          "video alongside your DAW's offline bounce, frame-perfect.",
           [this] { return exportButton.getBounds(); }, {} },
         { "Now make it yours",
-          "Click snapshot 3, open Creative Effects and change one thing at a time. When you like it, save it with Save as, then "
-          "keep the whole setup with Templates > Save as template. You can replay this tour any time from Templates.",
-          {}, [this] { inspector.showPage(100); } },
+          "Project > Quick start walks through a whole video in six steps. Save your looks from the Looks gallery and every "
+          "snapshot at once with Project > Save as template.",
+          {}, [this] { inspector.showPage(DesignPanel::stackPageId); } },
     };
     tour = std::make_unique<NewcomerTour>(std::move(steps));
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
@@ -2390,4 +2449,39 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
                               : "Blend follows your DAW's automation: write it before bouncing", Level::info });
     items.push_back({ "Then bounce the song offline in your DAW: the video renders during the bounce", Level::info });
     exportPanel.setChecklist(std::move(items));
+}
+
+// --- Quick start and tips ------------------------------------------------------------------
+
+void LyricVSTAudioProcessorEditor::setQuickStartOpen(bool open)
+{
+    showQuickStart = open;
+    processor.getAPVTS().state.setProperty("quick_start_seen", true, nullptr);
+    if (open)
+    {
+        setGalleryOpen(false);
+        if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) compactDesignPage = true;
+        quickStart.refresh();
+        quickStartViewport.setViewPosition(0, 0);
+    }
+    resized();
+    repaint();
+}
+
+void LyricVSTAudioProcessorEditor::showCombinationTips()
+{
+    lastTipMs = juce::Time::getMillisecondCounterHiRes();
+    auto& state = processor.getAPVTS().state;
+    auto shown = juce::StringArray::fromTokens(state.getProperty("tips_shown").toString(), ",", "");
+    bool timed = false;
+    for (const auto& event : processor.getLyricManager().getEvents()) timed = timed || event.startTime >= 0.0;
+    for (const auto& [key, text] : LookAdvice::firstUseTips([this](const juce::String& id) { return inspector.valueOf(id); }, timed))
+        if (!shown.contains(key))
+        {
+            shown.add(key);
+            state.setProperty("tips_shown", shown.joinIntoString(","), nullptr);
+            hoverHelp.showNotice("Tip: " + text);
+            lastTipMs += 7000.0; // One tip at a time.
+            return;
+        }
 }

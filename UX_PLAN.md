@@ -1,5 +1,10 @@
 # lyricVST: plan for intuitive use and creative design
 
+> **Status (2026-09-27): implemented.** Everything in Parts 1 and 2 is in
+> the plugin; see "Implementation status" at the end for where each item
+> lives. Compatibility with earlier projects was dropped on purpose (the
+> plugin is pre-release): parameters now follow the look stack's order.
+
 Two parts:
 
 - **Part 1 — Workflow order.** In what order someone makes a lyric video,
@@ -307,3 +312,41 @@ Sizes: S (a day or two), M (a week), L (several weeks).
 Suggested first step: Phase A items 1–3. They change no rendering, make every
 existing feature easier to find and understand, and set up the stage
 vocabulary the rest of the plan builds on.
+
+
+---
+
+## Implementation status
+
+| Plan item | Where it lives |
+|---|---|
+| Look stack in render order, stages, bypass dots, solo, badges | `DesignPanel` (home page), `LookControls.h` (`lookStages`, `lookPages`), `LookAdvice::interactionBadge` |
+| One control registry (parameters in stack order) | `LookControls.h` (`lookControls`); `PluginProcessor::createParameterLayout` |
+| Glow/Bloom/Shadow in Light, CRT in Lens, materials in Medium, modulators in Movement | `LookPage` / `LookStage` in `LookControls.h` |
+| Dependency hints with one-click fixes | `LookAdvice::whyInactive`, shown under the control |
+| Readability guard badge and toggle, contrast meter | Colour page (`contrast_guard`, `LookAdvice::contrastOf`) |
+| Before/after, solo | Before / after button or backslash key; Alt-click a stack dot (`PreviewOverride`) |
+| Control search | Search field on the look stack |
+| Right-click: reset, pulse on beat, follow band, different per section, find in Moved by audio | `DesignPanel::showControlMenu` |
+| Looks and Project menus | Toolbar (`LookGallery`, `showProjectMenu`) |
+| Look gallery with live thumbnails, tags, hover preview | `LookGallery`, `LookLibrary::tagsFor`, editor `hoverLook` |
+| Recipes | `LookLibrary::recipes()` (Looks > Recipes) |
+| Partial (stage) looks | `LookLibrary` stage looks (Looks > Stages, Save a stage...) |
+| Macros (Energy, Grit, Warmth, Chaos) | Quick stage; `LookModifiers::applyMacros` |
+| Randomise with locks, Vary | Look stack Randomise / Vary, per-stage Dice and Lock |
+| Snapshot tools: duplicate, vary, copy stage, compare | Snapshot right-click menu (`PresetBlendBar::slotMenu`) |
+| Sections in the script, suggested from repeats | Line menu > Section starts here; `suggestSections` |
+| Per-word emphasis / hold / hide | Line menu > Mark a word; `LetterStyle` |
+| Line length warnings and one-click split | "!" on script rows; `isHardToRead`, `balancedSplit` |
+| Tap timing: count-in, metronome, tap button, tap words, nudge, snap to beat | Timeline header while armed; Tools menu |
+| Timing from heard vocals (explicit suggestion) | Tools > Snap to the vocals heard (asks first); onset ticks on the timeline |
+| Section band, snapshot lane, Blend lane (plugin lane mode), transition previews | `TimelineComponent` lanes; editor transition loop |
+| Snapshot per section | Blend lane menu, control menu, Quick start step 5 (`makeSnapshotPerSection`) |
+| Drop markers | Right-click the ruler; `LookModifiers::applyDrop` |
+| Palette from image, harmonies, contrast meter | Colour page (`PaletteTools`) |
+| Formats and safe areas | Preview frame menu (`FrameFormats`), export sizes follow |
+| Render cost meter, auto preview quality | Preview header LOAD and Auto (`RenderCost`) |
+| Export checklist, play after export | Export panel "Before you bounce", Play video |
+| History panel | Toolbar History (`LookHistory`) |
+| Guided first run | Quick start (`QuickStartPanel`), opens in new empty projects |
+| Stage headers with purpose and "try this", in-context tips | Look stack stage headers and page "Try" lines; `LookAdvice::firstUseTips` |

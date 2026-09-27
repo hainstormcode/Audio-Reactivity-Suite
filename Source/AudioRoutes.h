@@ -62,8 +62,16 @@ inline std::vector<AudioRoute> activeAudioRoutes(const std::function<float(const
     {
         if (value("sc_amount") > 0.0f) add("Oscilloscope", 1, 1, 1, "sc_amount", false);
         if (value("wf_amount") > 0.0f) add("Waveform", 1, 1, 1, "wf_amount", false);
-        if (value("lu_amount") > 0.0f) add("Loudness art", 1, 1, 1, "lu_amount", false);
     }
+    const auto show = [&](const char* amount, const char* bypass, const char* name)
+    {
+        if (value(amount) > 0.0f && !bypassed(bypass)) add(name, 1, 1, 1, amount, false);
+    };
+    show("vm_amount", "byp_meter", "Level meters");
+    show("vu_amount", "byp_vu", "VU meter");
+    show("lu_amount", "byp_dial", "Loudness dial");
+    show("sp_amount", "byp_spec", "Spectrum");
+    show("st_amount", "byp_stereo", "Stereometer");
     return routes;
 }
 

@@ -52,7 +52,8 @@ inline std::pair<juce::String, float> pageSwitch(const LookPageInfo& page)
     if (id == "ran_chaos") return { id, 0.8f };
     if (id == "scanlines") return { id, 0.4f };
     if (id.endsWith("_target")) return {};
-    if (id == "sc_amount" || id == "wf_amount" || id == "lu_amount" || id == "prism_amount") return { id, 0.7f };
+    if (id == "sc_amount" || id == "wf_amount" || id == "lu_amount" || id == "prism_amount" || id == "vm_amount"
+        || id == "vu_amount" || id == "sp_amount" || id == "st_amount") return { id, 0.7f };
     return { id, 1.0f };
 }
 
@@ -103,6 +104,9 @@ inline Hint whyInactive(const LookControl& control, const ValueOf& value, bool s
         { "gradient_angle", "gradient_amount", 0.5f, "Needs Gradient" },
         { "sc_hue", "sc_colour", 0.7f, "Needs Colour" },
         { "lu_hue", "lu_colour", 0.7f, "Needs Colour" },
+        { "vu_hue", "vu_colour", 0.7f, "Needs Colour" },
+        { "sp_hue", "sp_colour", 0.7f, "Needs Colour" },
+        { "st_hue", "st_colour", 0.7f, "Needs Colour" },
         { "liv_hue", "liv_colour", 0.7f, "Needs Vine colour" },
         { "bass_sens", "sensitivity", 1.0f, "Needs Intensity" },
         { "mid_sens", "sensitivity", 1.0f, "Needs Intensity" },
@@ -119,6 +123,11 @@ inline Hint whyInactive(const LookControl& control, const ValueOf& value, bool s
         return { "Only when Direction is negative", "rep_direction", -1.0f, "Make repeats degrade" };
     if ((id == "rep_size" || id == "rep_glow" || id == "rep_tremor") && value("rep_direction") <= 0.0f)
         return { "Only when Direction is positive", "rep_direction", 1.0f, "Make repeats intensify" };
+    // Level meter settings that belong to one style.
+    if ((id == "vm_top_hue" || id == "vm_bottom_hue") && std::lround(value("vm_style")) != 1)
+        return { "Only for the Gradient style", "vm_style", 1.0f, "Use Gradient" };
+    if (id == "vm_hologram" && std::lround(value("vm_style")) != 2)
+        return { "Only for the Background style", "vm_style", 2.0f, "Use Background" };
     if ((id == "emph_size" || id == "emph_bright") && !scriptHasMarks)
         return { "Mark words in the script (right-click a line)", {}, 0.0f, {} };
     if (id == "ink_stain" && value("cut_amount") >= 1.0f && value("ink_amount") > 0.0f)
@@ -196,6 +205,11 @@ inline juce::String interactionBadge(LookPage page, const ValueOf& value)
             return value("liv_amount") > 0.0f && material ? (paper ? "Grows as card on the paper" : "Grows in paint")
                                                            : juce::String();
         case LookPage::audioViz:
+        case LookPage::levelMeters:
+        case LookPage::vuMeter:
+        case LookPage::loudnessDial:
+        case LookPage::spectrum:
+        case LookPage::stereometer:
             return pageOn(pageInfo(page), value) && material ? (paper ? "Laid as card behind the words" : "Painted behind the words")
                                                                : juce::String();
         case LookPage::prism:
@@ -237,7 +251,8 @@ inline std::vector<std::pair<juce::String, juce::String>> firstUseTips(const Val
         tips.push_back({ "repetition", "Repetition changes a line each time it comes back: try it on a chorus" });
     if (on(LookPage::living) && value("glow") > 0.05f)
         tips.push_back({ "vines-glow", "Living Letters' vines take the Light page's glow as well" });
-    if (on(LookPage::audioViz) && (ink || paper))
+    if ((on(LookPage::audioViz) || on(LookPage::levelMeters) || on(LookPage::vuMeter) || on(LookPage::loudnessDial)
+         || on(LookPage::spectrum) || on(LookPage::stereometer)) && (ink || paper))
         tips.push_back({ "viz-material", "Visualizations are drawn in the medium: painted on Watercolor, cut as card on paper" });
     if (on(LookPage::beat))
         tips.push_back({ "beat-tempo", "Beat pulses follow your DAW's tempo while it plays (120 BPM when it has none)" });

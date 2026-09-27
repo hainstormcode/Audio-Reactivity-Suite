@@ -505,7 +505,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         else if (part == RenderCost::light) page = LookPage::light;
         else if (part == RenderCost::finish) page = on(LookPage::crt) ? LookPage::crt : on(LookPage::prism) ? LookPage::prism : LookPage::backdrop;
         else
-            for (auto candidate : { LookPage::living, LookPage::audioViz, LookPage::ransom, LookPage::decode, LookPage::melisma })
+            for (auto candidate : { LookPage::living, LookPage::spectrum, LookPage::audioViz, LookPage::levelMeters, LookPage::vuMeter,
+                                    LookPage::loudnessDial, LookPage::stereometer, LookPage::ransom, LookPage::decode, LookPage::melisma })
                 if (on(candidate)) { page = candidate; break; }
         setGalleryOpen(false);
         if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) { compactDesignPage = true; resized(); }

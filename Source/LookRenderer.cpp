@@ -92,6 +92,7 @@ struct LookFrame
     // --- CRT light layers (stages 2-3), coverage RGB at output size
     bool needShadow = false;
     FloatRgb shadowRgb, textRgb, vizRgb;
+    FloatRgb overlayRgb;           // Meters, dials, spectrum, stereometer: flat over the frame.
     FloatRgb growthRgb;            // Unlit artwork: vines, paper scraps.
     FloatRgb vineRgb;              // Vines alone: the source of their glow.
     FloatRgb glowRgb, bloomRgb, vineGlowRgb, vizKeepOut;
@@ -340,14 +341,23 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         // Audio visualizations are light behind the words, in their own
         // layer: their large shapes (the loudness sun) feed only a little
         // glow, so a glow push never swallows the lyric.
-        if (visualize)
+        if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::tube))
         {
             juce::Image vizImg(juce::Image::ARGB, width, height, true);
             juce::Graphics vg(vizImg);
             vg.fillAll(juce::Colours::black);
-            AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha);
+            AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha, t, AudioVisual::Layer::tube);
             textImageToFloatRgb(vizImg, vizRgb);
             keepHue(vizRgb);
+        }
+        if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::overlay))
+        {
+            juce::Image overlayImg(juce::Image::ARGB, width, height, true);
+            juce::Graphics og(overlayImg);
+            og.fillAll(juce::Colours::black);
+            AudioVisual::draw(og, width, height, params.effects, *context.audio, 1.0f, t, AudioVisual::Layer::overlay);
+            textImageToFloatRgb(overlayImg, overlayRgb);
+            keepHue(overlayRgb);
         }
         std::vector<LetterStyle::LetterShape> shapes, leavingShapes;
         auto* growth = params.effects.livAmount > 0.0f ? &shapes : nullptr;
@@ -465,7 +475,7 @@ void LookFrame::buildLightLayers()
 
     // Visualizations part around the words: a soft margin of the lyric keeps
     // a scope trace from reading as a strikethrough.
-    if (vizRgb.w > 0 && textRgb.w > 0)
+    if ((vizRgb.w > 0 || overlayRgb.w > 0) && textRgb.w > 0)
     {
         FloatRgb small;
         downsampleBox(textRgb, small, juce::jmax(1, height / 180));
@@ -534,7 +544,7 @@ void LookFrame::buildMaterials()
     };
     if (visualize)
     {
-        layer([&](juce::Graphics& lg) { AudioVisual::draw(lg, width, height, effects, *context.audio, 1.0f); },
+        layer([&](juce::Graphics& lg) { AudioVisual::draw(lg, width, height, effects, *context.audio, 1.0f, t); },
               materialUnder);
         if (ink) soften(materialUnder, materialUnderSoft, 0.004f + 0.006f * effects.inkBleed);
     }
@@ -832,6 +842,26 @@ Rgb LookFrame::shadeCrt(float u, float v, int px, int py) const
     c.r *= finalMul;
     c.g *= finalMul;
     c.b *= finalMul;
+
+    // On-screen visualizations: flat over the frame (no curvature, camera or
+    // tube falloff), parting around the words like the tube's traces.
+    if (overlayRgb.w > 0)
+    {
+        const float fu = (float)px / (float)juce::jmax(1, width - 1), fv = (float)py / (float)juce::jmax(1, height - 1);
+        float orr, og, ob;
+        overlayRgb.sampleBilinear(fu, fv, orr, og, ob);
+        float keep = 1.0f;
+        if (vizKeepOut.w > 0)
+        {
+            float kr, kg, kb;
+            vizKeepOut.sampleBilinear(warpedU, warpedV, kr, kg, kb);
+            const float near = juce::jmax(kr, kg, kb) / juce::jmax(0.1f, params.textBrightness);
+            keep = 1.0f - 0.9f * juce::jlimit(0.0f, 1.0f, near * 3.0f);
+        }
+        c.r += orr * keep;
+        c.g += og * keep;
+        c.b += ob * keep;
+    }
 
     c.r += echoR;
     c.g += echoG;

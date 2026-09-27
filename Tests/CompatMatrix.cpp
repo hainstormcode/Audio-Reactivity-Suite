@@ -49,7 +49,8 @@ void enable(LookParams& p, const juce::String& id)
     auto& e = p.effects;
     // An effect's own amount is the parameter under test: leave it alone.
     static const juce::StringArray amounts { "ink_amount", "cut_amount", "rep_amount", "mel_amount", "dec_amount",
-                                             "ran_chaos", "liv_amount", "sc_amount", "wf_amount", "lu_amount" };
+                                             "ran_chaos", "liv_amount", "sc_amount", "wf_amount", "lu_amount",
+                                             "vm_amount", "vu_amount", "sp_amount", "st_amount" };
     if (amounts.contains(id))
     {
         if (id == "mel_amount") e.melOnset = 0.05f;
@@ -73,6 +74,15 @@ void enable(LookParams& p, const juce::String& id)
     if (id.startsWith("sc_")) e.scAmount = juce::jmax(e.scAmount, 0.8f);
     if (id.startsWith("wf_")) e.wfAmount = juce::jmax(e.wfAmount, 0.8f);
     if (id.startsWith("lu_")) e.luAmount = juce::jmax(e.luAmount, 0.8f);
+    if (id.startsWith("vm_")) e.vmAmount = juce::jmax(e.vmAmount, 0.8f);
+    if (id.startsWith("vu_")) e.vuAmount = juce::jmax(e.vuAmount, 0.8f);
+    if (id.startsWith("sp_")) e.spAmount = juce::jmax(e.spAmount, 0.8f);
+    if (id.startsWith("st_")) e.stAmount = juce::jmax(e.stAmount, 0.8f);
+    if (id == "vm_top_hue" || id == "vm_bottom_hue") e.vmStyle = 1.0f;
+    if (id == "vm_hologram") e.vmStyle = 2.0f;
+    if (id == "vu_hue") e.vuColour = 1.0f;
+    if (id == "sp_hue") { e.spColour = 1.0f; }
+    if (id == "st_hue") e.stColour = 1.0f;
     for (int k = 1; k <= 4; ++k)
         if (id.startsWith("beat" + juce::String(k)) || (k == 1 && id == "beat_amount"))
         {

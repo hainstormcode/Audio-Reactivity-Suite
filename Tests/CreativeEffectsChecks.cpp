@@ -12,6 +12,7 @@
 #include "../Source/PaletteTools.h"
 #include "../Source/FrameFormats.h"
 #include "../Source/AudioVisual.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -1389,11 +1390,45 @@ void checkAudioVisualization()
         return image;
     };
     const auto plain = render(look);
-    for (auto member : { &CreativeEffects::scAmount, &CreativeEffects::wfAmount, &CreativeEffects::luAmount })
+    for (auto member : { &CreativeEffects::scAmount, &CreativeEffects::wfAmount, &CreativeEffects::luAmount,
+                         &CreativeEffects::vmAmount, &CreativeEffects::vuAmount, &CreativeEffects::spAmount,
+                         &CreativeEffects::stAmount })
     {
         auto shown = look;
         shown.effects.*member = 1.0f;
         require(differentPixels(plain, render(shown)) > 100, "each audio visualization draws into the scene");
+    }
+    for (const float style : { 1.0f, 2.0f })
+    {
+        auto meters = look;
+        meters.effects.vmAmount = 1.0f;
+        meters.effects.vmStyle = style;
+        require(differentPixels(plain, render(meters)) > 100, "every level meter style draws");
+    }
+
+    // Meters: a stereo sine at -20 dBFS peak reads -20 dB peak and -23 dBFS RMS
+    // (VU); the same signal is fully correlated, an inverted copy anti-correlated.
+    const auto left = AudioVisual::levels(*frame, false), right = AudioVisual::levels(*frame, true);
+    require(std::abs(left.peak + 20.0f) < 0.5f && std::abs(right.hold + 20.0f) < 0.5f, "peak meters read dBFS");
+    require(std::abs(left.vu + 23.0f) < 0.5f, "the VU needle follows the RMS level");
+    require(AudioVisual::correlation(*frame) > 0.99f, "identical channels are fully correlated");
+    {
+        AudioVisualFeed inverted;
+        inverted.prepare(48000.0);
+        std::vector<float> negative(sine.size());
+        for (size_t i = 0; i < sine.size(); ++i) negative[i] = -sine[i];
+        inverted.process(sine.data(), negative.data(), (int)sine.size());
+        require(AudioVisual::correlation(*inverted.snapshot()) < -0.99f, "inverted channels are anti-correlated");
+    }
+    // Spectrum: the 1 kHz sine peaks at 1 kHz, at its level, for every FFT size.
+    for (const int order : { 10, 11, 12 })
+    {
+        constexpr int points = 301; // 20 Hz .. 20 kHz on a log axis: 1 kHz sits at index 170.
+        const auto db = AudioVisual::spectrum(*frame, order, 0.5f, 0.0f, points);
+        const auto peak = (int)(std::max_element(db.begin(), db.end()) - db.begin());
+        require(std::abs(peak - 170) <= 2, "the spectrum is logarithmic and finds 1 kHz");
+        require(std::abs(db[(size_t)peak] + 20.0f) < 1.5f, "the spectrum reads the sine's level");
+        require(db[100] < -60.0f, "the spectrum is quiet away from the tone");
     }
     auto noAudio = look; noAudio.effects.scAmount = 1.0f;
     context.audio = nullptr;

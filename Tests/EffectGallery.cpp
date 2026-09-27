@@ -55,7 +55,17 @@ std::vector<Effect> effects()
         { "small", "Small text", [](LookParams& p) { p.textSize = 40.0f; } },
         { "nowrap", "Auto wrap off", [](LookParams& p) { p.effects.autoWrap = 0.0f; } },
         { "grad", "Gradient", [](LookParams& p) { p.effects.gradientAmount = 0.8f; p.effects.gradientHue = 200.0f; } },
-        { "viz", "Audio viz", [](LookParams& p) { p.effects.scAmount = 0.8f; p.effects.wfAmount = 0.8f; p.effects.luAmount = 0.6f; } },
+        { "viz", "Audio viz", [](LookParams& p) { p.effects.scAmount = 0.8f; p.effects.wfAmount = 0.8f; } },
+        { "meters", "Level meters", [](LookParams& p) { p.effects.vmAmount = 1.0f; } },
+        { "metergrad", "Meters: gradient", [](LookParams& p) { p.effects.vmAmount = 1.0f; p.effects.vmStyle = 1.0f; } },
+        { "meterbg", "Meters: background", [](LookParams& p) { p.effects.vmAmount = 1.0f; p.effects.vmStyle = 2.0f; } },
+        { "vu", "VU meter", [](LookParams& p) { p.effects.vuAmount = 1.0f; } },
+        { "dial", "Loudness dial", [](LookParams& p) { p.effects.luAmount = 1.0f; p.effects.luX = 0.6f; } },
+        { "spectrum", "Spectrum", [](LookParams& p) { p.effects.spAmount = 1.0f; } },
+        { "stereo", "Stereometer", [](LookParams& p) { p.effects.stAmount = 1.0f; p.effects.stX = -0.6f; } },
+        { "lightbg", "Light background", [](LookParams& p) { p.effects.backgroundValue = 0.95f; p.effects.backgroundHue = 40.0f;
+                                                             p.effects.backgroundSaturation = 0.1f; p.effects.foregroundValue = 0.08f; } },
+        { "lissajous", "Stereometer XY", [](LookParams& p) { p.effects.stAmount = 1.0f; p.effects.stMode = 1.0f; p.effects.stX = -0.6f; } },
     };
 }
 

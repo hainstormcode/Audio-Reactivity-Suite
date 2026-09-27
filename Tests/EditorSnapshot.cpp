@@ -46,7 +46,7 @@ int main(int argc, char* argv[])
     const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
     // Scenario -> Design page, in LookPage order; "stack" (or "creative") is the look stack.
     const juce::StringArray pageScenarios { "quick", "design", "melisma", "decode", "ransom", "living", "palette",
-                                            "ink", "paper", "audioviz", "light", "crt", "prism", "scene", "camera",
+                                            "ink", "paper", "audioviz", "meters", "vu", "dial", "spectrum", "stereo", "light", "crt", "prism", "scene", "camera",
                                             "frame", "grade", "react", "beat", "repetition" };
     const int designPage = scenario == "creative" || scenario == "stack" ? DesignPanel::stackPageId - 1
                                                                          : pageScenarios.indexOf(scenario);

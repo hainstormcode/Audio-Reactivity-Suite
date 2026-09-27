@@ -12,15 +12,20 @@
 struct AudioVisualFrame
 {
     std::vector<float> left, right; // Most recent samples, oldest first.
-    struct Column { float peak = 0, low = 0, mid = 0, high = 0; };
+    // Per 10 ms: mono peak and band RMS (waveform), and each channel's peak
+    // and RMS (meters).
+    struct Column { float peak = 0, low = 0, mid = 0, high = 0, peakL = 0, peakR = 0, rmsL = 0, rmsR = 0; };
     std::vector<Column> columns;    // 100 per second, oldest first.
+    double sampleRate = 44100.0;
     float momentary = -70.0f, shortTerm = -70.0f, integrated = -70.0f; // LUFS (BS.1770)
 };
 
 class AudioVisualFeed
 {
 public:
-    static constexpr int scopeSamples = 2048;
+    // Recent samples kept for the scope, spectrum (up to 4096-point FFTs,
+    // several windows back for smoothing) and stereometer.
+    static constexpr int scopeSamples = 16384;
     static constexpr int maxColumns = 1000; // 10 s
 
     void prepare(double sampleRate);
@@ -61,9 +66,26 @@ private:
 
 namespace AudioVisual
 {
-// True when any visualization is visible in this look.
-bool active(const CreativeEffects& e);
+// Which visualizations to draw: the whole set (materials paint them all),
+// the tube's own traces (scope, waveform: curved, vignetted, glowing with
+// the CRT), or the on-screen overlay (meters, dials, spectrum, stereometer:
+// flat over the frame, so the tube's edge falloff never dims them).
+enum class Layer { all, tube, overlay };
+// True when any visualization is visible in this look (in that layer).
+bool active(const CreativeEffects& e, Layer layer = Layer::all);
 // Draws the visualizations into the lyric light layer (behind the text).
+// `time` animates the hologram shimmer (seconds, deterministic).
 void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,
-          const AudioVisualFrame& frame, float alpha);
+          const AudioVisualFrame& frame, float alpha, double time = 0.0, Layer layer = Layer::all);
+
+// Spectrum in dB (0 dB = a full-scale sine) at `points` log-spaced
+// frequencies from 20 Hz to 20 kHz, averaged over recent windows by
+// `smoothing` (0-1) and tilted by `tilt` dB per octave around 1 kHz.
+std::vector<float> spectrum(const AudioVisualFrame& frame, int fftOrder, float smoothing, float tilt, int points);
+// Channel level in dBFS from the columns: peak meter with a 24 dB/s fall,
+// the highest peak of the last 1.5 s, and the needle of a VU meter.
+struct ChannelLevels { float peak = -120.0f, hold = -120.0f, vu = -120.0f; };
+ChannelLevels levels(const AudioVisualFrame& frame, bool right);
+// Correlation of left and right over the most recent samples (-1..1; 1 mono).
+float correlation(const AudioVisualFrame& frame, int samples = 4096);
 }

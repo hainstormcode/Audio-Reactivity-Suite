@@ -155,6 +155,9 @@ void LookFrame::resolveLook(const LookParams& lookParams, const juce::String& cu
     params = lookParams;
     LookModifiers::applyMacros(params);
     applyBypass(params);
+    // Type is sized to the frame's shorter side: a vertical frame keeps the
+    // type size of a widescreen frame of the same width.
+    if (width < height) params.textSize *= (float)width / (float)height;
     // Rows and fit come from the look before per-frame modifiers, so beat or
     // repetition size pulses still pulse (and never reflow the rows). The
     // fitted size goes in first, so a pulse is not lost to the size

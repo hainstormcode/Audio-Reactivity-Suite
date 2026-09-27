@@ -296,7 +296,9 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         setTimingArmed(false);
         showExportPanel = true;
         exportPanel.setExportData(processor.getCurrentLook(), processor.getAudioSampleRate());
+        exportPanel.setFrameFormat(frameFormat());
         exportPanel.setProcessor(&processor);
+        updateExportChecklist();
         resized();
         repaint();
     };
@@ -452,6 +454,13 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         processor.getAPVTS().state.setProperty("auto_quality", autoQualityButton.getToggleState(), nullptr);
         updatePreviewQuality();
     };
+    addAndMakeVisible(safeArea);
+    addAndMakeVisible(formatButton);
+    formatButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    formatButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    formatButton.setTooltip("Frame: the video's shape (16:9, 9:16 vertical, 1:1, 4:5) and platform safe areas. Export sizes follow it.");
+    formatButton.onClick = [this] { showFormatMenu(); };
+    formatButton.setButtonText(FrameFormats::shortName(frameFormat()));
     addAndMakeVisible(costMeter);
     costMeter.onShowPart = [this](int part)
     {
@@ -873,7 +882,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
         : juce::String("Preview");
     drawSectionTitle(g, regions.previewCard, previewTitle,
                      regions.previewCard.getWidth() >= 560 ? stageDetail : juce::String{},
-                     regions.previewCard.getWidth() >= 640 ? 444 : 302);
+                     regions.previewCard.getWidth() >= 640 ? 498 : 356);
     if (!regions.compact)
         drawSectionTitle(g, regions.inspectorCard, showGallery ? "Looks" : "Design");
     drawSectionTitle(g, regions.timelineCard, "Timeline",
@@ -945,7 +954,9 @@ void LyricVSTAudioProcessorEditor::resized()
     {
         updatePreviewVisibility();
         fullscreenButton.setVisible(true);
-        lyricPreview.setBounds(fitSixteenByNine(bounds.reduced(24, 54)));
+        lyricPreview.setBounds(FrameFormats::fit(bounds.reduced(24, 54), frameFormat()));
+        safeArea.setBounds(lyricPreview.getBounds());
+        safeArea.setVisible(showSafeAreas());
         previewWelcome.setBounds(lyricPreview.getBounds());
         hoverHelp.setBounds(24, getHeight() - 50, getWidth() - 48, 44);
         fullscreenButton.setBounds(bounds.getWidth() - 112, 14, 96, 32);
@@ -955,6 +966,7 @@ void LyricVSTAudioProcessorEditor::resized()
         for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton })
             button->setVisible(false);
         costMeter.setVisible(false);
+        formatButton.setVisible(false);
         galleryViewport.setVisible(false);
         statusLabel.setVisible(false);
         clearTimingButton.setVisible(false);
@@ -981,6 +993,7 @@ void LyricVSTAudioProcessorEditor::resized()
         for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton })
             button->setVisible(false);
         costMeter.setVisible(false);
+        formatButton.setVisible(false);
         galleryViewport.setVisible(false);
         statusLabel.setVisible(false);
         exportButton.setVisible(false);
@@ -994,6 +1007,7 @@ void LyricVSTAudioProcessorEditor::resized()
         timelineZoomOutButton.setVisible(false);
         timelineFitButton.setVisible(false);
         timelineZoomInButton.setVisible(false);
+        safeArea.setVisible(false);
         exportPanel.setVisible(true);
         exportPanel.setBounds(bounds);
         return;
@@ -1004,7 +1018,7 @@ void LyricVSTAudioProcessorEditor::resized()
     timeline.setVisible(true);
     settingsViewport.setVisible(!regions.inspectorCard.isEmpty() && !showGallery);
     galleryViewport.setVisible(!regions.inspectorCard.isEmpty() && showGallery);
-    for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton })
+    for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton, &formatButton })
         button->setVisible(true);
     looksButton.setToggleState(showGallery, juce::dontSendNotification);
     statusLabel.setVisible(true);
@@ -1056,6 +1070,8 @@ void LyricVSTAudioProcessorEditor::resized()
     // The cost meter needs room left of the title and transport time.
     const bool roomForCost = regions.previewCard.getWidth() >= 640;
     costMeter.setVisible(roomForCost);
+    previewHeader.removeFromRight(6);
+    formatButton.setBounds(previewHeader.removeFromRight(48));
     previewHeader.removeFromRight(8);
     costMeter.setBounds(previewHeader.removeFromRight(118));
 
@@ -1076,9 +1092,13 @@ void LyricVSTAudioProcessorEditor::resized()
     auto meterBounds = previewContent.removeFromBottom(22);
     hoverHelp.setBounds(previewContent.removeFromBottom(46));
     previewContent.removeFromBottom(7);
-    const auto stageBounds = fitSixteenByNine(previewContent);
+    const auto stageBounds = FrameFormats::fit(previewContent, frameFormat());
     lyricPreview.setBounds(stageBounds);
     previewWelcome.setBounds(stageBounds);
+    safeArea.format = frameFormat();
+    safeArea.setBounds(stageBounds);
+    safeArea.setVisible(showSafeAreas() && lyricPreview.isVisible());
+    safeArea.toFront(false);
     audioMeters.setBounds(meterBounds.withSizeKeepingCentre(stageBounds.getWidth(), meterBounds.getHeight()));
 
     if (!regions.scriptCard.isEmpty())
@@ -1118,6 +1138,7 @@ void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
     const bool unobstructed = !showExportPanel && presetOverlay == nullptr;
     lyricPreview.setVisible(unobstructed && !empty);
     previewWelcome.setVisible(unobstructed && empty);
+    safeArea.setVisible(unobstructed && !empty && showSafeAreas() && !showExportPanel);
     hoverHelp.setVisible(unobstructed);
 }
 
@@ -1251,6 +1272,12 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             historyPanel->refresh();
         historyButton.setButtonText(history.canUndo() ? "History (" + juce::String(history.getPosition()) + ")" : "History");
         costMeter.setCost(lyricPreview.getLastCost(), lyricPreview.getRenderScale());
+        // A project load can change the frame while the editor is open.
+        if (formatButton.getButtonText() != FrameFormats::shortName(frameFormat()))
+        {
+            formatButton.setButtonText(FrameFormats::shortName(frameFormat()));
+            resized();
+        }
         // Arrangement lanes: snapshot rows, the DAW's Blend as it plays, heard vocals.
         juce::StringArray names;
         for (const auto& slot : bank->slots) names.add(slot.name);
@@ -1316,7 +1343,10 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     // the DAW bounce begins, parameter automation is sampled per audio block
     // directly by the processor.
     if (showExportPanel)
+    {
         exportPanel.updateLook(processor.getCurrentLook());
+        updateExportChecklist();
+    }
 
     // Timing shortcuts are intentionally scoped to an explicit timing mode.
     // This prevents changing a menu/slider with an arrow key from recording a
@@ -2240,4 +2270,124 @@ void LyricVSTAudioProcessorEditor::confirmClearTiming()
                 safeThis->statusLabel.setText("All timing cleared", juce::dontSendNotification);
             }
         }));
+}
+
+// --- Frame format and safe areas ----------------------------------------------------------------
+
+void SafeAreaOverlay::paint(juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    const auto safe = FrameFormats::safeArea(format);
+    const juce::Rectangle<float> inner(bounds.getX() + safe.getX() * bounds.getWidth(), bounds.getY() + safe.getY() * bounds.getHeight(),
+                                       safe.getWidth() * bounds.getWidth(), safe.getHeight() * bounds.getHeight());
+    juce::Path outside;
+    outside.addRectangle(bounds);
+    outside.addRectangle(inner);
+    outside.setUsingNonZeroWinding(false);
+    g.setColour(juce::Colours::black.withAlpha(0.32f));
+    g.fillPath(outside);
+    juce::Path border;
+    border.addRectangle(inner);
+    const float dashes[] { 5.0f, 4.0f };
+    juce::Path dashed;
+    juce::PathStrokeType(1.0f).createDashedStroke(dashed, border, dashes, 2);
+    g.setColour(LyricTheme::warning.withAlpha(0.8f));
+    g.fillPath(dashed);
+    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    g.drawText(FrameFormats::safeAreaName(format).toUpperCase(), inner.reduced(6.0f, 4.0f).removeFromTop(14.0f),
+               juce::Justification::topLeft, true);
+}
+
+FrameFormat LyricVSTAudioProcessorEditor::frameFormat() const
+{
+    return FrameFormats::fromIndex((int)processor.getAPVTS().state.getProperty("frame_format", 0));
+}
+
+bool LyricVSTAudioProcessorEditor::showSafeAreas() const
+{
+    return (bool)processor.getAPVTS().state.getProperty("safe_areas", false);
+}
+
+void LyricVSTAudioProcessorEditor::showFormatMenu()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&lookAndFeel);
+    menu.addSectionHeader("Frame");
+    for (int i = 0; i < FrameFormats::count; ++i)
+        menu.addItem(1 + i, FrameFormats::description(FrameFormats::fromIndex(i)), true, frameFormat() == FrameFormats::fromIndex(i));
+    menu.addSeparator();
+    menu.addItem(10, "Show safe areas", true, showSafeAreas());
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&formatButton), [safe](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        auto& state = safe->processor.getAPVTS().state;
+        if (choice >= 1 && choice <= FrameFormats::count)
+        {
+            state.setProperty("frame_format", choice - 1, nullptr);
+            safe->formatButton.setButtonText(FrameFormats::shortName(safe->frameFormat()));
+            safe->exportPanel.setFrameFormat(safe->frameFormat());
+            safe->hoverHelp.showNotice(juce::String("Frame: ") + FrameFormats::description(safe->frameFormat())
+                                       + ". Export sizes follow it; type is sized to the shorter side.");
+        }
+        else if (choice == 10)
+            state.setProperty("safe_areas", !safe->showSafeAreas(), nullptr);
+        safe->resized();
+        safe->repaint();
+    });
+}
+
+void LyricVSTAudioProcessorEditor::updateExportChecklist()
+{
+    std::vector<ExportPanel::ChecklistItem> items;
+    const auto& events = processor.getLyricManager().getEvents();
+    int timed = 0, hard = 0;
+    double end = 0.0;
+    for (const auto& event : events)
+    {
+        if (event.startTime < 0.0) continue;
+        ++timed;
+        hard += isHardToRead(event) ? 1 : 0;
+        end = juce::jmax(end, event.startTime + (event.duration > 0.0 ? event.duration : 2.0));
+    }
+    using Level = ExportPanel::ChecklistItem::Level;
+    if (events.empty()) items.push_back({ "The script is empty: add lyrics first", Level::warning });
+    else if (timed < (int)events.size())
+        items.push_back({ juce::String((int)events.size() - timed) + " of " + juce::String((int)events.size())
+                          + " lines are not timed and will not appear", Level::warning });
+    else items.push_back({ "All " + juce::String(timed) + " lines are timed", Level::ok });
+    if (hard > 0) items.push_back({ juce::String(hard) + (hard == 1 ? " line goes" : " lines go")
+                                    + " by too fast to read (marked ! in the script)", Level::warning });
+    else if (timed > 0) items.push_back({ "Every line stays on screen long enough to read", Level::ok });
+
+    const auto settings = exportPanel.getSettings();
+    items.push_back({ juce::String(FrameFormats::description(frameFormat())) + " at " + juce::String(settings.width) + " x "
+                      + juce::String(settings.height) + ", " + juce::String(settings.fps) + " fps", Level::info });
+    if (end > 0.0)
+    {
+        const int seconds = juce::roundToInt(end);
+        items.push_back({ "The lyrics end at " + juce::String(seconds / 60) + ":" + juce::String(seconds % 60).paddedLeft('0', 2)
+                          + ": bounce at least that far (about " + juce::String(juce::roundToInt(end * settings.fps)) + " frames)",
+                          Level::info });
+    }
+    // Render estimate from the preview's own frames, scaled to the export size.
+    const auto cost = lyricPreview.getLastCost();
+    const float quality = juce::jmax(0.05f, lyricPreview.getRenderScale());
+    const double previewPixels = (double)lyricPreview.getWidth() * quality * (double)lyricPreview.getHeight() * quality;
+    if (cost.looks > 0 && previewPixels > 1000.0)
+    {
+        const double frameMs = cost.totalMs() * ((double)settings.width * settings.height / previewPixels);
+        const double threadGain = juce::jmax(1.0, (double)settings.renderThreads / 4.0);
+        const double realTime = frameMs / threadGain * settings.fps / 1000.0;
+        items.push_back({ "Estimated render: about " + juce::String(realTime < 1.0 ? juce::String(realTime, 1) : juce::String(juce::roundToInt(realTime)))
+                          + "x the song's length" + (realTime > 3.0 ? " (a heavy look: lower the size or frame rate to speed up)" : ""),
+                          realTime > 3.0 ? Level::warning : Level::info });
+    }
+    const auto bank = processor.getBlendBank();
+    if (bank->slots.size() >= 2)
+        items.push_back({ processor.getLyricManager().isFollowingBlendLane()
+                              ? "Blend follows the lane drawn on lyricVST's timeline"
+                              : "Blend follows your DAW's automation: write it before bouncing", Level::info });
+    items.push_back({ "Then bounce the song offline in your DAW: the video renders during the bounce", Level::info });
+    exportPanel.setChecklist(std::move(items));
 }

@@ -9,6 +9,8 @@
 #include "../Source/LookHistory.h"
 #include "../Source/LookLibrary.h"
 #include "../Source/RenderCost.h"
+#include "../Source/PaletteTools.h"
+#include "../Source/FrameFormats.h"
 #include "../Source/AudioVisual.h"
 #include <array>
 #include <cmath>
@@ -744,6 +746,67 @@ void checkScriptHelpers()
             "a split shares its time by length and marks follow their words");
 }
 
+void checkPaletteToolsAndFormats()
+{
+    // Album art: mostly navy, an orange patch and a little white.
+    juce::Image art(juce::Image::RGB, 100, 100, true);
+    {
+        juce::Graphics g(art);
+        g.fillAll(juce::Colour(0xff14204a));
+        g.setColour(juce::Colour(0xfff08a24));
+        g.fillRect(10, 10, 45, 45);
+        g.setColour(juce::Colours::white);
+        g.fillRect(70, 70, 22, 22);
+    }
+    const auto fromArt = PaletteTools::fromImage(art);
+    require(fromArt.backgroundValue < 0.4f && std::abs(fromArt.backgroundHue - 228.0f) < 20.0f,
+            "the image's main colour becomes the background");
+    require(fromArt.contrast() >= 4.5f, "a palette from an image keeps the words readable");
+    for (const auto& start : { PaletteTools::Palette { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f },
+                               PaletteTools::Palette { 30.0f, 0.8f, 0.9f, 40.0f, 0.1f, 0.95f },
+                               PaletteTools::Palette { 200.0f, 0.1f, 0.5f, 300.0f, 0.7f, 0.5f } })
+        for (int h = 0; h < 4; ++h)
+        {
+            const auto result = PaletteTools::harmony(start, (PaletteTools::Harmony)h);
+            require(result.contrast() >= 4.5f, std::string("harmony stays readable: ") + PaletteTools::harmonyName((PaletteTools::Harmony)h));
+        }
+    const auto complementary = PaletteTools::harmony({ 0.0f, 0.0f, 1.0f, 40.0f, 0.6f, 0.2f }, PaletteTools::Harmony::complementary);
+    require(std::abs(complementary.textHue - 220.0f) < 0.5f, "complementary words sit opposite the background hue");
+
+    for (int f = 0; f < FrameFormats::count; ++f)
+    {
+        const auto format = FrameFormats::fromIndex(f);
+        const auto fitted = FrameFormats::fit({ 0, 0, 1000, 700 }, format);
+        require(std::abs((double)fitted.getWidth() / fitted.getHeight() - FrameFormats::aspect(format)) < 0.02,
+                std::string("the preview takes the frame's shape: ") + FrameFormats::shortName(format));
+        for (const auto& size : FrameFormats::exportSizes(format))
+            require(std::abs((double)size.width / size.height - FrameFormats::aspect(format)) < 0.01 && size.width % 2 == 0
+                        && size.height % 2 == 0,
+                    std::string("export sizes match the frame: ") + size.label);
+    }
+
+    // Vertical frames size type to their width, like a widescreen frame of that width.
+    auto look = cleanParams();
+    look.textSize = 120.0f;
+    look.effects.autoWrap = 0.0f;
+    const auto inkHeight = [&](int width, int height)
+    {
+        juce::Image image(juce::Image::ARGB, width, height, true);
+        {
+            juce::Graphics g(image);
+            FrameRenderer::render(g, width, height, 1.25, "Hi", look, 0.0f, 0.0f, 0.0f, 1.0f, 1, false);
+        }
+        int top = height, bottom = -1;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                if (image.getPixelAt(x, y).getBrightness() > 0.5f) { top = juce::jmin(top, y); bottom = juce::jmax(bottom, y); }
+        return bottom - top;
+    };
+    const int landscape = inkHeight(640, 360), portrait = inkHeight(360, 640);
+    require(landscape > 10 && std::abs(portrait - landscape) <= juce::jmax(3, landscape / 10),
+            "type in a vertical frame matches a widescreen frame of the same width");
+}
+
 void checkRenderCost()
 {
     auto look = cleanParams();
@@ -1349,6 +1412,7 @@ int main(int argc, char* argv[])
     checkLookLibrary();
     checkRenderCost();
     checkScriptHelpers();
+    checkPaletteToolsAndFormats();
     checkWatercolor(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();

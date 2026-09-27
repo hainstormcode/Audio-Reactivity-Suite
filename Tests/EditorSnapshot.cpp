@@ -149,6 +149,15 @@ int main(int argc, char* argv[])
             if (scenario == "blend-transition" && bar->onTransitionHover) bar->onTransitionHover(1);
             editor.timerCallback();
         }
+    if (scenario.startsWith("vertical"))
+    {
+        processor.getAPVTS().state.setProperty("frame_format", 1, nullptr);
+        processor.getAPVTS().state.setProperty("safe_areas", true, nullptr);
+        editor.resized();
+        if (scenario == "vertical-export")
+            if (auto* button = findButton(editor, "Export video")) button->onClick();
+        editor.timerCallback();
+    }
     if (scenario == "arrangement")
     {
         // Sections from repeats, a snapshot per section on the Blend lane, two drops.

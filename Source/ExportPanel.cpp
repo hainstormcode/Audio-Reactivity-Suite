@@ -9,6 +9,7 @@ struct ExportLayout
     juce::Rectangle<int> header;
     juce::Rectangle<int> workflow;
     juce::Rectangle<int> settings;
+    juce::Rectangle<int> checklist; // Beside the settings when there is room.
     juce::Rectangle<int> footer;
     bool compact = false;
 };
@@ -32,6 +33,11 @@ ExportLayout makeExportLayout(juce::Rectangle<int> bounds)
     remaining.removeFromTop(gap);
     result.footer = remaining.removeFromBottom(result.compact ? 44 : 46);
     remaining.removeFromBottom(gap);
+    if (remaining.getWidth() >= 860)
+    {
+        result.checklist = remaining.removeFromRight(juce::jmin(340, remaining.getWidth() / 3));
+        remaining.removeFromRight(gap);
+    }
     result.settings = remaining;
     return result;
 }
@@ -128,10 +134,8 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
 
     configureCombo(resolutionBox);
     resolutionBox.setTitle("Video resolution");
-    resolutionBox.addItem("HD 720p  -  1280 x 720", 1);
-    resolutionBox.addItem("Full HD  -  1920 x 1080", 2);
-    resolutionBox.addItem("QHD  -  2560 x 1440", 3);
-    resolutionBox.addItem("4K UHD  -  3840 x 2160", 4);
+    for (const auto& size : FrameFormats::exportSizes(FrameFormat::landscape))
+        resolutionBox.addItem(size.label, resolutionBox.getNumItems() + 1);
     resolutionBox.addItem("Custom", 5);
     resolutionBox.setSelectedId(2, juce::dontSendNotification);
     resolutionBox.setTooltip("Choose the exported video size. Full HD is a useful starting point for most lyric videos.");
@@ -234,6 +238,16 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         }
     };
 
+    addChildComponent(playButton);
+    playButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+    playButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    playButton.setTooltip("Open the finished video in your video player");
+    playButton.onClick = [this]
+    {
+        const juce::File output(completedOutputPath);
+        if (output.existsAsFile()) output.startAsProcess();
+    };
+
     addAndMakeVisible(showInFinderButton);
     showInFinderButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
     showInFinderButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
@@ -332,6 +346,40 @@ void ExportPanel::paint(juce::Graphics& g)
     };
     drawSurface(layout.workflow);
     drawSurface(layout.settings);
+    if (!layout.checklist.isEmpty())
+    {
+        drawSurface(layout.checklist);
+        auto area = layout.checklist.reduced(18, 0);
+        auto title = area.removeFromTop(layout.compact ? 43 : 48);
+        g.setColour(LyricTheme::text);
+        g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+        g.drawText("Before you bounce", title, juce::Justification::centredLeft, false);
+        g.setColour(LyricTheme::borderSoft);
+        g.drawHorizontalLine(title.getBottom(), (float)title.getX(), (float)title.getRight());
+        area.removeFromTop(10);
+        for (const auto& item : checklist)
+        {
+            const juce::Font font(juce::FontOptions(11.5f));
+            juce::GlyphArrangement glyphs;
+            glyphs.addJustifiedText(font, item.text, 0.0f, 0.0f, (float)area.getWidth() - 22.0f, juce::Justification::topLeft);
+            const int lines = juce::jmax(1, juce::roundToInt(glyphs.getBoundingBox(0, -1, true).getHeight() / font.getHeight()));
+            auto row = area.removeFromTop(lines * 15 + 9);
+            if (row.getBottom() > layout.checklist.getBottom() - 8) break;
+            const auto icon = juce::Rectangle<float>(12.0f, 12.0f).withPosition((float)row.getX(), (float)row.getY() + 1.5f);
+            const auto colour = item.level == ChecklistItem::Level::ok ? LyricTheme::success
+                              : item.level == ChecklistItem::Level::warning ? LyricTheme::warning : LyricTheme::subtle;
+            g.setColour(colour.withAlpha(0.2f));
+            g.fillEllipse(icon);
+            g.setColour(colour);
+            g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+            g.drawText(item.level == ChecklistItem::Level::ok ? juce::String::charToString(0x2713)
+                       : item.level == ChecklistItem::Level::warning ? juce::String("!") : juce::String("i"),
+                       icon, juce::Justification::centred, false);
+            g.setColour(item.level == ChecklistItem::Level::warning ? LyricTheme::text : LyricTheme::muted);
+            g.setFont(font);
+            g.drawFittedText(item.text, row.withTrimmedLeft(20), juce::Justification::topLeft, lines, 1.0f);
+        }
+    }
 
     const auto stepState = getStepState(displayedState);
     const auto workflow = layout.workflow.reduced(layout.compact ? 18 : 24, 0);
@@ -526,6 +574,7 @@ void ExportPanel::resized()
     }
 
     qualityHint.setBounds(settings.removeFromTop(juce::jmin(42, settings.getHeight())).reduced(2, 2));
+    updateHint();
 
     auto footer = layout.footer;
     backButton.setBounds(footer.removeFromLeft(layout.compact ? 126 : 136));
@@ -536,28 +585,22 @@ void ExportPanel::resized()
     {
         footer.removeFromRight(8);
         showInFinderButton.setBounds(footer.removeFromRight(layout.compact ? 122 : 136));
+        footer.removeFromRight(8);
+        playButton.setBounds(footer.removeFromRight(layout.compact ? 104 : 116));
     }
     else
     {
         showInFinderButton.setBounds({});
+        playButton.setBounds({});
     }
 }
 
 void ExportPanel::updateSettingsSummary()
 {
-    juce::String size;
-    switch (resolutionBox.getSelectedId())
-    {
-        case 1: size = "1280 x 720"; break;
-        case 3: size = "2560 x 1440"; break;
-        case 4: size = "3840 x 2160"; break;
-        case 5:
-            size = customWidth.getText().trim() + " x " + customHeight.getText().trim();
-            break;
-        default: size = "1920 x 1080"; break;
-    }
-    const int fps = fpsBox.getSelectedId() == 1 ? 24 : fpsBox.getSelectedId() == 3 ? 60 : 30;
-    settingsSummary.setText(size + "  /  " + juce::String(fps) + " fps", juce::dontSendNotification);
+    const auto settings = collectSettings();
+    settingsSummary.setText(juce::String(FrameFormats::shortName(frameFormat)) + "  /  " + juce::String(settings.width)
+                            + " x " + juce::String(settings.height) + "  /  " + juce::String(settings.fps) + " fps",
+                            juce::dontSendNotification);
 }
 
 void ExportPanel::armExport()
@@ -747,6 +790,7 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
     if (showInFinderButton.isVisible() != canReveal)
     {
         showInFinderButton.setVisible(canReveal);
+        playButton.setVisible(canReveal);
         resized();
     }
 
@@ -773,16 +817,18 @@ VideoExporter::ExportSettings ExportPanel::collectSettings() const
                  : fpsBox.getSelectedId() == 3 ? 60 : 30;
     settings.bitrate = (int)std::lround(bitrateSlider.getValue() * 1000000.0);
 
-    switch (resolutionBox.getSelectedId())
+    const auto sizes = FrameFormats::exportSizes(frameFormat);
+    const int selected = resolutionBox.getSelectedId();
+    if (selected == 5)
     {
-        case 1: settings.width = 1280; settings.height = 720; break;
-        case 3: settings.width = 2560; settings.height = 1440; break;
-        case 4: settings.width = 3840; settings.height = 2160; break;
-        case 5:
-            settings.width = juce::jlimit(64, 7680, customWidth.getText().getIntValue());
-            settings.height = juce::jlimit(64, 4320, customHeight.getText().getIntValue());
-            break;
-        default: settings.width = 1920; settings.height = 1080; break;
+        settings.width = juce::jlimit(64, 7680, customWidth.getText().getIntValue());
+        settings.height = juce::jlimit(64, 7680, customHeight.getText().getIntValue());
+    }
+    else
+    {
+        const auto& size = sizes[(size_t)juce::jlimit(0, (int)sizes.size() - 1, selected - 1)];
+        settings.width = size.width;
+        settings.height = size.height;
     }
 
     // YUV420 requires even dimensions.
@@ -824,4 +870,47 @@ juce::String ExportPanel::createTimestampedOutputPath(const juce::String& extens
     if (output.exists())
         output = output.getNonexistentSibling(true);
     return output.getFullPathName();
+}
+
+void ExportPanel::setFrameFormat(FrameFormat format)
+{
+    if (format == frameFormat && resolutionBox.getNumItems() > 0) return;
+    frameFormat = format;
+    const int selected = resolutionBox.getSelectedId();
+    resolutionBox.clear(juce::dontSendNotification);
+    for (const auto& size : FrameFormats::exportSizes(format))
+        resolutionBox.addItem(size.label, resolutionBox.getNumItems() + 1);
+    resolutionBox.addItem("Custom", 5);
+    resolutionBox.setSelectedId(selected > 0 ? selected : 2, juce::dontSendNotification);
+    if (selected == 5)
+    {
+        // A custom size keeps its area but takes the new shape.
+        const auto size = FrameFormats::exportSizes(format)[1];
+        customWidth.setText(juce::String(size.width), false);
+        customHeight.setText(juce::String(size.height), false);
+    }
+    resolutionBox.setTooltip(juce::String("Video size for ") + FrameFormats::description(format)
+                             + ". Change the frame from the preview's frame menu.");
+    updateSettingsSummary();
+    resized();
+    repaint();
+}
+
+void ExportPanel::setChecklist(std::vector<ChecklistItem> items)
+{
+    if (items == checklist) return;
+    checklist = std::move(items);
+    updateHint();
+    repaint();
+}
+
+void ExportPanel::updateHint()
+{
+    // Without room beside the settings, the warnings take the hint line.
+    juce::StringArray warnings;
+    for (const auto& item : checklist)
+        if (item.level == ChecklistItem::Level::warning) warnings.add(item.text);
+    qualityHint.setDefaultText(makeExportLayout(getLocalBounds()).checklist.isEmpty() && !warnings.isEmpty()
+                                   ? "Before you bounce: " + warnings.joinIntoString(". ")
+                                   : "Higher resolution and frame rate take longer to render. Preview quality does not affect export.");
 }

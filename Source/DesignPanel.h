@@ -3,6 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LookControls.h"
 #include "LookAdvice.h"
+#include "PaletteTools.h"
+#include <array>
 #include <map>
 #include <set>
 
@@ -108,6 +110,12 @@ private:
     juce::TextEditor search;
     juce::TextButton randomiseButton { "Randomise" }, varyButton { "Vary" };
     juce::TextButton compareButton { "Before / after" };
+    // Colour page: a palette from an image, and harmonies.
+    juce::TextButton fromImageButton { "Colours from an image..." };
+    std::array<juce::TextButton, 4> harmonyButtons;
+    std::unique_ptr<juce::FileChooser> imageChooser;
+    void applyPalette(const struct PaletteTools::Palette& palette, const juce::String& what);
+    void chooseImagePalette();
     std::set<LookStage> lockedStages;
     int soloPage = -1;
     bool comparing = false;
@@ -135,7 +143,7 @@ private:
     // Walks the visible content top to bottom; drives layout, painting and height.
     struct Layout
     {
-        std::function<void(juce::Rectangle<int>)> header, description, search, buttons, contrast, routes;
+        std::function<void(juce::Rectangle<int>)> header, description, search, buttons, contrast, palette, routes;
         std::function<void(StageHeader&, juce::Rectangle<int>)> stage;
         std::function<void(StackRow&, juce::Rectangle<int>)> stackRow;
         std::function<void(ResultRow&, juce::Rectangle<int>)> result;
@@ -152,6 +160,7 @@ private:
     static constexpr int backRowHeight = 34;
     static constexpr int descriptionHeight = 46;
     static constexpr int contrastHeight = 30;
+    static constexpr int paletteHeight = 62;
     static constexpr int sectionHeight = 24;
     static constexpr int rowHeight = 40;
     static constexpr int hintHeight = 16;

@@ -18,6 +18,7 @@
 #include "LookGallery.h"
 #include "LookHistory.h"
 #include "RenderCost.h"
+#include "FrameFormats.h"
 #include <optional>
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
@@ -52,6 +53,16 @@ private:
     float smoothedMs = 0.0f;
     float paintedLoad = -1.0f;
     static constexpr float budgetMs = 66.0f; // The preview animates at about 15 frames a second.
+};
+
+// Drawn over the preview: the platform-safe part of the frame, with the
+// rest dimmed.
+class SafeAreaOverlay final : public juce::Component
+{
+public:
+    SafeAreaOverlay() { setInterceptsMouseClicks(false, false); }
+    FrameFormat format = FrameFormat::landscape;
+    void paint(juce::Graphics& g) override;
 };
 
 class LyricVSTAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -174,6 +185,13 @@ private:
     // Auto: lower quality while something changes, full again when idle.
     juce::TextButton autoQualityButton { "Auto" };
     RenderCostMeter costMeter;
+    // The video's shape (preview, safe areas, export sizes).
+    juce::TextButton formatButton { "16:9" };
+    SafeAreaOverlay safeArea;
+    FrameFormat frameFormat() const;
+    bool showSafeAreas() const;
+    void showFormatMenu();
+    void updateExportChecklist();
     LookParams lastQualityLook;
     double lastQualityTime = -1.0, lastInteractionMs = 0.0;
     void updatePreviewQuality();

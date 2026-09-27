@@ -7,6 +7,7 @@
 #include "LyricRenderContext.h"
 #include "LyricTextEditor.h"
 #include "HoverHelp.h"
+#include "FrameFormats.h"
 
 #include <memory>
 
@@ -50,6 +51,21 @@ public:
 
     std::function<void()> onBack;
 
+    // Sizes follow the project's frame format.
+    void setFrameFormat(FrameFormat format);
+    VideoExporter::ExportSettings getSettings() const { return collectSettings(); }
+
+    // What to check before bouncing (lines timed, readable, frame, length,
+    // render estimate, Blend source), shown beside the settings.
+    struct ChecklistItem
+    {
+        enum class Level { ok, warning, info };
+        juce::String text;
+        Level level = Level::info;
+        bool operator==(const ChecklistItem&) const = default;
+    };
+    void setChecklist(std::vector<ChecklistItem> items);
+
 private:
     void timerCallback() override;
     // Progress is only polled while the panel is showing.
@@ -60,6 +76,7 @@ private:
     void updateStateDisplay(const VideoExporter::ExportProgress& progress);
     void setControlsEnabled(bool enabled);
     void updateSettingsSummary();
+    void updateHint();
     VideoExporter::ExportSettings collectSettings() const;
     juce::String getOutputPath() const;
     juce::String createTimestampedOutputPath(const juce::String& extension) const;
@@ -96,6 +113,9 @@ private:
     juce::TextButton backButton{"Back to editor"};
     juce::TextButton armButton{"Arm for DAW Export"};
     juce::TextButton showInFinderButton{"Show in Finder"};
+    juce::TextButton playButton{"Play video"};
+    FrameFormat frameFormat = FrameFormat::landscape;
+    std::vector<ChecklistItem> checklist;
 
     double progressValue = 0.0;
     ExportProgressBar progressBar;

@@ -328,6 +328,28 @@ DesignPanel::DesignPanel()
     compareButton.setTooltip("Hold to see the look without this page (hold the \\\\ key anywhere for the same)");
     compareButton.onStateChange = [this] { setComparing(compareButton.isDown()); };
 
+    fromImageButton.setTooltip("Take the background and word colours from a picture, such as the cover art; the words are kept readable");
+    fromImageButton.onClick = [this] { chooseImagePalette(); };
+    for (int i = 0; i < (int)harmonyButtons.size(); ++i)
+    {
+        auto& button = harmonyButtons[(size_t)i];
+        const auto harmony = (PaletteTools::Harmony)i;
+        button.setButtonText(PaletteTools::harmonyName(harmony));
+        button.setTooltip(juce::String(PaletteTools::harmonyName(harmony))
+                          + " colours: builds the other colour from the more colourful one, then keeps the words readable");
+        button.onClick = [this, harmony]
+        {
+            applyPalette(PaletteTools::harmony(PaletteTools::current([this](const juce::String& id) { return valueOf(id); }), harmony),
+                         juce::String(PaletteTools::harmonyName(harmony)) + " colours");
+        };
+    }
+    for (auto* button : { &fromImageButton, &harmonyButtons[0], &harmonyButtons[1], &harmonyButtons[2], &harmonyButtons[3] })
+    {
+        button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+        addChildComponent(button);
+    }
+
     audioRoutes = std::make_unique<AudioRoutesList>([this]
     {
         return activeAudioRoutes([this](const char* id) { return valueOf(id); });
@@ -635,6 +657,8 @@ void DesignPanel::updateVisibility()
     backButton->setVisible(!onStack());
     compareButton.setVisible(!onStack() && page() != LookPage::type && page() != LookPage::colour);
     audioRoutes->setVisible(!onStack() && page() == LookPage::audio);
+    fromImageButton.setVisible(!onStack() && page() == LookPage::colour);
+    for (auto& button : harmonyButtons) button.setVisible(!onStack() && page() == LookPage::colour);
     if (audioRoutes->isVisible()) audioRoutes->refresh();
     for (auto& row : rows)
     {
@@ -752,6 +776,8 @@ int DesignPanel::walk(const Layout& layout) const
     {
         if (layout.contrast) layout.contrast(full(contrastHeight).reduced(9, 2));
         y += contrastHeight;
+        if (layout.palette) layout.palette(full(paletteHeight).reduced(9, 3));
+        y += paletteHeight;
     }
     for (const auto& row : rows)
     {
@@ -800,6 +826,13 @@ void DesignPanel::resized()
         backButton->setBounds(r);
     };
     layout.routes = [this](juce::Rectangle<int> r) { audioRoutes->setBounds(r); };
+    layout.palette = [this](juce::Rectangle<int> r)
+    {
+        fromImageButton.setBounds(r.removeFromTop(26));
+        r.removeFromTop(4);
+        const int width = r.getWidth() / (int)harmonyButtons.size();
+        for (auto& button : harmonyButtons) button.setBounds(r.removeFromLeft(width).reduced(1, 0).withHeight(26));
+    };
     layout.control = [labelWidth](ControlRow& row, juce::Rectangle<int> r, const juce::String&)
     {
         row.label->setBounds(9, r.getY() + 6, labelWidth, 27);
@@ -1187,4 +1220,36 @@ void DesignPanel::timerCallback()
         stopTimer();
     }
     repaint();
+}
+
+// --- Palette tools ----------------------------------------------------------------------------
+
+void DesignPanel::applyPalette(const PaletteTools::Palette& palette, const juce::String& what)
+{
+    const auto values = palette.asArray();
+    const auto& ids = PaletteTools::Palette::ids();
+    for (size_t i = 0; i < ids.size(); ++i)
+        setControl(ids[i], values[i]);
+    if (onNotice) onNotice(what + ": contrast " + juce::String(palette.contrast(), 1) + ":1");
+    repaint();
+}
+
+void DesignPanel::chooseImagePalette()
+{
+    imageChooser = std::make_unique<juce::FileChooser>("Choose a picture for the colours",
+        juce::File::getSpecialLocation(juce::File::userPicturesDirectory), "*.png;*.jpg;*.jpeg;*.gif");
+    juce::Component::SafePointer<DesignPanel> safe(this);
+    imageChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe](const juce::FileChooser& chooser)
+        {
+            const auto file = chooser.getResult();
+            if (safe == nullptr || !file.existsAsFile()) return;
+            const auto image = juce::ImageFileFormat::loadFrom(file);
+            if (!image.isValid())
+            {
+                if (safe->onNotice) safe->onNotice("Could not read that picture");
+                return;
+            }
+            safe->applyPalette(PaletteTools::fromImage(image), "Colours from " + file.getFileName());
+        });
 }

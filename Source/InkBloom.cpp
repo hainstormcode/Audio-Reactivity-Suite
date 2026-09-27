@@ -83,7 +83,8 @@ std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float
     const float tooth = noise(x * 0.32f + 17.0f, y * 0.32f);
     const float grain = (fibre * 0.55f + tooth * 0.45f) * effects.inkPaper;
     const float cloud = noise(x * 0.009f, y * 0.009f) * effects.inkPaper;
-    auto colour = mixMaterial(palette.background, palette.foreground, grain * 0.035f + cloud * 0.012f);
+    const auto& paper = layers != nullptr && layers->hasPaper ? layers->paper : palette.background;
+    auto colour = mixMaterial(paper, palette.foreground, grain * 0.035f + cloud * 0.012f);
     auto deposit = [&](const std::array<float, 3>& dye, float density)
     {
         density = juce::jlimit(0.0f, 1.0f, density * opacity);

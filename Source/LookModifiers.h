@@ -94,7 +94,8 @@ inline const std::vector<Target>& targets()
 inline bool retired(const juce::String& id)
 {
     return id == "bg_brightness" || id == "liv_bloom"
-        || id == "layout_pose" || id == "signal_over_materials" || id == "ink_glow_stain"; // Style mix: now automatic.
+        || id == "layout_pose" || id == "signal_over_materials" || id == "ink_glow_stain" // Style mix: now automatic.
+        || id == "spectrum_influence"; // Fixed at 50% (see renderLookImage).
 }
 
 inline const Target* targetById(const char* id)

@@ -110,4 +110,8 @@ struct MaterialLayers
     std::array<float, 3> under {}, underSoft {}, underShadow {};
     std::array<float, 3> over {}, overSoft {}, overShadow {};
     bool hasUnder = false, hasOver = false;
+    // The bare paper here, when something tints it (Atmosphere > Gradient).
+    MaterialColour paper {};
+    bool hasPaper = false;
+    bool any() const { return hasUnder || hasOver || hasPaper; }
 };

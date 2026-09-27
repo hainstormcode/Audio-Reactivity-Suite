@@ -159,7 +159,10 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
     restoreBlendBank(entry->second.blend);
     auto restored = *getBlendBank();
     for (size_t i = 0; i < juce::jmin(restored.slots.size(), current->slots.size()); ++i)
+    {
         restored.slots[i].transition = current->slots[i].transition;
+        restored.slots[i].transitionAmount = current->slots[i].transitionAmount;
+    }
     restored.activeSlot = juce::jlimit(0, (int)restored.slots.size() - 1, current->activeSlot);
     publishBlendBank(std::move(restored));
 }

@@ -269,6 +269,17 @@ void checkMaterialCompatibility()
                 name + " vines grow while the line holds");
     }
 
+    for (const bool paper : { false, true })
+    {
+        auto material = cleanParams();
+        (paper ? material.effects.cutAmount : material.effects.inkAmount) = 1.0f;
+        material.effects.backgroundValue = 0.95f; material.effects.foregroundValue = 0.1f;
+        auto tinted = material;
+        tinted.effects.gradientAmount = 0.8f;
+        require(differentPixels(frame(material, 1.6), frame(tinted, 1.6)) > 1000,
+                std::string(paper ? "Cut-Paper" : "Watercolor") + " paper takes the Atmosphere gradient");
+    }
+
     // Both materials: the cutouts sit on a watercolor painting of themselves.
     auto both = cleanParams();
     both.effects.cutAmount = 1.0f;
@@ -777,6 +788,9 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
             // Paper glow is the exception: light paper lifts its cutouts
             // (a soft shadow) instead of glowing darker. Checked below.
             if (material == 2) dark.glow = dark.bloom = 0.0f;
+            // The gradient tints light paper rather than inverting (checked
+            // in checkMaterialCompatibility).
+            if (material != 0) dark.effects.gradientAmount = 0.0f;
             auto light = dark;
             light.effects.foregroundValue = 0.0f;
             light.effects.backgroundValue = 1.0f;

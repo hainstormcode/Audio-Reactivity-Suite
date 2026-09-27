@@ -198,7 +198,8 @@ private:
             else
             {
                 g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-                g.drawText(mode == PresetTransition::swipe ? ">" : "~", circle, juce::Justification::centred);
+                g.drawText(mode == PresetTransition::swipe ? ">" : mode == PresetTransition::tear ? "=" : "~",
+                           circle, juce::Justification::centred);
             }
         }
         PresetTransition mode;
@@ -208,6 +209,30 @@ private:
     void sync()
     {
         const auto bank = processor.getBlendBank();
+        // Only transition changes (e.g. dragging a transition's amount in its
+        // menu): update the nodes in place, keeping the menu's target alive.
+        const auto sameStructure = [&]
+        {
+            if (lastBank == nullptr || lastBank->slots.size() != bank->slots.size()
+                || lastBank->activeSlot != bank->activeSlot || dots.size() + 1 != bank->slots.size())
+                return false;
+            for (size_t i = 0; i < bank->slots.size(); ++i)
+                if (lastBank->slots[i].name != bank->slots[i].name) return false;
+            return true;
+        };
+        if (bank != lastBank && sameStructure())
+        {
+            lastBank = bank;
+            for (size_t i = 0; i < dots.size(); ++i)
+                if (dots[i]->mode != bank->slots[i].transition)
+                {
+                    dots[i]->mode = bank->slots[i].transition;
+                    dots[i]->setTooltip("Between slots " + juce::String((int)i + 1) + " and " + juce::String((int)i + 2)
+                                        + ": " + PresetBlend::transitionName(bank->slots[i].transition)
+                                        + ". Click to change the transition (not part of undo or automation).");
+                    dots[i]->repaint();
+                }
+        }
         if (bank != lastBank)
         {
             lastBank = bank;
@@ -258,14 +283,64 @@ private:
         }
     }
 
+    // A labelled slider inside the transition menu; edits apply live.
+    class AmountItem final : public juce::PopupMenu::CustomComponent
+    {
+    public:
+        AmountItem(const juce::String& name, float value, std::function<void(float)> onChange)
+            : juce::PopupMenu::CustomComponent(false)
+        {
+            label.setText(name, juce::dontSendNotification);
+            label.setFont(juce::FontOptions(12.0f));
+            label.setColour(juce::Label::textColourId, LyricTheme::text);
+            addAndMakeVisible(label);
+            slider.setSliderStyle(juce::Slider::LinearHorizontal);
+            slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 44, 20);
+            slider.setRange(0.0, 100.0, 1.0);
+            slider.setTextValueSuffix("%");
+            slider.setValue(value * 100.0, juce::dontSendNotification);
+            slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
+            slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
+            slider.onValueChange = [this, onChange] { onChange((float)slider.getValue() / 100.0f); };
+            addAndMakeVisible(slider);
+        }
+        void getIdealSize(int& w, int& h) override { w = 250; h = 30; }
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced(8, 3);
+            label.setBounds(area.removeFromLeft(96));
+            slider.setBounds(area);
+        }
+    private:
+        juce::Label label;
+        juce::Slider slider;
+    };
+
     void transitionMenu(size_t index)
     {
         juce::PopupMenu menu;
         menu.setLookAndFeel(&getLookAndFeel());
         const auto bank = processor.getBlendBank();
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i <= lastTransition; ++i)
             menu.addItem(i + 1, PresetBlend::transitionName((PresetTransition)i), true,
                          bank->slots[index].transition == (PresetTransition)i);
+        const auto mode = bank->slots[index].transition;
+        if (mode == PresetTransition::crt || mode == PresetTransition::tear)
+        {
+            menu.addSeparator();
+            const juce::Component::SafePointer<PresetBlendBar> self(this);
+            menu.addCustomItem(-1, std::make_unique<AmountItem>(
+                mode == PresetTransition::crt ? "Static opacity" : "Tear strength",
+                bank->slots[index].transitionAmount,
+                [self, index](float value)
+                {
+                    if (self == nullptr) return;
+                    auto edited = *self->processor.getBlendBank();
+                    if (index + 1 >= edited.slots.size()) return;
+                    edited.slots[index].transitionAmount = value;
+                    self->processor.setBlendBank(std::move(edited), false);
+                }), nullptr, "Transition amount");
+        }
         const juce::Component::SafePointer<PresetBlendBar> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(dots[index].get()),
             [safe, index](int choice)

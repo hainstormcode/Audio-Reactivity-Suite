@@ -28,7 +28,9 @@ int main(int argc, char* argv[])
                             "sensitivity", "shadow_brightness", "bg_brightness" })
         setParameter(id, 0.0f);
     setParameter("text_brightness", 1.0f);
-    setParameter("gradient_amount", 1.0f);
+    // Materials now take the gradient on their paper; the paper checks
+    // below measure the bare sheet.
+    setParameter("gradient_amount", materialTest ? 0.0f : 1.0f);
     setParameter("gradient_hue", 225.0f);
     setParameter("grade_saturation", 0.0f);
     setParameter("letterbox_amount", 0.2f);

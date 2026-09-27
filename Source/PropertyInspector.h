@@ -84,6 +84,10 @@ private:
     bool isBypassed(const juce::String& bypassId) const;
     void toggleBypass(const juce::String& bypassId);
     juce::AudioProcessorValueTreeState* parameters = nullptr;
+    // Audio response: the controls audio is moving right now.
+    std::unique_ptr<class AudioRoutesList> audioRoutes;
+    static constexpr int audioRoutesHeight = 168;
+    int audioRoutesTop() const;
     static constexpr int backRowHeight = 34;
     static constexpr int creativeRowHeight = 56;
 

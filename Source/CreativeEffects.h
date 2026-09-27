@@ -400,7 +400,7 @@ inline constexpr auto creativeEffectDefinitions = std::to_array<CreativeEffectDe
       "Stretch the held part of a word while the line is held. Timed cues only: a long cue on a short line is a held note.",
       0.0f, 1.0f, 0.0f, CreativeEffectUnit::percent, &CreativeEffects::melAmount },
     { "mel_onset", "Hold after", "mel_onset", CreativeEffectPage::melisma, "",
-      "Seconds after the held word is reached before it starts to stretch. When a word is reached is estimated from its place in the line: words arrive evenly and the last one gets the longest share.",
+      "Seconds after the held word is reached before it starts to stretch. The held word is taken to be reached 55% of the way through the line; earlier words arrive evenly before it.",
       0.05f, 2.0f, 0.4f, CreativeEffectUnit::seconds, &CreativeEffects::melOnset },
     { "mel_stretch", "Stretch", "mel_stretch", CreativeEffectPage::melisma, "",
       "How wide the held letters grow by the end of the line.",

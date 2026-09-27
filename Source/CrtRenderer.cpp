@@ -12,6 +12,7 @@
 #include <thread>
 #include <deque>
 #include <functional>
+#include <algorithm>
 
 static juce::String getFontName(int fontChoice)
 {
@@ -803,6 +804,55 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             g.drawImageAt(first, -displacement, 0);
             g.drawImageAt(second, width - displacement, 0);
         }
+        else if (segment.transition == PresetTransition::tear)
+        {
+            // Tape tear: the picture is torn into horizontal strips like a
+            // chewed VHS tape. Each strip flips to the next look at its own
+            // moment, and is dragged sideways, with a colour-fringed edge, as
+            // it passes through the tear. Strips come from fixed seeds and the
+            // Blend position alone, so seeking and export agree.
+            const float strength = juce::jlimit(0.0f, 1.0f, segment.amount);
+            const auto hash = [](uint32_t v) { v ^= v >> 16; v *= 0x7feb352dU; v ^= v >> 15;
+                                               v *= 0x846ca68bU; return v ^ (v >> 16); };
+            const auto unit = [&](uint32_t v) { return (float)(hash(v) & 0xffffU) / 65535.0f; };
+            // Strip boundaries on a 720-row reference, uneven heights.
+            std::vector<int> edges { 0 };
+            for (uint32_t k = 0; edges.back() < 720; ++k)
+                edges.push_back(edges.back() + 6 + (int)(unit(k * 31U + 7U) * 46.0f));
+            const juce::Image::BitmapData firstPixels(first, juce::Image::BitmapData::readOnly);
+            const juce::Image::BitmapData secondPixels(second, juce::Image::BitmapData::readOnly);
+            juce::Image torn(juce::Image::ARGB, width, height, true);
+            juce::Image::BitmapData pixels(torn, juce::Image::BitmapData::writeOnly);
+            runRowsParallel([&](int y)
+            {
+                const int referenceY = y * 720 / height;
+                const auto strip = (uint32_t)(std::upper_bound(edges.begin(), edges.end(), referenceY) - edges.begin());
+                // When this strip switches (spread over the middle 80%).
+                const float moment = 0.1f + 0.8f * unit(strip * 2654435761U + 11U);
+                const float distance = (eased - moment) / 0.16f;
+                const float pull = std::exp(-distance * distance) * strength;
+                const float side = unit(strip * 97U + 3U) < 0.5f ? -1.0f : 1.0f;
+                const int shift = juce::roundToInt(side * pull * (0.06f + 0.22f * unit(strip * 13U + 5U)) * (float)width);
+                const int fringe = juce::roundToInt(pull * 0.012f * (float)width) + (pull > 0.05f ? 1 : 0);
+                const bool next = eased >= moment;
+                const auto& source = next ? secondPixels : firstPixels;
+                const auto* row = reinterpret_cast<const juce::PixelARGB*>(source.getLinePointer(y));
+                auto* outRow = reinterpret_cast<juce::PixelARGB*>(pixels.getLinePointer(y));
+                const auto at = [&](int x) { return row[((x % width) + width) % width].getUnpremultiplied(); };
+                // A torn edge: the strip's top rows flare and lose sync.
+                const float flare = pull * (referenceY - edges[strip - 1] < 3 ? 0.55f : 0.0f);
+                for (int x = 0; x < width; ++x)
+                {
+                    const int sx = x + shift;
+                    const auto centre = at(sx);
+                    auto r = (float)at(sx + fringe).getRed(), gr = (float)centre.getGreen(), b = (float)at(sx - fringe).getBlue();
+                    r += (255.0f - r) * flare; gr += (255.0f - gr) * flare; b += (255.0f - b) * flare;
+                    outRow[x].setARGB(255, (uint8_t)juce::jlimit(0.0f, 255.0f, r), (uint8_t)juce::jlimit(0.0f, 255.0f, gr),
+                                      (uint8_t)juce::jlimit(0.0f, 255.0f, b));
+                }
+            }, height, renderThreadCount(maxThreads));
+            g.drawImageAt(torn, 0, 0);
+        }
         else if (segment.transition == PresetTransition::blend)
         {
             g.drawImageAt(first, 0, 0);
@@ -819,7 +869,9 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
             const double timeline = context.timed ? context.timelineTime : timeSeconds;
             const auto tick = (uint32_t)std::fmod(std::abs(timeline) * 30.0, 4294967295.0);
             const float envelope = std::sin(position * juce::MathConstants<float>::pi);
-            const float snow = 0.16f * juce::jmin(1.0f, envelope * 4.0f);
+            // Static opacity (the node's amount) scales the snow and the bars.
+            const float staticOpacity = juce::jlimit(0.0f, 1.0f, segment.amount);
+            const float snow = 0.16f * juce::jmin(1.0f, envelope * 4.0f) * staticOpacity;
             const float barChance = 0.34f * envelope * std::sqrt(envelope);
             const auto hash = [](uint32_t v) { v ^= v >> 16; v *= 0x7feb352dU; v ^= v >> 15;
                                                v *= 0x846ca68bU; return v ^ (v >> 16); };
@@ -849,15 +901,11 @@ void CrtRenderer::renderSoftwareFrame(juce::Graphics& g, int width, int height,
                     const auto seed = hash((uint32_t)(x * 1280 / width) + (uint32_t)referenceY * 1280U + tick * 1664525U);
                     const float noise = (float)(seed & 255U) / 255.0f;
                     const auto colour = juce::Colour::fromFloatRGBA(noise, noise, noise, 1.0f);
-                    if (x >= barStart && x < barEnd)
-                    {
-                        outRow[x] = colour.getPixelARGB();
-                        continue;
-                    }
                     const int sourceX = (x + shift + width) % width;
                     const auto scene = juce::Colour(firstRow[sourceX].getUnpremultiplied())
                                            .interpolatedWith(juce::Colour(secondRow[sourceX].getUnpremultiplied()), eased);
-                    outRow[x] = scene.interpolatedWith(colour, snow).getPixelARGB();
+                    const bool inBar = x >= barStart && x < barEnd;
+                    outRow[x] = scene.interpolatedWith(colour, inBar ? staticOpacity : snow).getPixelARGB();
                 }
             }, height, renderThreadCount(maxThreads));
             g.drawImageAt(channel, 0, 0);
@@ -1065,6 +1113,9 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     CrtParams params = lookParams;
     // Bypassed Creative Effects are muted first (their modifiers included).
     applyBypass(params);
+    // Audio response > Spectrum is retired: every look uses the former
+    // default, half steady and half audio-shaped (Intensity sets the depth).
+    params.spectrumInfluence = 0.5f;
     LookModifiers::apply(params, context);
     const juce::String text = wrapToFrame(cueText, params, width, height);
     // Effects combine automatically as soon as they are both on (the old
@@ -1390,6 +1441,14 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
               backdropR1, backdropG1, backdropB1);
     hwHsv2rgb(std::fmod(effects.gradientHue + 55.0f, 360.0f) / 360.0f, 0.65f, 0.55f,
               backdropR2, backdropG2, backdropB2);
+    // Paper tints for the gradient on light materials: the two gradient hues
+    // at the paper's own brightness.
+    const MaterialPalette paperPalette(params.textHue, params.textSaturation, effects);
+    const float paperValue = juce::jmax(paperPalette.background[0], paperPalette.background[1], paperPalette.background[2]);
+    const bool lightPaper = paperValue > 0.5f;
+    const auto paperTint1 = materialColour(juce::Colour::fromHSV(effects.gradientHue / 360.0f, 0.42f, paperValue, 1.0f));
+    const auto paperTint2 = materialColour(juce::Colour::fromHSV(std::fmod(effects.gradientHue + 55.0f, 360.0f) / 360.0f,
+                                                                 0.38f, paperValue, 1.0f));
     const float exposureGain = std::exp2(effects.gradeExposure);
     const bool needGrade = effects.gradeExposure != 0.0f || effects.gradeContrast != 1.0f
                        || effects.gradeSaturation != 1.0f || effects.gradeWarmth != 0.0f;
@@ -1852,11 +1911,29 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     sampleInto(paperOver, materialU - offset.x, materialV - offset.y, paperLayers.overShadow);
                 }
 
+                // Atmosphere > Gradient colours the paper itself: a tinted
+                // sheet on light paper, a glowing backdrop on dark paper.
+                if (effects.gradientAmount > 0.001f && (ink || cutPaper))
+                {
+                    const float blend = juce::jlimit(0.0f, 1.0f,
+                        (materialU - 0.5f) * gradientX + (materialV - 0.5f) * gradientY + 0.5f);
+                    MaterialColour paper;
+                    if (lightPaper)
+                        paper = mixMaterial(palette.background, mixMaterial(paperTint1, paperTint2, blend),
+                                            effects.gradientAmount);
+                    else
+                        paper = { palette.background[0] + (backdropR1 + (backdropR2 - backdropR1) * blend) * effects.gradientAmount,
+                                  palette.background[1] + (backdropG1 + (backdropG2 - backdropG1) * blend) * effects.gradientAmount,
+                                  palette.background[2] + (backdropB1 + (backdropB2 - backdropB1) * blend) * effects.gradientAmount };
+                    inkLayers.paper = paperLayers.paper = paper;
+                    inkLayers.hasPaper = paperLayers.hasPaper = true;
+                }
+
                 MaterialColour inkColour {};
                 if (ink)
                 {
                     inkColour = ink->sample(materialU, materialV, paperU, paperV,
-                                                 inkLayers.hasUnder || inkLayers.hasOver ? &inkLayers : nullptr);
+                                            inkLayers.any() ? &inkLayers : nullptr);
                     colorR = colorR * (1.0f - effects.inkAmount) + inkColour[0] * effects.inkAmount;
                     colorG = colorG * (1.0f - effects.inkAmount) + inkColour[1] * effects.inkAmount;
                     colorB = colorB * (1.0f - effects.inkAmount) + inkColour[2] * effects.inkAmount;
@@ -1867,9 +1944,9 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     // Watercolor paints onto the paper sheet, under the cutouts.
                     MaterialColour page {};
                     if (ink)
-                        page = mixMaterial(cutPaper->sheet(paperU, paperV), inkColour, effects.inkAmount);
+                        page = mixMaterial(cutPaper->sheet(paperU, paperV, &paperLayers), inkColour, effects.inkAmount);
                     const auto paperColour = cutPaper->sample(materialU, materialV, paperU, paperV,
-                        paperLayers.hasUnder || paperLayers.hasOver ? &paperLayers : nullptr,
+                        paperLayers.any() ? &paperLayers : nullptr,
                         ink ? &page : nullptr);
                     colorR = colorR * (1.0f - effects.cutAmount) + paperColour[0] * effects.cutAmount;
                     colorG = colorG * (1.0f - effects.cutAmount) + paperColour[1] * effects.cutAmount;

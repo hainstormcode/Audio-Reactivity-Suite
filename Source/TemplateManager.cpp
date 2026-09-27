@@ -18,13 +18,15 @@ bool sameLook(const CrtParams& a, const CrtParams& b)
 }
 
 // Full snapshot properties for one slot (as PresetBlend::toState writes them).
-juce::ValueTree slotState(const juce::String& name, const CrtParams& look, PresetTransition transition)
+juce::ValueTree slotState(const juce::String& name, const CrtParams& look, PresetTransition transition,
+                          float transitionAmount = 1.0f)
 {
     PresetBlendBank single;
     single.slots.resize(1);
     single.slots[0].name = name;
     single.slots[0].look = look;
     single.slots[0].transition = transition;
+    single.slots[0].transitionAmount = transitionAmount;
     single.slots[0].pendingDefault = false;
     return PresetBlend::toState(single).getChild(0).createCopy();
 }
@@ -96,6 +98,7 @@ juce::ValueTree TemplateManager::capture(const LyricVSTAudioProcessor& processor
         juce::ValueTree reference("Slot");
         reference.setProperty("name", slot.name, nullptr);
         reference.setProperty("transition", (int)slot.transition, nullptr);
+        reference.setProperty("transition_amount", slot.transitionAmount, nullptr);
         reference.setProperty("font_choice", slot.look.fontChoice, nullptr);
         reference.setProperty("preset", match->name, nullptr);
         reference.setProperty("preset_factory", match->isFactory, nullptr);
@@ -157,7 +160,8 @@ juce::ValueTree TemplateManager::resolveReferences(const juce::ValueTree& blendS
         const auto presetName = child.getProperty("preset").toString();
         const int font = child.getProperty("font_choice", 0);
         auto name = child.getProperty("name", presetName).toString();
-        const auto transition = (PresetTransition)juce::jlimit(0, 2, (int)child.getProperty("transition", 0));
+        const auto transition = (PresetTransition)juce::jlimit(0, lastTransition, (int)child.getProperty("transition", 0));
+        const float transitionAmount = juce::jlimit(0.0f, 1.0f, (float)child.getProperty("transition_amount", 1.0f));
         CrtParams look;
         if (const auto* preset = findPreset(presetName, (bool)child.getProperty("preset_factory", false)))
             look = PresetBlend::fromPreset(*preset, font);
@@ -168,7 +172,7 @@ juce::ValueTree TemplateManager::resolveReferences(const juce::ValueTree& blendS
             name += " (missing)";
         }
         resolved.removeChild(i, nullptr);
-        resolved.addChild(slotState(name, look, transition), i, nullptr);
+        resolved.addChild(slotState(name, look, transition, transitionAmount), i, nullptr);
     }
     return resolved;
 }

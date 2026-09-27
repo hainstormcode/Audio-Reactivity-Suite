@@ -49,6 +49,8 @@ std::vector<Effect> effects()
         { "dec", "Decode", [](CrtParams& p) { p.effects.decAmount = 1.0f; p.effects.decTime = 1.2f; } },
         { "ran", "Ransom", [](CrtParams& p) { p.effects.ranChaos = 0.8f; } },
         { "liv", "Living Letters", [](CrtParams& p) { p.effects.livAmount = 1.0f; p.effects.livTime = 1.4f; } },
+        { "nowrap", "Auto wrap off", [](CrtParams& p) { p.effects.autoWrap = 0.0f; } },
+        { "grad", "Gradient", [](CrtParams& p) { p.effects.gradientAmount = 0.8f; p.effects.gradientHue = 200.0f; } },
         { "viz", "Audio viz", [](CrtParams& p) { p.effects.scAmount = 0.8f; p.effects.wfAmount = 0.8f; p.effects.luAmount = 0.6f; } },
     };
 }
@@ -115,6 +117,40 @@ int main(int argc, char* argv[])
         context.audio = audio;
         return context;
     };
+    // "transition:N:amount": Minimalist CRT to Watercolor through transition N.
+    if (only.startsWith("transition:"))
+    {
+        const auto parts = juce::StringArray::fromTokens(only, ":", "");
+        PresetManager presets;
+        PresetBlendBank bank;
+        bank.slots.resize(2);
+        for (const auto& preset : presets.getPresets())
+        {
+            if (preset.name == "Minimalist CRT") bank.slots[0].look = PresetBlend::fromPreset(preset, base.fontChoice);
+            if (preset.name == "Watercolor") bank.slots[1].look = PresetBlend::fromPreset(preset, base.fontChoice);
+        }
+        bank.slots[0].transition = (PresetTransition)parts[1].getIntValue();
+        bank.slots[0].transitionAmount = parts.size() > 2 ? parts[2].getFloatValue() : 1.0f;
+        bank.activeSlot = 0;
+        for (const float position : { 0.3f, 0.45f, 0.55f, 0.7f })
+        {
+            auto look = bank.slots[0].look;
+            look.blendBank = std::make_shared<const PresetBlendBank>(bank);
+            look.blendPosition = position;
+            juce::Image frame(juce::Image::ARGB, 1280, 720, true);
+            {
+                juce::Graphics g(frame);
+                CrtRenderer::renderSoftwareFrame(g, 1280, 720, 11.0, "hold the night", look,
+                                                 0.5f, 0.4f, 0.3f, 1.0f, 0, false, contextAt(1.0));
+            }
+            const auto file = directory.getChildFile("transition" + parts[1] + "_" + (parts.size() > 2 ? parts[2] : "1")
+                                                     + "-" + juce::String(position, 2) + ".png");
+            file.deleteFile();
+            if (auto stream = file.createOutputStream())
+                juce::PNGImageFormat().writeImageToStream(frame, *stream);
+        }
+        return 0;
+    }
     // "time:a+b": seconds per 1080p frame of that combination (export cost).
     if (only.startsWith("time:"))
     {

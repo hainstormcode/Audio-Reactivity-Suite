@@ -3,13 +3,17 @@
 #include "PresetManager.h"
 #include <cmath>
 
-enum class PresetTransition { blend, swipe, crt };
+enum class PresetTransition { blend, swipe, crt, tear };
+inline constexpr int lastTransition = (int)PresetTransition::tear;
 
 struct PresetBlendSlot
 {
     juce::String name { "Default" };
     CrtParams look;
     PresetTransition transition = PresetTransition::blend; // To the next slot.
+    // Strength of that transition's effect: CRT channel static opacity, Tape
+    // tear displacement. 1 is the original look.
+    float transitionAmount = 1.0f;
     // Restore-time placeholders, resolved by the processor before the bank is
     // published: legacy "Live look" slots snapshot the current parameters and
     // new slots take the plugin's default look.
@@ -84,6 +88,7 @@ inline const char* transitionName(PresetTransition mode)
     {
         case PresetTransition::swipe: return "Weighted swipe";
         case PresetTransition::crt: return "CRT channel";
+        case PresetTransition::tear: return "Tape tear";
         default: return "Blend";
     }
 }
@@ -152,6 +157,7 @@ struct Segment
     CrtParams first, second;
     float fraction = 0.0f;
     PresetTransition transition = PresetTransition::blend;
+    float amount = 1.0f;
 };
 
 inline Segment resolve(const CrtParams& recipe)
@@ -175,6 +181,7 @@ inline Segment resolve(const CrtParams& recipe)
     result.first.blendPosition = result.second.blendPosition = 0.0f;
     result.fraction = position - (float)index;
     result.transition = slots[index].transition;
+    result.amount = slots[index].transitionAmount;
     return result;
 }
 
@@ -189,6 +196,7 @@ inline juce::ValueTree toState(const PresetBlendBank& bank)
         if (slot.legacyLive) child.setProperty("live", true, nullptr);
         if (slot.pendingDefault) child.setProperty("pending_default", true, nullptr);
         child.setProperty("transition", (int)slot.transition, nullptr);
+        child.setProperty("transition_amount", slot.transitionAmount, nullptr);
         child.setProperty("font_choice", slot.look.fontChoice, nullptr);
         for (const auto& field : fields)
             child.setProperty(field.id, slot.look.*(field.member), nullptr);
@@ -213,7 +221,11 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
         slot.name = child.getProperty("name", "Default").toString().substring(0, 160);
         slot.legacyLive = child.getProperty("live", legacy);
         slot.pendingDefault = child.getProperty("pending_default", false);
-        slot.transition = (PresetTransition)juce::jlimit(0, 2, (int)child.getProperty("transition", 0));
+        slot.transition = (PresetTransition)juce::jlimit(0, lastTransition, (int)child.getProperty("transition", 0));
+        {
+            const float amount = child.getProperty("transition_amount", 1.0f);
+            slot.transitionAmount = std::isfinite(amount) ? juce::jlimit(0.0f, 1.0f, amount) : 1.0f;
+        }
         slot.look.fontChoice = juce::jlimit(0, 7, (int)child.getProperty("font_choice", 0));
         const auto read = [&](const char* id, float fallback)
         {

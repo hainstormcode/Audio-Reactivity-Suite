@@ -280,7 +280,7 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     // Page ID -> slider count. 100 is the Creative Effects list; effect pages
     // are reached from it (tested below) and have their own IDs.
     const std::vector<std::pair<int, int>> sliderCounts {
-        { 1, 7 }, { 2, 5 }, { 3, 3 }, { 5, 10 }, { 10, 6 }, { 6, 4 }, { 8, 5 }, { 100, 0 },
+        { 1, 7 }, { 2, 4 }, { 3, 3 }, { 5, 10 }, { 10, 6 }, { 6, 4 }, { 8, 5 }, { 100, 0 },
         { 4, 7 }, { 7, 4 }, { 9, 10 }, { 11, 11 }, { 13, 9 }, { 14, 6 }, { 15, 17 }, { 16, 7 }, { 17, 8 }, { 18, 10 }, { 19, 22 } };
     for (const auto& [pageID, expectedSliders] : sliderCounts)
     {

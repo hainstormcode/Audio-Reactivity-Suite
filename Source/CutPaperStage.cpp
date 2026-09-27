@@ -138,16 +138,17 @@ float CutPaperStageFrame::nearestEdge(float x, float y, float reach) const
     return nearest;
 }
 
-MaterialColour CutPaperStageFrame::sheet(float paperU, float paperV) const
+MaterialColour CutPaperStageFrame::sheet(float paperU, float paperV, const MaterialLayers* layers) const
 {
     const float fibre = noise(paperU * aspect * 700.0f * 0.32f, paperV * 700.0f * 0.075f);
-    return mixMaterial(palette.background, palette.foreground, fibre * effects.cutGrain * 0.04f);
+    const auto& paper = layers != nullptr && layers->hasPaper ? layers->paper : palette.background;
+    return mixMaterial(paper, palette.foreground, fibre * effects.cutGrain * 0.04f);
 }
 
 MaterialColour CutPaperStageFrame::sample(float u, float v, float paperU, float paperV,
                                           const MaterialLayers* layers, const MaterialColour* page) const
 {
-    auto colour = page != nullptr ? *page : sheet(paperU, paperV);
+    auto colour = page != nullptr ? *page : sheet(paperU, paperV, layers);
     const float x = (u - 0.5f) * aspect * 700.0f, y = (v - 0.5f) * 700.0f;
     const bool needEdge = light.any() || (layers != nullptr && layers->hasUnder);
     const float nearest = needEdge ? nearestEdge(x, y, juce::jmax(light.reach(), 12.0f * typeScale)) : 10000.0f;

@@ -33,15 +33,15 @@ juce::juce_wchar randomCharacter(float pick, float symbolPick, float symbols, bo
 }
 
 // Melisma: when word `index` of `count` is reached, in seconds into the cue.
-// No speech recognition: words are assumed to arrive evenly, with the last
-// word (the held one) taking a larger share of the line the fewer words
-// there are. Without a known cue length, about a third of a second a word.
+// No speech recognition: the last word (the held one) is reached 55% of the
+// way through the line and earlier words arrive evenly before it. Without a
+// known cue length, about a third of a second a word.
 float wordArrival(const LyricRenderContext& c, int index, int count)
 {
-    if (count <= 1 || index <= 0) return 0.0f;
-    const float lastShare = juce::jlimit(0.22f, 0.6f, 1.6f / ((float)count + 0.6f));
     const float span = c.duration > 0.0 ? (float)c.duration : 0.35f * (float)count + 1.5f;
-    return span * (1.0f - lastShare) * (float)juce::jmin(index, count - 1) / (float)(count - 1);
+    const float held = 0.55f * span;
+    if (count <= 1) return held;
+    return held * (float)juce::jlimit(0, count - 1, index) / (float)(count - 1);
 }
 
 // Melisma: how wide the held letters are at this moment (1 = unstretched),

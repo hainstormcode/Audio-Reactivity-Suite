@@ -3,6 +3,7 @@
 #include "CreativeEffects.h"
 #include "MaterialPalette.h"
 #include "LookModifiers.h"
+#include "AudioRoutes.h"
 
 // A Creative Effects list row: status dot, name, one-line description, chevron.
 // The dot on a Creative Effects row: lit when the effect is on, hollow when
@@ -243,7 +244,15 @@ PropertyInspector::PropertyInspector()
     addSlider(Page::react, "bass_sens", "Bass", "Low-frequency response; 1x is normal sensitivity");
     addSlider(Page::react, "mid_sens", "Mids", "Mid-frequency response; 1x is normal sensitivity");
     addSlider(Page::react, "treble_sens", "Treble", "High-frequency response; 1x is normal sensitivity");
-    addSlider(Page::react, "spectrum_influence", "Spectrum", "Blend from a steady effect at 0% to audio-shaped effects at 100%");
+    audioRoutes = std::make_unique<AudioRoutesList>([this]
+    {
+        return activeAudioRoutes([this](const char* id)
+        {
+            const auto* value = parameters != nullptr ? parameters->getRawParameterValue(id) : nullptr;
+            return value != nullptr ? value->load() : 0.0f;
+        });
+    });
+    addChildComponent(*audioRoutes);
 
     // Motion
     addSlider(Page::motion, "shake", "Shake", "Bass-driven camera movement. Adjust its response in Audio response.", "CAMERA");
@@ -352,7 +361,25 @@ void PropertyInspector::paint(juce::Graphics& g)
         }
         y += rowHeight;
     });
+    if (currentPage == Page::react)
+    {
+        g.setColour(LyricTheme::borderSoft);
+        g.drawHorizontalLine(y + 1, 9.0f, (float)getWidth() - 9.0f);
+        g.setColour(LyricTheme::subtle);
+        g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+        g.drawText("MOVED BY AUDIO (HOVER FOR BANDS)", 9, y + 5, getWidth() - 18, sectionHeight - 6,
+                   juce::Justification::centredLeft);
+    }
+}
 
+int PropertyInspector::audioRoutesTop() const
+{
+    int y = topPadding + selectorHeight + descriptionHeight;
+    forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
+    {
+        y += rowHeight + (section.isNotEmpty() ? sectionHeight : 0);
+    });
+    return y + sectionHeight;
 }
 
 void PropertyInspector::resized()
@@ -381,6 +408,8 @@ void PropertyInspector::resized()
                           juce::jmax(40, bounds.getWidth() - labelWidth - 23), 30);
         y += rowHeight;
     });
+    if (audioRoutes != nullptr)
+        audioRoutes->setBounds(8, audioRoutesTop(), bounds.getWidth() - 16, audioRoutesHeight);
 }
 
 int PropertyInspector::getContentHeight() const
@@ -392,6 +421,8 @@ int PropertyInspector::getContentHeight() const
     {
         height += rowHeight + (section.isNotEmpty() ? sectionHeight : 0);
     });
+    if (currentPage == Page::react)
+        height += sectionHeight + audioRoutesHeight + 8;
     return height;
 }
 
@@ -735,6 +766,8 @@ void PropertyInspector::updatePageVisibility()
         row->refresh();
     }
     backButton->setVisible(isCreativePage(currentPage));
+    audioRoutes->setVisible(currentPage == Page::react);
+    if (currentPage == Page::react) audioRoutes->refresh();
     if (const auto* item = creativeItemFor(currentPage))
         backButton->pageName = item->name;
     resized();

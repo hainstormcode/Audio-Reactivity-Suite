@@ -27,7 +27,7 @@ public:
     MaterialColour sample(float u, float v, float paperU, float paperV,
                           const MaterialLayers* layers = nullptr, const MaterialColour* page = nullptr) const;
     // The bare paper sheet at this point.
-    MaterialColour sheet(float paperU, float paperV) const;
+    MaterialColour sheet(float paperU, float paperV, const MaterialLayers* layers = nullptr) const;
     // Where a lifted card's shadow falls, in UV (for sampling `*Shadow` layers).
     juce::Point<float> shadowOffset() const { return shadow; }
 

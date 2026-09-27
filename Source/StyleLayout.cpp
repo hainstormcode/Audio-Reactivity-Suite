@@ -93,6 +93,25 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
         const float availableWidth = aspect * 700.0f * 0.80f;
         const float gap = params.textSize * 0.32f;
         const float lineHeight = params.textSize * juce::jmax(1.25f, params.lineSpacing);
+        // Pieces that begin a script line (or a row Auto wrap already broke)
+        // start a new row; Typography > Auto wrap also breaks rows by width.
+        std::vector<bool> startsLine((size_t)pieces.size(), false);
+        {
+            auto tokens = juce::StringArray::fromTokens(cueText, " \t\r\n", "");
+            tokens.removeEmptyStrings();
+            const int groupSize = juce::jmax(1, (tokens.size() + 31) / 32);
+            int token = 0;
+            for (const auto& line : juce::StringArray::fromLines(cueText))
+            {
+                auto words = juce::StringArray::fromTokens(line, " \t\r", "");
+                words.removeEmptyStrings();
+                if (words.isEmpty()) continue;
+                if (token > 0 && token % groupSize == 0 && token / groupSize < pieces.size())
+                    startsLine[(size_t)(token / groupSize)] = true;
+                token += words.size();
+            }
+        }
+        const bool wrapByWidth = effects.autoWrap >= 0.5f;
         std::vector<float> rowWidths { 0.0f };
         std::vector<PosedWord> staged;
         // Melisma widens a held word; its neighbours make room for it.
@@ -117,7 +136,8 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
                 word.width += LetterStyle::heldExtraWidth(piece, *textFont, wordFrame,
                                                           word.piece == pieces.size() - 1);
             }
-            if (rowWidths.back() > 0.0f && rowWidths.back() + gap + word.width > availableWidth)
+            if (rowWidths.back() > 0.0f
+                && (startsLine[(size_t)word.piece] || (wrapByWidth && rowWidths.back() + gap + word.width > availableWidth)))
                 rowWidths.push_back(0.0f);
             word.row = (int)rowWidths.size() - 1;
             word.x = rowWidths.back() + (rowWidths.back() > 0.0f ? gap : 0.0f) + word.width * 0.5f;

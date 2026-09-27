@@ -578,29 +578,58 @@ juce::Colour loudnessColour(float quietHue, float loudHue, bool shift, const Aud
 void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
                  double time)
 {
-    // Windows flicker with the music: how loud this moment is decides how
-    // many are lit, and each blinks on its own about 12 times a second.
-    const float moment = loudnessLevel(f.momentary, e.luTarget);
-    const int flickerStep = (int)std::floor(time * 12.0);
+    // A night skyline in the style of a stylised city screensaver: dark,
+    // softly graded towers against a horizon glow, a dimmer row behind,
+    // rooftop details, and warm windows that flicker with the music.
     const float a = alpha * e.skAmount;
     const int count = (int)f.history.size();
     if (count < 2) return;
+    const float moment = loudnessLevel(f.momentary, e.luTarget);
+    const int flickerStep = (int)std::floor(time * 12.0);
     constexpr int blocksPerBuilding = 5; // Half a second each.
     const int buildings = juce::jlimit(4, 120, juce::roundToInt(e.skSeconds * 2.0f));
     const float buildingWidth = w / (float)buildings;
     const auto colour = loudnessColour(e.skQuietHue, e.skLoudHue, e.skShift >= 0.5f, f, e.luTarget);
-    // Scroll smoothly: the newest building grows in from the right edge.
+    const float hue = colour.getHue();
+    const auto shade = [&](float saturation, float value, float opacity)
+    {
+        return juce::Colour::fromHSV(hue, saturation, value, juce::jlimit(0.0f, 1.0f, opacity));
+    };
     const float scroll = ((float)(f.historyEnd % blocksPerBuilding) + f.historyPhase) / (float)blocksPerBuilding;
-    const int newest = f.historyEnd / blocksPerBuilding; // Absolute building number, stable while scrolling.
+    const int newest = f.historyEnd / blocksPerBuilding;
     const float baseline = h;
     const float maxHeight = h * 0.6f * e.skHeight;
-    // A faint horizon at the target.
-    const float targetY = baseline - maxHeight;
-    for (float x = 0.0f; x < w; x += 12.0f)
+
+    // Horizon glow: the city lights up the sky behind it.
     {
-        g.setColour(colour.withAlpha(a * 0.25f));
-        g.fillRect(x, targetY, 6.0f, 1.0f);
+        const float top = baseline - maxHeight * 1.5f;
+        juce::ColourGradient sky(shade(0.55f, 0.9f, a * (0.22f + 0.18f * moment)), 0.0f, baseline,
+                                 shade(0.55f, 0.9f, 0.0f), 0.0f, top, false);
+        g.setGradientFill(sky);
+        g.fillRect(0.0f, top, w, baseline - top);
     }
+
+    // Back row: a slower, dimmer silhouette (parallax), breathing a little
+    // with the last few seconds of loudness.
+    {
+        const float shortLevel = loudnessLevel(f.shortTerm, e.luTarget);
+        const float backWidth = buildingWidth * 1.35f;
+        const float travelled = ((float)newest + scroll) * buildingWidth * 0.4f;
+        const int first = (int)std::floor(travelled / backWidth);
+        for (int k = 0; k <= (int)(w / backWidth) + 1; ++k)
+        {
+            const int index = first + k;
+            const float x = (float)index * backWidth - travelled;
+            const float height = maxHeight * (0.35f + 0.55f * MaterialMath::hash(index, 211)) * (0.75f + 0.25f * shortLevel);
+            const float inset = backWidth * 0.08f * MaterialMath::hash(index, 223);
+            const juce::Rectangle<float> body(x + inset, baseline - height, backWidth - inset * 2.0f, height);
+            juce::ColourGradient fill(shade(0.45f, 0.26f, a * 0.9f), 0.0f, body.getY(), shade(0.5f, 0.14f, a * 0.9f), 0.0f, baseline, false);
+            g.setGradientFill(fill);
+            g.fillRect(body);
+        }
+    }
+
+    // Front row: one tower per half second of loudness.
     for (int k = 0; k <= buildings; ++k)
     {
         const int building = newest - k;
@@ -611,47 +640,84 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
         const float level = loudnessLevel(lufs, e.luTarget);
         if (level <= 0.01f) continue;
         const float right = w - ((float)k - 1.0f + scroll) * buildingWidth;
-        const float gap = juce::jmax(1.0f, buildingWidth * 0.12f);
+        const float gap = juce::jmax(1.0f, buildingWidth * 0.06f);
         const juce::Rectangle<float> body(right - buildingWidth + gap * 0.5f, baseline - level * maxHeight,
                                           buildingWidth - gap, level * maxHeight);
-        // Rooflines vary a little per building (stable as it scrolls).
-        const float roof = MaterialMath::hash(building, 7) < 0.3f ? body.getWidth() * 0.35f : 0.0f;
-        juce::Path shape;
-        shape.startNewSubPath(body.getX(), body.getBottom());
-        shape.lineTo(body.getX(), body.getY() + roof * 0.6f);
-        if (roof > 0.0f)
+        const float kind = MaterialMath::hash(building, 7);
+        // The tower, darkest at street level, with a faint rim of light on top.
+        juce::ColourGradient fill(shade(0.5f, 0.2f, a), 0.0f, body.getY(), shade(0.55f, 0.07f, a), 0.0f, baseline, false);
+        g.setGradientFill(fill);
+        g.fillRect(body);
+        // Setback: a narrower crown on some towers.
+        float roofY = body.getY();
+        if (kind < 0.35f && body.getHeight() > maxHeight * 0.3f)
         {
-            shape.lineTo(body.getCentreX() - roof * 0.5f, body.getY() + roof * 0.6f);
-            shape.lineTo(body.getCentreX(), body.getY());
-            shape.lineTo(body.getCentreX() + roof * 0.5f, body.getY() + roof * 0.6f);
+            const auto crown = juce::Rectangle<float>(body.getX() + body.getWidth() * 0.2f, body.getY() - body.getHeight() * 0.12f,
+                                                      body.getWidth() * 0.6f, body.getHeight() * 0.12f);
+            g.setGradientFill(juce::ColourGradient(shade(0.5f, 0.23f, a), 0.0f, crown.getY(), shade(0.5f, 0.2f, a), 0.0f, crown.getBottom(), false));
+            g.fillRect(crown);
+            roofY = crown.getY();
+            g.setColour(shade(0.4f, 0.55f, a * 0.5f));
+            g.fillRect(crown.withHeight(1.0f));
         }
-        else
-            shape.lineTo(body.getRight(), body.getY());
-        shape.lineTo(body.getRight(), body.getY() + roof * 0.6f);
-        shape.lineTo(body.getRight(), body.getBottom());
-        shape.closeSubPath();
-        g.setColour(colour.withAlpha(a * 0.35f));
-        g.fillPath(shape);
-        g.setColour(colour.withAlpha(a * 0.8f));
-        g.strokePath(shape, juce::PathStrokeType(1.0f));
-        // Windows flicker on with the moment's loudness; towers that were
-        // louder than the target light up more of theirs.
-        if (e.skWindows >= 0.5f && moment > 0.05f)
+        g.setColour(shade(0.4f, 0.55f, a * 0.45f));
+        g.fillRect(body.withHeight(1.0f));
+        const float cx = body.getCentreX();
+        if (kind >= 0.35f && kind < 0.6f)
         {
-            const float cell = juce::jmax(3.0f, body.getWidth() * 0.22f);
+            // Antenna with a blinking light.
+            const float mastHeight = maxHeight * 0.12f;
+            g.setColour(shade(0.3f, 0.35f, a * 0.8f));
+            g.fillRect(cx - 0.5f, roofY - mastHeight, 1.0f, mastHeight);
+            const bool blink = std::fmod(time + MaterialMath::hash(building, 19) * 2.0, 1.6) < 0.35;
+            if (blink)
+            {
+                const auto light = juce::Rectangle<float>(5.0f, 5.0f).withCentre({ cx, roofY - mastHeight });
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0xffff5040).withAlpha(a), light.getCentre(),
+                                                       juce::Colour(0xffff5040).withAlpha(0.0f), light.getCentre().translated(6.0f, 0.0f), true));
+                g.fillEllipse(light.expanded(4.0f));
+            }
+        }
+        else if (kind >= 0.6f && kind < 0.75f && body.getWidth() > 10.0f)
+        {
+            // Water tower on legs.
+            const float tank = body.getWidth() * 0.35f;
+            const juce::Rectangle<float> vessel(cx - tank * 0.5f, roofY - tank * 1.4f, tank, tank * 0.9f);
+            g.setColour(shade(0.4f, 0.16f, a));
+            g.fillRect(vessel.getX() + tank * 0.1f, vessel.getBottom(), 1.0f, tank * 0.5f);
+            g.fillRect(vessel.getRight() - tank * 0.1f - 1.0f, vessel.getBottom(), 1.0f, tank * 0.5f);
+            g.setColour(shade(0.45f, 0.22f, a));
+            g.fillRoundedRectangle(vessel, tank * 0.2f);
+            juce::Path cone;
+            cone.addTriangle(vessel.getX() - 1.0f, vessel.getY(), vessel.getRight() + 1.0f, vessel.getY(), cx, vessel.getY() - tank * 0.4f);
+            g.fillPath(cone);
+        }
+        // Windows: dim until the music lights them; each flickers on its own.
+        if (e.skWindows >= 0.5f)
+        {
+            const float cell = juce::jmax(2.5f, body.getWidth() * 0.16f);
             const float share = moment * moment * (0.35f + 0.65f * level) + (lufs > e.luTarget ? 0.2f : 0.0f);
             int index = 0;
-            for (float y = body.getY() + roof + cell; y < body.getBottom() - cell; y += cell * 1.6f)
-                for (float x = body.getX() + cell * 0.6f; x < body.getRight() - cell; x += cell * 1.6f, ++index)
+            for (float y = body.getY() + cell * 1.2f; y < body.getBottom() - cell * 1.5f; y += cell * 1.7f)
+                for (float x = body.getX() + cell * 0.7f; x < body.getRight() - cell; x += cell * 1.6f, ++index)
                 {
                     const int window = building * 97 + index;
-                    // A steady tendency per window, plus a fresh flicker each step.
                     const float tendency = MaterialMath::hash(window, 13);
                     const float flicker = MaterialMath::hash(window + flickerStep * 7919, 29);
-                    if (tendency * 0.6f + flicker * 0.4f < share)
+                    const bool lit = moment > 0.05f && tendency * 0.6f + flicker * 0.4f < share;
+                    if (lit)
                     {
-                        const float glow = 0.55f + 0.45f * MaterialMath::hash(window + flickerStep * 104729, 41);
-                        g.setColour(juce::Colours::white.interpolatedWith(colour, 0.35f).withAlpha(juce::jlimit(0.0f, 1.0f, a * glow)));
+                        const float glow = 0.6f + 0.4f * MaterialMath::hash(window + flickerStep * 104729, 41);
+                        const auto warm = juce::Colour::fromHSV(0.12f + 0.03f * MaterialMath::hash(window, 5), 0.45f, 1.0f,
+                                                                juce::jlimit(0.0f, 1.0f, a * glow));
+                        g.setColour(warm.withMultipliedAlpha(0.25f));
+                        g.fillRect(x - 1.0f, y - 1.0f, cell * 0.8f + 2.0f, cell + 2.0f);
+                        g.setColour(warm);
+                        g.fillRect(x, y, cell * 0.8f, cell);
+                    }
+                    else
+                    {
+                        g.setColour(shade(0.35f, 0.26f, a * 0.8f));
                         g.fillRect(x, y, cell * 0.8f, cell);
                     }
                 }
@@ -697,61 +763,156 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
     }
 }
 
+// Band levels for this moment (0-1): bass, mids and treble, from the last
+// 50 ms of the waveform columns.
+std::array<float, 3> bandLevels(const AudioVisualFrame& f)
+{
+    std::array<double, 3> energy {};
+    const int count = (int)f.columns.size();
+    int used = 0;
+    for (int k = juce::jmax(0, count - 5); k < count; ++k, ++used)
+    {
+        const auto& column = f.columns[(size_t)k];
+        energy[0] += column.low * column.low;
+        energy[1] += column.mid * column.mid;
+        energy[2] += column.high * column.high;
+    }
+    std::array<float, 3> result {};
+    for (int b = 0; b < 3; ++b)
+    {
+        const double rms = used > 0 ? std::sqrt(energy[(size_t)b] / used) : 0.0;
+        const float db = rms > 1.0e-7 ? 20.0f * (float)std::log10(rms) : -140.0f;
+        result[(size_t)b] = juce::jlimit(0.0f, 1.0f, (db + 50.0f) / 40.0f); // -50 dBFS .. -10 dBFS
+    }
+    return result;
+}
+
 void drawStageLights(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
                      double time)
 {
+    // A lit stage: haze along the edges, fixtures with soft layered glows,
+    // volumetric beams with drifting dust, flares and glints. The bass swells
+    // the floor wash and the halos, the mids drive the beams, the treble
+    // sparkles.
     const float moment = loudnessLevel(f.momentary, e.luTarget);
-    const float a = alpha * e.slAmount * (0.08f + 0.92f * moment * moment);
+    const auto bands = bandLevels(f);
+    const float bass = bands[0], mids = bands[1], treble = bands[2];
+    const float a = alpha * e.slAmount;
     if (a <= 0.002f) return;
-    const auto primary = hued(e.slPrimaryHue, 1.0f, 0.8f), secondary = hued(e.slSecondaryHue, 1.0f, 0.8f);
-    const float reach = juce::jmin(w, h) * (0.08f + 0.35f * e.slReach) * (0.6f + 0.4f * moment);
+    const auto primary = hued(e.slPrimaryHue, 1.0f, 0.85f), secondary = hued(e.slSecondaryHue, 1.0f, 0.85f);
+    const float unit = juce::jmin(w, h);
+    const float reach = unit * (0.08f + 0.3f * e.slReach);
     const float t = (float)time;
-    // The wash along each edge: primary top and bottom, secondary at the sides.
-    const auto wash = [&](juce::Colour colour, juce::Point<float> from, juce::Point<float> to, juce::Rectangle<float> area, float strength)
+    const auto glow = [&](juce::Colour colour, juce::Point<float> centre, float radius, float strength)
     {
-        juce::ColourGradient gradient(colour.withAlpha(juce::jlimit(0.0f, 1.0f, a * strength)), from, colour.withAlpha(0.0f), to, false);
+        if (strength <= 0.002f || radius <= 0.5f) return;
+        juce::ColourGradient gradient(colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength)), centre,
+                                      colour.withAlpha(0.0f), centre.translated(radius, 0.0f), true);
+        gradient.addColour(0.35, colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength * 0.45f)));
+        g.setGradientFill(gradient);
+        g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
+    };
+    const auto washEdge = [&](juce::Colour colour, juce::Point<float> from, juce::Point<float> to, juce::Rectangle<float> area,
+                              float strength)
+    {
+        juce::ColourGradient gradient(colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength)), from, colour.withAlpha(0.0f), to, false);
+        gradient.addColour(0.3, colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength * 0.4f)));
         g.setGradientFill(gradient);
         g.fillRect(area);
     };
-    wash(primary, { 0.0f, 0.0f }, { 0.0f, reach }, { 0.0f, 0.0f, w, reach }, 0.45f);
-    wash(primary, { 0.0f, h }, { 0.0f, h - reach }, { 0.0f, h - reach, w, reach }, 0.45f);
-    wash(secondary, { 0.0f, 0.0f }, { reach, 0.0f }, { 0.0f, 0.0f, reach, h }, 0.4f);
-    wash(secondary, { w, 0.0f }, { w - reach, 0.0f }, { w - reach, 0.0f, reach, h }, 0.4f);
-    // Fixtures along the top and bottom, alternating colours, each with a
-    // hot spot and (optionally) a beam that sways a little.
-    constexpr int fixtures = 7;
-    for (int edge = 0; edge < 2; ++edge)
-        for (int i = 0; i < fixtures; ++i)
+    // Haze: the floor breathes with the bass, the rig with the mids, the
+    // wings with the treble.
+    const float floorWash = a * (0.1f + 0.5f * bass * bass);
+    washEdge(primary, { 0.0f, h }, { 0.0f, h - reach * (1.0f + bass) }, { 0.0f, h - reach * 2.0f, w, reach * 2.0f }, floorWash);
+    washEdge(primary.interpolatedWith(secondary, 0.3f), { 0.0f, 0.0f }, { 0.0f, reach * (0.8f + 0.6f * mids) },
+             { 0.0f, 0.0f, w, reach * 1.4f }, a * (0.08f + 0.35f * mids));
+    washEdge(secondary, { 0.0f, 0.0f }, { reach * (0.6f + treble), 0.0f }, { 0.0f, 0.0f, reach * 1.6f, h }, a * (0.06f + 0.35f * treble));
+    washEdge(secondary, { w, 0.0f }, { w - reach * (0.6f + treble), 0.0f }, { w - reach * 1.6f, 0.0f, reach * 1.6f, h },
+             a * (0.06f + 0.35f * treble));
+
+    struct Fixture { juce::Point<float> at; juce::Point<float> aim; juce::Colour colour; float drive; int id; };
+    std::vector<Fixture> fixtures;
+    constexpr int perRow = 7;
+    for (int i = 0; i < perRow; ++i)
+    {
+        const float x = w * ((float)i + 0.5f) / (float)perRow;
+        // Top rig on the mids, floor cans on the bass.
+        fixtures.push_back({ { x, 0.0f }, { 0.0f, 1.0f }, i % 2 == 0 ? primary : secondary, mids, i });
+        fixtures.push_back({ { x, h }, { 0.0f, -1.0f }, i % 2 == 1 ? primary : secondary, bass, 100 + i });
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        const float y = h * ((float)i + 0.5f) / 3.0f;
+        // Side washes on the treble.
+        fixtures.push_back({ { 0.0f, y }, { 1.0f, 0.0f }, secondary, treble, 200 + i });
+        fixtures.push_back({ { w, y }, { -1.0f, 0.0f }, secondary, treble, 300 + i });
+    }
+    for (const auto& fixture : fixtures)
+    {
+        const float phase = MaterialMath::hash(fixture.id, 3) * 6.28f;
+        const float chase = 0.75f + 0.25f * std::sin(t * (1.5f + 2.5f * mids) + phase);
+        const float intensity = (0.15f + 0.85f * fixture.drive) * (0.5f + 0.5f * moment) * chase;
+        const float strength = a * intensity;
+        if (e.slBeams >= 0.5f && fixture.id < 200)
         {
-            const auto colour = (i + edge) % 2 == 0 ? primary : secondary;
-            const float x = w * ((float)i + 0.5f) / (float)fixtures;
-            const float y = edge == 0 ? 0.0f : h;
-            const float chase = 0.7f + 0.3f * std::sin(t * 2.3f + (float)i * 1.3f + (float)edge * 2.0f);
-            const float strength = a * chase;
-            const float spot = reach * 0.45f;
-            juce::ColourGradient hot(colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength)), x, y,
-                                     colour.withAlpha(0.0f), x + spot, y, true);
-            g.setGradientFill(hot);
-            g.fillEllipse(x - spot, y - spot, spot * 2.0f, spot * 2.0f);
-            if (e.slBeams >= 0.5f)
+            // Volumetric beam: three soft cones, sweeping with the mids.
+            const float sway = 0.45f * std::sin(t * (0.4f + 1.2f * mids) + phase);
+            const float length = h * (0.2f + 0.35f * fixture.drive) * (0.6f + 0.8f * e.slReach);
+            const juce::Point<float> dir { fixture.aim.x * std::cos(sway) - fixture.aim.y * std::sin(sway),
+                                           fixture.aim.x * std::sin(sway) + fixture.aim.y * std::cos(sway) };
+            const juce::Point<float> side { -dir.y, dir.x };
+            const auto tip = fixture.at + dir * length;
+            for (const auto [spread, opacity] : { std::pair<float, float> { 0.24f, 0.07f }, { 0.14f, 0.1f }, { 0.06f, 0.16f } })
             {
-                const float sway = 0.35f * std::sin(t * 0.7f + (float)i * 0.9f + (float)edge);
-                const float length = h * (0.18f + 0.3f * moment) * (0.6f + 0.8f * e.slReach);
-                const float direction = edge == 0 ? 1.0f : -1.0f;
-                const juce::Point<float> tip { x + std::sin(sway) * length, y + direction * std::cos(sway) * length };
-                const float spread = length * 0.18f;
                 juce::Path beam;
-                beam.startNewSubPath(x - spot * 0.15f, y);
-                beam.lineTo(tip.x - spread, tip.y);
-                beam.lineTo(tip.x + spread, tip.y);
-                beam.lineTo(x + spot * 0.15f, y);
+                beam.startNewSubPath(fixture.at + side * (reach * 0.05f));
+                beam.lineTo(tip + side * (length * spread));
+                beam.lineTo(tip - side * (length * spread));
+                beam.lineTo(fixture.at - side * (reach * 0.05f));
                 beam.closeSubPath();
-                juce::ColourGradient cone(colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength * 0.28f)), x, y,
-                                          colour.withAlpha(0.0f), tip.x, tip.y, false);
+                juce::ColourGradient cone(fixture.colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength * opacity * 2.5f)), fixture.at,
+                                          fixture.colour.withAlpha(0.0f), tip, false);
                 g.setGradientFill(cone);
                 g.fillPath(beam);
             }
+            // Dust drifting through the beam, twinkling with the treble.
+            for (int speck = 0; speck < 10; ++speck)
+            {
+                const float along = std::fmod(MaterialMath::hash(fixture.id * 31 + speck, 7) + t * 0.05f * (1.0f + speck % 3), 1.0f);
+                const float across = (MaterialMath::hash(fixture.id * 31 + speck, 11) - 0.5f) * 2.0f * along * 0.12f;
+                const auto p = fixture.at + dir * (length * along) + side * (length * across);
+                const float twinkle = 0.3f + 0.7f * treble * (0.5f + 0.5f * std::sin(t * 9.0f + speck * 2.1f + phase));
+                g.setColour(juce::Colours::white.interpolatedWith(fixture.colour, 0.4f)
+                                .withAlpha(juce::jlimit(0.0f, 1.0f, strength * twinkle * (1.0f - along) * 0.8f)));
+                const float size = 1.0f + unit * 0.002f;
+                g.fillEllipse(p.x - size * 0.5f, p.y - size * 0.5f, size, size);
+            }
         }
+        // Layered halo: wide haze, coloured glow, then a white-hot core.
+        const float halo = reach * (0.7f + 0.6f * bass);
+        glow(fixture.colour, fixture.at, halo, strength * 0.35f);
+        glow(fixture.colour, fixture.at, halo * 0.45f, strength * 0.7f);
+        glow(juce::Colours::white.interpolatedWith(fixture.colour, 0.25f), fixture.at, halo * 0.14f, strength);
+        // Flare: a horizontal streak when a fixture is driven hard.
+        if (intensity > 0.55f)
+        {
+            const float flare = (intensity - 0.55f) / 0.45f;
+            juce::ColourGradient streak(fixture.colour.withAlpha(juce::jlimit(0.0f, 1.0f, a * flare * 0.5f)), fixture.at,
+                                        fixture.colour.withAlpha(0.0f), fixture.at.translated(halo * 2.2f, 0.0f), true);
+            g.setGradientFill(streak);
+            g.fillEllipse(juce::Rectangle<float>(halo * 4.4f, juce::jmax(2.0f, halo * 0.08f)).withCentre(fixture.at));
+        }
+        // Treble glints: a four-point star that catches now and then.
+        const float glint = treble * treble * MaterialMath::hash(fixture.id + (int)std::floor(time * 18.0) * 131, 17);
+        if (glint > 0.25f)
+        {
+            const float size = reach * 0.25f * glint;
+            g.setColour(juce::Colours::white.withAlpha(juce::jlimit(0.0f, 1.0f, a * glint)));
+            juce::Path star;
+            star.addStar(fixture.at, 4, size * 0.08f, size, t);
+            g.fillPath(star);
+        }
+    }
 }
 
 void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)

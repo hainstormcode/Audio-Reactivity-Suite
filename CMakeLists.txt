@@ -46,12 +46,14 @@ target_sources(LyricVST PRIVATE
     Source/AudioAnalyzer.cpp
     Source/AudioAnalyzer.h
     Source/FrameRenderer.cpp
+    Source/Transitions.cpp
     Source/LookRenderer.cpp
     Source/LyricPreview.cpp
     Source/LyricText.cpp
     Source/LookParams.h
     Source/RenderKit.h
     Source/FrameRenderer.h
+    Source/Transitions.h
     Source/LookRenderer.h
     Source/LyricPreview.h
     Source/LyricText.h

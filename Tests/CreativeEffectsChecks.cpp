@@ -622,7 +622,7 @@ juce::Image renderInk(const LookParams& p, const LyricRenderContext& context = {
     return image;
 }
 
-void checkInkBloom(const juce::String& galleryDirectory)
+void checkWatercolor(const juce::String& galleryDirectory)
 {
     auto p = cleanParams();
     p.effects.inkAmount = 1.0f;
@@ -632,7 +632,7 @@ void checkInkBloom(const juce::String& galleryDirectory)
     p.effects.backgroundValue = 1.0f;
     p.effects.foregroundValue = 0.25f;
     const auto dry = renderInk(p);
-    require(dry.getPixelAt(5, 5).getBrightness() > 0.85f, "Ink Bloom provides a paper surface");
+    require(dry.getPixelAt(5, 5).getBrightness() > 0.85f, "Watercolor provides a paper surface");
     require(differentPixels(dry, renderInk(p, {}, 640, 360, 3, 0, 0, 72.5)) == 0,
             "paper and untimed ink are stationary across wall time and render threads");
 
@@ -1196,7 +1196,7 @@ int main(int argc, char* argv[])
     checkDeterministicRendering();
     checkPreviewQualityConsistency();
     checkParameterState();
-    checkInkBloom(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
+    checkWatercolor(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();
     checkStyleCombiner();

@@ -412,7 +412,7 @@ void checkGuiCommitsAndParameters()
     require(inkSlider != nullptr, "Ink blend slider was not found");
     auto* inspector = find<DesignPanel>(editor, [](auto&) { return true; });
     require(inspector != nullptr, "Design inspector was not found");
-    inspector->showPage(9); // Creative Effects > Ink Bloom
+    inspector->showPage(9); // Creative Effects > Watercolor
     EditLog inkEdits;
     ink->addListener(&inkEdits);
     const juce::MouseEvent inkMouse { juce::Desktop::getInstance().getMainMouseSource(), position,

@@ -8,23 +8,64 @@ A JUCE-based VST3/AU plugin that displays lyric text on a CRT-styled preview wit
 ## Project Structure
 
 ```
-lyric_vst/
-├── CMakeLists.txt
-├── plan.md
-├── HANDOFF.md
-└── Source/
-    ├── PluginProcessor.h / .cpp
-    ├── PluginEditor.h / .cpp
-    ├── CrtRenderer.h / .cpp
-    ├── LyricManager.h / .cpp
-    ├── AudioAnalyzer.h / .cpp
-    ├── TimelineComponent.h / .cpp
-    ├── LyricLineEditor.h / .cpp
-    ├── PropertyInspector.h / .cpp
-    ├── ExportPanel.h / .cpp
-    ├── VideoExporter.h / .cpp
-    └── PresetManager.h / .cpp
+lyric_vst_opus/
+├── CMakeLists.txt, HANDOFF.md, plan.md, UX_PLAN.md
+├── Source/
+│   ├── PluginProcessor / PluginEditor     host state, snapshots, editor layout
+│   ├── LyricManager, LyricRenderContext   script, cue timing, per-frame cue facts
+│   ├── AudioAnalyzer, AudioVisual         band levels, scope/waveform/loudness feed
+│   │
+│   │   Rendering (see "Rendering engine" below)
+│   ├── LookParams.h        every visual setting of one look (was LookParams)
+│   ├── FrameRenderer       one output frame: a look, or two snapshots + transition
+│   ├── Transitions         dissolve, weighted swipe, CRT channel, tape tear
+│   ├── LookRenderer        one look to an image, in named stages (LookFrame)
+│   ├── LyricText           fonts, plain / letter-effect / posed layout, auto wrap
+│   ├── RenderKit.h         float layers, blurs, noise, CRT warp, row thread pool
+│   ├── LyricPreview        the preview component and its render thread
+│   │
+│   │   Creative Effects
+│   ├── CreativeEffects.h   the effect registry (IDs, ranges, pages, bypass)
+│   ├── LookModifiers.h     Repetition and Beat choreography (per-frame changes)
+│   ├── LetterStyle         Melisma, Decode, Ransom, Living Letters vines
+│   ├── PosedLayout         the Cut-Paper stage: word poses, stop-motion arrival
+│   ├── Watercolor          the Watercolor material (was InkBloom)
+│   ├── CutPaperStage       the Cut-Paper material
+│   ├── MaterialPalette, MaterialLight, MaterialGlyphField, MaterialMath
+│   │
+│   │   Editor
+│   ├── DesignPanel         the Design rail and Creative Effects list (was DesignPanel)
+│   ├── AudioRoutes.h       Audio response > "Moved by audio" list
+│   ├── PresetBlendBar.h    Blend slider, snapshot strip, transition nodes
+│   ├── TimelineComponent, LyricLineEditor, ExportPanel, NewcomerTour, ...
+│   ├── PresetManager, TemplateManager, PresetBlend.h, StartupDefaults.h
+│   └── VideoExporter       offline export during the DAW bounce
+└── Tests/                  checks (ctest) plus review tools:
+    EffectGallery (contact sheets of every effect pair) and
+    CompatMatrix (pairwise parameter compatibility report)
 ```
+
+### Rendering engine
+`FrameRenderer::render` is the entry point for preview and export. Without a
+snapshot bank it renders one look with `LookRenderer::render`; with one it
+renders the two snapshots either side of Blend and combines them with the
+node's transition (`Transitions`). `LookRenderer` runs a `LookFrame` through:
+
+1. `resolveLook`: bypass, auto wrap, Repetition/Beat modifiers, automatic
+   effect combination (Cut-Paper poses the CRT lyric; CRT texture reaches
+   the materials).
+2. `buildLyricLayers`: shadow, lyric light, visualizations, unlit artwork
+   (vines, Ransom scraps), with a per-thread cache for export.
+3. `buildLightLayers`: glow, bloom, the vines' own glow.
+4. `buildMaterials`: `WatercolorFrame`, `CutPaperStageFrame` and the
+   artwork they lay in their own medium.
+5. `prepareShading`: per-frame constants.
+6. `shade`: per pixel, `shadeCrt` (coverage) -> palette -> `materialAt` ->
+   `applyTubeSignal` -> `applySceneToMaterials` -> `finish` (vignette, grade).
+
+Everything depends only on cue time, song time, audio and seeds, so seeking,
+preview and export agree. Refactors should keep renders byte-identical:
+render the EffectGallery sheets before and after and compare them.
 
 ---
 
@@ -45,13 +86,13 @@ lyric_vst/
 
 ---
 
-## CrtRenderer — The Rendering Engine
+## Renderer notes
 
 ### Renderer performance notes
-- `RowThreadPool` (CrtRenderer.cpp) is a persistent worker pool shared by all renders; `runRowsParallel` hands it row chunks and the caller works too. Glow is a separable 7+7-tap pass, mathematically equal to the old 7×7 bilinear grid.
-- **Custom fonts are per processor:** `refreshCustomFont` loads `CustomFontState` (file, key, typeface) whenever `custom_font_path` changes (selection, undo, any state restore via `restoreContentHistory`). `getRawCrtParams` puts it in `CrtParams::customFont`; `PresetBlend::resolve`/`interpolate` pass it to stored looks. The editor never sets fonts on the renderer. Thread-local caches compare the look without its font pointer plus the font key, so no typeface outlives its processor. The preview uses the per-thread text/shadow cache (`useTextCache = true`).
-- The preview component is plain software (no OpenGL): the worker renders, sets `frameReady`, and the 15 Hz timer repaints only then. Scenes render through `renderLookImage`; `renderSoftwareFrame` composites transitions from those images.
-- `PresetBlend::fields` is the single list of visual fields (parameter ID, preset XML attribute, CrtParams and VisualPreset members). Preset load/save, preset apply/save/preview (`toPreset`, `applyPreset`) and `getRawCrtParams` loop over it; add new visual fields there.
+- `RowThreadPool` (RenderKit.h) is a persistent worker pool shared by all renders; `runRowsParallel` hands it row chunks and the caller works too. Glow is a separable 7+7-tap pass, mathematically equal to the old 7×7 bilinear grid.
+- **Custom fonts are per processor:** `refreshCustomFont` loads `CustomFontState` (file, key, typeface) whenever `custom_font_path` changes (selection, undo, any state restore via `restoreContentHistory`). `getRawLookParams` puts it in `LookParams::customFont`; `PresetBlend::resolve`/`interpolate` pass it to stored looks. The editor never sets fonts on the renderer. Thread-local caches compare the look without its font pointer plus the font key, so no typeface outlives its processor. The preview uses the per-thread text/shadow cache (`useTextCache = true`).
+- The preview component is plain software (no OpenGL): the worker renders, sets `frameReady`, and the 15 Hz timer repaints only then. Scenes render through `LookRenderer::render`; `FrameRenderer::render` composites transitions from those images.
+- `PresetBlend::fields` is the single list of visual fields (parameter ID, preset XML attribute, LookParams and VisualPreset members). Preset load/save, preset apply/save/preview (`toPreset`, `applyPreset`) and `getRawLookParams` loop over it; add new visual fields there.
 - `processBlock` must not read `LyricManager` (the message thread edits it).
 
 ### Templates, preset banks and the newcomer demo
@@ -62,7 +103,7 @@ lyric_vst/
 - **Toolbar Templates menu:** load, save (themed AlertWindow name prompt), delete, export/import preset bank (native file choosers), show library folder. Results appear as accent notices in the help strip (`HoverHelp::showNotice`).
 
 ### Creative Effects (Design)
-- **Navigation:** the Design menu lists Typography, Audio response, Motion, Scene & light, Background / Foreground, Colour grade, Atmosphere, then **Creative Effects**. That opens a landing list (`CreativeRow`, with a dot when the effect is active in the look). Each effect page has a "< Creative Effects / name" back link (`BackButton`) and a breadcrumb in the menu. `PropertyInspector::showPage(id)`: main pages 1–11, the hub 100, effect pages CRT 4, Prism 7, Ink 9, Paper 11, Style mix 12, Repetition 13, Melisma 14, Beat 15, Decode 16, Ransom 17, Living 18, Audio visualization 19. Tests and snapshots navigate with `showPage`.
+- **Navigation:** the Design menu lists Typography, Audio response, Motion, Scene & light, Background / Foreground, Colour grade, Atmosphere, then **Creative Effects**. That opens a landing list (`CreativeRow`, with a dot when the effect is active in the look). Each effect page has a "< Creative Effects / name" back link (`BackButton`) and a breadcrumb in the menu. `DesignPanel::showPage(id)`: main pages 1–11, the hub 100, effect pages CRT 4, Prism 7, Ink 9, Paper 11, Style mix 12, Repetition 13, Melisma 14, Beat 15, Decode 16, Ransom 17, Living 18, Audio visualization 19. Tests and snapshots navigate with `showPage`.
 - **Registry units:** `count`, `toggle` (checkbox), `choice` (menu; labels in `choices`, `"@targets"` = modulation targets), `hertz`, `lufs`. Stepped units are published with interval 1. Choice menus use a direct index `ParameterAttachment` (item index == value). Snapshot blends switch choice/toggle values at the midpoint.
 - **Look modifiers** (`LookModifiers.h`): applied to each look at the start of `renderLookImage` (per frame, per snapshot scene). They never write host parameters. `targets()` is the append-only list of modulation targets with ranges (index 0 = None; hues/angles wrap).
 - **Repetition:** `LyricRenderContext::repeatIndex`/`wordCount` come from `atTime` (earlier script lines with the same normalised words). One-word lines are ignored unless *Single words* is on. Intensify (size/glow/brightness/tremor) or degrade (grain/noise/contrast/saturation/warmth/skew); echo stack and hue drift either way; *Build over* repeats reach full strength.
@@ -79,12 +120,12 @@ lyric_vst/
 - **Shared Layout & Motion** (`StyleLayout.h/.cpp`, `PosedLayout::stage`): the Cut-Paper staging (rows, scatter, stop-motion poses, arrival, fly-off exit, audio nudges) extracted unchanged; it owns the thread-local word glyph-field cache. `renderLookImage` stages once per frame and gives the result to Cut-Paper (`CutPaperStageFrame(const PosedLayout&, ...)`) and, with Posed layout, to the CRT text layer.
 - **Posed layout** (`drawPosedLyrics`): draws the CRT text and shadow word by word, interpolating each piece's position, angle and size from its advance-centre in the centred CRT line to its stage pose. Outgoing words fade in with the amount. The text cache is bypassed while posed (words move with cue time). About +2.6 ms per 640×360 preview frame. Near 0 the result differs from the regular layer only by sub-pixel glyph placement (and glyphs that the regular layer clips at the frame edge).
 - **CRT over materials**: materials are sampled through the tube curvature in proportion (`materialU/V`, `paperU/V`), then scanlines, noise and static pull material colours toward the palette background/noise; outside the tube goes to the background. RGB split is not applied to materials.
-- **Glow stains ink**: the text/glow passes also run when ink fully replaces the CRT. A dedicated `stainField` (text blurred at ~1/30 height resolution) deposits the ink pigment as a translucent halo (`InkBloomFrame::depositPigment`).
+- **Glow stains ink**: the text/glow passes also run when ink fully replaces the CRT. A dedicated `stainField` (text blurred at ~1/30 height resolution) deposits the ink pigment as a translucent halo (`WatercolorFrame::depositPigment`).
 - Curvature warps the CRT layer but not materials, so posed CRT glow lines up exactly with paper cutouts only with CRT over materials at 100% or Curvature at 0.
 
-### CrtParams (36 original fields, 38 creative values, and blend recipe)
+### LookParams (36 original fields, 38 creative values, and blend recipe)
 ```cpp
-struct CrtParams {
+struct LookParams {
     // Original 17
     float glow, bloom, scanlines, warp, noise, chromatic, bgBrightness;
     float textSize, opacity, shake, sensitivity, crtStatic, staticBrightness, textBrightness;
@@ -144,7 +185,7 @@ Per-pixel pipeline order:
 Noise, static and film grain are not scrolled: every 1/30 s the noise lattice jumps to an offset hashed from the frame number (`noiseJump`, `staticJump`, `grainJump`), giving fresh random snow with no drift. Seeded by render time, so seeking and export repeat exactly. Between snapshots, Blend interpolates Static like any other field, so a neighbouring snapshot's static shows during a blend.
 18. Output
 
-### Software Renderer — paintSoftware() (non-static, on CrtRenderer instance)
+### Software Renderer — LyricPreview::paintSoftware()
 Called by paint(). Requests background work, copies the most recent cached frame under a short lock, and draws it scaled to the widget bounds. The worker creates an image at `(width * renderScale, height * renderScale)` and calls `renderSoftwareFrame()`. Idle, unchanged previews reuse the cache; animation-only renders are limited to roughly 15 Hz.
 
 ### Key helper functions
@@ -192,7 +233,7 @@ Width (1920), height (1080), fps (30), bitrate (20Mbps), renderThreads, outputPa
 6. Temporary files are deleted on completion, cancellation, or error
 
 ### Frame Rendering — renderFrameToBuffer()
-- Creates a JUCE image and calls `CrtRenderer::renderSoftwareFrame()` with the actual FFT values from the corresponding DAW audio block
+- Creates a JUCE image and calls `FrameRenderer::render()` with the actual FFT values from the corresponding DAW audio block
 - Lyric lookups use absolute DAW project time while output frame PTS starts at zero for the selected bounce range
 - Visual parameter automation is captured per block rather than frozen when the export is armed
 
@@ -256,9 +297,9 @@ Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDe
 ### Preset blending
 
 - `PresetBlendBar.h` adds a 48px **snapshot** strip below the command bar (UI name: snapshots; the transition dots are **snapshot nodes**). Three snapshots by default, expandable up to 32 with horizontal scrolling. The + button sits right after the rightmost snapshot inside the scrolling strip.
-- **Look layer (no host writes from snapshots):** the processor keeps an internal copy of every visual parameter (`layerFields`/`layerEffects`/`layerFontChoice`). It is what renders (`getRawCrtParams`, `getCurrentCrtParams`) and what Design shows. Real host parameter changes (slider drags, DAW automation, presets, host undo) are copied into it by `parameterChanged`, so they edit the entered snapshot. Entering a snapshot (click, Blend moving to a new home, removal, preset/reset on the entered snapshot) reloads it with `loadLayer` and bumps `layerVersion`: **no parameter values, gestures or undo steps reach the DAW**. The editor timer calls `PropertyInspector::showValues` on a version change (sliders set with `dontSendNotification`). Host parameter values can therefore differ from what is shown until the next real edit. `readHostLook()` reads the host values. Projects save the layer into the entered snapshot (`PresetBlend` state property `layer`); older projects load the layer from the host parameters. `loadPreset` also writes the preset into the layer, because a host value may already equal the preset's.
+- **Look layer (no host writes from snapshots):** the processor keeps an internal copy of every visual parameter (`layerFields`/`layerEffects`/`layerFontChoice`). It is what renders (`getRawLookParams`, `getCurrentLookParams`) and what Design shows. Real host parameter changes (slider drags, DAW automation, presets, host undo) are copied into it by `parameterChanged`, so they edit the entered snapshot. Entering a snapshot (click, Blend moving to a new home, removal, preset/reset on the entered snapshot) reloads it with `loadLayer` and bumps `layerVersion`: **no parameter values, gestures or undo steps reach the DAW**. The editor timer calls `DesignPanel::showValues` on a version change (sliders set with `dontSendNotification`). Host parameter values can therefore differ from what is shown until the next real edit. `readHostLook()` reads the host values. Projects save the layer into the entered snapshot (`PresetBlend` state property `layer`); older projects load the layer from the host parameters. `loadPreset` also writes the preset into the layer, because a host value may already equal the preset's.
 - **Entering snapshots:** every snapshot owns a complete look; new/default snapshots start with the plugin's default look (`defaultLook`, snapshotted from parameter defaults in the processor constructor). Exactly one snapshot is *entered* (`PresetBlendBank::activeSlot`). It renders from the live parameters, so Design controls, the main preset picker and ordinary automation edit it. Left-clicking another snapshot (`enterBlendSlot`) writes the live parameters into the snapshot being left and loads the clicked one's look into the look layer (`loadLayer`, silent). It **never changes Blend** (that would overwrite Blend automation). A left `Default` snapshot that was changed is renamed `Custom look`.
-- **Home** is the snapshot nearest Blend (`getHomeSnapshot`: `round(blend * (count - 1))`; snapshot 1 at the default Blend of 0). Entering any other snapshot is a temporary edit: its button blinks and the preview shows it alone (`getPreviewCrtParams` drops the bank; export and `getCurrentCrtParams` still resolve the full bank). The processor timer (`followBlendHome`, 30 Hz, runs with the editor closed) enters the nearest snapshot whenever Blend differs from its last seen value (`blendAtEnter`, reset whenever a bank is restored), storing the left snapshot's parameters. So while Blend automation plays, the parameters swap to each snapshot as Blend passes the midpoint between snapshots.
+- **Home** is the snapshot nearest Blend (`getHomeSnapshot`: `round(blend * (count - 1))`; snapshot 1 at the default Blend of 0). Entering any other snapshot is a temporary edit: its button blinks and the preview shows it alone (`getPreviewLookParams` drops the bank; export and `getCurrentLookParams` still resolve the full bank). The processor timer (`followBlendHome`, 30 Hz, runs with the editor closed) enters the nearest snapshot whenever Blend differs from its last seen value (`blendAtEnter`, reset whenever a bank is restored), storing the left snapshot's parameters. So while Blend automation plays, the parameters swap to each snapshot as Blend passes the midpoint between snapshots.
 - Right-click (or Ctrl-click) a snapshot for Factory presets, Your presets, Reset to default look, or Remove snapshot… (native OK/Cancel confirmation; minimum one snapshot, `processor.removeSnapshot`). Assigning a preset/reset to the entered snapshot also applies it to the parameters; removing the entered snapshot enters the new home snapshot. Menu callbacks re-read the current bank (it may be republished while a menu is open) rather than ignoring the click. A one-snapshot bank renders the live look and round-trips through project state.
 - **Undo scope:** `setBlendBank(bank, undoable)`. Adding/removing snapshots and preset/reset assignments create content revisions (host undo). Snapshot node transitions and entering/leaving use `undoable = false`: saved with the project and flagged via `updateHostDisplay`, but no content revision, so no undo step and no `content_revision` automation write. Restoring a content revision keeps the current transitions (per index) and entered snapshot.
 - Script rows: `rebuildRows` moves keyboard focus to the script component before destroying rows, and `NavTextEditor::focusGained` ignores focus during rebuilds. Otherwise JUCE hands focus from a deleted row to row 1, selecting it and scrolling the list to the top.
@@ -267,7 +308,7 @@ Fresh plugin instances use the user's `defaultIdea` look, captured in `StartupDe
 - Slot positions are evenly spaced: `i / (slotCount - 1)`. Configure the bank before writing automation; adding/removing slots repositions existing automation. Active neighbours are highlighted. Transition dots select **Blend**, **Weighted swipe**, or **CRT channel**.
 - Blend uses continuous floating-point interpolation across every numeric visual field, shortest-path circular hue/angle interpolation, and quintic easing near slot anchors. Different fonts dissolve while numeric settings interpolate. No timer-based smoothing, so scrubbing/seeking is deterministic.
 - Weighted swipe pushes both fully rendered looks horizontally using a weighted ease-in/out. CRT channel crossfades the two looks underneath a detuned channel: faint snow over the whole frame and fully opaque static only in glitched horizontal bars (uneven bands, some partial width), all fading to zero at the endpoints and seeded from timeline time. Transition effects still run between identical looks.
-- `CrtParams` carries an immutable bank and position. Preview and offline export share the same resolver/compositor; the processor captures automation every offline audio block even without an editor. Only active neighbours are rendered (one scene for ordinary Blend, two for swipe/CRT/font dissolve), never every slot.
+- `LookParams` carries an immutable bank and position. Preview and offline export share the same resolver/compositor; the processor captures automation every offline audio block even without an editor. Only active neighbours are rendered (one scene for ordinary Blend, two for swipe/CRT/font dissolve), never every slot.
 - **Content history storage:** `contentHistory` maps revision → `ContentSnapshot { lyrics, blend, customFontPath }`, holding references to immutable trees (`LyricManager::state` is always replaced, never mutated in place; `blendBankState` is the serialised published bank). `getStateInformation` writes `ContentHistory/Pool` (each distinct tree once, tagged `pool_id`) and `Content` entries with `revision`, `custom_font_path`, `lyrics_ref`, `blend_ref`. Legacy entries with inline `LyricManager`/`PresetBlend` children still load.
 - `PresetBlend` state is embedded in the project and content journal, independent of files on disk. Slot edits report content gestures; undo/redo recalls bank configuration without changing numeric parameter undo or script grouping. Blend itself uses a standard SliderAttachment. Legacy state restores three Live look slots and Blend=0.
 - Six or more snapshots show a red CPU/lag warning in the below-preview help area, with an initial eight-second priority display. Normal hover hints resume afterward; the warning remains the fallback until fewer than six slots are present. Heavy active effects and two-scene transitions, rather than dormant slot count alone, dominate rendering cost.
@@ -316,13 +357,13 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 3. During playback: finds active lyric index, sends text to renderer
 4. When paused: shows last lyric, or first lyric, or "LYRIC VST" placeholder
 5. Updates export button state
-6. Calls `getCurrentCrtParams()` to sync all visual params to renderer
+6. Calls `getCurrentLookParams()` to sync all visual params to renderer
 7. Checks `lyricManager.getStateVersion()` for state changes from setStateInformation
 
 ### Parameter Wiring
 - `wireParameters()` adds listeners for the 37 retained parameter IDs; preview quality also uses a slider attachment. The 13 creative values are read from APVTS atomics when composing each preview/export parameter snapshot
 - `parameterChanged()` stores values in `std::atomic<float>` members
-- `getCurrentCrtParams()` builds CrtParams from all atomics
+- `getCurrentLookParams()` builds LookParams from all atomics
 - Initial sync reads current values on wire
 
 ### Recording Mode
@@ -372,7 +413,7 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ---
 
-## PropertyInspector — Visual Parameters
+## DesignPanel — Visual Parameters
 
 Eleven focused pages contain 73 sliders and the typeface selector:
 1. **Typography:** size, brightness, opacity, tracking, line height, typeface, glow and bloom
@@ -423,7 +464,7 @@ The typeface selector uses `ParameterAttachment` to preserve the published 0..7 
 
 1. **Host offline flag dependency:** Automatic start depends on the DAW reporting its bounce as non-realtime through VST3/AU. Supported hosts should do this, but a compatibility fallback may be needed for a host that does not.
 
-2. **Static font globals:** `customFontExists` and `customFontFileGlobal` are file-scope statics in CrtRenderer.cpp. The frame texture cache is now thread-local, but the selected custom font remains shared between plugin instances.
+2. **Static font globals (resolved):** custom fonts are now per processor (`CustomFontState` in `LookParams::customFont`); no font state is shared between plugin instances.
 
 ---
 

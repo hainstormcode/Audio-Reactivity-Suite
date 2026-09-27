@@ -1100,6 +1100,9 @@ juce::Image LookFrame::shade() const
     juce::Image::BitmapData outBitmap(outputImg, juce::Image::BitmapData::writeOnly);
     const auto letterboxPixel = pal.backgroundColour().getPixelARGB();
     const float materialWeight = juce::jmax(ink ? effects.inkAmount : 0.0f, cutPaper ? effects.cutAmount : 0.0f);
+    // RGB split resamples the materials twice more, so only when the split
+    // is at least half a pixel (anything smaller cannot be seen).
+    const bool materialSplit = params.chromatic > 0.005f && chromaticOffset * (float)width >= 0.5f;
 
     const auto processRow = [&](int py)
     {
@@ -1153,7 +1156,7 @@ juce::Image LookFrame::shade() const
             {
                 const MaterialColour crt { c.r, c.g, c.b };
                 auto mixed = materialAt(materialU, materialV, paperU, paperV, crt, paperBase);
-                if (params.chromatic > 0.005f)
+                if (materialSplit)
                 {
                     // CRT texture > RGB split reaches the materials too.
                     const float split = chromaticOffset;

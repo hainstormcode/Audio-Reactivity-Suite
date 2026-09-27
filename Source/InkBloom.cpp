@@ -10,9 +10,9 @@ using namespace MaterialMath;
 InkBloomFrame::InkBloomFrame(const juce::String& text, const CrtParams& params,
                              const LyricRenderContext& context, int width, int height,
                              float bass, float treble, const juce::String& fontKey,
-                             const juce::Image* styledMask)
+                             const juce::Image* styledMask, float mid)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
-      light(params, bass, treble),
+      light(params, bass, mid, treble),
       pigment(palette.shiftedPigment(effects.inkHue - 218.0f)),
       accent(palette.shiftedPigment(effects.inkAccentHue - 218.0f))
 {
@@ -84,7 +84,7 @@ std::array<float, 3> InkBloomFrame::sample(float u, float v, float paperU, float
     const float grain = (fibre * 0.55f + tooth * 0.45f) * effects.inkPaper;
     const float cloud = noise(x * 0.009f, y * 0.009f) * effects.inkPaper;
     const auto& paper = layers != nullptr && layers->hasPaper ? layers->paper : palette.background;
-    auto colour = mixMaterial(paper, palette.foreground, grain * 0.035f + cloud * 0.012f);
+    auto colour = mixMaterial(paper, palette.foreground, grain * 0.07f + cloud * 0.025f);
     auto deposit = [&](const std::array<float, 3>& dye, float density)
     {
         density = juce::jlimit(0.0f, 1.0f, density * opacity);

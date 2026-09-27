@@ -1116,8 +1116,12 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     // Audio response > Spectrum is retired: every look uses the former
     // default, half steady and half audio-shaped (Intensity sets the depth).
     params.spectrumInfluence = 0.5f;
-    LookModifiers::apply(params, context);
+    // Rows and fit come from the look before per-frame modifiers, so beat or
+    // repetition size pulses still pulse (and never reflow the rows).
+    // The fitted size goes in first, so a pulse is not lost to the size
+    // control's upper limit.
     const juce::String text = wrapToFrame(cueText, params, width, height);
+    LookModifiers::apply(params, context);
     // Effects combine automatically as soon as they are both on (the old
     // Style mix controls are retired): Cut-Paper poses the CRT lyric in step
     // with its paper, so partial blends line up; the CRT texture reaches the
@@ -1196,7 +1200,9 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
 
     // Materials lay their own glow and bloom (MaterialLight), so the CRT
     // text/glow passes only run when the CRT surface shows.
-    const bool needTextLayer = !materialOnly;
+    // The shadow falls on the materials' paper too, so it is built even
+    // when a material replaces the CRT surface.
+    const bool needTextLayer = !materialOnly || params.shadowBrightness > 0.01f;
     // Thread-local caches never keep a typeface alive: compare the look
     // without its font pointer, plus the font's key.
     auto cacheKey = params;
@@ -1209,7 +1215,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     && cacheText == text
                     && cacheParams == cacheKey;
 
-    bool needShadow = !materialOnly && params.shadowBrightness > 0.01f;
+    bool needShadow = params.shadowBrightness > 0.01f;
     FloatRgb shadowRgb;
     FloatRgb textRgb;
     FloatRgb growthRgb;
@@ -1275,7 +1281,8 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             // A soft shadow must remain soft at lower quality; omitting this
             // pass made it look like a second, bent copy of the lyric.
             // Background Blur softens the shadow on top of its own Softness.
-            const float blurRad = params.shadowBlur * 0.01f + params.bgBlur * 0.12f;
+            // Softness 20 (the maximum) is a wide but still visible shadow.
+            const float blurRad = params.shadowBlur * 0.0028f + params.bgBlur * 0.03f;
             if (blurRad > 0.005f)
             {
                 FloatRgb blurred;
@@ -1374,7 +1381,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     float bloomRadius = params.bloom * 0.03f;
     float glowMul = params.glow * 3.0f * (1.0f + specMid * params.sensitivity);
     float bloomMul = params.bloom * 3.0f * (1.0f + specTreble * params.sensitivity);
-    bool needGlow = needTextLayer && params.glow > 0.01f;
+    bool needGlow = !materialOnly && params.glow > 0.01f;
     bool needBloom = !materialOnly && params.bloom > 0.01f;
 
     FloatRgb glowRgb, bloomRgb;
@@ -1491,11 +1498,11 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             if (inkPosed) inkContext.previousText = {};
             ink = std::make_unique<InkBloomFrame>(text, params, inkContext, width, height,
                                                  bass, treble, materialFontKey,
-                                                 styledMask ? &*styledMask : nullptr);
+                                                 styledMask ? &*styledMask : nullptr, mid);
         }
         if (effects.cutAmount > 0.0f)
             cutPaper = std::make_unique<CutPaperStageFrame>(*posedLayout, params, width, height, &letterFrame, &leavingFrame,
-                                                            bass, treble);
+                                                            bass, treble, mid);
 
         const auto soften = [&](const FloatRgb& sharp, FloatRgb& soft, float radius)
         {
@@ -1746,11 +1753,14 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
 
                     if (growthRgb.w > 0)
                     {
+                        // Unlit artwork (vines, paper scraps) sits on top of
+                        // the lyric light, so a strong glow never hides it.
                         float vr, vg, vb;
                         growthRgb.sampleBilinear(warpedU, warpedV, vr, vg, vb);
-                        colorR = juce::jmax(colorR, vr);
-                        colorG = juce::jmax(colorG, vg);
-                        colorB = juce::jmax(colorB, vb);
+                        const float cover = juce::jlimit(0.0f, 1.0f, juce::jmax(vr, vg, vb) * 1.4f);
+                        colorR = colorR * (1.0f - cover) + vr;
+                        colorG = colorG * (1.0f - cover) + vg;
+                        colorB = colorB * (1.0f - cover) + vb;
                     }
 
                     if (needNoise)
@@ -1886,71 +1896,105 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                     paperV += (tubeV - v) * signal;
                 }
 
-                MaterialLayers inkLayers, paperLayers;
-                const auto sampleInto = [](const FloatRgb& layer, float lu, float lv, std::array<float, 3>& out)
+                // The materials at a point, blended over `crt` (the CRT colour
+                // here). Sampled again at offsets for RGB split.
+                const float materialWeight = juce::jmax(ink ? effects.inkAmount : 0.0f,
+                                                        cutPaper ? effects.cutAmount : 0.0f);
+                MaterialColour paperBase = palette.background;
+                const auto materialAt = [&](float mu, float mv, float pu, float pv, MaterialColour crt)
                 {
-                    if (layer.w > 0) layer.sampleBilinear(lu, lv, out[0], out[1], out[2]);
-                };
-                if (ink)
-                {
-                    inkLayers.hasUnder = materialUnder.w > 0;
-                    inkLayers.hasOver = inkOver.w > 0;
-                    sampleInto(materialUnder, materialU, materialV, inkLayers.under);
-                    sampleInto(materialUnderSoft, materialU, materialV, inkLayers.underSoft);
-                    sampleInto(inkOver, materialU, materialV, inkLayers.over);
-                    sampleInto(inkOverSoft, materialU, materialV, inkLayers.overSoft);
-                }
-                if (cutPaper)
-                {
-                    const auto offset = cutPaper->shadowOffset();
-                    paperLayers.hasUnder = materialUnder.w > 0;
-                    paperLayers.hasOver = paperOver.w > 0;
-                    sampleInto(materialUnder, materialU, materialV, paperLayers.under);
-                    sampleInto(materialUnder, materialU - offset.x, materialV - offset.y, paperLayers.underShadow);
-                    sampleInto(paperOver, materialU, materialV, paperLayers.over);
-                    sampleInto(paperOver, materialU - offset.x, materialV - offset.y, paperLayers.overShadow);
-                }
-
-                // Atmosphere > Gradient colours the paper itself: a tinted
-                // sheet on light paper, a glowing backdrop on dark paper.
-                if (effects.gradientAmount > 0.001f && (ink || cutPaper))
-                {
-                    const float blend = juce::jlimit(0.0f, 1.0f,
-                        (materialU - 0.5f) * gradientX + (materialV - 0.5f) * gradientY + 0.5f);
-                    MaterialColour paper;
-                    if (lightPaper)
-                        paper = mixMaterial(palette.background, mixMaterial(paperTint1, paperTint2, blend),
-                                            effects.gradientAmount);
-                    else
-                        paper = { palette.background[0] + (backdropR1 + (backdropR2 - backdropR1) * blend) * effects.gradientAmount,
-                                  palette.background[1] + (backdropG1 + (backdropG2 - backdropG1) * blend) * effects.gradientAmount,
-                                  palette.background[2] + (backdropB1 + (backdropB2 - backdropB1) * blend) * effects.gradientAmount };
-                    inkLayers.paper = paperLayers.paper = paper;
-                    inkLayers.hasPaper = paperLayers.hasPaper = true;
-                }
-
-                MaterialColour inkColour {};
-                if (ink)
-                {
-                    inkColour = ink->sample(materialU, materialV, paperU, paperV,
-                                            inkLayers.any() ? &inkLayers : nullptr);
-                    colorR = colorR * (1.0f - effects.inkAmount) + inkColour[0] * effects.inkAmount;
-                    colorG = colorG * (1.0f - effects.inkAmount) + inkColour[1] * effects.inkAmount;
-                    colorB = colorB * (1.0f - effects.inkAmount) + inkColour[2] * effects.inkAmount;
-                }
-
-                if (cutPaper)
-                {
-                    // Watercolor paints onto the paper sheet, under the cutouts.
-                    MaterialColour page {};
+                    MaterialLayers inkLayers, paperLayers;
+                    const auto sampleInto = [](const FloatRgb& layer, float lu, float lv, std::array<float, 3>& out)
+                    {
+                        if (layer.w > 0) layer.sampleBilinear(lu, lv, out[0], out[1], out[2]);
+                    };
                     if (ink)
-                        page = mixMaterial(cutPaper->sheet(paperU, paperV, &paperLayers), inkColour, effects.inkAmount);
-                    const auto paperColour = cutPaper->sample(materialU, materialV, paperU, paperV,
-                        paperLayers.any() ? &paperLayers : nullptr,
-                        ink ? &page : nullptr);
-                    colorR = colorR * (1.0f - effects.cutAmount) + paperColour[0] * effects.cutAmount;
-                    colorG = colorG * (1.0f - effects.cutAmount) + paperColour[1] * effects.cutAmount;
-                    colorB = colorB * (1.0f - effects.cutAmount) + paperColour[2] * effects.cutAmount;
+                    {
+                        inkLayers.hasUnder = materialUnder.w > 0;
+                        inkLayers.hasOver = inkOver.w > 0;
+                        sampleInto(materialUnder, mu, mv, inkLayers.under);
+                        sampleInto(materialUnderSoft, mu, mv, inkLayers.underSoft);
+                        sampleInto(inkOver, mu, mv, inkLayers.over);
+                        sampleInto(inkOverSoft, mu, mv, inkLayers.overSoft);
+                    }
+                    if (cutPaper)
+                    {
+                        const auto offset = cutPaper->shadowOffset();
+                        paperLayers.hasUnder = materialUnder.w > 0;
+                        paperLayers.hasOver = paperOver.w > 0;
+                        sampleInto(materialUnder, mu, mv, paperLayers.under);
+                        sampleInto(materialUnder, mu - offset.x, mv - offset.y, paperLayers.underShadow);
+                        sampleInto(paperOver, mu, mv, paperLayers.over);
+                        sampleInto(paperOver, mu - offset.x, mv - offset.y, paperLayers.overShadow);
+                    }
+
+                    // The bare paper: Atmosphere > Gradient colours it (a
+                    // tinted sheet on light paper, a glowing backdrop on dark
+                    // paper) and the lyric shadow falls on it.
+                    MaterialColour paper = palette.background;
+                    bool tinted = false;
+                    if (effects.gradientAmount > 0.001f)
+                    {
+                        const float blend = juce::jlimit(0.0f, 1.0f,
+                            (mu - 0.5f) * gradientX + (mv - 0.5f) * gradientY + 0.5f);
+                        if (lightPaper)
+                            paper = mixMaterial(palette.background, mixMaterial(paperTint1, paperTint2, blend),
+                                                effects.gradientAmount);
+                        else
+                            paper = { palette.background[0] + (backdropR1 + (backdropR2 - backdropR1) * blend) * effects.gradientAmount,
+                                      palette.background[1] + (backdropG1 + (backdropG2 - backdropG1) * blend) * effects.gradientAmount,
+                                      palette.background[2] + (backdropB1 + (backdropB2 - backdropB1) * blend) * effects.gradientAmount };
+                        tinted = true;
+                    }
+                    if (needShadow && shadowRgb.w > 0)
+                    {
+                        float sr, sg, sb, su, sv;
+                        backgroundSpace(mu, mv, su, sv);
+                        shadowRgb.sampleBilinear(su, sv, sr, sg, sb);
+                        const float shade = juce::jlimit(0.0f, 1.0f, juce::jmax(sr, sg, sb) * 1.3f);
+                        if (shade > 0.002f)
+                        {
+                            paper = mixMaterial(paper, palette.foreground, shade * 0.55f);
+                            tinted = true;
+                        }
+                    }
+                    if (tinted)
+                    {
+                        inkLayers.paper = paperLayers.paper = paper;
+                        inkLayers.hasPaper = paperLayers.hasPaper = true;
+                    }
+                    paperBase = paper;
+
+                    MaterialColour inkColour {};
+                    if (ink)
+                    {
+                        inkColour = ink->sample(mu, mv, pu, pv, inkLayers.any() ? &inkLayers : nullptr);
+                        crt = mixMaterial(crt, inkColour, effects.inkAmount);
+                    }
+                    if (cutPaper)
+                    {
+                        // Watercolor paints onto the paper sheet, under the cutouts.
+                        MaterialColour page {};
+                        if (ink)
+                            page = mixMaterial(cutPaper->sheet(pu, pv, &paperLayers), inkColour, effects.inkAmount);
+                        const auto paperColour = cutPaper->sample(mu, mv, pu, pv,
+                            paperLayers.any() ? &paperLayers : nullptr, ink ? &page : nullptr);
+                        crt = mixMaterial(crt, paperColour, effects.cutAmount);
+                    }
+                    return crt;
+                };
+                if (ink || cutPaper)
+                {
+                    const MaterialColour crt { colorR, colorG, colorB };
+                    auto mixed = materialAt(materialU, materialV, paperU, paperV, crt);
+                    if (params.chromatic > 0.005f)
+                    {
+                        // CRT texture > RGB split reaches the materials too.
+                        const float split = chromaticOffset;
+                        mixed[0] = materialAt(materialU + split, materialV, paperU + split, paperV, crt)[0];
+                        mixed[2] = materialAt(materialU - split, materialV, paperU - split, paperV, crt)[2];
+                    }
+                    colorR = mixed[0]; colorG = mixed[1]; colorB = mixed[2];
                 }
 
                 if (signal > 0.0f)
@@ -1988,7 +2032,51 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                         const float csn2 = hwNoise2dQ(tubeU * (float)width * 0.7f + staticJump[2],
                                                       tubeV * (float)height * 0.7f + staticJump[3], noiseCell);
                         const float staticColor = (csn1 + csn2 * 0.5f) * 0.5f * params.staticBrightness;
-                        towards(palette.mapCoverage(staticColor, staticColor, staticColor), params.crtStatic * signal);
+                        // Like the CRT's static, it stays off the letters.
+                        const auto luma = [](float r, float g, float b) { return r * 0.2126f + g * 0.7152f + b * 0.0722f; };
+                        const float span = juce::jmax(0.1f, std::abs(luma(palette.foreground[0], palette.foreground[1], palette.foreground[2])
+                                                                     - luma(paperBase[0], paperBase[1], paperBase[2])));
+                        const float letter = juce::jlimit(0.0f, 1.0f, std::abs(luma(colorR, colorG, colorB)
+                                                                             - luma(paperBase[0], paperBase[1], paperBase[2])) / span);
+                        towards(palette.mapCoverage(staticColor, staticColor, staticColor),
+                                params.crtStatic * signal * (1.0f - letter * 0.8f));
+                    }
+                }
+
+                if (materialWeight > 0.0f)
+                {
+                    // Scene & light over the materials, in palette terms like
+                    // the CRT layer: light leak and film grain push toward the
+                    // foreground; scene tint shifts the colours.
+                    const float spanR = palette.foreground[0] - palette.background[0];
+                    const float spanG = palette.foreground[1] - palette.background[1];
+                    const float spanB = palette.foreground[2] - palette.background[2];
+                    if (params.lightLeak > 0.001f)
+                    {
+                        float lu, lv;
+                        backgroundSpace(tubeU, tubeV, lu, lv);
+                        const float d1 = std::sqrt((lu - 1.0f) * (lu - 1.0f) + lv * lv) / leakSpread;
+                        float mask1 = 1.0f - std::clamp(d1 * 1.5f, 0.0f, 1.0f);
+                        mask1 *= mask1;
+                        const float d2 = std::sqrt(lu * lu + (lv - 1.0f) * (lv - 1.0f)) / leakSpread;
+                        float mask2 = 1.0f - std::clamp(d2 * 2.0f, 0.0f, 1.0f);
+                        mask2 *= mask2 * 0.5f;
+                        const float leak = (mask1 + mask2) * params.lightLeak * leakPeak * materialWeight;
+                        colorR += spanR * leakR * leak; colorG += spanG * leakG * leak; colorB += spanB * leakB * leak;
+                    }
+                    if (params.filmGrain > 0.001f)
+                    {
+                        const float grain = (hwNoise2dQ((float)px * 0.5f + grainJump[0], (float)py * 0.5f + grainJump[1], noiseCell) - 0.5f)
+                                          * params.filmGrain * 0.4f * materialWeight;
+                        colorR += spanR * grain; colorG += spanG * grain; colorB += spanB * grain;
+                    }
+                    if (params.colorTint > 0.001f)
+                    {
+                        const float luma = colorR * 0.299f + colorG * 0.587f + colorB * 0.114f;
+                        const float tintAmt = params.colorTint * 0.3f * materialWeight;
+                        colorR = colorR * (1.0f - tintAmt) + luma * tR * tintAmt;
+                        colorG = colorG * (1.0f - tintAmt) + luma * tG * tintAmt;
+                        colorB = colorB * (1.0f - tintAmt) + luma * tB * tintAmt;
                     }
                 }
 

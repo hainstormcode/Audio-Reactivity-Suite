@@ -37,7 +37,7 @@ inline std::vector<AudioRoute> activeAudioRoutes(const std::function<float(const
     if (value("glow") > 0.01f)
     {
         add("Glow size", 1, 0, 0, "glow");
-        add("Glow brightness", 0, crtSurface ? 1.0f : 0.0f, ink || paper ? 0.25f : 0.0f, "glow");
+        add("Glow brightness", 0, 1, 0, "glow");
     }
     if (value("bloom") > 0.01f) add("Bloom", 0, 0, 1, "bloom");
     if (crtSurface) add("Lyric brightness pulse", 1, 0, 0, "sensitivity");

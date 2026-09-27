@@ -10,7 +10,7 @@ CutPaperStageFrame::CutPaperStageFrame(const juce::String& text, const CrtParams
                                      const LyricRenderContext& context, int width, int height,
                                      float bass, float treble, const juce::String& fontKey)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
-      light(params, bass, treble), accent(palette.shiftedPigment(48.0f))
+      light(params, bass, 0.0f, treble), accent(palette.shiftedPigment(48.0f))
 {
     words = PosedLayout::stage(text, params, context, width, height, bass, treble, fontKey).words;
     prepare(params, width, height);
@@ -18,9 +18,9 @@ CutPaperStageFrame::CutPaperStageFrame(const juce::String& text, const CrtParams
 
 CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height,
                                        const LetterStyle::Frame* letters, const LetterStyle::Frame* leaving,
-                                       float bass, float treble)
+                                       float bass, float treble, float mid)
     : effects(params.effects), palette(params.textHue, params.textSaturation, effects),
-      light(params, bass, treble), accent(palette.shiftedPigment(48.0f)), words(layout.words)
+      light(params, bass, mid, treble), accent(palette.shiftedPigment(48.0f)), words(layout.words)
 {
     prepare(params, width, height);
     if (letters == nullptr || !LetterStyle::reshapes(params)) return;

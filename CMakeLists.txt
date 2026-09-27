@@ -217,6 +217,15 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
     target_compile_features(LyricVSTEffectGallery PRIVATE cxx_std_20)
 
+    # Review tool (not a test): pairwise parameter compatibility report.
+    add_executable(LyricVSTCompatMatrix Tests/CompatMatrix.cpp)
+    target_include_directories(LyricVSTCompatMatrix PRIVATE
+        ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS})
+    target_link_libraries(LyricVSTCompatMatrix PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+    target_compile_features(LyricVSTCompatMatrix PRIVATE cxx_std_20)
+
     enable_testing()
     add_executable(LyricVSTPresetBlendChecks Tests/PresetBlendChecks.cpp)
     target_include_directories(LyricVSTPresetBlendChecks PRIVATE

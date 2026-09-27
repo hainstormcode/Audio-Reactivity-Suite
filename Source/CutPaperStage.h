@@ -20,7 +20,7 @@ public:
     // Ransom draw them.
     CutPaperStageFrame(const PosedLayout& layout, const CrtParams& params, int width, int height,
                        const LetterStyle::Frame* letters = nullptr, const LetterStyle::Frame* leaving = nullptr,
-                       float bass = 0.0f, float treble = 0.0f);
+                       float bass = 0.0f, float treble = 0.0f, float mid = 0.0f);
     // `layers` adds visualizations beneath and vines above, as card cutouts.
     // `page`, when given, is what the cutouts are glued onto instead of the
     // plain sheet (Watercolor painting on it).

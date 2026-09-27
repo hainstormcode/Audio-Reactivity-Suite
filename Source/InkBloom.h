@@ -19,7 +19,7 @@ public:
     InkBloomFrame(const juce::String& text, const CrtParams& params,
                   const LyricRenderContext& context, int width, int height,
                   float bass, float treble, const juce::String& fontKey,
-                  const juce::Image* styledMask = nullptr);
+                  const juce::Image* styledMask = nullptr, float mid = 0.0f);
     static int referenceWidth(int width, int height)
     {
         return juce::jlimit(1, 4096, juce::roundToInt((float)width / (float)height * 700.0f));

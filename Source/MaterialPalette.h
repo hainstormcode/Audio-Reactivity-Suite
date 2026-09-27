@@ -31,7 +31,64 @@ struct MaterialPalette
                        foregroundSaturation, e.foregroundValue, 1.0f))),
           background(materialColour(juce::Colour::fromHSV(e.backgroundHue / 360.0f,
                        e.backgroundSaturation, e.backgroundValue, 1.0f))),
-          hue(foregroundHue), saturation(foregroundSaturation), value(e.foregroundValue) {}
+          hue(foregroundHue), saturation(foregroundSaturation), value(e.foregroundValue)
+    {
+        // Readability guard: the lyric keeps a minimum contrast ratio (3:1,
+        // on brightness) with the background, whatever the two are set to.
+        // Saturated colours on black pass; white on pale grey does not. When
+        // too close, the foreground moves away (lighter on a dark background,
+        // darker on a light one), keeping its hue.
+        // Relative luminance, in linear light.
+        const auto luma = [](const MaterialColour& c)
+        {
+            const auto linear = [](float v) { return std::pow(juce::jlimit(0.0f, 1.0f, v), 2.2f); };
+            return linear(c[0]) * 0.2126f + linear(c[1]) * 0.7152f + linear(c[2]) * 0.0722f;
+        };
+        constexpr float ratio = 3.0f;
+        const float lb = luma(background), lf = luma(foreground);
+        const float contrast = (juce::jmax(lb, lf) + 0.05f) / (juce::jmin(lb, lf) + 0.05f);
+        if (contrast < ratio)
+        {
+            const float up = ratio * (lb + 0.05f) - 0.05f, down = (lb + 0.05f) / ratio - 0.05f;
+            // Prefer the direction the foreground already leans, if it fits.
+            const bool lighter = up <= 1.0f && (lf >= lb || down < 0.0f);
+            const float targetLuma = lighter ? up : juce::jmax(0.0f, down);
+            // First change only the brightness (keeping hue and saturation);
+            // if that cannot reach the contrast, fade toward white or black.
+            const auto withValue = [&](float v)
+            {
+                return materialColour(juce::Colour::fromHSV(foregroundHue / 360.0f, foregroundSaturation,
+                                                            juce::jlimit(0.0f, 1.0f, v), 1.0f));
+            };
+            const auto reaches = [&](const MaterialColour& c)
+            {
+                return lighter ? luma(c) >= targetLuma : luma(c) <= targetLuma;
+            };
+            if (reaches(withValue(lighter ? 1.0f : 0.0f)))
+            {
+                float lo = lighter ? e.foregroundValue : 0.0f, hi = lighter ? 1.0f : e.foregroundValue;
+                for (int i = 0; i < 24; ++i)
+                {
+                    const float mid = (lo + hi) * 0.5f;
+                    (reaches(withValue(mid)) == lighter ? hi : lo) = mid;
+                }
+                foreground = withValue(lighter ? hi : lo);
+            }
+            else
+            {
+                const MaterialColour start = withValue(lighter ? 1.0f : 0.0f);
+                const MaterialColour end = lighter ? MaterialColour { 1.0f, 1.0f, 1.0f } : MaterialColour { 0.0f, 0.0f, 0.0f };
+                float lo = 0.0f, hi = 1.0f;
+                for (int i = 0; i < 24; ++i)
+                {
+                    const float mid = (lo + hi) * 0.5f;
+                    (reaches(mixMaterial(start, end, mid)) ? hi : lo) = mid;
+                }
+                foreground = mixMaterial(start, end, hi);
+            }
+            value = juce::jmax(foreground[0], foreground[1], foreground[2]);
+        }
+    }
 
     MaterialColour mapCoverage(float r, float g, float b) const
     {

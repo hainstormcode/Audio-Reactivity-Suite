@@ -1219,6 +1219,7 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
     FloatRgb shadowRgb;
     FloatRgb textRgb;
     FloatRgb growthRgb;
+    FloatRgb vineRgb; // Living Letters vines alone: the source of their glow.
     FloatRgb vizRgb;
 
     if (!needTextLayer)
@@ -1348,9 +1349,24 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                 if (growth != nullptr)
                 {
                     const float fontHeight = params.textSize * ((float)height / 700.0f);
-                    LetterStyle::drawGrowth(*unlit, shapes, fontHeight, textAlpha, letterFrame);
-                    LetterStyle::drawGrowth(*unlit, leavingShapes, fontHeight,
-                                            textAlpha * juce::jlimit(0.0f, 1.0f, params.effects.layoutPose), leavingFrame);
+                    const auto drawVines = [&](juce::Graphics& vg)
+                    {
+                        LetterStyle::drawGrowth(vg, shapes, fontHeight, textAlpha, letterFrame);
+                        LetterStyle::drawGrowth(vg, leavingShapes, fontHeight,
+                                                textAlpha * juce::jlimit(0.0f, 1.0f, params.effects.layoutPose), leavingFrame);
+                    };
+                    drawVines(*unlit);
+                    if (params.glow > 0.01f)
+                    {
+                        juce::Image vineImg(juce::Image::ARGB, width, height, true);
+                        {
+                            juce::Graphics vg(vineImg);
+                            vg.fillAll(juce::Colours::black);
+                            drawVines(vg);
+                        }
+                        textImageToFloatRgb(vineImg, vineRgb);
+                        keepArtworkHue(vineRgb, MaterialPalette(params.textHue, params.textSaturation, params.effects));
+                    }
                 }
                 unlit.reset();
                 textImageToFloatRgb(*unlitImg, growthRgb);
@@ -1416,6 +1432,20 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
             if (needGlow)   computeGlowFloat(*lightSource, glowRgb, glowRadius, numThreads);
             if (needBloom) computeBloomFloat(*lightSource, bloomRgb, bloomRadius, numThreads);
         }
+    }
+
+    // Living Letters glow: a round Gaussian halo of the vines alone, densely
+    // sampled (sparse taps stamped star-shaped ghosts around vine tips) and
+    // with a fixed reach (a bass-swollen reach made the tips pulse into
+    // blobs). Mids brighten it, like the lyric glow.
+    FloatRgb vineGlowRgb;
+    float vineGlowMul = 0.0f;
+    if (vineRgb.w > 0 && !materialOnly)
+    {
+        const float reach = 0.004f + 0.014f * (1.0f - std::exp(-params.glow));
+        separableBlur(vineRgb, vineGlowRgb, reach, reach * (float)width / (float)height,
+                      [](float x) { return std::exp(-0.5f * (x * 2.5f) * (x * 2.5f)); }, numThreads);
+        vineGlowMul = juce::jmin(4.0f, params.glow * 5.0f) * (0.75f + 0.5f * specMid * params.sensitivity);
     }
 
     // Visualizations part around the words: a soft margin of the lyric
@@ -1749,6 +1779,15 @@ juce::Image CrtRenderer::renderLookImage(int width, int height,
                         colorR += br * bloomMul;
                         colorG += bg * bloomMul;
                         colorB += bb * bloomMul;
+                    }
+
+                    if (vineGlowRgb.w > 0)
+                    {
+                        float gr, gg, gb;
+                        vineGlowRgb.sampleBilinear(warpedU, warpedV, gr, gg, gb);
+                        colorR += gr * vineGlowMul;
+                        colorG += gg * vineGlowMul;
+                        colorB += gb * vineGlowMul;
                     }
 
                     if (growthRgb.w > 0)

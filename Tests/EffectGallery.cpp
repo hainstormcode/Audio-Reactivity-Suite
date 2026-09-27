@@ -49,6 +49,7 @@ std::vector<Effect> effects()
         { "dec", "Decode", [](CrtParams& p) { p.effects.decAmount = 1.0f; p.effects.decTime = 1.2f; } },
         { "ran", "Ransom", [](CrtParams& p) { p.effects.ranChaos = 0.8f; } },
         { "liv", "Living Letters", [](CrtParams& p) { p.effects.livAmount = 1.0f; p.effects.livTime = 1.4f; } },
+        { "hotglow", "Strong glow", [](CrtParams& p) { p.glow = 1.6f; p.bloom = 0.5f; p.sensitivity = 1.5f; } },
         { "small", "Small text", [](CrtParams& p) { p.textSize = 40.0f; } },
         { "nowrap", "Auto wrap off", [](CrtParams& p) { p.effects.autoWrap = 0.0f; } },
         { "grad", "Gradient", [](CrtParams& p) { p.effects.gradientAmount = 0.8f; p.effects.gradientHue = 200.0f; } },

@@ -11,6 +11,7 @@ struct AudioRoute
 {
     juce::String name;
     float bass = 0.0f, mid = 0.0f, treble = 0.0f;
+    juce::String control; // Parameter ID of the control to reveal on click.
 };
 
 // `value(id)` reads a parameter's current (plain) value.
@@ -21,9 +22,10 @@ inline std::vector<AudioRoute> activeAudioRoutes(const std::function<float(const
     if (intensity <= 0.001f) return routes;
     const float bassSens = value("bass_sens"), midSens = value("mid_sens"), trebleSens = value("treble_sens");
     const auto bypassed = [&](const char* id) { return value(id) >= 0.5f; };
-    const auto add = [&](const char* name, float bass, float mid, float treble, bool bands = true)
+    const auto add = [&](const char* name, float bass, float mid, float treble, const char* control,
+                         bool bands = true)
     {
-        AudioRoute route { name, bass, mid, treble };
+        AudioRoute route { name, bass, mid, treble, control };
         if (bands) { route.bass *= bassSens; route.mid *= midSens; route.treble *= trebleSens; }
         if (route.bass + route.mid + route.treble > 0.0001f) routes.push_back(route);
     };
@@ -34,33 +36,33 @@ inline std::vector<AudioRoute> activeAudioRoutes(const std::function<float(const
 
     if (value("glow") > 0.01f)
     {
-        add("Glow size", 1, 0, 0);
-        add("Glow brightness", 0, crtSurface ? 1.0f : 0.0f, ink || paper ? 0.25f : 0.0f);
+        add("Glow size", 1, 0, 0, "glow");
+        add("Glow brightness", 0, crtSurface ? 1.0f : 0.0f, ink || paper ? 0.25f : 0.0f, "glow");
     }
-    if (value("bloom") > 0.01f) add("Bloom", 0, 0, 1);
-    if (crtSurface) add("Lyric brightness pulse", 1, 0, 0);
-    if (value("shake") > 0.001f) add("Shake", 1, 0, 0);
-    if (crt && value("chromatic") > 0.005f) add("RGB split", 1, 0, 0);
+    if (value("bloom") > 0.01f) add("Bloom", 0, 0, 1, "bloom");
+    if (crtSurface) add("Lyric brightness pulse", 1, 0, 0, "sensitivity");
+    if (value("shake") > 0.001f) add("Shake", 1, 0, 0, "shake");
+    if (crt && value("chromatic") > 0.005f) add("RGB split", 1, 0, 0, "chromatic");
     if (ink && value("ink_audio") > 0.0f)
     {
-        add("Watercolor spread", 1, 0, 0);
-        add("Watercolor edge roughness", 0, 0, 1);
+        add("Watercolor spread", 1, 0, 0, "ink_audio");
+        add("Watercolor edge roughness", 0, 0, 1, "ink_audio");
     }
     if (paper && value("cut_audio") > 0.0f)
     {
-        add("Paper pose nudge", 1, 0, 0);
-        add("Paper flutter", 0, 0, 1);
+        add("Paper pose nudge", 1, 0, 0, "cut_audio");
+        add("Paper flutter", 0, 0, 1, "cut_audio");
     }
     if (value("mel_amount") > 0.0f && value("mel_vibrato") > 0.0f && !bypassed("byp_mel"))
-        add("Melisma vibrato shimmer", 0, 0, 1);
+        add("Melisma vibrato shimmer", 0, 0, 1, "mel_vibrato");
     if (value("rep_amount") > 0.0f && value("rep_tremor") > 0.0f && !bypassed("byp_rep"))
-        add("Repetition tremor", 1, 0, 0);
+        add("Repetition tremor", 1, 0, 0, "rep_tremor");
     // Visualizations draw the audio itself (all bands, before sensitivity).
     if (!bypassed("byp_viz"))
     {
-        if (value("sc_amount") > 0.0f) add("Oscilloscope", 1, 1, 1, false);
-        if (value("wf_amount") > 0.0f) add("Waveform", 1, 1, 1, false);
-        if (value("lu_amount") > 0.0f) add("Loudness art", 1, 1, 1, false);
+        if (value("sc_amount") > 0.0f) add("Oscilloscope", 1, 1, 1, "sc_amount", false);
+        if (value("wf_amount") > 0.0f) add("Waveform", 1, 1, 1, "wf_amount", false);
+        if (value("lu_amount") > 0.0f) add("Loudness art", 1, 1, 1, "lu_amount", false);
     }
     return routes;
 }
@@ -70,6 +72,9 @@ inline std::vector<AudioRoute> activeAudioRoutes(const std::function<float(const
 class AudioRoutesList final : public juce::Component, private juce::Timer
 {
 public:
+    // Called with a route's control when its row is clicked.
+    std::function<void(const juce::String&)> onReveal;
+
     explicit AudioRoutesList(std::function<std::vector<AudioRoute>()> source) : routesNow(std::move(source))
     {
         setTitle("Parameters moved by audio");
@@ -115,7 +120,7 @@ public:
     }
 
 private:
-    struct Rows final : public juce::Component
+    struct Rows final : public juce::Component, public juce::SettableTooltipClient
     {
         AudioRoutesList* owner = nullptr;
         int hovered = -1;
@@ -131,50 +136,75 @@ private:
                                  getLocalBounds().reduced(10, 4), juce::Justification::centredLeft, 2);
                 return;
             }
-            constexpr int graphWidth = 46;
+            constexpr int graphWidth = 52;
             for (int i = 0; i < (int)routes.size(); ++i)
             {
                 const auto& route = routes[(size_t)i];
                 const juce::Rectangle<int> row(0, i * rowHeight, getWidth(), rowHeight);
-                if (i == hovered)
+                const bool over = i == hovered;
+                if (over)
                 {
                     g.setColour(LyricTheme::elevated);
                     g.fillRect(row);
-                    // EQ graph: one bar per band, heights are each band's share.
-                    const float total = juce::jmax(0.0001f, juce::jmax(route.bass, route.mid, route.treble));
-                    const auto area = row.withWidth(graphWidth).reduced(6, 4).toFloat();
-                    const float bands[] { route.bass, route.mid, route.treble };
-                    const float barWidth = area.getWidth() / 3.0f;
-                    g.setColour(LyricTheme::borderSoft);
-                    g.drawHorizontalLine((int)area.getBottom(), area.getX(), area.getRight());
-                    for (int b = 0; b < 3; ++b)
-                    {
-                        const float h = juce::jmax(1.5f, area.getHeight() * bands[b] / total);
-                        g.setColour(LyricTheme::accent.withAlpha(bands[b] > 0.0f ? 0.95f : 0.25f));
-                        g.fillRoundedRectangle(area.getX() + barWidth * (float)b + 1.5f, area.getBottom() - h,
-                                               barWidth - 3.0f, h, 1.5f);
-                    }
                 }
-                g.setColour(LyricTheme::text.withAlpha(0.85f));
+                drawCurve(g, row.withWidth(graphWidth).reduced(6, 3).toFloat(), route,
+                          over ? LyricTheme::accent : LyricTheme::muted.withAlpha(0.7f));
+                g.setColour(LyricTheme::text.withAlpha(over ? 1.0f : 0.85f));
                 g.setFont(juce::FontOptions(11.5f));
                 g.drawText(route.name, row.withTrimmedLeft(graphWidth + 2).withTrimmedRight(6),
                            juce::Justification::centredLeft, true);
             }
         }
 
+        // A three-band EQ curve: flat at the centre line where a band has no
+        // effect, rising to a full bell over that band's third at full effect.
+        static void drawCurve(juce::Graphics& g, juce::Rectangle<float> area, const AudioRoute& route,
+                              juce::Colour colour)
+        {
+            const float peak = juce::jmax(0.0001f, juce::jmax(route.bass, route.mid, route.treble));
+            const float gains[] { route.bass / peak, route.mid / peak, route.treble / peak };
+            const float centreY = area.getCentreY(), rise = area.getHeight() * 0.5f;
+            g.setColour(colour.withMultipliedAlpha(0.35f));
+            g.drawHorizontalLine((int)centreY, area.getX(), area.getRight());
+            juce::Path curve;
+            constexpr int steps = 36;
+            for (int k = 0; k <= steps; ++k)
+            {
+                const float t = (float)k / (float)steps;
+                float lift = 0.0f;
+                for (int b = 0; b < 3; ++b)
+                {
+                    const float d = (t - (1.0f + 2.0f * (float)b) / 6.0f) / 0.1f; // Bell over its third.
+                    lift = juce::jmax(lift, gains[b] * std::exp(-0.5f * d * d));
+                }
+                const juce::Point<float> p { area.getX() + t * area.getWidth(), centreY - lift * rise };
+                if (k == 0) curve.startNewSubPath(p); else curve.lineTo(p);
+            }
+            g.setColour(colour);
+            g.strokePath(curve, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
         void mouseMove(const juce::MouseEvent& e) override { setHovered(e.y / rowHeight); }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            const int index = e.y / rowHeight;
+            if (index >= 0 && index < (int)owner->routes.size() && owner->onReveal)
+                owner->onReveal(owner->routes[(size_t)index].control);
+        }
         void mouseExit(const juce::MouseEvent&) override { setHovered(-1); }
         void setHovered(int index)
         {
             if (index >= (int)owner->routes.size()) index = -1;
             if (index == hovered) return;
             hovered = index;
+            setMouseCursor(index >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
             if (index >= 0)
             {
                 const auto& r = owner->routes[(size_t)index];
                 const float total = juce::jmax(0.0001f, r.bass + r.mid + r.treble);
                 const auto pct = [&](float v) { return juce::String(juce::roundToInt(100.0f * v / total)) + "%"; };
-                setHelpText(r.name + ": bass " + pct(r.bass) + ", mids " + pct(r.mid) + ", treble " + pct(r.treble));
+                setTooltip(r.name + ": bass " + pct(r.bass) + ", mids " + pct(r.mid) + ", treble " + pct(r.treble)
+                            + ". Click to go to its control.");
             }
             repaint();
         }

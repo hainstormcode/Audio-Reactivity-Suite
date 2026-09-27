@@ -49,6 +49,7 @@ std::vector<Effect> effects()
         { "dec", "Decode", [](CrtParams& p) { p.effects.decAmount = 1.0f; p.effects.decTime = 1.2f; } },
         { "ran", "Ransom", [](CrtParams& p) { p.effects.ranChaos = 0.8f; } },
         { "liv", "Living Letters", [](CrtParams& p) { p.effects.livAmount = 1.0f; p.effects.livTime = 1.4f; } },
+        { "small", "Small text", [](CrtParams& p) { p.textSize = 40.0f; } },
         { "nowrap", "Auto wrap off", [](CrtParams& p) { p.effects.autoWrap = 0.0f; } },
         { "grad", "Gradient", [](CrtParams& p) { p.effects.gradientAmount = 0.8f; p.effects.gradientHue = 200.0f; } },
         { "viz", "Audio viz", [](CrtParams& p) { p.effects.scAmount = 0.8f; p.effects.wfAmount = 0.8f; p.effects.luAmount = 0.6f; } },
@@ -178,7 +179,7 @@ int main(int argc, char* argv[])
         for (const auto& id : juce::StringArray::fromTokens(only, "+", ""))
             for (const auto& effect : list)
                 if (id == effect.id) effect.apply(look);
-        for (const double elapsed : { 0.2, 0.45, 0.9, 1.7, 2.3, 2.6, 2.8 })
+        for (const double elapsed : { 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.45, 0.9, 1.7, 2.3, 2.6, 2.8 })
         {
             juce::Image frame(juce::Image::ARGB, 1280, 720, true);
             {

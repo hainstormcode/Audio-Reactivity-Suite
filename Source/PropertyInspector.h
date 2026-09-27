@@ -14,10 +14,14 @@ public:
     }
 };
 
-class PropertyInspector : public juce::Component
+class PropertyInspector : public juce::Component, private juce::Timer
 {
 public:
     PropertyInspector();
+    // Opens the page holding this control, scrolls it into view and outlines
+    // it with a border that pulses and fades out over five seconds.
+    void revealControl(const juce::String& paramId);
+    void paintOverChildren(juce::Graphics& g) override;
     ~PropertyInspector() override;
 
     void paint(juce::Graphics& g) override;
@@ -88,6 +92,11 @@ private:
     std::unique_ptr<class AudioRoutesList> audioRoutes;
     static constexpr int audioRoutesHeight = 168;
     int audioRoutesTop() const;
+    juce::String highlightedControl;
+    double highlightStart = 0.0;
+    static constexpr double highlightSeconds = 5.0;
+    juce::Rectangle<int> controlBounds(const juce::String& paramId) const;
+    void timerCallback() override;
     static constexpr int backRowHeight = 34;
     static constexpr int creativeRowHeight = 56;
 

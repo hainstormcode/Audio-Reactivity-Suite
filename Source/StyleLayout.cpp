@@ -149,30 +149,49 @@ PosedLayout PosedLayout::stage(const juce::String& text, const CrtParams& params
                                              440.0f / juce::jmax(1.0f, lineHeight * rowWidths.size()));
         const float arrival = arrivalFor(duration);
         const float hold = juce::jmin(effects.cutPose, arrival / 3.0f);
-        const float poseTime = timed ? std::floor((float)elapsed / hold) * hold : 0.0f;
         const int poseIndex = timed ? (int)std::floor(elapsed / hold) : 0;
-        const float progress = !timed || elapsed >= arrival ? 1.0f : poseTime / arrival;
+        // Half the visible stage, for finding where a word enters the frame.
+        const float halfWidth = aspect * 350.0f, halfHeight = 350.0f;
         for (size_t i = 0; i < staged.size(); ++i)
         {
             auto& word = staged[i];
             const int seed = cueIndex * 73 + (int)i * 31;
             word.seed = (float)seed;
             const float stagger = staged.size() > 1 ? (float)i / (staged.size() - 1) * 0.25f : 0.0f;
+            // Where the word lands (rest layout plus scatter), then how far it
+            // travels: in from just beyond the frame edge it arrives from.
+            float landX = (word.x - rowWidths[(size_t)word.row] * 0.5f) * layoutScale;
+            float landY = (word.row - ((float)rowWidths.size() - 1.0f) * 0.5f) * lineHeight * layoutScale;
+            landX += (hash(seed, 4) - 0.5f) * effects.cutScatter * params.textSize * 0.20f * layoutScale;
+            landY += (hash(seed, 9) - 0.5f) * effects.cutScatter * params.textSize * 0.32f * layoutScale;
+            const float glyphHalfHeight = (word.glyph->bottom - word.glyph->top) * 350.0f * layoutScale;
+            const float reach = std::hypot(word.width * 0.5f * layoutScale, glyphHalfHeight) + 8.0f;
+            float travel = 1.0e6f;
+            if (std::abs(dx) > 0.001f)
+                travel = juce::jmin(travel, ((dx > 0.0f ? landX + halfWidth : halfWidth - landX) + reach) / std::abs(dx));
+            if (std::abs(dy) > 0.001f)
+                travel = juce::jmin(travel, ((dy > 0.0f ? landY + halfHeight : halfHeight - landY) + reach) / std::abs(dy));
+            if (travel > 1.0e5f) travel = 700.0f;
+            // Stop-motion: a pose for about every 70 stage units travelled
+            // (at least 3), so a long fall gets more frames than a short one.
+            const int poses = juce::jlimit(3, 24, (int)std::round(travel / 70.0f) + 2);
+            const float wordHold = juce::jmin(effects.cutPose, arrival / (float)poses);
+            const float poseTime = timed ? std::floor((float)elapsed / wordHold) * wordHold : 0.0f;
+            const float progress = !timed || elapsed >= arrival ? 1.0f : poseTime / arrival;
             const float phase = smooth(stagger, 1.0f, progress);
             const float remaining = (1.0f - phase) * (1.0f - phase);
             // Leaving accelerates away, mirroring the arrival's settle.
             const float leave = exitProgress > 0.0f ? smooth(stagger, 1.0f, exitProgress) : 0.0f;
             const float departed = leave * leave;
             if (departed >= 1.0f) continue;
-            word.alpha = smooth(0.0f, 0.16f, phase);
-            word.x = (word.x - rowWidths[(size_t)word.row] * 0.5f) * layoutScale;
-            word.y = (word.row - ((float)rowWidths.size() - 1.0f) * 0.5f) * lineHeight * layoutScale;
-            word.x += (hash(seed, 4) - 0.5f) * effects.cutScatter * params.textSize * 0.20f * layoutScale;
-            word.y += (hash(seed, 9) - 0.5f) * effects.cutScatter * params.textSize * 0.32f * layoutScale;
+            // Starts beyond the frame, so it can be fully opaque throughout.
+            word.alpha = 1.0f;
+            word.x = landX;
+            word.y = landY;
             word.x += (hash(seed, poseIndex + 101) - 0.5f) * (effects.cutScatter * 3.0f + bassPose * 16.0f);
             word.y += (hash(seed, poseIndex + 217) - 0.5f) * (effects.cutScatter * 3.0f + bassPose * 16.0f);
-            word.x += dx * (departed - remaining) * (aspect * 700.0f + word.width);
-            word.y += dy * (departed - remaining) * (700.0f + params.textSize);
+            word.x += dx * (departed * (aspect * 700.0f + word.width) - remaining * travel);
+            word.y += dy * (departed * (700.0f + params.textSize) - remaining * travel);
             const float angle = juce::degreesToRadians(
                 (hash(seed, 17) - 0.5f) * (effects.cutScatter * 16.0f
                                            + effects.cutTumble * 140.0f * (remaining + departed))

@@ -311,6 +311,12 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
         checkComponentUiText(inspector);
     }
 
+    // Audio response routes reveal their control on its own page.
+    inspector.showPage(2);
+    inspector.revealControl("bloom");
+    auto* bloom = findComponent<juce::Slider>(inspector, [](auto& slider) { return slider.getTitle() == "Bloom"; });
+    require(bloom != nullptr && bloom->isVisible(), "Revealing a control opens its Design page");
+
     const auto checkUnit = [&](int pageID, const juce::String& title, double rawValue,
                                const juce::String& expectedText, const juce::String& typedNumber,
                                double expectedTypedValue)

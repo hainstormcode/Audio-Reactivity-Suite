@@ -854,9 +854,15 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
     require(differentPixels(dry, arriving) > 100, "cut-paper cue arrival moves the words into position");
     require(differentPixels(arriving, renderInk(p, cue, 640, 360, 3, 0, 0, 999, "Cut paper stage")) == 0,
             "cut-paper seeking/export/thread count does not change the cue pose");
-    auto held = cue;
-    held.elapsed += 0.015;
-    require(differentPixels(arriving, renderInk(p, held, 640, 360, 1, 0, 0, 1, "Cut paper stage")) == 0,
+    // Pose length depends on how far each word travels (3 to 24 poses over
+    // the arrival). 0.153 s and 0.159 s share a pose for every count.
+    auto timing = p;
+    timing.effects.cutArrival = 0.48f;
+    timing.effects.cutPose = 1.0f;
+    auto poseStart = cue, held = cue;
+    poseStart.elapsed = 0.153; held.elapsed = 0.159;
+    require(differentPixels(renderInk(timing, poseStart, 640, 360, 1, 0, 0, 1, "Cut paper stage"),
+                            renderInk(timing, held, 640, 360, 1, 0, 0, 1, "Cut paper stage")) == 0,
             "cut-paper pose holds between stop-motion steps");
     for (auto member : { &CreativeEffects::cutRoughness, &CreativeEffects::cutLayers,
                          &CreativeEffects::cutPrint, &CreativeEffects::cutScatter, &CreativeEffects::cutGrain })

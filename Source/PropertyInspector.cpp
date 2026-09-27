@@ -252,6 +252,7 @@ PropertyInspector::PropertyInspector()
             return value != nullptr ? value->load() : 0.0f;
         });
     });
+    audioRoutes->onReveal = [this](const juce::String& id) { revealControl(id); };
     addChildComponent(*audioRoutes);
 
     // Motion
@@ -367,9 +368,68 @@ void PropertyInspector::paint(juce::Graphics& g)
         g.drawHorizontalLine(y + 1, 9.0f, (float)getWidth() - 9.0f);
         g.setColour(LyricTheme::subtle);
         g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        g.drawText("MOVED BY AUDIO (HOVER FOR BANDS)", 9, y + 5, getWidth() - 18, sectionHeight - 6,
+        g.drawText("MOVED BY AUDIO (CLICK TO FIND)", 9, y + 5, getWidth() - 18, sectionHeight - 6,
                    juce::Justification::centredLeft);
     }
+}
+
+juce::Rectangle<int> PropertyInspector::controlBounds(const juce::String& paramId) const
+{
+    for (const auto& entry : sliders)
+        if (entry->paramId == paramId && entry->slider->isVisible())
+            return entry->labelComponent->getBounds().getUnion(entry->slider->getBounds());
+    for (const auto& entry : choices)
+        if (entry->paramId == paramId && entry->control().isVisible())
+            return entry->labelComponent->getBounds().getUnion(entry->control().getBounds());
+    return {};
+}
+
+void PropertyInspector::revealControl(const juce::String& paramId)
+{
+    auto page = Page::type;
+    bool found = false;
+    for (const auto& entry : sliders)
+        if (!found && entry->paramId == paramId) { page = entry->page; found = true; }
+    for (const auto& entry : choices)
+        if (!found && entry->paramId == paramId) { page = entry->page; found = true; }
+    if (!found) return;
+    showPage((int)page);
+    highlightedControl = paramId;
+    highlightStart = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+    startTimerHz(30);
+    // Bring the control into view inside the Design panel's scroller.
+    const auto bounds = controlBounds(paramId);
+    if (auto* viewport = findParentComponentOfClass<juce::Viewport>(); viewport != nullptr && !bounds.isEmpty())
+        viewport->setViewPosition(0, juce::jmax(0, bounds.getCentreY() - viewport->getViewHeight() / 2));
+    repaint();
+}
+
+void PropertyInspector::timerCallback()
+{
+    const double age = juce::Time::getMillisecondCounterHiRes() / 1000.0 - highlightStart;
+    if (highlightedControl.isEmpty() || age > highlightSeconds)
+    {
+        highlightedControl.clear();
+        stopTimer();
+    }
+    repaint();
+}
+
+void PropertyInspector::paintOverChildren(juce::Graphics& g)
+{
+    if (highlightedControl.isEmpty()) return;
+    const auto bounds = controlBounds(highlightedControl);
+    if (bounds.isEmpty()) return;
+    // Three quick pulses that fade out over the five seconds.
+    const float age = (float)(juce::Time::getMillisecondCounterHiRes() / 1000.0 - highlightStart);
+    const float fade = juce::jlimit(0.0f, 1.0f, 1.0f - age / (float)highlightSeconds);
+    const float pulse = 0.55f + 0.45f * std::cos(age * juce::MathConstants<float>::twoPi / 1.4f);
+    const float alpha = fade * fade * pulse;
+    const auto box = bounds.toFloat().expanded(4.0f, 3.0f);
+    g.setColour(LyricTheme::accent.withAlpha(alpha * 0.18f));
+    g.fillRoundedRectangle(box, 6.0f);
+    g.setColour(LyricTheme::accent.withAlpha(alpha));
+    g.drawRoundedRectangle(box, 6.0f, 2.0f);
 }
 
 int PropertyInspector::audioRoutesTop() const

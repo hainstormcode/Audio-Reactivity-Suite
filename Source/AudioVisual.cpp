@@ -174,8 +174,8 @@ namespace AudioVisual
 {
 bool active(const CreativeEffects& e, Layer layer)
 {
-    const bool tube = e.scAmount > 0.0f || e.wfAmount > 0.0f;
-    const bool overlay = e.luAmount > 0.0f || e.vmAmount > 0.0f || e.vuAmount > 0.0f || e.spAmount > 0.0f || e.stAmount > 0.0f;
+    const bool tube = e.scAmount > 0.0f || e.wfAmount > 0.0f || e.luAmount > 0.0f;
+    const bool overlay = e.vmAmount > 0.0f || e.spAmount > 0.0f || e.stAmount > 0.0f;
     return layer == Layer::tube ? tube : layer == Layer::overlay ? overlay : tube || overlay;
 }
 
@@ -189,7 +189,6 @@ ChannelLevels levels(const AudioVisualFrame& frame, bool right)
     ChannelLevels result;
     const auto& columns = frame.columns;
     const int count = (int)columns.size();
-    double vuEnergy = 0.0, vuWeight = 0.0;
     for (int k = juce::jmax(0, count - 300); k < count; ++k)
     {
         const auto& column = columns[(size_t)k];
@@ -197,16 +196,7 @@ ChannelLevels levels(const AudioVisualFrame& frame, bool right)
         const float peak = toDb(right ? column.peakR : column.peakL);
         result.peak = juce::jmax(result.peak, peak - 24.0f * age);         // 24 dB/s fall.
         if (age <= 1.5f) result.hold = juce::jmax(result.hold, peak);
-        if (age <= 1.2f)
-        {
-            // VU ballistics: an averaged, slow needle (about 300 ms to settle).
-            const double weight = std::exp(-age / 0.1f);
-            const double rms = right ? column.rmsR : column.rmsL;
-            vuEnergy += weight * rms * rms;
-            vuWeight += weight;
-        }
     }
-    if (vuWeight > 0.0) result.vu = vuEnergy > 1.0e-12 ? (float)(10.0 * std::log10(vuEnergy / vuWeight)) : -120.0f;
     return result;
 }
 
@@ -486,144 +476,72 @@ void drawLevelMeters(juce::Graphics& g, float w, float h, const CreativeEffects&
     }
 }
 
-void drawVuMeter(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
+void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
 {
-    const float a = alpha * e.vuAmount;
-    const bool pair = e.vuPair >= 0.5f;
-    const float faceWidth = juce::jmin(w, h * 1.6f) * (0.16f + 0.3f * e.vuSize);
-    const float faceHeight = faceWidth * 0.62f;
-    const juce::Point<float> centre { w * 0.5f + e.vuX * w * 0.4f, h * 0.5f + e.vuY * h * 0.4f };
-    const float gap = faceWidth * 0.08f;
-    const int meters = pair ? 2 : 1;
-    const float totalWidth = meters * faceWidth + (meters - 1) * gap;
-    // Needle position follows voltage, like a real VU meter's printed scale.
-    const auto position = [](float vu)
+    const auto level = [](float lufs) { return juce::jlimit(0.0f, 1.0f, (lufs + 60.0f) / 60.0f); };
+    const float momentary = level(f.momentary), shortTerm = level(f.shortTerm), target = level(e.luTarget);
+    const float excess = juce::jmax(0.0f, f.momentary - e.luTarget); // LU above the target
+    const float sun = alpha * e.luAmount * (1.0f - e.luStyle);
+    const float horizon = alpha * e.luAmount * e.luStyle;
+    const auto colour = [&](float a) { return tint(e.luHue, e.luColour, a); };
+    if (sun > 0.001f)
     {
-        const float lo = std::pow(10.0f, -20.0f / 20.0f), hi = std::pow(10.0f, 3.0f / 20.0f);
-        return juce::jlimit(-0.02f, 1.04f, (std::pow(10.0f, juce::jlimit(-40.0f, 6.0f, vu) / 20.0f) - lo) / (hi - lo));
-    };
-    const float sweep = juce::degreesToRadians(48.0f);
-    for (int m = 0; m < meters; ++m)
-    {
-        const juce::Rectangle<float> face(centre.x - totalWidth * 0.5f + m * (faceWidth + gap), centre.y - faceHeight * 0.5f,
-                                          faceWidth, faceHeight);
-        g.setColour(tint(e.vuHue, e.vuColour, a * 0.22f));
-        g.fillRoundedRectangle(face, faceHeight * 0.06f);
-        g.setColour(tint(e.vuHue, e.vuColour, a * 0.55f));
-        g.drawRoundedRectangle(face, faceHeight * 0.06f, juce::jmax(1.0f, faceHeight * 0.012f));
-        const juce::Point<float> pivot { face.getCentreX(), face.getBottom() - faceHeight * 0.06f };
-        const float radius = faceHeight * 0.78f;
-        const auto pointAt = [&](float fraction, float r)
+        const juce::Point<float> centre { w * 0.5f, h * 0.5f };
+        const float full = juce::jmin(w, h) * 0.45f * (0.4f + e.luSize);
+        const float radius = full * momentary;
+        juce::ColourGradient glow(colour(sun * 0.55f), centre.x, centre.y, colour(0.0f), centre.x + radius, centre.y, true);
+        g.setGradientFill(glow);
+        g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
+        g.setColour(colour(sun * 0.5f));
+        g.drawEllipse(juce::Rectangle<float>(full * shortTerm * 2.0f, full * shortTerm * 2.0f).withCentre(centre), 1.5f);
+        // The target ring, dashed; past it, rays flare out.
+        const float targetRadius = full * target;
+        for (int d = 0; d < 48; d += 2)
         {
-            const float angle = -sweep + 2.0f * sweep * fraction;
-            return juce::Point<float> { pivot.x + std::sin(angle) * r, pivot.y - std::cos(angle) * r };
-        };
-        // Scale arc, the red zone above 0 VU, ticks and numbers.
-        juce::Path arc, red;
-        arc.addCentredArc(pivot.x, pivot.y, radius, radius, 0.0f, -sweep, -sweep + 2.0f * sweep * position(0.0f), true);
-        red.addCentredArc(pivot.x, pivot.y, radius, radius, 0.0f, -sweep + 2.0f * sweep * position(0.0f), sweep, true);
-        g.setColour(rgb(1, 1, 1, a * 0.7f));
-        g.strokePath(arc, juce::PathStrokeType(juce::jmax(1.0f, faceHeight * 0.012f)));
-        g.setColour(rgb(1.0f, 0.22f, 0.18f, a * 0.9f));
-        g.strokePath(red, juce::PathStrokeType(juce::jmax(1.5f, faceHeight * 0.03f)));
-        g.setFont(juce::FontOptions(juce::jmax(7.0f, faceHeight * 0.09f)));
-        for (const float vu : { -20.0f, -10.0f, -7.0f, -5.0f, -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f })
-        {
-            const float p = position(vu);
-            const bool hot = vu > 0.0f;
-            g.setColour(hot ? rgb(1.0f, 0.3f, 0.25f, a * 0.9f) : rgb(1, 1, 1, a * 0.75f));
-            g.drawLine({ pointAt(p, radius), pointAt(p, radius * (vu == 0.0f || vu == -20.0f || vu == 3.0f ? 1.12f : 1.07f)) },
-                       juce::jmax(1.0f, faceHeight * 0.01f));
-            if (vu == -20.0f || vu == -10.0f || vu == -5.0f || vu == -3.0f || vu == 0.0f || vu == 3.0f)
+            const float a0 = (float)d / 48.0f * juce::MathConstants<float>::twoPi;
+            const float a1 = (float)(d + 1) / 48.0f * juce::MathConstants<float>::twoPi;
+            g.setColour(colour(sun * 0.35f));
+            g.drawLine(centre.x + std::cos(a0) * targetRadius, centre.y + std::sin(a0) * targetRadius,
+                       centre.x + std::cos(a1) * targetRadius, centre.y + std::sin(a1) * targetRadius, 1.0f);
+        }
+        if (excess > 0.0f)
+            for (int ray = 0; ray < 24; ++ray)
             {
-                const auto label = pointAt(p, radius * 1.24f);
-                g.drawText((vu > 0.0f ? "+" : "") + juce::String((int)vu),
-                           juce::Rectangle<float>(faceHeight * 0.3f, faceHeight * 0.11f).withCentre(label),
-                           juce::Justification::centred, false);
+                const float a = (float)ray / 24.0f * juce::MathConstants<float>::twoPi;
+                const float length = targetRadius + full * juce::jmin(0.6f, excess / 12.0f) * (ray % 2 == 0 ? 1.0f : 0.6f);
+                g.setColour(colour(sun * 0.6f));
+                g.drawLine(centre.x + std::cos(a) * targetRadius, centre.y + std::sin(a) * targetRadius,
+                           centre.x + std::cos(a) * length, centre.y + std::sin(a) * length, 2.0f);
             }
-        }
-        g.setColour(rgb(1, 1, 1, a * 0.8f));
-        g.setFont(juce::FontOptions(juce::jmax(8.0f, faceHeight * 0.13f), juce::Font::bold));
-        g.drawText("VU", juce::Rectangle<float>(face.getX(), pivot.y - radius * 0.55f, face.getWidth(), faceHeight * 0.16f),
-                   juce::Justification::centred, false);
-        if (pair)
+    }
+    if (horizon > 0.001f)
+    {
+        const float barHeight = h * 0.012f + h * 0.03f * e.luSize;
+        const float y = h - barHeight * 3.2f;
+        g.setColour(colour(horizon * 0.25f));
+        g.fillRect(0.0f, y, w, barHeight);
+        g.setColour(colour(horizon * 0.9f));
+        g.fillRect(0.0f, y, w * momentary, barHeight);
+        g.setColour(colour(horizon * 0.6f));
+        g.fillRect(0.0f, y + barHeight * 1.4f, w * shortTerm, barHeight * 0.45f);
+        g.setColour(colour(horizon));
+        g.fillRect(w * target - 1.5f, y - barHeight * 0.6f, 3.0f, barHeight * 2.4f);
+        if (excess > 0.0f)
         {
-            g.setFont(juce::FontOptions(juce::jmax(7.0f, faceHeight * 0.09f)));
-            g.drawText(m == 0 ? "L" : "R", face.reduced(faceHeight * 0.06f), juce::Justification::bottomLeft, false);
+            g.setColour(colour(horizon * juce::jmin(1.0f, excess / 6.0f)));
+            g.fillRect(w * target, y - barHeight * 0.3f, w * (momentary - target), barHeight * 1.6f);
         }
-        // The needle.
-        const float vu = pair ? levels(f, m == 1).vu - e.vuReference
-                              : 0.5f * (levels(f, false).vu + levels(f, true).vu) - e.vuReference;
-        g.setColour(rgb(1, 1, 1, a));
-        g.drawLine({ pivot, pointAt(position(vu), radius * 1.1f) }, juce::jmax(1.2f, faceHeight * 0.016f));
-        g.fillEllipse(juce::Rectangle<float>(faceHeight * 0.06f, faceHeight * 0.06f).withCentre(pivot));
+    }
+    if (e.luReadout >= 0.5f && e.luAmount > 0.0f)
+    {
+        const auto number = [](float lufs) { return lufs <= -69.9f ? juce::String("-inf") : juce::String(lufs, 1); };
+        g.setColour(colour(alpha * e.luAmount));
+        g.setFont(juce::FontOptions(h * 0.034f, juce::Font::bold));
+        g.drawText("M " + number(f.momentary) + "   S " + number(f.shortTerm) + "   I " + number(f.integrated) + "  LUFS",
+                   juce::Rectangle<float>(w * 0.04f, h * 0.05f, w * 0.92f, h * 0.06f), juce::Justification::topLeft, false);
     }
 }
 
-void drawLoudnessDial(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
-{
-    const float a = alpha * e.luAmount;
-    const juce::Point<float> centre { w * 0.5f + e.luX * w * 0.4f, h * 0.5f + e.luY * h * 0.4f };
-    const float radius = juce::jmin(w, h) * (0.08f + 0.22f * e.luSize);
-    constexpr float lowest = -45.0f;
-    const float start = juce::degreesToRadians(-135.0f), end = juce::degreesToRadians(135.0f);
-    const auto angleAt = [&](float lufs) { return start + (end - start) * juce::jlimit(0.0f, 1.0f, (lufs - lowest) / -lowest); };
-    const auto pointAt = [&](float angle, float r) { return juce::Point<float> { centre.x + std::sin(angle) * r, centre.y - std::cos(angle) * r }; };
-    const auto colour = [&](float amount) { return tint(e.luHue, e.luColour, amount); };
-    const float thickness = radius * 0.12f;
-    const auto arc = [&](float from, float to, juce::Colour c, float width)
-    {
-        if (to <= from) return;
-        juce::Path path;
-        path.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, from, to, true);
-        g.setColour(c);
-        g.strokePath(path, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    };
-    arc(start, end, colour(a * 0.15f), thickness);
-    // Short-term loudness fills the arc; past the target it runs hot.
-    const float shortTerm = angleAt(f.shortTerm), target = angleAt(e.luTarget);
-    arc(start, juce::jmin(shortTerm, target), colour(a * 0.75f), thickness);
-    arc(target, shortTerm, rgb(1.0f, 0.35f, 0.2f, a * 0.9f), thickness);
-    // Scale every 5 LU, numbers every 10.
-    g.setFont(juce::FontOptions(juce::jmax(7.0f, radius * 0.13f)));
-    for (float lufs = lowest; lufs <= 0.0f; lufs += 5.0f)
-    {
-        const float angle = angleAt(lufs);
-        g.setColour(colour(a * 0.6f));
-        g.drawLine({ pointAt(angle, radius + thickness * 0.7f), pointAt(angle, radius + thickness * 1.2f) }, 1.0f);
-        if (std::fmod(-lufs, 10.0f) < 0.1f)
-            g.drawText(juce::String((int)lufs), juce::Rectangle<float>(radius * 0.4f, radius * 0.16f).withCentre(pointAt(angle, radius + thickness * 2.3f)),
-                       juce::Justification::centred, false);
-    }
-    // The target tick and the momentary needle.
-    g.setColour(rgb(1, 1, 1, a));
-    g.drawLine({ pointAt(target, radius - thickness * 0.9f), pointAt(target, radius + thickness * 0.9f) }, juce::jmax(1.5f, radius * 0.025f));
-    const float needle = angleAt(f.momentary);
-    g.setColour(colour(a));
-    g.drawLine({ pointAt(needle, radius * 0.3f), pointAt(needle, radius * 1.05f) }, juce::jmax(1.5f, radius * 0.03f));
-    const auto number = [](float lufs) { return lufs <= -69.9f ? juce::String("-inf") : juce::String(lufs, 1); };
-    if (e.luReadout >= 0.5f)
-    {
-        g.setColour(colour(a));
-        g.setFont(juce::FontOptions(radius * 0.3f, juce::Font::bold));
-        g.drawText(number(f.momentary), juce::Rectangle<float>(radius * 1.6f, radius * 0.36f).withCentre(centre.translated(0.0f, radius * 0.05f)),
-                   juce::Justification::centred, false);
-        g.setFont(juce::FontOptions(radius * 0.11f));
-        g.setColour(colour(a * 0.75f));
-        g.drawText("LUFS  M", juce::Rectangle<float>(radius * 1.6f, radius * 0.14f).withCentre(centre.translated(0.0f, -radius * 0.22f)),
-                   juce::Justification::centred, false);
-        g.drawText("S " + number(f.shortTerm) + "   I " + number(f.integrated),
-                   juce::Rectangle<float>(radius * 1.6f, radius * 0.14f).withCentre(centre.translated(0.0f, radius * 0.33f)),
-                   juce::Justification::centred, false);
-    }
-    else
-    {
-        g.setColour(colour(a * 0.75f));
-        g.setFont(juce::FontOptions(radius * 0.13f));
-        g.drawText("LUFS", juce::Rectangle<float>(radius, radius * 0.2f).withCentre(centre.translated(0.0f, radius * 0.4f)),
-                   juce::Justification::centred, false);
-    }
-}
 
 void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
 {
@@ -755,8 +673,7 @@ void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,
     const bool tube = layer != Layer::overlay, overlay = layer != Layer::tube;
     if (overlay && e.spAmount > 0.0f) drawSpectrum(g, w, h, e, frame, alpha);
     if (tube && e.wfAmount > 0.0f) drawWaveform(g, w, h, e, frame, alpha);
-    if (overlay && e.luAmount > 0.0f) drawLoudnessDial(g, w, h, e, frame, alpha);
-    if (overlay && e.vuAmount > 0.0f) drawVuMeter(g, w, h, e, frame, alpha);
+    if (tube && e.luAmount > 0.0f) drawLoudness(g, w, h, e, frame, alpha);
     if (overlay && e.stAmount > 0.0f) drawStereometer(g, w, h, e, frame, alpha);
     if (tube && e.scAmount > 0.0f) drawScope(g, w, h, e, frame, alpha);
     if (overlay && e.vmAmount > 0.0f) drawLevelMeters(g, w, h, e, frame, alpha, time);

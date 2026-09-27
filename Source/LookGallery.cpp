@@ -168,6 +168,7 @@ void LookGallery::rebuildItems()
     {
         look.fontChoice = currentLook.fontChoice;
         look.customFont = currentLook.customFont;
+        look.lut = currentLook.lut;
         look.blendBank.reset();
         return look;
     };

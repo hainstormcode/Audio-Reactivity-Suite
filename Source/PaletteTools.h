@@ -4,9 +4,8 @@
 #include "LookAdvice.h"
 #include <array>
 
-// Colour helpers for the Colour page: a palette taken from an image (album
-// art), and harmonies built from the colour already chosen. Every result is
-// nudged until the words read clearly against the background.
+// Colour helper for the Colour page: a palette taken from an image (album
+// art), nudged until the words read clearly against the background.
 namespace PaletteTools
 {
 struct Palette
@@ -148,40 +147,4 @@ inline Palette fromImage(const juce::Image& source)
     return result;
 }
 
-enum class Harmony { complementary, analogous, triadic, monochrome };
-
-inline const char* harmonyName(Harmony harmony)
-{
-    switch (harmony)
-    {
-        case Harmony::analogous: return "Analogous";
-        case Harmony::triadic: return "Triadic";
-        case Harmony::monochrome: return "Mono";
-        default: return "Complementary";
-    }
-}
-
-// Builds the other colour from the more colourful of the two.
-inline Palette harmony(const Palette& from, Harmony harmony)
-{
-    auto result = from;
-    const float offset = harmony == Harmony::complementary ? 180.0f : harmony == Harmony::analogous ? 30.0f
-                       : harmony == Harmony::triadic ? 120.0f : 0.0f;
-    const auto wrap = [](float hue) { return std::fmod(hue + 720.0f, 360.0f); };
-    const bool fromBackground = from.backgroundSaturation >= from.textSaturation;
-    if (fromBackground)
-    {
-        const float base = from.backgroundSaturation < 0.05f ? 220.0f : from.backgroundHue;
-        if (from.backgroundSaturation < 0.05f) { result.backgroundHue = base; result.backgroundSaturation = 0.35f; }
-        result.textHue = wrap(base + offset);
-        result.textSaturation = harmony == Harmony::monochrome ? 0.25f : 0.6f;
-    }
-    else
-    {
-        result.backgroundHue = wrap(from.textHue + offset);
-        result.backgroundSaturation = harmony == Harmony::monochrome ? 0.3f : 0.45f;
-    }
-    result.ensureReadable();
-    return result;
-}
 }

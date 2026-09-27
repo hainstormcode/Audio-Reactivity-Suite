@@ -42,26 +42,34 @@ public:
             slider.onDragEnd = [this] { tweaked = true; refresh(); };
         };
         setUp(sizeLabel, sizeSlider, "Size", "text_size");
-        setUp(colourLabel, colourSlider, "Colour", "text_hue");
         setUp(energyLabel, energySlider, "Energy", "macro_energy");
-        colourSlider.getProperties().set("hueTrack", true);
         sizeSlider.setTooltip("How big the words are");
-        colourSlider.setTooltip("The words' colour (gives them some saturation if they had none)");
         energySlider.setTooltip("One knob for how lively the look is: glow, shake, audio response and beat pulses");
-        // A hue does nothing without saturation: give the words some colour first.
-        colourSlider.onDragStart = [this]
+        colourLabel.setText("Colour", juce::dontSendNotification);
+        colourLabel.setFont(juce::FontOptions(11.0f));
+        colourLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
+        addAndMakeVisible(colourLabel);
+        addAndMakeVisible(colourSwatch);
+        colourSwatch.setTitle("Lyric colour");
+        colourSwatch.setTooltip("The words' colour: click to choose it");
+        const auto spec = colourSpecFor(*findControl("text_hue"));
+        colourSwatch.colourNow = [this, spec]
         {
-            if (auto* saturation = parameters.getParameter("text_saturation"); saturation != nullptr
-                && saturation->convertFrom0to1(saturation->getValue()) < 0.3f)
+            return colourOf(spec, [this](const juce::String& id)
             {
-                saturation->beginChangeGesture();
-                saturation->setValueNotifyingHost(saturation->convertTo0to1(0.6f));
-                saturation->endChangeGesture();
-            }
+                const auto* raw = parameters.getRawParameterValue(id);
+                return raw != nullptr ? raw->load() : 0.0f;
+            });
+        };
+        colourSwatch.onClick = [this, spec]
+        {
+            tweaked = true;
+            if (onPickColour) onPickColour(spec);
         };
     }
 
     std::function<void()> onClose;
+    std::function<void(const ColourSpec&)> onPickColour;
     bool tweaked = false; // Step 4 is done once a quick slider was moved.
 
     void setSteps(std::vector<Step> newSteps)
@@ -84,6 +92,7 @@ public:
 
     void refresh()
     {
+        colourSwatch.repaint();
         std::vector<bool> nowDone;
         for (const auto& step : steps) nowDone.push_back(step.done && step.done());
         if (nowDone == done) return;
@@ -150,14 +159,14 @@ public:
         // The three quick sliders sit in step 4.
         const auto quick = stepArea(3);
         int y = quick.getY() + 58;
-        for (auto [label, slider] : { std::pair<juce::Label*, NonScrollSlider*> { &sizeLabel, &sizeSlider },
-                                      { &colourLabel, &colourSlider }, { &energyLabel, &energySlider } })
+        for (auto [label, control] : { std::pair<juce::Label*, juce::Component*> { &sizeLabel, &sizeSlider },
+                                       { &colourLabel, &colourSwatch }, { &energyLabel, &energySlider } })
         {
             const bool show = steps.size() > 3;
             label->setVisible(show);
-            slider->setVisible(show);
+            control->setVisible(show);
             label->setBounds(quick.getX() + 36, y, 56, 24);
-            slider->setBounds(quick.getX() + 92, y, juce::jmax(40, quick.getWidth() - 102), 24);
+            control->setBounds(quick.getX() + 92, y, juce::jmax(40, quick.getWidth() - 102), 24);
             y += 28;
         }
     }
@@ -169,7 +178,8 @@ private:
     std::vector<std::unique_ptr<juce::TextButton>> buttons;
     juce::TextButton closeButton { "Close" };
     juce::Label sizeLabel, colourLabel, energyLabel;
-    NonScrollSlider sizeSlider, colourSlider, energySlider;
+    NonScrollSlider sizeSlider, energySlider;
+    ColourSwatchButton colourSwatch;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> attachments;
 
     static constexpr int headerHeight = 40, gap = 8;

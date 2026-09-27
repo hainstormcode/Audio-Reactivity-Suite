@@ -361,6 +361,33 @@ void LyricVSTAudioProcessor::setCustomFontPath(const juce::String& path)
     refreshCustomFont();
 }
 
+juce::String LyricVSTAudioProcessor::setLutPath(const juce::String& path)
+{
+    std::shared_ptr<const ColourLut> loaded;
+    juce::String error;
+    if (path.isNotEmpty())
+    {
+        loaded = ColourLut::load(juce::File(path), error);
+        if (loaded == nullptr) return error;
+    }
+    parameters.state.setProperty("lut_path", path, nullptr);
+    loadedLutPath = path;
+    const juce::SpinLock::ScopedLockType lock(snapshotLock);
+    lut = std::move(loaded);
+    return {};
+}
+
+void LyricVSTAudioProcessor::refreshLut()
+{
+    const auto path = parameters.state.getProperty("lut_path").toString();
+    if (path == loadedLutPath) return;
+    loadedLutPath = path;
+    juce::String error;
+    auto loaded = path.isNotEmpty() ? ColourLut::load(juce::File(path), error) : nullptr;
+    const juce::SpinLock::ScopedLockType lock(snapshotLock);
+    lut = std::move(loaded);
+}
+
 void LyricVSTAudioProcessor::refreshCustomFont()
 {
     const auto path = parameters.state.getProperty("custom_font_path").toString();
@@ -419,6 +446,7 @@ void LyricVSTAudioProcessor::restoreContentHistory(const juce::XmlElement* xml)
     contentHistory[currentContentRevision] = captureContent();
     requestedContentRevision.store(-1);
     refreshCustomFont(); // Every state restore passes through here.
+    refreshLut();
 }
 
 void LyricVSTAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -668,6 +696,7 @@ LookParams LyricVSTAudioProcessor::getRawLook() const
         layer.control->ref(result) = layer.value->load();
     result.fontChoice = (int)std::lround(layerFontChoice.load());
     result.customFont = getCustomFont();
+    result.lut = getLut();
     return result;
 }
 
@@ -678,6 +707,7 @@ LookParams LyricVSTAudioProcessor::readHostLook() const
         control->ref(result) = value->load();
     result.fontChoice = (int)std::lround(rawFontChoice->load());
     result.customFont = getCustomFont();
+    result.lut = getLut();
     return result;
 }
 

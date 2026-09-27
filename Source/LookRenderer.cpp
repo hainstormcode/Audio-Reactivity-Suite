@@ -114,7 +114,9 @@ struct LookFrame
     bool lightPaper = false;
     MaterialColour paperTint1 {}, paperTint2 {};
     float exposureGain = 1.0f;
-    bool needGrade = false;
+    bool needGrade = false, needToneGrade = false;
+    float midtoneGamma = 1.0f;
+    std::array<float, 3> shadowChroma {}, highlightChroma {}; // Split-tone colour minus its luma.
     int letterboxPixels = 0;
     float sinShake = 0.0f, cosShake = 0.0f, chromaticOffset = 0.0f, scanPow = 1.0f, noiseMix = 0.0f;
     float noiseCell = 1.0f, bassMul = 1.0f, finalMul = 1.0f;
@@ -616,8 +618,22 @@ void LookFrame::prepareShading()
     paperTint2 = materialColour(juce::Colour::fromHSV(std::fmod(effects.gradientHue + 55.0f, 360.0f) / 360.0f,
                                                       0.38f, paperValue, 1.0f));
     exposureGain = std::exp2(effects.gradeExposure);
+    needToneGrade = effects.gradeTint != 0.0f || effects.gradeVibrance != 0.0f || effects.gradeShadows != 0.0f
+                 || effects.gradeMidtones != 0.0f || effects.gradeHighlights != 0.0f || effects.gradeFade > 0.0f
+                 || effects.gradeShadowAmount > 0.0f || effects.gradeHighlightAmount > 0.0f
+                 || (params.lut != nullptr && effects.gradeLutAmount > 0.0f);
     needGrade = effects.gradeExposure != 0.0f || effects.gradeContrast != 1.0f
-             || effects.gradeSaturation != 1.0f || effects.gradeWarmth != 0.0f;
+             || effects.gradeSaturation != 1.0f || effects.gradeWarmth != 0.0f || needToneGrade;
+    midtoneGamma = std::exp2(-effects.gradeMidtones);
+    const auto chroma = [](float hue)
+    {
+        const auto colour = juce::Colour::fromHSV(hue / 360.0f, 1.0f, 1.0f, 1.0f);
+        const float r = colour.getFloatRed(), g = colour.getFloatGreen(), b = colour.getFloatBlue();
+        const float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
+        return std::array<float, 3> { r - luma, g - luma, b - luma };
+    };
+    shadowChroma = chroma(effects.gradeShadowHue);
+    highlightChroma = chroma(effects.gradeHighlightHue);
     letterboxPixels = juce::roundToInt(effects.letterboxAmount * height);
 
     const float shakeAmt = params.shake * specBass * params.sensitivity * 0.006f;
@@ -1122,6 +1138,65 @@ void LookFrame::finish(Rgb& c, int px, int py) const
         c.r = grade(c.r);
         c.g = grade(c.g);
         c.b = grade(c.b);
+    }
+    if (needToneGrade)
+    {
+        // White balance tint: green (negative) to magenta (positive).
+        c.r *= 1.0f + effects.gradeTint * 0.1f;
+        c.g *= 1.0f - effects.gradeTint * 0.2f;
+        c.b *= 1.0f + effects.gradeTint * 0.1f;
+        // Tone: shadows lift or crush, midtones bend, highlights scale.
+        const auto tone = [&](float v)
+        {
+            v = juce::jmax(0.0f, v);
+            const float dark = 1.0f - juce::jmin(1.0f, v);
+            v = juce::jmax(0.0f, v + effects.gradeShadows * 0.25f * dark * dark);
+            v = std::pow(v, midtoneGamma);
+            v *= 1.0f + effects.gradeHighlights * 0.35f * juce::jmin(1.0f, v);
+            return v;
+        };
+        c.r = tone(c.r);
+        c.g = tone(c.g);
+        c.b = tone(c.b);
+        // Vibrance: more colour where there is little.
+        if (effects.gradeVibrance != 0.0f)
+        {
+            const float luma = c.r * 0.2126f + c.g * 0.7152f + c.b * 0.0722f;
+            const float saturation = juce::jmax(c.r, c.g, c.b) - juce::jmin(c.r, c.g, c.b);
+            const float boost = 1.0f + effects.gradeVibrance * (1.0f - juce::jlimit(0.0f, 1.0f, saturation * 1.5f));
+            c.r = luma + (c.r - luma) * boost;
+            c.g = luma + (c.g - luma) * boost;
+            c.b = luma + (c.b - luma) * boost;
+        }
+        // Split toning: colour without brightness, weighted by tone.
+        if (effects.gradeShadowAmount > 0.0f || effects.gradeHighlightAmount > 0.0f)
+        {
+            const float luma = juce::jlimit(0.0f, 1.0f, c.r * 0.2126f + c.g * 0.7152f + c.b * 0.0722f);
+            const float pivot = juce::jlimit(0.1f, 0.9f, 0.5f + effects.gradeBalance * 0.35f);
+            const float shadowWeight = (1.0f - juce::jlimit(0.0f, 1.0f, luma / pivot)) * effects.gradeShadowAmount * 0.45f;
+            const float highlightWeight = juce::jlimit(0.0f, 1.0f, (luma - pivot) / (1.0f - pivot)) * effects.gradeHighlightAmount * 0.45f;
+            c.r += shadowChroma[0] * shadowWeight + highlightChroma[0] * highlightWeight;
+            c.g += shadowChroma[1] * shadowWeight + highlightChroma[1] * highlightWeight;
+            c.b += shadowChroma[2] * shadowWeight + highlightChroma[2] * highlightWeight;
+        }
+        // Fade: raised blacks, softer whites.
+        if (effects.gradeFade > 0.0f)
+        {
+            const float keep = 1.0f - effects.gradeFade * 0.22f, lift = effects.gradeFade * 0.12f;
+            c.r = c.r * keep + lift;
+            c.g = c.g * keep + lift;
+            c.b = c.b * keep + lift;
+        }
+        // The project's .cube LUT, last.
+        if (params.lut != nullptr && effects.gradeLutAmount > 0.0f)
+        {
+            const auto mapped = params.lut->apply(juce::jlimit(0.0f, 1.0f, c.r), juce::jlimit(0.0f, 1.0f, c.g),
+                                                  juce::jlimit(0.0f, 1.0f, c.b));
+            const float amount = juce::jlimit(0.0f, 1.0f, effects.gradeLutAmount);
+            c.r += (mapped[0] - c.r) * amount;
+            c.g += (mapped[1] - c.g) * amount;
+            c.b += (mapped[2] - c.b) * amount;
+        }
     }
 }
 

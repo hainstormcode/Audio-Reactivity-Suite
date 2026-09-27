@@ -194,7 +194,7 @@ inline void applyMacros(LookParams& p)
         p.textBrightness = juce::jlimit(0.0f, 2.0f, p.textBrightness * (1.0f + 0.25f * x));
         e.beatAmount = juce::jlimit(0.0f, 1.8f, e.beatAmount * (1.0f + 0.8f * x));
     }
-    // Grit, Warmth and Chaos move each control part of the way towards the
+    // Grit and Chaos move each control part of the way towards the
     // end of its range, so the control itself keeps working at any setting.
     const auto toward = [](float v, float amount, float lo = 0.0f, float hi = 1.0f)
     {
@@ -213,8 +213,6 @@ inline void applyMacros(LookParams& p)
         e.cutRoughness = toward(e.cutRoughness, 0.5f * x);
         e.inkBleed = toward(e.inkBleed, 0.2f * x);
     }
-    if (const float x = e.macroWarmth; x != 0.0f)
-        e.gradeWarmth = toward(e.gradeWarmth, 0.6f * x, -1.0f, 1.0f);
     if (const float x = e.macroChaos; x != 0.0f)
     {
         e.ranChaos = toward(e.ranChaos, 0.6f * x);

@@ -53,6 +53,7 @@ inline LookParams fromPreset(const VisualPreset& preset, int fontChoice)
     result.blendBank.reset();
     result.blendPosition = 0.0f;
     result.customFont.reset();
+    result.lut.reset();
     return result;
 }
 
@@ -64,6 +65,7 @@ inline VisualPreset toPreset(const LookParams& look, const juce::String& name)
     preset.look.blendBank.reset();
     preset.look.blendPosition = 0.0f;
     preset.look.customFont.reset();
+    preset.look.lut.reset();
     return preset;
 }
 
@@ -99,6 +101,7 @@ inline LookParams interpolate(const LookParams& a, const LookParams& b, float t)
     }
     result.fontChoice = t < 0.5f ? a.fontChoice : b.fontChoice;
     result.customFont = a.customFont; // Both come from the same project.
+    result.lut = a.lut;
     return result;
 }
 
@@ -128,6 +131,7 @@ inline Segment resolve(const LookParams& recipe)
     result.second.blendBank.reset();
     // Stored looks use this project's custom font, like the live look.
     result.first.customFont = result.second.customFont = recipe.customFont;
+    result.first.lut = result.second.lut = recipe.lut;
     result.first.blendPosition = result.second.blendPosition = 0.0f;
     result.fraction = position - (float)index;
     result.transition = slots[index].transition;

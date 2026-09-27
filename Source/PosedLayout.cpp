@@ -181,9 +181,10 @@ PosedLayout PosedLayout::stage(const juce::String& text, const LookParams& param
             const float progress = !timed || elapsed >= arrival ? 1.0f : poseTime / arrival;
             const float phase = smooth(stagger, 1.0f, progress);
             const float remaining = (1.0f - phase) * (1.0f - phase);
-            // Leaving accelerates away, mirroring the arrival's settle.
-            const float leave = exitProgress > 0.0f ? smooth(stagger, 1.0f, exitProgress) : 0.0f;
-            const float departed = leave * leave;
+            // Leaving moves off at once (eased out, barely staggered), so the
+            // old words clear the frame before the new ones land.
+            const float leave = exitProgress > 0.0f ? smooth(stagger * 0.3f, 1.0f, exitProgress) : 0.0f;
+            const float departed = leave * (2.0f - leave);
             if (departed >= 1.0f) continue;
             // Starts beyond the frame, so it can be fully opaque throughout.
             word.alpha = 1.0f;
@@ -209,8 +210,8 @@ PosedLayout PosedLayout::stage(const juce::String& text, const LookParams& param
     if (context.timed && context.previousCueIndex >= 0 && context.previousText.isNotEmpty())
     {
         // The outgoing cue leaves on the incoming cue's stop-motion clock and
-        // is gone by the time the new words settle. Drawn underneath them.
-        const float exitTime = arrivalFor(context.duration);
+        // is gone halfway through the new words' arrival. Drawn underneath them.
+        const float exitTime = juce::jmax(0.005f, arrivalFor(context.duration) * 0.5f);
         const float hold = juce::jmin(effects.cutPose, exitTime / 3.0f);
         const float exitProgress = juce::jmax(0.001f,
             std::floor((float)context.elapsed / hold) * hold / exitTime);

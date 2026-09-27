@@ -5,9 +5,8 @@
 #include <functional>
 #include <vector>
 
-// What the look stack tells people about their look: why a control has no
-// visible effect (and the one-click fix), how a page combines with the other
-// stages, what "without this" looks like (before/after and solo), and the
+// What the look stack tells people about their look: how a page combines
+// with the other stages, what "without this" looks like (before/after and solo), and the
 // ranges that randomise uses. Plain rules over control values, so the Design
 // panel, the preview overrides and the tests all agree.
 namespace LookAdvice
@@ -53,100 +52,8 @@ inline std::pair<juce::String, float> pageSwitch(const LookPageInfo& page)
     if (id == "scanlines") return { id, 0.4f };
     if (id.endsWith("_target")) return {};
     if (id == "sc_amount" || id == "wf_amount" || id == "lu_amount" || id == "prism_amount" || id == "vm_amount"
-        || id == "vu_amount" || id == "sp_amount" || id == "st_amount") return { id, 0.7f };
+        || id == "sp_amount" || id == "st_amount") return { id, 0.7f };
     return { id, 1.0f };
-}
-
-struct Hint
-{
-    juce::String text;      // Empty: the control has a visible effect.
-    juce::String fixId;     // Control the fix sets ("" = no one-click fix).
-    float fixValue = 0.0f;
-    juce::String fixLabel;  // What clicking the hint does.
-    bool isEmpty() const { return text.isEmpty(); }
-};
-
-// Why a control currently has no visible effect. `scriptHasMarks` says
-// whether any script word is marked (for the emphasis controls).
-inline Hint whyInactive(const LookControl& control, const ValueOf& value, bool scriptHasMarks = true)
-{
-    const juce::String id = control.id;
-    const auto& page = pageInfo(control.page);
-    if (control.hidden) return {};
-
-    // Effect pages: the effect itself must be on and not bypassed.
-    if (page.bypassId != nullptr)
-    {
-        if (pageBypassed(page, value))
-            return { juce::String(page.name) + " is bypassed", page.bypassId, 0.0f, "Turn it back on" };
-        const auto ids = activeIdsOf(page);
-        const bool isSwitch = ids.contains(id);
-        if (!isSwitch && !pageOn(page, value) && control.page != LookPage::beat)
-        {
-            const auto [switchId, switchValue] = pageSwitch(page);
-            return { "Turn on " + juce::String(page.name) + " first", switchId, switchValue, "Turn it on" };
-        }
-    }
-
-    struct Need { const char* id; const char* needs; float fix; const char* text; };
-    static constexpr Need needs[] {
-        { "text_hue", "text_saturation", 0.6f, "Needs Saturation" },
-        { "background_hue", "background_saturation", 0.5f, "Needs background Saturation" },
-        { "background_saturation", "background_value", 0.35f, "Needs background Value (black has no colour)" },
-        { "light_leak_hue", "light_leak", 0.4f, "Needs Light leak" },
-        { "static_brightness", "crt_static", 0.3f, "Needs Static" },
-        { "shadow_offset_x", "shadow_brightness", 0.5f, "Needs Shadow" },
-        { "shadow_offset_y", "shadow_brightness", 0.5f, "Needs Shadow" },
-        { "shadow_blur", "shadow_brightness", 0.5f, "Needs Shadow" },
-        { "prism_angle", "prism_amount", 0.3f, "Needs Split" },
-        { "echo_spread", "echo_amount", 0.3f, "Needs Echo" },
-        { "gradient_hue", "gradient_amount", 0.5f, "Needs Gradient" },
-        { "gradient_angle", "gradient_amount", 0.5f, "Needs Gradient" },
-        { "sc_hue", "sc_colour", 0.7f, "Needs Colour" },
-        { "lu_hue", "lu_colour", 0.7f, "Needs Colour" },
-        { "vu_hue", "vu_colour", 0.7f, "Needs Colour" },
-        { "sp_hue", "sp_colour", 0.7f, "Needs Colour" },
-        { "st_hue", "st_colour", 0.7f, "Needs Colour" },
-        { "liv_hue", "liv_colour", 0.7f, "Needs Vine colour" },
-        { "bass_sens", "sensitivity", 1.0f, "Needs Intensity" },
-        { "mid_sens", "sensitivity", 1.0f, "Needs Intensity" },
-        { "treble_sens", "sensitivity", 1.0f, "Needs Intensity" },
-    };
-    for (const auto& need : needs)
-        if (id == need.id && std::abs(value(need.needs)) < 0.005f)
-            return { need.text, need.needs, need.fix, "Turn it on" };
-
-    if (id == "bg_rotation" || id == "bg_scale" || id == "bg_blur")
-        if (value("shadow_brightness") < 0.01f && value("light_leak") < 0.001f)
-            return { "Moves the shadow and light leak: turn one on", "light_leak", 0.4f, "Add a light leak" };
-    if (id == "rep_wear" && value("rep_direction") >= 0.0f)
-        return { "Only when Direction is negative", "rep_direction", -1.0f, "Make repeats degrade" };
-    if ((id == "rep_size" || id == "rep_glow" || id == "rep_tremor") && value("rep_direction") <= 0.0f)
-        return { "Only when Direction is positive", "rep_direction", 1.0f, "Make repeats intensify" };
-    // Level meter settings that belong to one style.
-    if ((id == "vm_top_hue" || id == "vm_bottom_hue") && std::lround(value("vm_style")) != 1)
-        return { "Only for the Gradient style", "vm_style", 1.0f, "Use Gradient" };
-    if (id == "vm_hologram" && std::lround(value("vm_style")) != 2)
-        return { "Only for the Background style", "vm_style", 2.0f, "Use Background" };
-    if ((id == "emph_size" || id == "emph_bright") && !scriptHasMarks)
-        return { "Mark words in the script (right-click a line)", {}, 0.0f, {} };
-    if (id == "ink_stain" && value("cut_amount") >= 1.0f && value("ink_amount") > 0.0f)
-        return { "Mostly hidden under 100% Cut-Paper", {}, 0.0f, {} };
-    if (id == "text_brightness" && value("opacity") < 0.01f)
-        return { "Opacity is 0: the lyric is invisible", "opacity", 1.0f, "Restore Opacity" };
-    if (control.page == LookPage::beat && id.startsWith("beat") && id.length() > 5
-        && juce::CharacterFunctions::isDigit(id[4]) && !id.endsWith("_target"))
-    {
-        const auto slot = "beat" + juce::String::charToString(id[4]);
-        if (value(slot + "_target") < 0.5f)
-            return { "Choose a Target for this pulse first", {}, 0.0f, {} };
-        // Following a band level has no tempo grid.
-        const bool gridControl = id.endsWith("_rate") || id.endsWith("_triplet") || id.endsWith("_attack")
-                              || id.endsWith("_curve") || id.endsWith("_offset");
-        if (gridControl && value(slot + "_source") >= 0.5f)
-            return { "Only for pulses on the beat (this one follows a level)", slot + "_source", 0.0f, "Pulse on the beat" };
-    }
-    return {};
 }
 
 // Contrast of the lyric against the background (luminance ratio), as set
@@ -206,8 +113,7 @@ inline juce::String interactionBadge(LookPage page, const ValueOf& value)
                                                            : juce::String();
         case LookPage::audioViz:
         case LookPage::levelMeters:
-        case LookPage::vuMeter:
-        case LookPage::loudnessDial:
+        case LookPage::loudness:
         case LookPage::spectrum:
         case LookPage::stereometer:
             return pageOn(pageInfo(page), value) && material ? (paper ? "Laid as card behind the words" : "Painted behind the words")
@@ -251,7 +157,7 @@ inline std::vector<std::pair<juce::String, juce::String>> firstUseTips(const Val
         tips.push_back({ "repetition", "Repetition changes a line each time it comes back: try it on a chorus" });
     if (on(LookPage::living) && value("glow") > 0.05f)
         tips.push_back({ "vines-glow", "Living Letters' vines take the Light page's glow as well" });
-    if ((on(LookPage::audioViz) || on(LookPage::levelMeters) || on(LookPage::vuMeter) || on(LookPage::loudnessDial)
+    if ((on(LookPage::audioViz) || on(LookPage::levelMeters) || on(LookPage::loudness)
          || on(LookPage::spectrum) || on(LookPage::stereometer)) && (ink || paper))
         tips.push_back({ "viz-material", "Visualizations are drawn in the medium: painted on Watercolor, cut as card on paper" });
     if (on(LookPage::beat))

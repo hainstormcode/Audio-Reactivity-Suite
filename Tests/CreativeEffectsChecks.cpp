@@ -6,7 +6,6 @@
 #include "../Source/PresetBlend.h"
 #include "../Source/LookModifiers.h"
 #include "../Source/LookAdvice.h"
-#include "../Source/LookHistory.h"
 #include "../Source/LookLibrary.h"
 #include "../Source/RenderCost.h"
 #include "../Source/PaletteTools.h"
@@ -616,50 +615,6 @@ void checkParameterState()
                     std::string("older project loads a new control at its default: ") + control.id);
 }
 
-void checkLookHistory()
-{
-    LookHistory history;
-    LookParams a;
-    history.observe(a, 0, 0.0, true);
-    require(history.getEntries().size() == 1 && !history.canUndo(), "history starts with the opened look");
-    auto b = a;
-    b.glow = 0.9f;
-    history.observe(b, 0, 100.0, true);
-    require(history.getEntries().size() == 1, "a change is recorded once it settles, not mid-drag");
-    history.observe(b, 0, 900.0, true);
-    require(history.getEntries().size() == 2 && history.getEntries().back().label.startsWith("Glow")
-                && history.getEntries().back().label.contains("90%"),
-            "a settled single change is named with its values");
-    history.markJumped(0);
-    history.observe(a, 0, 1000.0, true);
-    require(history.getEntries().size() == 2 && history.getPosition() == 0 && history.canRedo(),
-            "jumping back keeps the later steps for redo");
-    auto c = a;
-    c.bloom = 0.8f;
-    history.observe(c, 0, 1100.0, true);
-    history.observe(c, 0, 1900.0, true);
-    require(history.getEntries().size() == 2 && history.getEntries().back().label.startsWith("Bloom")
-                && !history.canRedo(),
-            "a new change after a jump replaces the redo steps");
-    auto d = c;
-    d.textSize = 300.0f;
-    history.observe(d, 1, 2000.0, true);
-    history.observe(d, 1, 3000.0, true);
-    require(history.getEntries().size() == 2, "entering another snapshot is not an edit");
-    auto e = d;
-    e.shake = 0.7f;
-    history.observe(e, 1, 3100.0, false);
-    history.observe(e, 1, 4000.0, false);
-    require(history.getEntries().size() == 2, "automation during playback is not recorded");
-    auto f = e;
-    f.glow = 0.1f; f.bloom = 0.1f; f.noise = 0.3f; f.warp = 0.4f;
-    history.setNextLabel("Randomised");
-    history.observe(f, 1, 4100.0, true);
-    history.observe(f, 1, 5000.0, true);
-    require(history.getEntries().back().label == "Randomised" && history.getEntries().back().slot == 1,
-            "actions can name their step");
-}
-
 void checkLookLibrary()
 {
     PresetManager presets;
@@ -763,17 +718,6 @@ void checkPaletteToolsAndFormats()
     require(fromArt.backgroundValue < 0.4f && std::abs(fromArt.backgroundHue - 228.0f) < 20.0f,
             "the image's main colour becomes the background");
     require(fromArt.contrast() >= 4.5f, "a palette from an image keeps the words readable");
-    for (const auto& start : { PaletteTools::Palette { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f },
-                               PaletteTools::Palette { 30.0f, 0.8f, 0.9f, 40.0f, 0.1f, 0.95f },
-                               PaletteTools::Palette { 200.0f, 0.1f, 0.5f, 300.0f, 0.7f, 0.5f } })
-        for (int h = 0; h < 4; ++h)
-        {
-            const auto result = PaletteTools::harmony(start, (PaletteTools::Harmony)h);
-            require(result.contrast() >= 4.5f, std::string("harmony stays readable: ") + PaletteTools::harmonyName((PaletteTools::Harmony)h));
-        }
-    const auto complementary = PaletteTools::harmony({ 0.0f, 0.0f, 1.0f, 40.0f, 0.6f, 0.2f }, PaletteTools::Harmony::complementary);
-    require(std::abs(complementary.textHue - 220.0f) < 0.5f, "complementary words sit opposite the background hue");
-
     for (int f = 0; f < FrameFormats::count; ++f)
     {
         const auto format = FrameFormats::fromIndex(f);
@@ -806,6 +750,38 @@ void checkPaletteToolsAndFormats()
     const int landscape = inkHeight(640, 360), portrait = inkHeight(360, 640);
     require(landscape > 10 && std::abs(portrait - landscape) <= juce::jmax(3, landscape / 10),
             "type in a vertical frame matches a widescreen frame of the same width");
+}
+
+void checkGradeAndLut()
+{
+    // An inverting 2-point .cube, with comments and a title.
+    juce::String error;
+    const auto invert = ColourLut::parse("# invert\nTITLE \"invert\"\nLUT_3D_SIZE 2\n"
+                                         "1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n", error);
+    require(invert != nullptr && error.isEmpty(), "a 3D .cube parses");
+    const auto mapped = invert->apply(0.25f, 0.5f, 1.0f);
+    require(std::abs(mapped[0] - 0.75f) < 1.0e-4f && std::abs(mapped[1] - 0.5f) < 1.0e-4f && std::abs(mapped[2]) < 1.0e-4f,
+            "a 3D LUT interpolates trilinearly");
+    const auto curve = ColourLut::parse("LUT_1D_SIZE 3\n0 0 0\n0.25 0.25 0.25\n1 1 1\n", error);
+    require(curve != nullptr && std::abs(curve->apply(0.5f, 0.5f, 0.5f)[0] - 0.25f) < 1.0e-4f, "a 1D .cube applies per channel");
+    require(ColourLut::parse("LUT_3D_SIZE 2\n0 0 0\n", error) == nullptr && error.isNotEmpty(), "a short table is rejected");
+
+    auto look = cleanParams();
+    look.textBrightness = 1.0f;
+    const auto plain = render(look);
+    auto withLut = look;
+    withLut.lut = invert;
+    require(differentPixels(plain, render(withLut)) > 1000, "a loaded LUT changes the picture");
+    withLut.effects.gradeLutAmount = 0.0f;
+    require(differentPixels(plain, render(withLut)) == 0, "LUT strength 0 leaves the picture alone");
+    for (auto member : { &CreativeEffects::gradeTint, &CreativeEffects::gradeShadows, &CreativeEffects::gradeMidtones,
+                         &CreativeEffects::gradeHighlights, &CreativeEffects::gradeFade, &CreativeEffects::gradeShadowAmount,
+                         &CreativeEffects::gradeHighlightAmount })
+    {
+        auto graded = look;
+        graded.effects.*member = 0.8f;
+        require(differentPixels(plain, render(graded)) > 100, "each grade control changes the picture");
+    }
 }
 
 void checkRenderCost()
@@ -1130,11 +1106,16 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
     advancing.previousCueIndex = 0; advancing.previousDuration = 3.0;
     advancing.previousText = "Leaving words";
     auto fresh = advancing; fresh.previousText = {}; fresh.previousCueIndex = -1;
-    advancing.elapsed = fresh.elapsed = 0.2;
+    advancing.elapsed = fresh.elapsed = 0.06;
     const auto leaving = renderInk(p, advancing, 640, 360, 1, 0, 0, 1, "Cut paper stage");
     save("paper-leaving.png", leaving);
     require(differentPixels(leaving, renderInk(p, fresh, 640, 360, 1, 0, 0, 1, "Cut paper stage")) > 100,
             "the previous cut-paper cue flies off while the next cue arrives");
+    // ...and has left before the new words settle, so the two never pile up.
+    advancing.elapsed = fresh.elapsed = 0.3;
+    require(differentPixels(renderInk(p, advancing, 640, 360, 1, 0, 0, 1, "Cut paper stage"),
+                            renderInk(p, fresh, 640, 360, 1, 0, 0, 1, "Cut paper stage")) == 0,
+            "the previous cut-paper cue is gone before the next cue settles");
     advancing.elapsed = fresh.elapsed = 0.6;
     require(differentPixels(renderInk(p, advancing, 640, 360, 1, 0, 0, 1, "Cut paper stage"),
                             renderInk(p, fresh, 640, 360, 1, 0, 0, 1, "Cut paper stage")) == 0,
@@ -1391,7 +1372,7 @@ void checkAudioVisualization()
     };
     const auto plain = render(look);
     for (auto member : { &CreativeEffects::scAmount, &CreativeEffects::wfAmount, &CreativeEffects::luAmount,
-                         &CreativeEffects::vmAmount, &CreativeEffects::vuAmount, &CreativeEffects::spAmount,
+                         &CreativeEffects::vmAmount, &CreativeEffects::spAmount,
                          &CreativeEffects::stAmount })
     {
         auto shown = look;
@@ -1406,11 +1387,9 @@ void checkAudioVisualization()
         require(differentPixels(plain, render(meters)) > 100, "every level meter style draws");
     }
 
-    // Meters: a stereo sine at -20 dBFS peak reads -20 dB peak and -23 dBFS RMS
-    // (VU); the same signal is fully correlated, an inverted copy anti-correlated.
+    // Meters: a stereo sine at -20 dBFS peak reads -20 dB peak; the same signal is fully correlated, an inverted copy anti-correlated.
     const auto left = AudioVisual::levels(*frame, false), right = AudioVisual::levels(*frame, true);
     require(std::abs(left.peak + 20.0f) < 0.5f && std::abs(right.hold + 20.0f) < 0.5f, "peak meters read dBFS");
-    require(std::abs(left.vu + 23.0f) < 0.5f, "the VU needle follows the RMS level");
     require(AudioVisual::correlation(*frame) > 0.99f, "identical channels are fully correlated");
     {
         AudioVisualFeed inverted;
@@ -1443,9 +1422,9 @@ int main(int argc, char* argv[])
     checkDeterministicRendering();
     checkPreviewQualityConsistency();
     checkParameterState();
-    checkLookHistory();
     checkLookLibrary();
     checkRenderCost();
+    checkGradeAndLut();
     checkScriptHelpers();
     checkPaletteToolsAndFormats();
     checkWatercolor(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());

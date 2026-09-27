@@ -22,12 +22,14 @@ lyric_vst_opus/
 │   ├── LookControls.h      THE registry: every control once, in look stack order
 │   │                       (ID, name, page, section, range, unit, field). Parameters,
 │   │                       presets, snapshots, search, randomise, beat targets and
-│   │                       history all read it.
+│   │                       the colour picker all read it.
 │   ├── LookAdvice.h        why a control does nothing (+ fix), interaction badges,
 │   │                       first-use tips, contrast, solo / before-after, randomise ranges
 │   ├── LookModifiers.h     per-frame changes: macros, Repetition, Beat choreography, drops
 │   ├── LookLibrary         mood tags, stage looks (one stage applied on top), recipes
-│   ├── PaletteTools.h      palette from an image, colour harmonies (kept readable)
+│   ├── PaletteTools.h      palette from an image (kept readable)
+│   ├── ColourPicker        colour swatches and the picker overlay (hue + saturation/value or mix)
+│   ├── ColourLut.h         .cube LUT loading (3D and 1D) and trilinear lookup
 │   ├── FrameFormats.h      16:9 / 9:16 / 1:1 / 4:5: preview shape, safe areas, export sizes
 │   │
 │   │   Rendering (see "Rendering engine" below)
@@ -46,7 +48,6 @@ lyric_vst_opus/
 │   │   Editor
 │   ├── DesignPanel         the look stack (stages > pages > controls)
 │   ├── LookGallery         Looks: looks, recipes and stage looks with live thumbnails
-│   ├── LookHistory.h       named look edits with jump-to (History button)
 │   ├── QuickStart.h        the six-step guided first run
 │   ├── AudioRoutes.h       Audio response > "Moved by audio" list
 │   ├── PresetBlendBar.h    Blend slider, snapshot strip + snapshot tools, transition nodes
@@ -128,16 +129,18 @@ render the EffectGallery sheets before and after and compare them.
 ### The look stack (Design)
 - `DesignPanel` home (page id 100, `DesignPanel::stackPageId`) lists the stages of `lookStages` in render order: Quick (the four macro knobs, right on the stack), Words, Colour, Medium, Artwork, Light, Lens, Scene & frame, Movement. Each stage has Dice (randomise that stage) and Lock (Randomise/Vary leave it alone); each page row (`StackRow`) has a bypass dot (lit = on, Alt-click = solo in the preview) and an interaction badge from `LookAdvice::interactionBadge`. Search (top) lists matching pages and controls; a result reveals its control with a pulsing outline.
 - Pages: `DesignPanel::pageId(LookPage)` = enum index + 1. Each page has a back link, its blurb and a "Try" line (`LookPageInfo::tryThis`), and Before/after (hold; or the backslash key anywhere) which shows the look without that page. The Colour page adds the contrast meter, "Colours from an image" and harmony buttons (`PaletteTools`).
-- Hints: `LookAdvice::whyInactive` explains a control that currently does nothing ("Needs Saturation", "Watercolor is bypassed"...); the row dims and the hint's fix is one click. Repeated identical hints on a page show once.
+- Bypass dots: clicking the dot of an effect whose controls are all at their defaults switches it on (its main amount) so it can be tried at once; clicking again before anything changes puts every control of that page back to its default (`DesignPanel::triedPages`). Otherwise the dot bypasses as before. There are no inactive-control hint lines.
+- Colours: every hue control is a swatch (`ColourSwatchButton`) that opens `ColourPickerOverlay`, drawn over the editor in the Save look dialog's style with the preview left clear. The lyric and background colours pick hue, saturation and value; visualizations, vines and split toning pick hue and their "Colour mix"; the rest pick a hue. Done keeps the colour, Cancel or Escape restores it.
 - Right-click any control (slider or name): Reset, Pulse on the beat (bar...eighth), Follow the level of bass/mids/treble (fills a free Beat choreography slot), Stop pulsing, Show in Moved by audio, Different per section (snapshot per section).
 - Preview overrides (`PreviewOverride`: solo page, hidden page) are applied by the editor to the look and a cached copy of the bank; they are never saved or sent to the host.
 - **Registry units:** `count`, `toggle` (checkbox), `choice` (menu; labels in `choices`, `"@targets"` = modulation targets grouped by page), `hertz`, `lufs`. Stepped units are published with interval 1. Snapshot blends switch stepped values at the midpoint.
-- **Look modifiers** (`LookModifiers.h`): macros first (Energy: glow/bloom/shake/sensitivity/brightness/beat amount; Grit: noise/static/grain/paper tooth/grain/roughness/bleed; Warmth: grade warmth; Chaos: ransom/scatter/tumble/decode symbols/curl/shake), then per frame Repetition, Beat choreography and drops. They never write host parameters. `targets()` lists every continuous control (index 0 = None).
+- **Look modifiers** (`LookModifiers.h`): macros first (Energy: glow/bloom/shake/sensitivity/brightness/beat amount; Grit: noise/static/grain/paper tooth/grain/roughness/bleed; Chaos: ransom/scatter/tumble/decode symbols/curl/shake), then per frame Repetition, Beat choreography and drops. They never write host parameters. `targets()` lists every continuous control (index 0 = None).
 - **Repetition:** `LyricRenderContext::repeatIndex`/`wordCount` come from `atTime` (earlier script lines with the same normalised words). One-word lines are ignored unless *Single words* is on.
 - **Beat choreography:** four slots: target, *Follows* (on the beat, or the bass/mids/treble level), depth (fraction of the target's range), rate, triplet, attack, curve, offset. `context.beat` (PPQ) comes from the playhead (preview) and per export block, with a 120 BPM fallback. *Drop hits* scales drop markers.
 - **Word marks** (script right-click): `e` emphasise (Emphasis size/light on Type & layout), `h` hold (Melisma's held word), `x` hide. `LetterStyle::active/reshapes` take the context, so marked lines use the letter engine.
 - **Letter engine** (`LetterStyle`): Melisma, Decode, Ransom, Living Letters (see the page tooltips); the text cache is bypassed while they are active.
-- **Audio visualization** (`AudioVisual.h/.cpp`): the Artwork stage has six pages, each with its own bypass dot. *Scope & waveform* (oscilloscope, scrolling waveform) draw into the tube layer (curved, vignetted, feeding glow). *Level meters* (stereo peak meters at the sides: colour bars with yellow at -18 dB and red at 0 dB, a two-hue gradient, or Background: neutral light that moves the background toward the words' colour, so it brightens a dark background and darkens a light one, optionally as a hologram), *VU meter* (needle meters on a voltage scale, 0 VU at a chosen dBFS), *Loudness dial* (LUFS: needle = momentary, arc = short-term, hot past the target), *Spectrum* (log 20 Hz-20 kHz, 1024/2048/4096-point FFT, smoothing = weighted average of earlier windows, tilt in dB/oct, rainbow bars masked by the spectrum) and *Stereometer* (polar or Lissajous sample display plus a correlation bar) draw into an overlay layer that is added after the tube's edge vignette and sampled flat (no curvature or camera), so meters at the frame edges stay bright. Materials paint every visualization into the paper. `AudioVisualFeed` keeps 16384 recent samples, 100 columns/s with per-channel peak and RMS, and BS.1770 loudness; `AudioVisual::levels`, `spectrum` and `correlation` are deterministic functions of a frame, so preview and export agree.
+- **Audio visualization** (`AudioVisual.h/.cpp`): the Artwork stage has five pages, each with its own bypass dot. *Scope & waveform* and *Loudness art* (a sun or horizon bars from BS.1770 LUFS) draw into the tube layer (curved, vignetted, feeding glow). *Level meters* (stereo peak meters at the sides: colour bars with yellow at -18 dB and red at 0 dB, a two-colour gradient, or Background: neutral light that moves the background toward the words' colour, so it brightens a dark background and darkens a light one, optionally as a hologram), *Spectrum* (log 20 Hz-20 kHz, 1024/2048/4096-point FFT, smoothing = weighted average of earlier windows, tilt in dB/oct, rainbow bars masked by the spectrum) and *Stereometer* (polar or Lissajous plus a correlation bar) draw into an overlay layer added after the tube's edge vignette and sampled flat, so meters at the frame edges stay bright. Materials paint every visualization into the paper. `AudioVisualFeed` keeps 16384 recent samples, 100 columns/s with per-channel peak and RMS, and loudness; `AudioVisual::levels`, `spectrum` and `correlation` are deterministic functions of a frame.
+- **Colour grade:** exposure, contrast, saturation, warmth, tint, vibrance; tone (shadows, midtones, highlights, fade); split toning (shadow and highlight colours with tint amounts and a balance); then the project's .cube LUT at *LUT strength*. The LUT is a project file like the custom font (`lut_path` state property, `LyricVSTAudioProcessor::setLutPath/getLut`), attached to every look and snapshot as `LookParams::lut`; each look keeps its own strength.
 
 ### Automatic combination (formerly the Style mix page)
 The Style mix page and its parameters are gone. `layoutPose` and `signalOverMaterials` remain internal `CreativeEffects` members set in `resolveLook`: Cut-Paper poses the CRT lyric in proportion to its own amount, and the CRT texture always reaches the materials. The shared Layout & Motion stage is `PosedLayout::stage`.
@@ -272,12 +275,12 @@ Uses wrapper XML format `<LyricVSTWrapper>` with `<PARAMETERS>` and `<LyricManag
 
 ### Layout
 - Default size: 1280x820, resizable from 760x620 to 3280x2340; editor size is restored from project state
-- Toolbar: branding, **Project**, **Looks**, then **History** (named look edits with undo/redo and jump-to, `LookHistory`) and **Export video**
+- Toolbar: branding, **Project**, **Looks** and **Export video** (undo is the DAW's)
 - The snapshot strip (Blend slider, snapshots with their lane colours, transition nodes) sits below the toolbar. Right-click a snapshot for Duplicate, Vary a little, Copy a stage from, Compare side by side (split-screen preview until the next click), looks, reset, remove. Hovering a node loops that transition in the preview
 - At widths of 1100px and above: script rail, central preview in the project's frame shape, right rail; narrower windows combine Script/Design into one tabbed rail. The right rail shows the look stack, the Looks gallery or the Quick start
 - Preview header: LOAD (render cost meter; click opens the heaviest part), the frame menu (16:9, 9:16, 1:1, 4:5, safe areas; stored as `frame_format`/`safe_areas` state properties), Preview quality with **Auto** (drafts at 30% while the look changes or the playhead scrubs), Focus. The title names previews ("trying a look", "1 | 3", "transition 2 > 3")
 - Timeline: section band, cues (right-click opens the line menu), heard vocal ticks, drop markers on the ruler (right-click to add/change/delete, drag to move), and the Blend lane (one row per snapshot; traces the DAW's Blend during playback; once followed, click to add points that snap to snapshots, Alt for any value, drag, double-click to delete; diamonds mark snapshot changes: hover previews, click picks the transition). "Make a snapshot for each section" builds snapshots from section kinds (Verse 1/2 share "Verse") and writes the lane
-- Empty projects show a first-use preview (Quick start, Add lyrics, Try the demo). This UI is never rendered into video
+- Empty projects show a first-use preview (Quick start, Add lyrics, Try the demo). This UI is never rendered into video. The Quick start opens by itself only the first time lyricVST is opened on a machine (marker `.quick-start-seen` in the library folder)
 - **Export panel:** Arm/Bounce/Deliver steps, settings (sizes follow the frame), and "Before you bounce" (timed and readable lines, frame, lyric end, render estimate from the preview's stage timings, Blend source). A finished video can be played or shown in Finder
 - First-use tips (`LookAdvice::firstUseTips`) appear once per project in the help strip when a combination first happens (e.g. Cut-Paper + glow)
 - UI separator text is ASCII (slashes/hyphens). Deliberate symbols use explicit UTF-8 conversion or Unicode code points to avoid JUCE narrow-string mojibake

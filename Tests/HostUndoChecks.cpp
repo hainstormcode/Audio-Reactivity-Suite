@@ -435,7 +435,7 @@ void checkGuiCommitsAndParameters()
     require(inkSlider->getValue() == 0.0, "Host undo did not restore Ink blend in the GUI");
     ink->removeListener(&inkEdits);
 
-    for (const auto* id : { "foreground_value", "background_hue", "background_saturation",
+    for (const auto* id : { "foreground_value", "background_saturation",
                             "background_value", "cut_amount", "cut_roughness", "cut_layers",
                             "cut_print", "cut_pose", "cut_scatter", "cut_arrival", "cut_direction",
                             "cut_tumble", "cut_grain", "cut_audio" })

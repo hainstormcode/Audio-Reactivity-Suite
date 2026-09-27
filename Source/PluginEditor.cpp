@@ -262,7 +262,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     {
         const int contentWidth = juce::jmax(100, settingsViewport.getMaximumVisibleWidth());
         inspector.setSize(contentWidth, inspector.getContentHeight());
-        settingsViewport.setViewPosition(0, 0);
+        settingsViewport.setViewPosition(0, inspector.getScrollTarget());
     };
     inspector.onHeightChanged = [this]
     {
@@ -278,13 +278,14 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         processor.setCustomFontPath(fontFile.getFullPathName());
     };
     inspector.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
-    inspector.scriptHasMarks = [this]
-    {
-        for (const auto& event : processor.getLyricManager().getEvents())
-            if (event.marks.isNotEmpty()) return true;
-        return false;
-    };
     inspector.onDifferentPerSection = [this] { makeSnapshotPerSection(); };
+    inspector.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
+    inspector.onLoadLut = [this] { chooseLut(); };
+    inspector.onClearLut = [this]
+    {
+        processor.setLutPath({});
+        hoverHelp.showNotice("Removed the LUT from this project");
+    };
 
     // Export button
     addAndMakeVisible(exportButton);
@@ -329,7 +330,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // Toolbar: Project (every snapshot, templates, banks, the tour) and
     // Looks (one look: the gallery, recipes, stage looks, saving).
-    for (auto* button : { &projectButton, &looksButton, &historyButton })
+    for (auto* button : { &projectButton, &looksButton })
     {
         addAndMakeVisible(button);
         button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
@@ -341,8 +342,6 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     projectButton.onClick = [this] { showProjectMenu(); };
     looksButton.setTooltip("Looks: browse looks, recipes and stage looks with your own lyric; hover to preview, click to apply. Save yours here too.");
     looksButton.onClick = [this] { setGalleryOpen(!showGallery); };
-    historyButton.setTooltip("History: every step of look editing, named. Click one to go back to it.");
-    historyButton.onClick = [this] { showHistory(); };
     previewWelcome.onTryDemo = [this] { startNewcomerDemo(); };
 
     galleryViewport.setViewedComponent(&gallery, false);
@@ -400,6 +399,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     quickStartViewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
     addChildComponent(quickStartViewport);
     quickStart.onClose = [this] { setQuickStartOpen(false); };
+    quickStart.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
     previewWelcome.onQuickStart = [this] { setQuickStartOpen(true); };
     quickStart.setSteps({
         { "Add your lyrics", "Paste the whole song into Script: each line becomes a cue, and repeated lines are tagged as the chorus.",
@@ -505,8 +505,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         else if (part == RenderCost::light) page = LookPage::light;
         else if (part == RenderCost::finish) page = on(LookPage::crt) ? LookPage::crt : on(LookPage::prism) ? LookPage::prism : LookPage::backdrop;
         else
-            for (auto candidate : { LookPage::living, LookPage::spectrum, LookPage::audioViz, LookPage::levelMeters, LookPage::vuMeter,
-                                    LookPage::loudnessDial, LookPage::stereometer, LookPage::ransom, LookPage::decode, LookPage::melisma })
+            for (auto candidate : { LookPage::living, LookPage::spectrum, LookPage::audioViz, LookPage::levelMeters,
+                                    LookPage::loudness, LookPage::stereometer, LookPage::ransom, LookPage::decode, LookPage::melisma })
                 if (on(candidate)) { page = candidate; break; }
         setGalleryOpen(false);
         if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) { compactDesignPage = true; resized(); }
@@ -583,8 +583,13 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     timeline.fitToEvents();
     timeline.selectEvent(lyricEditor.getSelectedRow());
     // A new, empty project starts with the guided quick start beside the preview.
-    if (processor.getLyricManager().getEvents().empty() && !(bool)processor.getAPVTS().state.getProperty("quick_start_seen", false))
+    // Quick start opens by itself once: the very first time lyricVST is opened.
+    if (const auto seen = PresetManager::getLibraryDirectory().getChildFile(".quick-start-seen"); !seen.existsAsFile())
+    {
+        seen.getParentDirectory().createDirectory();
+        seen.create();
         setQuickStartOpen(true);
+    }
     startTimerHz(15);
     setWantsKeyboardFocus(true);
     addMouseListener(this, true);
@@ -982,6 +987,12 @@ void LyricVSTAudioProcessorEditor::resized()
     auto bounds = getLocalBounds();
     if (presetOverlay != nullptr)
         presetOverlay->setBounds(bounds);
+    if (colourPicker != nullptr)
+    {
+        colourPicker->setBounds(bounds);
+        const auto [panel, clear] = colourPickerAreas();
+        colourPicker->setPanelArea(panel, clear);
+    }
     hoverHelp.setVisible(!showExportPanel && presetOverlay == nullptr);
     const auto regions = makeEditorRegions(bounds, compactDesignPage);
     blendBar.setVisible(!previewFullscreen && !showExportPanel);
@@ -1002,7 +1013,7 @@ void LyricVSTAudioProcessorEditor::resized()
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
         settingsViewport.setVisible(false);
-        for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton })
+        for (auto* button : { &projectButton, &looksButton, &autoQualityButton })
             button->setVisible(false);
         costMeter.setVisible(false);
         formatButton.setVisible(false);
@@ -1030,7 +1041,7 @@ void LyricVSTAudioProcessorEditor::resized()
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
         settingsViewport.setVisible(false);
-        for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton })
+        for (auto* button : { &projectButton, &looksButton, &autoQualityButton })
             button->setVisible(false);
         costMeter.setVisible(false);
         formatButton.setVisible(false);
@@ -1061,7 +1072,7 @@ void LyricVSTAudioProcessorEditor::resized()
     settingsViewport.setVisible(!regions.inspectorCard.isEmpty() && !showGallery && !railQuickStart);
     galleryViewport.setVisible(!regions.inspectorCard.isEmpty() && showGallery);
     quickStartViewport.setVisible(!regions.inspectorCard.isEmpty() && railQuickStart);
-    for (auto* button : { &projectButton, &looksButton, &historyButton, &autoQualityButton, &formatButton })
+    for (auto* button : { &projectButton, &looksButton, &autoQualityButton, &formatButton })
         button->setVisible(true);
     looksButton.setToggleState(showGallery, juce::dontSendNotification);
     statusLabel.setVisible(true);
@@ -1081,7 +1092,6 @@ void LyricVSTAudioProcessorEditor::resized()
     toolbar.removeFromLeft(205);
     exportButton.setBounds(toolbar.removeFromRight(122));
     toolbar.removeFromRight(12);
-    historyButton.setBounds(toolbar.removeFromRight(80));
     projectButton.setBounds(toolbar.removeFromLeft(88));
     toolbar.removeFromLeft(8);
     looksButton.setBounds(toolbar.removeFromLeft(88));
@@ -1310,13 +1320,9 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             lastQualityTime = 0.0;
         updatePreviewQuality();
         const auto bank = processor.getBlendBank();
-        const auto entriesBefore = history.getEntries().size();
-        const int positionBefore = history.getPosition();
-        history.observe(processor.getRawLook(), bank->activeSlot, now, !isPlaying);
-        if (historyPanel != nullptr && (history.getEntries().size() != entriesBefore || history.getPosition() != positionBefore))
-            historyPanel->refresh();
-        historyButton.setButtonText(history.canUndo() ? "History (" + juce::String(history.getPosition()) + ")" : "History");
         costMeter.setCost(lyricPreview.getLastCost(), lyricPreview.getRenderScale());
+        if (const auto lut = processor.getLut()) inspector.setLutName(lut->name);
+        else inspector.setLutName({});
         if (showQuickStart)
         {
             // Step 1 also tags the chorus from repeated lines, once.
@@ -1573,10 +1579,19 @@ void LyricVSTAudioProcessorEditor::updateLook()
 {
     auto look = processor.getPreviewLook();
     // Auto quality: any change to the look while stopped is an interaction.
-    if (!transportPlaying && !(look == lastQualityLook))
+    // Only edits count: Blend moving between snapshots (and entering one)
+    // keeps the chosen quality.
+    if (!transportPlaying)
     {
-        if (lastQualityTime >= 0.0) lastInteractionMs = juce::Time::getMillisecondCounterHiRes();
-        lastQualityLook = look;
+        auto edited = processor.getRawLook();
+        const int layer = processor.getLayerVersion();
+        if (!(edited == lastQualityLook))
+        {
+            if (lastQualityTime >= 0.0 && layer == lastQualityLayer)
+                lastInteractionMs = juce::Time::getMillisecondCounterHiRes();
+            lastQualityLook = edited;
+        }
+        lastQualityLayer = layer;
     }
     if (hoverLook.has_value())
     {
@@ -1585,6 +1600,7 @@ void LyricVSTAudioProcessorEditor::updateLook()
         trying.blendBank.reset();
         trying.blendPosition = 0.0f;
         trying.customFont = look.customFont;
+        trying.lut = look.lut;
         lyricPreview.setParams(trying);
         return;
     }
@@ -1595,6 +1611,7 @@ void LyricVSTAudioProcessorEditor::updateLook()
         {
             auto slot = index == bank->activeSlot ? processor.getRawLook() : bank->slots[(size_t)index].look;
             slot.customFont = look.customFont;
+            slot.lut = look.lut;
             return slot;
         };
         if (comparePair.has_value() && comparePair->first < count && comparePair->second < count)
@@ -1661,7 +1678,7 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
 void LyricVSTAudioProcessorEditor::applyLook(const LookParams& look, const juce::String& historyLabel,
                                              const juce::String& snapshotName)
 {
-    history.setNextLabel(historyLabel);
+    juce::ignoreUnused(historyLabel);
     auto& apvts = processor.getAPVTS();
     for (const auto& control : lookControls)
         if (auto* param = apvts.getParameter(control.id))
@@ -1748,41 +1765,6 @@ void LyricVSTAudioProcessorEditor::promptSaveStage()
         safe->refreshGallery();
         safe->gallery.showTab(LookGallery::Tab::stages);
     }), true);
-}
-
-void LyricVSTAudioProcessorEditor::showHistory()
-{
-    auto panel = std::make_unique<LookHistoryPanel>(history, [this](int index) { jumpToHistory(index); });
-    panel->setLookAndFeel(&lookAndFeel);
-    historyPanel = panel.get();
-    juce::CallOutBox::launchAsynchronously(std::move(panel), historyButton.getScreenBounds(), nullptr);
-}
-
-void LyricVSTAudioProcessorEditor::jumpToHistory(int index)
-{
-    const auto& entries = history.getEntries();
-    if (index < 0 || index >= (int)entries.size()) return;
-    const auto entry = entries[(size_t)index];
-    if (const auto bank = processor.getBlendBank();
-        entry.slot != bank->activeSlot && entry.slot >= 0 && entry.slot < (int)bank->slots.size())
-        processor.enterBlendSlot(entry.slot);
-    auto look = processor.getRawLook();
-    LookHistory::applyValues(look, entry.values);
-    auto& apvts = processor.getAPVTS();
-    for (const auto& control : lookControls)
-        if (auto* param = apvts.getParameter(control.id))
-        {
-            const auto normalized = param->convertTo0to1(control.get(look));
-            if (param->getValue() != normalized)
-            {
-                param->beginChangeGesture();
-                param->setValueNotifyingHost(normalized);
-                param->endChangeGesture();
-            }
-        }
-    processor.loadLayer(look);
-    history.markJumped(index);
-    hoverHelp.showNotice("Back to: " + entry.label);
 }
 
 void LyricVSTAudioProcessorEditor::updatePreviewQuality()
@@ -1983,13 +1965,13 @@ void LyricVSTAudioProcessorEditor::startTour()
           "hint fixes it. Right-click any control to reset it, pulse it on the beat or make it follow the bass.",
           region(2), showDesign(DesignPanel::pageId(LookPage::type)) },
         { "Colour",
-          "The palette every medium and effect uses. Take the colours from your cover art, try a harmony, and watch the "
+          "The palette every medium and effect uses. Take the colours from your cover art and watch the "
           "contrast meter: Keep readable protects the words.",
           region(2), showDesign(DesignPanel::pageId(LookPage::colour)) },
         { "5. Looks",
           "Looks opens a gallery drawn with your own lyric: whole looks, recipes that combine effects, and single stages "
-          "(a Lens, a palette) to put on top of yours. Hover to try one, click to use it. History undoes any step.",
-          [this] { return looksButton.getBounds().getUnion(historyButton.getBounds().withX(looksButton.getRight())).expanded(4); }, {} },
+          "(a Lens, a palette) to put on top of yours. Hover to try one, click to use it; your DAW's undo takes it back.",
+          [this] { return looksButton.getBounds().expanded(4); }, {} },
         { "6. Snapshots and Blend",
           "Each box is a snapshot: a complete look. Right-click one to duplicate, vary, copy a stage or compare. Blend moves "
           "between them, from DAW automation or from the Blend lane on the timeline; diamonds there preview each transition.",
@@ -2457,7 +2439,6 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
 void LyricVSTAudioProcessorEditor::setQuickStartOpen(bool open)
 {
     showQuickStart = open;
-    processor.getAPVTS().state.setProperty("quick_start_seen", true, nullptr);
     if (open)
     {
         setGalleryOpen(false);
@@ -2485,4 +2466,56 @@ void LyricVSTAudioProcessorEditor::showCombinationTips()
             lastTipMs += 7000.0; // One tip at a time.
             return;
         }
+}
+
+// --- Colour picker and LUT -------------------------------------------------------------------
+
+std::pair<juce::Rectangle<int>, juce::Rectangle<int>> LyricVSTAudioProcessorEditor::colourPickerAreas() const
+{
+    const auto regions = makeEditorRegions(getLocalBounds(), compactDesignPage);
+    auto rail = !regions.inspectorCard.isEmpty() ? regions.inspectorCard : regions.scriptCard;
+    const int width = juce::jmax(300, rail.getWidth());
+    auto panel = juce::Rectangle<int>(rail.getRight() - width, rail.getY(), width, 460);
+    if (panel.getX() < 8) panel.setX(8);
+    return { panel, regions.previewCard };
+}
+
+void LyricVSTAudioProcessorEditor::openColourPicker(const ColourSpec& spec)
+{
+    setTimingArmed(false);
+    const auto [panel, clear] = colourPickerAreas();
+    colourPicker = std::make_unique<ColourPickerOverlay>(processor.getAPVTS(), spec, panel, clear,
+        [this](const juce::String& id) { return processor.getLayerValue(id); });
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    colourPicker->onClose = [safe]
+    {
+        // Deleted after the click that closed it has finished.
+        juce::MessageManager::callAsync([safe]
+        {
+            if (safe == nullptr) return;
+            safe->colourPicker.reset();
+            safe->grabKeyboardFocus();
+        });
+    };
+    addAndMakeVisible(*colourPicker);
+    colourPicker->setBounds(getLocalBounds());
+    colourPicker->toFront(true);
+    colourPicker->grabKeyboardFocus();
+}
+
+void LyricVSTAudioProcessorEditor::chooseLut()
+{
+    lutChooser = std::make_unique<juce::FileChooser>("Load a .cube LUT",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.cube");
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    lutChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe](const juce::FileChooser& chooser)
+        {
+            const auto file = chooser.getResult();
+            if (safe == nullptr || !file.existsAsFile()) return;
+            const auto error = safe->processor.setLutPath(file.getFullPathName());
+            safe->hoverHelp.showNotice(error.isEmpty() ? "Loaded LUT " + file.getFileNameWithoutExtension()
+                                                         + ": set its strength on the Colour grade page"
+                                                       : "Could not load that LUT: " + error);
+        });
 }

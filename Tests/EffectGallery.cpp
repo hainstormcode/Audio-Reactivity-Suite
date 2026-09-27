@@ -59,8 +59,7 @@ std::vector<Effect> effects()
         { "meters", "Level meters", [](LookParams& p) { p.effects.vmAmount = 1.0f; } },
         { "metergrad", "Meters: gradient", [](LookParams& p) { p.effects.vmAmount = 1.0f; p.effects.vmStyle = 1.0f; } },
         { "meterbg", "Meters: background", [](LookParams& p) { p.effects.vmAmount = 1.0f; p.effects.vmStyle = 2.0f; } },
-        { "vu", "VU meter", [](LookParams& p) { p.effects.vuAmount = 1.0f; } },
-        { "dial", "Loudness dial", [](LookParams& p) { p.effects.luAmount = 1.0f; p.effects.luX = 0.6f; } },
+        { "loudness", "Loudness sun", [](LookParams& p) { p.effects.luAmount = 1.0f; } },
         { "spectrum", "Spectrum", [](LookParams& p) { p.effects.spAmount = 1.0f; } },
         { "stereo", "Stereometer", [](LookParams& p) { p.effects.stAmount = 1.0f; p.effects.stX = -0.6f; } },
         { "lightbg", "Light background", [](LookParams& p) { p.effects.backgroundValue = 0.95f; p.effects.backgroundHue = 40.0f;

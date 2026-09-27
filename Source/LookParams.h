@@ -2,6 +2,7 @@
 
 #include <juce_graphics/juce_graphics.h>
 #include "CreativeEffects.h"
+#include "ColourLut.h"
 #include <memory>
 
 struct PresetBlendBank;
@@ -58,6 +59,8 @@ struct LookParams
     float blendPosition = 0.0f;
     // Used when fontChoice selects the custom font slot.
     std::shared_ptr<const CustomFontState> customFont;
+    // The project's .cube LUT (Colour grade), if one is loaded.
+    std::shared_ptr<const ColourLut> lut;
 
     bool operator==(const LookParams& o) const
     {
@@ -97,6 +100,6 @@ struct LookParams
             && lineSpacing == o.lineSpacing
             && effects == o.effects
             && blendBank == o.blendBank && blendPosition == o.blendPosition
-            && customFont == o.customFont;
+            && customFont == o.customFont && lut == o.lut;
     }
 };

@@ -46,7 +46,7 @@ int main(int argc, char* argv[])
     const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
     // Scenario -> Design page, in LookPage order; "stack" (or "creative") is the look stack.
     const juce::StringArray pageScenarios { "quick", "design", "melisma", "decode", "ransom", "living", "palette",
-                                            "ink", "paper", "audioviz", "meters", "vu", "dial", "spectrum", "stereo", "light", "crt", "prism", "scene", "camera",
+                                            "ink", "paper", "audioviz", "meters", "loudness", "spectrum", "stereo", "light", "crt", "prism", "scene", "camera",
                                             "frame", "grade", "react", "beat", "repetition" };
     const int designPage = scenario == "creative" || scenario == "stack" ? DesignPanel::stackPageId - 1
                                                                          : pageScenarios.indexOf(scenario);
@@ -158,6 +158,13 @@ int main(int argc, char* argv[])
             if (auto* button = findButton(editor, "Export video")) button->onClick();
         editor.timerCallback();
     }
+    if (scenario == "picker" || scenario == "picker-mix")
+        if (auto* inspector = findChild<DesignPanel>(editor); inspector != nullptr && inspector->onPickColour)
+        {
+            inspector->showPage(DesignPanel::pageId(scenario == "picker" ? LookPage::colour : LookPage::spectrum));
+            inspector->onPickColour(colourSpecFor(*findControl(scenario == "picker" ? "text_hue" : "sp_hue")));
+            editor.timerCallback();
+        }
     if (scenario == "arrangement")
     {
         // Sections from repeats, a snapshot per section on the Blend lane, two drops.

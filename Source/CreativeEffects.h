@@ -12,6 +12,10 @@ struct CreativeEffects
     float gradeContrast = 1.0f;
     float gradeSaturation = 1.0f;
     float gradeWarmth = 0.0f;
+    float gradeTint = 0.0f, gradeVibrance = 0.0f;
+    float gradeShadows = 0.0f, gradeMidtones = 0.0f, gradeHighlights = 0.0f, gradeFade = 0.0f;
+    float gradeShadowHue = 215.0f, gradeShadowAmount = 0.0f, gradeHighlightHue = 40.0f, gradeHighlightAmount = 0.0f;
+    float gradeBalance = 0.0f, gradeLutAmount = 1.0f;
     float prismAmount = 0.0f;
     float prismAngle = 0.0f;
     float echoAmount = 0.0f;
@@ -70,14 +74,12 @@ struct CreativeEffects
     float scAmount = 0.0f, scXY = 0.0f, scCircle = 0.0f, scSize = 0.6f, scY = 0.0f, scWidth = 0.3f;
     float scTrails = 0.4f, scGain = 1.0f, scHue = 160.0f, scColour = 0.0f;
     float wfAmount = 0.0f, wfRing = 0.0f, wfHeight = 0.4f, wfY = 0.7f, wfSeconds = 4.0f, wfMirror = 1.0f, wfColour = 0.8f;
-    // Loudness dial (LUFS)
-    float luAmount = 0.0f, luSize = 0.5f, luX = 0.0f, luY = 0.0f, luTarget = -14.0f, luReadout = 1.0f, luHue = 40.0f, luColour = 0.6f;
+    // Loudness art (LUFS): a sun (style 0) or horizon bars (style 1).
+    float luAmount = 0.0f, luStyle = 0.0f, luSize = 0.6f, luTarget = -14.0f, luReadout = 1.0f, luHue = 40.0f, luColour = 0.6f;
     // Level meters: stereo peak meters at the frame's sides. Style: 0 colour
     // bars, 1 gradient, 2 background (lightens or darkens what is behind).
     float vmAmount = 0.0f, vmStyle = 0.0f, vmWidth = 0.35f, vmLength = 0.7f, vmFloor = -48.0f, vmHold = 1.0f;
     float vmHologram = 1.0f, vmTopHue = 300.0f, vmBottomHue = 190.0f;
-    // VU meter (analogue needle, 0 VU at the reference level)
-    float vuAmount = 0.0f, vuPair = 1.0f, vuSize = 0.5f, vuX = 0.0f, vuY = 0.55f, vuReference = -18.0f, vuHue = 40.0f, vuColour = 0.6f;
     // Spectrum (log frequency). FFT: 0 1024, 1 2048, 2 4096 points.
     float spAmount = 0.0f, spFft = 1.0f, spSmooth = 0.5f, spTilt = 4.5f, spHeight = 0.5f, spY = 0.85f, spWidth = 0.3f;
     float spBars = 1.0f, spHue = 200.0f, spColour = 0.6f;
@@ -100,7 +102,7 @@ struct CreativeEffects
     // Colour: keep the lyric readable against the background.
     float contrastGuard = 1.0f;
     // Quick macros (-1..1, 0 = as set): each moves several controls.
-    float macroEnergy = 0.0f, macroGrit = 0.0f, macroWarmth = 0.0f, macroChaos = 0.0f;
+    float macroEnergy = 0.0f, macroGrit = 0.0f, macroChaos = 0.0f;
     // Beat choreography slot sources: 0 the beat grid, 1-3 a band's level.
     float beat1Source = 0.0f, beat2Source = 0.0f, beat3Source = 0.0f, beat4Source = 0.0f;
     // How strongly drop markers hit this look.
@@ -109,7 +111,7 @@ struct CreativeEffects
     // effect without touching its settings. Continuous, so snapshots fade.
     float bypCrt = 0.0f, bypInk = 0.0f, bypCut = 0.0f, bypPrism = 0.0f, bypRep = 0.0f, bypMel = 0.0f;
     float bypBeat = 0.0f, bypDec = 0.0f, bypRan = 0.0f, bypLiv = 0.0f, bypViz = 0.0f;
-    float bypMeter = 0.0f, bypVu = 0.0f, bypDial = 0.0f, bypSpec = 0.0f, bypStereo = 0.0f;
+    float bypMeter = 0.0f, bypLoud = 0.0f, bypSpec = 0.0f, bypStereo = 0.0f;
 
     bool operator==(const CreativeEffects&) const = default;
 };
@@ -134,9 +136,8 @@ inline void applyBypass(Params& p)
     e.livAmount *= keep(e.bypLiv);
     const float viz = keep(e.bypViz);
     e.scAmount *= viz; e.wfAmount *= viz;
-    e.luAmount *= keep(e.bypDial);
+    e.luAmount *= keep(e.bypLoud);
     e.vmAmount *= keep(e.bypMeter);
-    e.vuAmount *= keep(e.bypVu);
     e.spAmount *= keep(e.bypSpec);
     e.stAmount *= keep(e.bypStereo);
 }

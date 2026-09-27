@@ -7,10 +7,6 @@ namespace
 {
 const juce::Colour labelColour = LyricTheme::text.withAlpha(0.82f);
 
-bool isHueControl(const juce::String& id)
-{
-    return id.endsWith("hue") && !id.startsWith("rep_");
-}
 }
 
 // --- One control on a page ------------------------------------------------------
@@ -22,14 +18,12 @@ struct DesignPanel::ControlRow
     std::unique_ptr<NonScrollSlider> slider;
     std::unique_ptr<juce::ToggleButton> toggle;
     std::unique_ptr<juce::ComboBox> combo;
+    std::unique_ptr<ColourSwatchButton> swatch; // Colours: opens the picker.
+    float swatchValue = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sliderAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachment;
     std::unique_ptr<juce::ParameterAttachment> comboAttachment;
     int fontValue = 0; // Typeface row: 0-5 built in, 6 custom.
-    LookAdvice::Hint hint;
-    bool hintRepeats = false; // Same hint as the row above: dimmed, text shown once.
-    juce::Rectangle<int> hintBounds;
-    bool showsHint() const { return !hint.isEmpty() && !hintRepeats; }
 
     juce::String id() const { return control != nullptr ? juce::String(control->id) : juce::String("font_choice"); }
     LookPage page() const { return control != nullptr ? control->page : LookPage::type; }
@@ -38,6 +32,7 @@ struct DesignPanel::ControlRow
     {
         if (slider) return *slider;
         if (toggle) return *toggle;
+        if (swatch) return *swatch;
         return *combo;
     }
 };
@@ -51,7 +46,7 @@ public:
     {
         setTitle(juce::String("Look stack: ") + info.name);
         setTooltip(juce::String(info.name) + ": " + info.blurb + ". Click to edit."
-                   + (info.bypassId != nullptr ? " Click the dot to bypass; Alt-click it to solo." : ""));
+                   + (info.bypassId != nullptr ? " Click the dot to try it (or to bypass it once set); Alt-click it to solo." : ""));
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
 
@@ -330,20 +325,17 @@ DesignPanel::DesignPanel()
 
     fromImageButton.setTooltip("Take the background and word colours from a picture, such as the cover art; the words are kept readable");
     fromImageButton.onClick = [this] { chooseImagePalette(); };
-    for (int i = 0; i < (int)harmonyButtons.size(); ++i)
+    lutButton.setTooltip("Load a .cube colour lookup table (3D or 1D). It applies after the grade, at LUT strength, to every look in this project.");
+    lutButton.onClick = [this] { if (onLoadLut) onLoadLut(); };
+    lutClearButton.setTooltip("Remove the LUT from this project");
+    lutClearButton.onClick = [this] { if (onClearLut) onClearLut(); };
+    for (auto* button : { &lutButton, &lutClearButton })
     {
-        auto& button = harmonyButtons[(size_t)i];
-        const auto harmony = (PaletteTools::Harmony)i;
-        button.setButtonText(PaletteTools::harmonyName(harmony));
-        button.setTooltip(juce::String(PaletteTools::harmonyName(harmony))
-                          + " colours: builds the other colour from the more colourful one, then keeps the words readable");
-        button.onClick = [this, harmony]
-        {
-            applyPalette(PaletteTools::harmony(PaletteTools::current([this](const juce::String& id) { return valueOf(id); }), harmony),
-                         juce::String(PaletteTools::harmonyName(harmony)) + " colours");
-        };
+        button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+        addChildComponent(button);
     }
-    for (auto* button : { &fromImageButton, &harmonyButtons[0], &harmonyButtons[1], &harmonyButtons[2], &harmonyButtons[3] })
+    for (auto* button : { &fromImageButton })
     {
         button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
         button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
@@ -417,7 +409,17 @@ void DesignPanel::addControl(const LookControl* control)
     row->label->setText(control->name, juce::dontSendNotification);
     row->label->setTooltip(control->tooltip);
     const juce::String id = control->id;
-    if (control->unit == ControlUnit::toggle)
+    if (isColourControl(*control))
+    {
+        row->swatch = std::make_unique<ColourSwatchButton>();
+        row->swatch->setTitle(control->name);
+        row->swatch->setTooltip(juce::String(control->tooltip) + " Click to choose the colour.");
+        const auto spec = colourSpecFor(*control);
+        row->swatch->colourNow = [this, spec] { return colourOf(spec, [this](const juce::String& part) { return valueOf(part); }); };
+        row->swatch->onClick = [this, spec] { if (onPickColour) onPickColour(spec); };
+        row->swatch->onMenu = [this, control] { showControlMenu(*control); };
+    }
+    else if (control->unit == ControlUnit::toggle)
     {
         row->toggle = std::make_unique<juce::ToggleButton>(control->name);
         row->toggle->setTitle(control->name);
@@ -461,7 +463,6 @@ void DesignPanel::addControl(const LookControl* control)
         row->slider->setTitle(control->name);
         row->slider->setDescription(control->tooltip);
         row->slider->setTooltip(control->tooltip);
-        row->slider->getProperties().set("hueTrack", isHueControl(id));
         row->slider->setSliderStyle(juce::Slider::LinearHorizontal);
         row->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 23);
         row->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
@@ -511,6 +512,19 @@ void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
             continue;
         }
         const auto& control = *row->control;
+        if (row->swatch)
+        {
+            addChildComponent(*row->swatch);
+            row->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
+                [swatchRow = row.get(), this](float value)
+                {
+                    swatchRow->swatchValue = value;
+                    swatchRow->swatch->repaint();
+                    repaint(); // Section swatches on the Colour page.
+                }, apvts.undoManager);
+            row->comboAttachment->sendInitialUpdate();
+            continue;
+        }
         if (row->slider)
         {
             addChildComponent(*row->slider);
@@ -550,7 +564,6 @@ void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
         }
     }
     updateVisibility();
-    updateHints(false);
 }
 
 void DesignPanel::detachFromParameters()
@@ -576,6 +589,7 @@ void DesignPanel::showValues(const std::function<float(const juce::String&)>& va
             row->combo->setSelectedId(row->fontValue >= 6 ? 7 : row->fontValue + 1, juce::dontSendNotification);
         }
         else if (row->slider) row->slider->setValue(value, juce::dontSendNotification);
+        else if (row->swatch) { row->swatchValue = value; row->swatch->repaint(); }
         else if (row->toggle) row->toggle->setToggleState(value >= 0.5f, juce::dontSendNotification);
         else row->combo->setSelectedId(juce::roundToInt(value) + 1, juce::dontSendNotification);
     }
@@ -595,6 +609,7 @@ float DesignPanel::valueOf(const juce::String& id) const
     {
         if (row->control == nullptr) return (float)row->fontValue;
         if (row->slider) return (float)row->slider->getValue();
+        if (row->swatch) return row->swatchValue;
         if (row->toggle) return row->toggle->getToggleState() ? 1.0f : 0.0f;
         return (float)juce::jmax(0, row->combo->getSelectedId() - 1);
     }
@@ -614,10 +629,62 @@ void DesignPanel::setControl(const juce::String& id, float value)
     }
 }
 
+std::vector<float> DesignPanel::pageValues(LookPage page) const
+{
+    std::vector<float> values;
+    for (const auto& control : lookControls)
+        if (control.page == page) values.push_back(valueOf(control.id));
+    return values;
+}
+
+float DesignPanel::defaultOf(const LookControl& control) const
+{
+    if (parameters != nullptr)
+        if (auto* parameter = parameters->getParameter(control.id))
+            return parameter->convertFrom0to1(parameter->getDefaultValue());
+    return control.defaultValue;
+}
+
 void DesignPanel::toggleBypass(const LookPageInfo& info)
 {
-    if (info.bypassId != nullptr)
-        setControl(info.bypassId, valueOf(info.bypassId) >= 0.5f ? 0.0f : 1.0f);
+    if (info.bypassId == nullptr) return;
+    const auto key = (int)info.page;
+    // Turned on by the dot and not touched since: the dot puts it back.
+    if (const auto tried = triedPages.find(key); tried != triedPages.end())
+    {
+        const bool untouchedSince = tried->second == pageValues(info.page);
+        triedPages.erase(tried);
+        if (untouchedSince)
+        {
+            for (const auto& control : lookControls)
+                if (control.page == info.page) setControl(control.id, defaultOf(control));
+            if (onNotice) onNotice(juce::String(info.name) + " is back to its defaults");
+            return;
+        }
+    }
+    // An effect nobody has touched: the dot switches it on to try it.
+    bool untouched = true;
+    for (const auto& control : lookControls)
+        if (control.page == info.page && std::abs(valueOf(control.id) - defaultOf(control)) > 1.0e-4f)
+            untouched = false;
+    if (untouched)
+    {
+        if (info.page == LookPage::beat)
+        {
+            setControl("beat1_target", (float)LookModifiers::targetIndex("text_size"));
+            setControl("beat1_depth", 0.06f);
+        }
+        else
+        {
+            const auto [id, value] = LookAdvice::pageSwitch(info);
+            if (id.isEmpty()) return;
+            setControl(id, value);
+        }
+        triedPages[key] = pageValues(info.page);
+        if (onNotice) onNotice(juce::String(info.name) + " is on to try it. Click the dot again to put it back");
+        return;
+    }
+    setControl(info.bypassId, valueOf(info.bypassId) >= 0.5f ? 0.0f : 1.0f);
 }
 
 // --- Pages and visibility -----------------------------------------------------------------
@@ -626,11 +693,13 @@ int DesignPanel::getPageId() const { return currentPage; }
 
 void DesignPanel::showPage(int id)
 {
+    if (onStack() && id != stackPageId)
+        if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
+            stackScroll = viewport->getViewPositionY();
     currentPage = id == stackPageId ? stackPageId : juce::jlimit(1, (int)LookPage::repetition + 1, id);
     if (!onStack())
         backButton->pageName = pageInfo(page()).name;
     comparing = false;
-    updateHints(false);
     updateVisibility();
     setSize(getWidth(), getContentHeight());
     resized();
@@ -658,7 +727,8 @@ void DesignPanel::updateVisibility()
     compareButton.setVisible(!onStack() && page() != LookPage::type && page() != LookPage::colour);
     audioRoutes->setVisible(!onStack() && page() == LookPage::audio);
     fromImageButton.setVisible(!onStack() && page() == LookPage::colour);
-    for (auto& button : harmonyButtons) button.setVisible(!onStack() && page() == LookPage::colour);
+    lutButton.setVisible(!onStack() && page() == LookPage::grade);
+    lutClearButton.setVisible(lutButton.isVisible() && lutName.isNotEmpty());
     if (audioRoutes->isVisible()) audioRoutes->refresh();
     for (auto& row : rows)
     {
@@ -753,8 +823,8 @@ int DesignPanel::walk(const Layout& layout) const
                 for (const auto& row : rows)
                     if (row->page() == LookPage::quick)
                     {
-                        if (layout.control) layout.control(*row, full(rowHeight + (row->showsHint() ? hintHeight : 0)), {});
-                        y += rowHeight + (row->showsHint() ? hintHeight : 0);
+                        if (layout.control) layout.control(*row, full(rowHeight), {});
+                        y += rowHeight;
                     }
                 continue;
             }
@@ -784,9 +854,14 @@ int DesignPanel::walk(const Layout& layout) const
         if (row->page() != page()) continue;
         const auto section = row->section();
         if (section.isNotEmpty()) y += sectionHeight;
-        const int height = rowHeight + (row->showsHint() ? hintHeight : 0);
+        const int height = rowHeight;
         if (layout.control) layout.control(*row, full(height), section);
         y += height;
+        if (row->control != nullptr && juce::String(row->control->id) == "grade_lut_amount")
+        {
+            if (layout.lut) layout.lut(full(lutHeight).reduced(9, 3));
+            y += lutHeight;
+        }
     }
     if (page() == LookPage::audio)
     {
@@ -826,19 +901,23 @@ void DesignPanel::resized()
         backButton->setBounds(r);
     };
     layout.routes = [this](juce::Rectangle<int> r) { audioRoutes->setBounds(r); };
+    layout.lut = [this](juce::Rectangle<int> r)
+    {
+        if (lutClearButton.isVisible())
+        {
+            lutClearButton.setBounds(r.removeFromRight(64));
+            r.removeFromRight(6);
+        }
+        lutButton.setBounds(r);
+    };
     layout.palette = [this](juce::Rectangle<int> r)
     {
         fromImageButton.setBounds(r.removeFromTop(26));
-        r.removeFromTop(4);
-        const int width = r.getWidth() / (int)harmonyButtons.size();
-        for (auto& button : harmonyButtons) button.setBounds(r.removeFromLeft(width).reduced(1, 0).withHeight(26));
     };
     layout.control = [labelWidth](ControlRow& row, juce::Rectangle<int> r, const juce::String&)
     {
         row.label->setBounds(9, r.getY() + 6, labelWidth, 27);
         row.component().setBounds(labelWidth + 14, r.getY() + 5, juce::jmax(40, r.getWidth() - labelWidth - 23), 30);
-        row.hintBounds = !row.showsHint() ? juce::Rectangle<int>()
-                                            : juce::Rectangle<int>(9, r.getY() + rowHeight - 4, r.getWidth() - 18, hintHeight);
     };
     walk(layout);
 }
@@ -899,16 +978,6 @@ void DesignPanel::paint(juce::Graphics& g)
                 g.drawText("#" + colour.toDisplayString(false), getWidth() - 74, y + 4, 66, 17, juce::Justification::centredRight);
             }
         }
-        if (row.showsHint())
-        {
-            const auto area = row.hintBounds.toFloat();
-            g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(10.0f));
-            juce::String text = row.hint.text;
-            if (row.hint.fixId.isNotEmpty()) text += "  -  " + row.hint.fixLabel;
-            g.setColour(row.hint.fixId.isNotEmpty() ? LyricTheme::accent.withAlpha(0.9f) : LyricTheme::muted);
-            g.drawText(text, area, juce::Justification::centredLeft, true);
-        }
     };
     walk(layout);
 
@@ -943,6 +1012,9 @@ void DesignPanel::paintOverChildren(juce::Graphics& g)
 
 void DesignPanel::refreshCreativeList()
 {
+    // Colour swatches also depend on their saturation, value or mix.
+    for (auto& row : rows)
+        if (row->swatch != nullptr && row->swatch->isVisible()) row->swatch->repaint();
     const LookAdvice::ValueOf value = [this](const juce::String& id) { return valueOf(id); };
     for (auto& row : stackRows)
     {
@@ -956,45 +1028,10 @@ void DesignPanel::refreshCreativeList()
             row->repaint();
         }
     }
-    // Hints change the layout, so they are checked a few times a second.
-    if (++refreshCount % 4 == 0) updateHints(true);
-}
-
-void DesignPanel::updateHints(bool relayout)
-{
-    const LookAdvice::ValueOf value = [this](const juce::String& id) { return valueOf(id); };
-    const bool marks = scriptHasMarks ? scriptHasMarks() : false;
-    bool changed = false;
-    const ControlRow* previous = nullptr;
-    for (auto& row : rows)
-    {
-        if (row->control == nullptr || row->control->hidden) continue;
-        auto hint = LookAdvice::whyInactive(*row->control, value, marks);
-        const bool repeats = previous != nullptr && !hint.isEmpty() && previous->page() == row->page()
-                          && previous->hint.text == hint.text;
-        if (hint.text != row->hint.text || hint.fixId != row->hint.fixId || repeats != row->hintRepeats)
-        {
-            changed = changed || rowVisible(*row);
-            row->hint = std::move(hint);
-            row->hintRepeats = repeats;
-            const float alpha = row->hint.isEmpty() ? 1.0f : 0.5f;
-            row->label->setAlpha(alpha);
-            row->component().setAlpha(row->hint.isEmpty() ? 1.0f : 0.65f);
-        }
-        previous = row.get();
-    }
-    if (changed && relayout)
-    {
-        setSize(getWidth(), getContentHeight());
-        resized();
-        repaint();
-        if (onHeightChanged) onHeightChanged();
-    }
 }
 
 void DesignPanel::mouseUp(const juce::MouseEvent& e)
 {
-    const auto position = e.getEventRelativeTo(this).getPosition();
     // Right-click on a control's name opens its menu.
     if (e.mods.isPopupMenu())
         for (const auto& row : rows)
@@ -1003,13 +1040,6 @@ void DesignPanel::mouseUp(const juce::MouseEvent& e)
                 showControlMenu(*row->control);
                 return;
             }
-    for (const auto& row : rows)
-        if (rowVisible(*row) && row->hint.fixId.isNotEmpty() && row->hintBounds.contains(position))
-        {
-            setControl(row->hint.fixId, row->hint.fixValue);
-            if (onNotice) onNotice(row->hint.fixLabel + ": done");
-            return;
-        }
 }
 
 // --- Right-click menu ----------------------------------------------------------------------
@@ -1252,4 +1282,13 @@ void DesignPanel::chooseImagePalette()
             }
             safe->applyPalette(PaletteTools::fromImage(image), "Colours from " + file.getFileName());
         });
+}
+
+void DesignPanel::setLutName(const juce::String& name)
+{
+    if (name == lutName) return;
+    lutName = name;
+    lutButton.setButtonText(name.isEmpty() ? juce::String("Load .cube LUT...") : "LUT: " + name);
+    updateVisibility();
+    resized();
 }

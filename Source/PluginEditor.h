@@ -16,7 +16,6 @@
 #include "PresetBlendBar.h"
 #include "LookAdvice.h"
 #include "LookGallery.h"
-#include "LookHistory.h"
 #include "RenderCost.h"
 #include "FrameFormats.h"
 #include "QuickStart.h"
@@ -156,7 +155,7 @@ private:
     void showCombinationTips();
     void refreshGallery();
     // Replaces the edited look (one host edit per control) and names the step.
-    void applyLook(const LookParams& look, const juce::String& historyLabel, const juce::String& snapshotName = {});
+    void applyLook(const LookParams& look, const juce::String& label, const juce::String& snapshotName = {});
     void promptSaveStage();
     // Project: templates (all snapshots), preset banks, the demo and tour.
     TemplateManager templates { presetManager };
@@ -164,12 +163,6 @@ private:
     std::unique_ptr<NewcomerTour> tour;
     std::unique_ptr<juce::FileChooser> bankChooser;
     void showProjectMenu();
-    // History of look edits, with jump-to.
-    LookHistory history;
-    juce::TextButton historyButton { "History" };
-    juce::Component::SafePointer<LookHistoryPanel> historyPanel;
-    void showHistory();
-    void jumpToHistory(int index);
     void promptSaveTemplate();
     void exportPresetBank();
     void importPresetBank();
@@ -202,7 +195,14 @@ private:
     bool showSafeAreas() const;
     void showFormatMenu();
     void updateExportChecklist();
+    // The colour picker (over the editor, leaving the preview clear).
+    std::unique_ptr<ColourPickerOverlay> colourPicker;
+    void openColourPicker(const ColourSpec& spec);
+    std::pair<juce::Rectangle<int>, juce::Rectangle<int>> colourPickerAreas() const;
+    std::unique_ptr<juce::FileChooser> lutChooser;
+    void chooseLut();
     LookParams lastQualityLook;
+    int lastQualityLayer = -1;
     double lastQualityTime = -1.0, lastInteractionMs = 0.0;
     void updatePreviewQuality();
     AudioMeterStrip audioMeters;

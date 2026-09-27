@@ -323,7 +323,7 @@ vocabulary the rest of the plan builds on.
 | Look stack in render order, stages, bypass dots, solo, badges | `DesignPanel` (home page), `LookControls.h` (`lookStages`, `lookPages`), `LookAdvice::interactionBadge` |
 | One control registry (parameters in stack order) | `LookControls.h` (`lookControls`); `PluginProcessor::createParameterLayout` |
 | Glow/Bloom/Shadow in Light, CRT in Lens, materials in Medium, modulators in Movement | `LookPage` / `LookStage` in `LookControls.h` |
-| Dependency hints with one-click fixes | `LookAdvice::whyInactive`, shown under the control |
+| Dependency hints with one-click fixes | Removed at the user's request (too cluttered); the bypass dot switches an untouched effect on to try it |
 | Readability guard badge and toggle, contrast meter | Colour page (`contrast_guard`, `LookAdvice::contrastOf`) |
 | Before/after, solo | Before / after button or backslash key; Alt-click a stack dot (`PreviewOverride`) |
 | Control search | Search field on the look stack |
@@ -332,7 +332,7 @@ vocabulary the rest of the plan builds on.
 | Look gallery with live thumbnails, tags, hover preview | `LookGallery`, `LookLibrary::tagsFor`, editor `hoverLook` |
 | Recipes | `LookLibrary::recipes()` (Looks > Recipes) |
 | Partial (stage) looks | `LookLibrary` stage looks (Looks > Stages, Save a stage...) |
-| Macros (Energy, Grit, Warmth, Chaos) | Quick stage; `LookModifiers::applyMacros` |
+| Macros (Energy, Grit, Chaos; Warmth removed) | Quick stage; `LookModifiers::applyMacros` |
 | Randomise with locks, Vary | Look stack Randomise / Vary, per-stage Dice and Lock |
 | Snapshot tools: duplicate, vary, copy stage, compare | Snapshot right-click menu (`PresetBlendBar::slotMenu`) |
 | Sections in the script, suggested from repeats | Line menu > Section starts here; `suggestSections` |
@@ -343,10 +343,10 @@ vocabulary the rest of the plan builds on.
 | Section band, snapshot lane, Blend lane (plugin lane mode), transition previews | `TimelineComponent` lanes; editor transition loop |
 | Snapshot per section | Blend lane menu, control menu, Quick start step 5 (`makeSnapshotPerSection`) |
 | Drop markers | Right-click the ruler; `LookModifiers::applyDrop` |
-| Palette from image, harmonies, contrast meter | Colour page (`PaletteTools`) |
+| Palette from image, contrast meter (harmony buttons removed), colour picker | Colour page (`PaletteTools`, `ColourPicker`) |
 | Formats and safe areas | Preview frame menu (`FrameFormats`), export sizes follow |
 | Render cost meter, auto preview quality | Preview header LOAD and Auto (`RenderCost`) |
 | Export checklist, play after export | Export panel "Before you bounce", Play video |
-| History panel | Toolbar History (`LookHistory`) |
+| History panel | Removed at the user's request: the DAW's undo covers it |
 | Guided first run | Quick start (`QuickStartPanel`), opens in new empty projects |
 | Stage headers with purpose and "try this", in-context tips | Look stack stage headers and page "Try" lines; `LookAdvice::firstUseTips` |

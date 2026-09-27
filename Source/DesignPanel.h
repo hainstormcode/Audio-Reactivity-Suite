@@ -4,6 +4,7 @@
 #include "LookControls.h"
 #include "LookAdvice.h"
 #include "PaletteTools.h"
+#include "ColourPicker.h"
 #include <array>
 #include <map>
 #include <set>
@@ -22,6 +23,25 @@ public:
     {
         if (e.mods.isPopupMenu() && onContextMenu) { onContextMenu(); return; }
         juce::Slider::mouseDown(e);
+    }
+};
+
+// A text field that only takes keyboard focus when clicked: moving around the
+// editor never lands in it (and highlights it) on its own.
+class ClickToFocusEditor : public juce::TextEditor
+{
+public:
+    ClickToFocusEditor() { setWantsKeyboardFocus(false); }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        setWantsKeyboardFocus(true);
+        grabKeyboardFocus();
+        juce::TextEditor::mouseDown(e);
+    }
+    void focusLost(FocusChangeType cause) override
+    {
+        juce::TextEditor::focusLost(cause);
+        setWantsKeyboardFocus(false);
     }
 };
 
@@ -63,7 +83,10 @@ public:
     // Page IDs: the look stack is 100; pages are pageId(LookPage).
     void showPage(int id);
     int getPageId() const;
-    // Refreshes dots, badges and hints (cheap; call often).
+    // Where the viewport should scroll after a page change: the top of a
+    // page, or back to where the look stack was.
+    int getScrollTarget() const { return currentPage == stackPageId ? stackScroll : 0; }
+    // Refreshes dots and badges (cheap; call often).
     void refreshCreativeList();
     // Opens the page holding this control, scrolls it into view and outlines
     // it with a border that pulses and fades out over five seconds.
@@ -88,8 +111,12 @@ public:
     std::function<void()> onLayoutChanged;   // Page changed: resize and scroll to the top.
     std::function<void()> onHeightChanged;   // Same page, different height.
     std::function<void()> onDifferentPerSection;
-    std::function<bool()> scriptHasMarks;
     std::function<void(const juce::String&)> onNotice;
+    // A colour swatch was clicked: open the picker for it.
+    std::function<void(const ColourSpec&)> onPickColour;
+    // Colour grade: the project's .cube LUT.
+    std::function<void()> onLoadLut, onClearLut;
+    void setLutName(const juce::String& name);
 
 private:
     class StackRow;
@@ -107,12 +134,16 @@ private:
     std::vector<std::unique_ptr<ResultRow>> results, staleResults;
     std::unique_ptr<BackButton> backButton;
     std::unique_ptr<class AudioRoutesList> audioRoutes;
-    juce::TextEditor search;
+    ClickToFocusEditor search;
+    int stackScroll = 0; // Where the look stack was scrolled, restored by Back.
     juce::TextButton randomiseButton { "Randomise" }, varyButton { "Vary" };
     juce::TextButton compareButton { "Before / after" };
-    // Colour page: a palette from an image, and harmonies.
+    // Colour grade: load or clear the project's .cube LUT.
+    juce::TextButton lutButton { "Load .cube LUT..." }, lutClearButton { "Clear" };
+    juce::String lutName;
+    static constexpr int lutHeight = 34;
+    // Colour page: a palette from an image.
     juce::TextButton fromImageButton { "Colours from an image..." };
-    std::array<juce::TextButton, 4> harmonyButtons;
     std::unique_ptr<juce::FileChooser> imageChooser;
     void applyPalette(const struct PaletteTools::Palette& palette, const juce::String& what);
     void chooseImagePalette();
@@ -124,7 +155,6 @@ private:
     juce::String highlightedControl;
     double highlightStart = 0.0;
     static constexpr double highlightSeconds = 5.0;
-    int refreshCount = 0;
 
     bool onStack() const { return currentPage == stackPageId; }
     LookPage page() const { return (LookPage)(currentPage - 1); }
@@ -134,16 +164,20 @@ private:
     bool rowVisible(const ControlRow& row) const;
     void updateVisibility();
     void rebuildResults();
-    void updateHints(bool relayout);
     void showControlMenu(const LookControl& control);
     void addPulse(const LookControl& control, int source, int rate);
     void toggleBypass(const LookPageInfo& info);
+    std::vector<float> pageValues(LookPage page) const;
+    float defaultOf(const LookControl& control) const;
+    // Pages switched on from their dot, with their values right after: if
+    // nothing changed, the next click restores the defaults.
+    std::map<int, std::vector<float>> triedPages;
     juce::Rectangle<int> controlBounds(const juce::String& paramId) const;
     void timerCallback() override;
     // Walks the visible content top to bottom; drives layout, painting and height.
     struct Layout
     {
-        std::function<void(juce::Rectangle<int>)> header, description, search, buttons, contrast, palette, routes;
+        std::function<void(juce::Rectangle<int>)> header, description, search, buttons, contrast, palette, routes, lut;
         std::function<void(StageHeader&, juce::Rectangle<int>)> stage;
         std::function<void(StackRow&, juce::Rectangle<int>)> stackRow;
         std::function<void(ResultRow&, juce::Rectangle<int>)> result;
@@ -160,10 +194,9 @@ private:
     static constexpr int backRowHeight = 34;
     static constexpr int descriptionHeight = 46;
     static constexpr int contrastHeight = 30;
-    static constexpr int paletteHeight = 62;
+    static constexpr int paletteHeight = 32;
     static constexpr int sectionHeight = 24;
     static constexpr int rowHeight = 40;
-    static constexpr int hintHeight = 16;
     static constexpr int audioRoutesHeight = 168;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DesignPanel)

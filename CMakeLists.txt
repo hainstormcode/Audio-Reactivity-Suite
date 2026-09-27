@@ -99,8 +99,10 @@ target_sources(LyricVST PRIVATE
     Source/LookLibrary.h
     Source/LookGallery.cpp
     Source/LookGallery.h
-    Source/LookHistory.h
     Source/RenderCost.h
+    Source/ColourPicker.cpp
+    Source/ColourPicker.h
+    Source/ColourLut.h
     Source/AudioRoutes.h
     Source/HoverHelp.h
 )

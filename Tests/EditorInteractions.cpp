@@ -334,7 +334,7 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
             occupied.push_back(bounds);
             lastControlBottom = juce::jmax(lastControlBottom, bounds.getBottom());
             if (dynamic_cast<juce::Slider*>(child) != nullptr || dynamic_cast<juce::ToggleButton*>(child) != nullptr
-                || dynamic_cast<juce::ComboBox*>(child) != nullptr)
+                || dynamic_cast<juce::ComboBox*>(child) != nullptr || dynamic_cast<ColourSwatchButton*>(child) != nullptr)
                 ++controls;
         }
         require(inspector.getContentHeight() >= lastControlBottom + 6, "The Design controls lack bottom padding: " + where);
@@ -368,6 +368,28 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
         require(checkLayout(info.name) == expected, juce::String("A Design page shows the wrong controls: ") + info.name);
         auto* back = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Back to the look stack"; });
         require(back != nullptr && back->isVisible(), "Every page has a way back to the look stack");
+    }
+
+    // The dot of an untouched effect turns it on to try it; clicking again
+    // before changing anything puts it back to its defaults.
+    {
+        auto* decode = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Look stack: Decode"; });
+        require(decode != nullptr, "The look stack lists Decode");
+        const auto clickDot = [&]
+        {
+            const juce::Point<float> dot { 15.0f, (float)decode->getHeight() * 0.5f };
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent event { juce::Desktop::getInstance().getMainMouseSource(), dot,
+                juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, decode, decode, now, dot, now, 1, false };
+            static_cast<juce::Component*>(decode)->mouseUp(event);
+        };
+        auto* amount = processor.getAPVTS().getRawParameterValue("dec_amount");
+        const float before = amount->load();
+        clickDot();
+        require(amount->load() > 0.5f && before < 0.01f, "Clicking an untouched effect's dot turns it on");
+        clickDot();
+        require(amount->load() < 0.01f && processor.getAPVTS().getRawParameterValue("byp_dec")->load() < 0.5f,
+                "Clicking it again before any change restores its defaults");
     }
 
     // Opening a page from the stack and returning.

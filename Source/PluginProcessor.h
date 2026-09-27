@@ -103,6 +103,14 @@ public:
         const juce::SpinLock::ScopedLockType lock(snapshotLock);
         return blendBank;
     }
+    // The project's colour LUT (.cube), or nullptr. Loading returns an error
+    // message, or an empty string on success; an empty path clears it.
+    std::shared_ptr<const ColourLut> getLut() const
+    {
+        const juce::SpinLock::ScopedLockType lock(snapshotLock);
+        return lut;
+    }
+    juce::String setLutPath(const juce::String& path);
     std::shared_ptr<const CustomFontState> getCustomFont() const
     {
         const juce::SpinLock::ScopedLockType lock(snapshotLock);
@@ -141,6 +149,9 @@ private:
     juce::AudioProcessorValueTreeState parameters;
     std::shared_ptr<const PresetBlendBank> blendBank;
     std::shared_ptr<const CustomFontState> customFont;
+    std::shared_ptr<const ColourLut> lut;
+    juce::String loadedLutPath;
+    void refreshLut();
     std::shared_ptr<const Arrangement> arrangement = std::make_shared<Arrangement>();
     int arrangementVersion = -1;
     void refreshArrangement();

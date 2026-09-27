@@ -47,7 +47,7 @@ struct MaterialPalette
         constexpr float ratio = 3.0f;
         const float lb = luma(background), lf = luma(foreground);
         const float contrast = (juce::jmax(lb, lf) + 0.05f) / (juce::jmin(lb, lf) + 0.05f);
-        if (contrast < ratio)
+        if (e.contrastGuard >= 0.5f && contrast < ratio)
         {
             const float up = ratio * (lb + 0.05f) - 0.05f, down = (lb + 0.05f) / ratio - 0.05f;
             // Prefer the direction the foreground already leans, if it fits.

@@ -2,6 +2,7 @@
 #include "LookParams.h"
 #include "LyricRenderContext.h"
 #include "PresetManager.h"
+#include "LookControls.h"
 #include <cmath>
 
 enum class PresetTransition { blend, swipe, crt, tear };
@@ -34,55 +35,6 @@ struct PresetBlendBank
 
 namespace PresetBlend
 {
-// Every visual field once: parameter ID, preset-file attribute, and the
-// matching LookParams / VisualPreset members. Code that copies looks between
-// parameters, presets and LookParams loops over this table.
-struct Field
-{
-    const char* id;
-    const char* presetAttribute;
-    float LookParams::* member;
-    float VisualPreset::* presetMember;
-    bool circular;
-};
-inline constexpr Field fields[] {
-    { "glow", "glow", &LookParams::glow, &VisualPreset::glow, false },
-    { "bloom", "bloom", &LookParams::bloom, &VisualPreset::bloom, false },
-    { "scanlines", "scanlines", &LookParams::scanlines, &VisualPreset::scanlines, false },
-    { "warp", "warp", &LookParams::warp, &VisualPreset::warp, false },
-    { "noise", "noise", &LookParams::noise, &VisualPreset::noise, false },
-    { "chromatic", "chromatic", &LookParams::chromatic, &VisualPreset::chromatic, false },
-    { "bg_brightness", "bgBrightness", &LookParams::bgBrightness, &VisualPreset::bgBrightness, false },
-    { "text_size", "textSize", &LookParams::textSize, &VisualPreset::textSize, false },
-    { "text_brightness", "textBrightness", &LookParams::textBrightness, &VisualPreset::textBrightness, false },
-    { "opacity", "opacity", &LookParams::opacity, &VisualPreset::opacity, false },
-    { "shake", "shake", &LookParams::shake, &VisualPreset::shake, false },
-    { "sensitivity", "sensitivity", &LookParams::sensitivity, &VisualPreset::sensitivity, false },
-    { "crt_static", "crtStatic", &LookParams::crtStatic, &VisualPreset::crtStatic, false },
-    { "static_brightness", "staticBrightness", &LookParams::staticBrightness, &VisualPreset::staticBrightness, false },
-    { "text_hue", "textHue", &LookParams::textHue, &VisualPreset::textHue, true },
-    { "text_saturation", "textSaturation", &LookParams::textSaturation, &VisualPreset::textSaturation, false },
-    { "bg_rotation", "bgRotation", &LookParams::bgRotation, &VisualPreset::bgRotation, true },
-    { "bg_scale", "bgScale", &LookParams::bgScale, &VisualPreset::bgScale, false },
-    { "bg_blur", "bgBlur", &LookParams::bgBlur, &VisualPreset::bgBlur, false },
-    { "tracking", "tracking", &LookParams::tracking, &VisualPreset::tracking, false },
-    { "camera_zoom", "cameraZoom", &LookParams::cameraZoom, &VisualPreset::cameraZoom, false },
-    { "camera_rotation", "cameraRotation", &LookParams::cameraRotation, &VisualPreset::cameraRotation, true },
-    { "spectrum_influence", "spectrumInfluence", &LookParams::spectrumInfluence, &VisualPreset::spectrumInfluence, false },
-    { "bass_sens", "bassSens", &LookParams::bassSens, &VisualPreset::bassSens, false },
-    { "mid_sens", "midSens", &LookParams::midSens, &VisualPreset::midSens, false },
-    { "treble_sens", "trebleSens", &LookParams::trebleSens, &VisualPreset::trebleSens, false },
-    { "color_tint", "colorTint", &LookParams::colorTint, &VisualPreset::colorTint, false },
-    { "shadow_offset_x", "shadowOffsetX", &LookParams::shadowOffsetX, &VisualPreset::shadowOffsetX, false },
-    { "shadow_offset_y", "shadowOffsetY", &LookParams::shadowOffsetY, &VisualPreset::shadowOffsetY, false },
-    { "shadow_blur", "shadowBlur", &LookParams::shadowBlur, &VisualPreset::shadowBlur, false },
-    { "shadow_brightness", "shadowBrightness", &LookParams::shadowBrightness, &VisualPreset::shadowBrightness, false },
-    { "film_grain", "filmGrain", &LookParams::filmGrain, &VisualPreset::filmGrain, false },
-    { "light_leak", "lightLeak", &LookParams::lightLeak, &VisualPreset::lightLeak, false },
-    { "light_leak_hue", "lightLeakHue", &LookParams::lightLeakHue, &VisualPreset::lightLeakHue, true },
-    { "line_spacing", "lineSpacing", &LookParams::lineSpacing, &VisualPreset::lineSpacing, false },
-};
-
 inline const char* transitionName(PresetTransition mode)
 {
     switch (mode)
@@ -96,11 +48,11 @@ inline const char* transitionName(PresetTransition mode)
 
 inline LookParams fromPreset(const VisualPreset& preset, int fontChoice)
 {
-    LookParams result;
-    for (const auto& field : fields)
-        result.*(field.member) = preset.*(field.presetMember);
+    LookParams result = preset.look;
     result.fontChoice = fontChoice;
-    result.effects = preset.effects;
+    result.blendBank.reset();
+    result.blendPosition = 0.0f;
+    result.customFont.reset();
     return result;
 }
 
@@ -108,18 +60,18 @@ inline VisualPreset toPreset(const LookParams& look, const juce::String& name)
 {
     VisualPreset preset;
     preset.name = name;
-    for (const auto& field : fields)
-        preset.*(field.presetMember) = look.*(field.member);
-    preset.effects = look.effects;
+    preset.look = look;
+    preset.look.blendBank.reset();
+    preset.look.blendPosition = 0.0f;
+    preset.look.customFont.reset();
     return preset;
 }
 
-// Overwrites every preset-stored field of a look (font etc. are kept).
+// Overwrites every look control (the typeface and custom font are kept).
 inline void applyPreset(LookParams& look, const VisualPreset& preset)
 {
-    for (const auto& field : fields)
-        look.*(field.member) = preset.*(field.presetMember);
-    look.effects = preset.effects;
+    for (const auto& control : lookControls)
+        control.ref(look) = control.get(preset.look);
 }
 
 inline float interpolate(float a, float b, float t, bool circular = false)
@@ -136,17 +88,14 @@ inline LookParams interpolate(const LookParams& a, const LookParams& b, float t)
     if (t <= 0.0f) return a;
     if (t >= 1.0f) return b;
     LookParams result;
-    for (const auto& field : fields)
-        result.*(field.member) = interpolate(a.*(field.member), b.*(field.member), t, field.circular);
-    for (const auto& effect : creativeEffectDefinitions)
+    for (const auto& control : lookControls)
     {
         // Menus and checkboxes switch at the midpoint; a blend must never pass
         // through unrelated menu items (e.g. other beat targets).
-        if (effect.unit == CreativeEffectUnit::choice || effect.unit == CreativeEffectUnit::toggle)
-            result.effects.*(effect.member) = t < 0.5f ? a.effects.*(effect.member) : b.effects.*(effect.member);
+        if (control.stepped())
+            control.ref(result) = t < 0.5f ? control.get(a) : control.get(b);
         else
-            result.effects.*(effect.member) = interpolate(a.effects.*(effect.member), b.effects.*(effect.member),
-                                                         t, effect.unit == CreativeEffectUnit::degrees);
+            control.ref(result) = interpolate(control.get(a), control.get(b), t, control.circular());
     }
     result.fontChoice = t < 0.5f ? a.fontChoice : b.fontChoice;
     result.customFont = a.customFont; // Both come from the same project.
@@ -199,10 +148,8 @@ inline juce::ValueTree toState(const PresetBlendBank& bank)
         child.setProperty("transition", (int)slot.transition, nullptr);
         child.setProperty("transition_amount", slot.transitionAmount, nullptr);
         child.setProperty("font_choice", slot.look.fontChoice, nullptr);
-        for (const auto& field : fields)
-            child.setProperty(field.id, slot.look.*(field.member), nullptr);
-        for (const auto& effect : creativeEffectDefinitions)
-            child.setProperty(effect.id, slot.look.effects.*(effect.member), nullptr);
+        for (const auto& control : lookControls)
+            child.setProperty(control.id, control.get(slot.look), nullptr);
         state.appendChild(child, nullptr);
     }
     return state;
@@ -237,10 +184,8 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
                                     parameter->getNormalisableRange().end, value);
             return fallback;
         };
-        for (const auto& field : fields)
-            slot.look.*(field.member) = read(field.id, slot.look.*(field.member));
-        for (const auto& effect : creativeEffectDefinitions)
-            slot.look.effects.*(effect.member) = read(effect.id, effect.defaultValue);
+        for (const auto& control : lookControls)
+            control.ref(slot.look) = read(control.id, control.get(slot.look));
         bank.slots.push_back(std::move(slot));
     }
     if (bank.slots.empty()) return {};

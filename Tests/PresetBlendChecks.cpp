@@ -6,6 +6,7 @@
 namespace
 {
 void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
+void require(bool ok, const std::string& message) { if (!ok) throw std::runtime_error(message); }
 bool close(float a, float b) { return std::abs(a - b) < 0.0001f; }
 template <typename T> T* find(juce::Component& root, const juce::String& title)
 {
@@ -58,7 +59,7 @@ int main(int argc, char** argv)
         LyricVSTAudioProcessor processor;
         auto& apvts = processor.getAPVTS();
         auto* blend = apvts.getParameter("preset_blend");
-        require(blend != nullptr && blend->getParameterIndex() == 77 && blend->isAutomatable(), "Blend must append an automatable parameter at index 77");
+        require(blend != nullptr && blend->getParameterIndex() == 0 && blend->isAutomatable(), "Blend must be the first automatable parameter");
         require(blend->getNumSteps() > 10000, "Blend must not quantise intermediate values");
         require(processor.getBlendBank()->slots.size() == 3, "Expected three default slots");
         const auto initial = processor.getRawLook();
@@ -88,9 +89,10 @@ int main(int argc, char** argv)
         require(close(segment.fraction, 0.25f), "Wrong position within first pair");
         const auto halfway = PresetBlend::interpolate(segment.first, segment.second, 0.5f);
         require(close(halfway.textHue, 0) && close(halfway.effects.backgroundHue, 0), "Hue must take the short route across zero");
-        for (const auto& field : PresetBlend::fields)
-            if (!field.circular)
-                require(close(halfway.*(field.member), (segment.first.*(field.member) + segment.second.*(field.member)) * 0.5f), "A numeric preset field failed interpolation");
+        for (const auto& control : lookControls)
+            if (!control.circular() && !control.stepped())
+                require(close(control.get(halfway), (control.get(segment.first) + control.get(segment.second)) * 0.5f),
+                        std::string("A numeric look control failed interpolation: ") + control.id);
         require(processor.getRawLook() == initial, "Blending must not overwrite ordinary automation parameters");
 
         const auto frozen = processor.getCurrentLook();
@@ -140,7 +142,7 @@ int main(int argc, char** argv)
         const juce::File gallery = argc > 1 ? juce::File(argv[1]) : juce::File{};
         LookParams plain;
         plain.textSize = 200; plain.glow = plain.bloom = plain.noise = plain.warp = plain.scanlines = plain.chromatic = 0;
-        plain.shadowBrightness = plain.bgBrightness = plain.sensitivity = 0;
+        plain.shadowBrightness = plain.sensitivity = 0;
         bank.slots.resize(2); // activeSlot stays 2: neither render recipe endpoint is live.
         bank.slots[0].look = plain;
         bank.slots[1].look = plain;

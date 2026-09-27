@@ -2,7 +2,7 @@
 
 #include "LookParams.h"
 #include "LyricRenderContext.h"
-#include "PresetBlend.h"
+#include "LookControls.h"
 #include "MaterialMath.h"
 #include <cmath>
 #include <vector>
@@ -12,17 +12,16 @@
 // look's numbers only; they never write host parameters.
 namespace LookModifiers
 {
-// Every continuous visual control, with its range, as a modulation target.
-// Index 0 is "None". Append-only: saved projects store these indices.
+// Every continuous look control as a modulation target (index 0 is "None"),
+// in the look stack's order (see LookControls.h).
 struct Target
 {
     juce::String id, name;
-    float LookParams::* field = nullptr;
-    float CreativeEffects::* effect = nullptr;
+    const LookControl* control = nullptr;
     float minimum = 0.0f, maximum = 1.0f;
     bool circular = false; // Hues and angles wrap instead of clamping.
 
-    float get(const LookParams& p) const { return field != nullptr ? p.*field : p.effects.*effect; }
+    float get(const LookParams& p) const { return control->get(p); }
     void set(LookParams& p, float v) const
     {
         if (circular)
@@ -32,7 +31,7 @@ struct Target
         }
         else
             v = juce::jlimit(minimum, maximum, v);
-        if (field != nullptr) p.*field = v; else p.effects.*effect = v;
+        control->ref(p) = v;
     }
 };
 
@@ -40,63 +39,26 @@ inline const std::vector<Target>& targets()
 {
     static const std::vector<Target> list = []
     {
-        struct Range { const char* id; const char* name; float minimum, maximum; };
-        static constexpr Range fieldRanges[] {
-            { "glow", "Glow", 0, 3 }, { "bloom", "Bloom", 0, 1 }, { "scanlines", "Scanlines", 0, 1 },
-            { "warp", "Curvature", 0, 1 }, { "noise", "Noise", 0, 1 }, { "chromatic", "RGB split", 0, 1 },
-            { "bg_brightness", "Background brightness", 0, 1 }, { "text_size", "Text size", 30, 400 },
-            { "text_brightness", "Text brightness", 0, 2 }, { "opacity", "Opacity", 0, 1 },
-            { "shake", "Shake", 0, 1 }, { "sensitivity", "Audio intensity", 0, 2 },
-            { "crt_static", "Static", 0, 1 }, { "static_brightness", "Static level", 0, 1 },
-            { "text_hue", "Foreground hue", 0, 360 }, { "text_saturation", "Foreground saturation", 0, 1 },
-            { "bg_rotation", "Background rotation", 0, 360 }, { "bg_scale", "Background scale", 0.1f, 2 },
-            { "bg_blur", "Background blur", 0, 1 }, { "tracking", "Letter width", -10, 50 },
-            { "camera_zoom", "Camera zoom", 0.5f, 2 }, { "camera_rotation", "Camera rotation", -180, 180 },
-            { "spectrum_influence", "Spectrum", 0, 1 }, { "bass_sens", "Bass", 0, 2 },
-            { "mid_sens", "Mids", 0, 2 }, { "treble_sens", "Treble", 0, 2 },
-            { "color_tint", "Scene tint", 0, 1 }, { "shadow_offset_x", "Shadow horizontal", -20, 20 },
-            { "shadow_offset_y", "Shadow vertical", -20, 20 }, { "shadow_blur", "Shadow softness", 0, 20 },
-            { "shadow_brightness", "Shadow brightness", 0, 1 }, { "film_grain", "Film grain", 0, 1 },
-            { "light_leak", "Light leak", 0, 1 }, { "light_leak_hue", "Light leak hue", 0, 360 },
-            { "line_spacing", "Line height", 0.5f, 3 },
-        };
         std::vector<Target> result;
         result.push_back({ "", "None" });
-        for (const auto& field : PresetBlend::fields)
-            for (const auto& range : fieldRanges)
-                if (juce::String(field.id) == range.id)
-                    result.push_back({ range.id, range.name, field.member, nullptr,
-                                       range.minimum, range.maximum, field.circular });
-        for (const auto& effect : creativeEffectDefinitions)
+        for (const auto& control : lookControls)
         {
-            if (isSteppedUnit(effect.unit) || effect.page == CreativeEffectPage::beat) continue;
-            const juce::String group = effect.page == CreativeEffectPage::watercolor ? "Watercolor: "
-                                     : effect.page == CreativeEffectPage::cutPaper ? "Paper: "
-                                     : effect.page == CreativeEffectPage::grade ? "Grade: "
-                                     : effect.page == CreativeEffectPage::palette ? "Palette: "
-                                     : effect.page == CreativeEffectPage::combine ? "Mix: "
-                                     : effect.page == CreativeEffectPage::repetition ? "Repetition: "
-                                     : effect.page == CreativeEffectPage::melisma ? "Melisma: "
-                                     : effect.page == CreativeEffectPage::decode ? "Decode: "
-                                     : effect.page == CreativeEffectPage::ransom ? "Ransom: "
-                                     : effect.page == CreativeEffectPage::living ? "Living: "
-                                     : effect.page == CreativeEffectPage::audioViz ? "Visualizer: " : "";
-            result.push_back({ effect.id, group + effect.name, nullptr, effect.member,
-                               effect.minimum, effect.maximum,
-                               effect.unit == CreativeEffectUnit::degrees && effect.maximum - effect.minimum >= 359.0f });
+            if (control.stepped() || control.hidden || control.page == LookPage::beat) continue;
+            result.push_back({ control.id, juce::String(pageInfo(control.page).name) + " > " + control.name, &control,
+                               control.minimum, control.maximum, control.circular() });
         }
         return result;
     }();
     return list;
 }
 
-// Controls removed from the editor. Their host parameters and target indices
-// stay for automation/project compatibility, but they no longer do anything.
-inline bool retired(const juce::String& id)
+// Index of a target in targets() (0 if none).
+inline int targetIndex(const juce::String& id)
 {
-    return id == "bg_brightness" || id == "liv_bloom"
-        || id == "layout_pose" || id == "signal_over_materials" || id == "ink_glow_stain" // Style mix: now automatic.
-        || id == "spectrum_influence"; // Fixed at 50% (see LookFrame::resolveLook).
+    const auto& list = targets();
+    for (size_t i = 1; i < list.size(); ++i)
+        if (list[i].id == id) return (int)i;
+    return 0;
 }
 
 inline const Target* targetById(const char* id)
@@ -171,18 +133,25 @@ inline double stepBeats(float rateIndex, bool triplet)
     return triplet ? step * 2.0 / 3.0 : step;
 }
 
-// Beat choreography: each pulse slot pushes its target on the tempo grid.
-inline void applyBeat(LookParams& p, const LyricRenderContext& context)
+// Audio band levels for this frame (0-1, before sensitivity).
+struct Bands
+{
+    float bass = 0.0f, mid = 0.0f, treble = 0.0f;
+};
+
+// Beat choreography: each slot pushes its target on the tempo grid, or
+// follows the level of one audio band continuously.
+inline void applyBeat(LookParams& p, const LyricRenderContext& context, const Bands& bands)
 {
     auto& e = p.effects;
     if (e.beatAmount <= 0.0f) return;
     // Host musical time, or 120 BPM on song time when the host has none.
     const double beat = context.beatValid ? context.beat : context.timelineTime * 2.0;
-    const struct { float target, depth, rate, triplet, attack, curve, offset; } slots[] {
-        { e.beat1Target, e.beat1Depth, e.beat1Rate, e.beat1Triplet, e.beat1Attack, e.beat1Curve, e.beat1Offset },
-        { e.beat2Target, e.beat2Depth, e.beat2Rate, e.beat2Triplet, e.beat2Attack, e.beat2Curve, e.beat2Offset },
-        { e.beat3Target, e.beat3Depth, e.beat3Rate, e.beat3Triplet, e.beat3Attack, e.beat3Curve, e.beat3Offset },
-        { e.beat4Target, e.beat4Depth, e.beat4Rate, e.beat4Triplet, e.beat4Attack, e.beat4Curve, e.beat4Offset },
+    const struct { float target, source, depth, rate, triplet, attack, curve, offset; } slots[] {
+        { e.beat1Target, e.beat1Source, e.beat1Depth, e.beat1Rate, e.beat1Triplet, e.beat1Attack, e.beat1Curve, e.beat1Offset },
+        { e.beat2Target, e.beat2Source, e.beat2Depth, e.beat2Rate, e.beat2Triplet, e.beat2Attack, e.beat2Curve, e.beat2Offset },
+        { e.beat3Target, e.beat3Source, e.beat3Depth, e.beat3Rate, e.beat3Triplet, e.beat3Attack, e.beat3Curve, e.beat3Offset },
+        { e.beat4Target, e.beat4Source, e.beat4Depth, e.beat4Rate, e.beat4Triplet, e.beat4Attack, e.beat4Curve, e.beat4Offset },
     };
     const float amount = e.beatAmount;
     const auto& list = targets();
@@ -190,19 +159,86 @@ inline void applyBeat(LookParams& p, const LyricRenderContext& context)
     {
         const int index = (int)std::lround(slot.target);
         if (index <= 0 || index >= (int)list.size() || slot.depth == 0.0f) continue;
-        const double step = stepBeats(slot.rate, slot.triplet >= 0.5f);
-        const double position = beat / step - (double)slot.offset;
-        const float phase = (float)(position - std::floor(position));
-        const float envelope = pulseEnvelope(phase, slot.attack, slot.curve);
+        float envelope = 0.0f;
+        const int source = (int)std::lround(slot.source);
+        if (source == 0)
+        {
+            const double step = stepBeats(slot.rate, slot.triplet >= 0.5f);
+            const double position = beat / step - (double)slot.offset;
+            const float phase = (float)(position - std::floor(position));
+            envelope = pulseEnvelope(phase, slot.attack, slot.curve);
+        }
+        else
+        {
+            const float level = source == 1 ? bands.bass * p.bassSens
+                              : source == 2 ? bands.mid * p.midSens : bands.treble * p.trebleSens;
+            envelope = juce::jlimit(0.0f, 1.0f, level * p.sensitivity);
+        }
         const auto& target = list[(size_t)index];
         target.set(p, target.get(p) + slot.depth * amount * envelope * (target.maximum - target.minimum));
     }
 }
 
-// Applied to every look before it renders.
-inline void apply(LookParams& p, const LyricRenderContext& context)
+// Quick macros: each moves several controls from where the look sets them
+// (0 = unchanged). Applied first, so bypass and modifiers act on the result.
+inline void applyMacros(LookParams& p)
+{
+    auto& e = p.effects;
+    const auto clamp01 = [](float v) { return juce::jlimit(0.0f, 1.0f, v); };
+    if (const float x = e.macroEnergy; x != 0.0f)
+    {
+        p.glow = juce::jlimit(0.0f, 3.0f, p.glow * (1.0f + 0.9f * x) + 0.25f * juce::jmax(0.0f, x));
+        p.bloom = clamp01(p.bloom * (1.0f + 0.6f * x) + 0.1f * juce::jmax(0.0f, x));
+        p.shake = clamp01(p.shake * (1.0f + x) + 0.3f * juce::jmax(0.0f, x));
+        p.sensitivity = juce::jlimit(0.0f, 2.0f, p.sensitivity * (1.0f + 0.6f * x));
+        p.textBrightness = juce::jlimit(0.0f, 2.0f, p.textBrightness * (1.0f + 0.25f * x));
+        e.beatAmount = juce::jlimit(0.0f, 1.8f, e.beatAmount * (1.0f + 0.8f * x));
+    }
+    if (const float x = e.macroGrit; x != 0.0f)
+    {
+        p.noise = clamp01(p.noise + 0.25f * x);
+        p.crtStatic = clamp01(p.crtStatic + 0.3f * x);
+        p.filmGrain = clamp01(p.filmGrain + 0.35f * x);
+        e.inkPaper = clamp01(e.inkPaper + 0.5f * x);
+        e.cutGrain = clamp01(e.cutGrain + 0.5f * x);
+        e.cutRoughness = clamp01(e.cutRoughness + 0.5f * x);
+        e.inkBleed = clamp01(e.inkBleed + 0.2f * x);
+    }
+    if (const float x = e.macroWarmth; x != 0.0f)
+        e.gradeWarmth = juce::jlimit(-1.0f, 1.0f, e.gradeWarmth + 0.6f * x);
+    if (const float x = e.macroChaos; x != 0.0f)
+    {
+        e.ranChaos = clamp01(e.ranChaos + 0.6f * x);
+        e.cutScatter = clamp01(e.cutScatter + 0.6f * x);
+        e.cutTumble = clamp01(e.cutTumble + 0.6f * x);
+        e.decSymbols = clamp01(e.decSymbols + 0.5f * x);
+        e.livCurl = clamp01(e.livCurl + 0.5f * x);
+        p.shake = clamp01(p.shake + 0.15f * juce::jmax(0.0f, x));
+    }
+}
+
+// Drop markers on the timeline: a one-shot hit that decays over about a
+// second. Kinds: 0 flash, 1 zoom punch, 2 glitch, 3 glow burst.
+inline void applyDrop(LookParams& p, const LyricRenderContext& context)
+{
+    auto& e = p.effects;
+    if (context.sinceDrop < 0.0 || context.sinceDrop > 1.5 || e.dropAmount <= 0.0f) return;
+    const float hit = std::exp(-(float)context.sinceDrop * 4.5f) * e.dropAmount;
+    switch (context.dropKind)
+    {
+        case 1: p.cameraZoom = juce::jlimit(0.5f, 2.5f, p.cameraZoom * (1.0f + 0.22f * hit)); p.shake = juce::jmin(1.0f, p.shake + 0.4f * hit); break;
+        case 2: p.chromatic = juce::jmin(1.0f, p.chromatic + 0.7f * hit); p.crtStatic = juce::jmin(1.0f, p.crtStatic + 0.45f * hit);
+                e.prismAmount = juce::jmin(1.0f, e.prismAmount + 0.35f * hit); break;
+        case 3: p.glow = juce::jmin(3.0f, p.glow + 1.4f * hit); p.bloom = juce::jmin(1.0f, p.bloom + 0.5f * hit); break;
+        default: e.gradeExposure = juce::jmin(2.0f, e.gradeExposure + 1.3f * hit); break;
+    }
+}
+
+// Applied to every look before it renders (after the macros and bypass).
+inline void apply(LookParams& p, const LyricRenderContext& context, const Bands& bands = {})
 {
     applyRepetition(p, context);
-    applyBeat(p, context);
+    applyBeat(p, context, bands);
+    applyDrop(p, context);
 }
 }

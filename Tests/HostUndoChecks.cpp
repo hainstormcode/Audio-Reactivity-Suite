@@ -412,7 +412,7 @@ void checkGuiCommitsAndParameters()
     require(inkSlider != nullptr, "Ink blend slider was not found");
     auto* inspector = find<DesignPanel>(editor, [](auto&) { return true; });
     require(inspector != nullptr, "Design inspector was not found");
-    inspector->showPage(9); // Creative Effects > Watercolor
+    inspector->showPage(DesignPanel::pageId(LookPage::watercolor));
     EditLog inkEdits;
     ink->addListener(&inkEdits);
     const juce::MouseEvent inkMouse { juce::Desktop::getInstance().getMainMouseSource(), position,
@@ -436,11 +436,8 @@ void checkGuiCommitsAndParameters()
                             "cut_tumble", "cut_grain", "cut_audio" })
     {
         auto* parameter = processor.getAPVTS().getParameter(id);
-        const CreativeEffectDefinition* definition = nullptr;
-        for (const auto& effect : creativeEffectDefinitions)
-            if (juce::String(id) == effect.id) definition = &effect;
-        const bool palette = definition->page == CreativeEffectPage::palette;
-        inspector->showPage(palette ? 10 : 11);
+        const LookControl* definition = findControl(id);
+        inspector->showPage(DesignPanel::pageId(definition->page));
         // Value/Hue names repeat on the palette page; the description uniquely
         // identifies each foreground/background attachment.
         parameter->setValueNotifyingHost(parameter->convertTo0to1(definition->minimum));

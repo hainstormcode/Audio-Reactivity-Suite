@@ -36,10 +36,10 @@ struct LetterShape
 };
 
 // True when any letter-level effect changes the text in this look.
-bool active(const LookParams& params);
+bool active(const LookParams& params, const LyricRenderContext& context);
 // True when the letters themselves change shape or character (Melisma,
 // Decode, Ransom), not only grow vines. Materials then use drawn letters.
-bool reshapes(const LookParams& params);
+bool reshapes(const LookParams& params, const LyricRenderContext& context);
 
 // Draws one line (or one posed word) centred in `box` like Graphics::drawText
 // would, applying letter effects. `toImage` maps the box into the image (for

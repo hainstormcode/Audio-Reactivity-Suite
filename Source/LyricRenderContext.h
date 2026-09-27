@@ -27,6 +27,13 @@ struct LyricRenderContext
     bool beatValid = false;
     // Recent audio for visualizations (null when none is shown).
     std::shared_ptr<const AudioVisualFrame> audio;
+    // Script details: this cue's section and word marks (and the previous
+    // cue's marks, for its leaving words).
+    juce::String section, marks, previousMarks;
+    // Drop markers: seconds since the latest drop at or before this moment
+    // (-1 when none), and its kind (see LookModifiers::applyDrop).
+    double sinceDrop = -1.0;
+    int dropKind = 0;
 
     bool operator==(const LyricRenderContext&) const = default;
 
@@ -40,6 +47,8 @@ struct LyricRenderContext
         if (active.startTime < 0.0 || time < active.startTime)
             return context;
         context.timed = true;
+        context.section = active.section;
+        context.marks = active.marks;
         context.cueIndex = activeIndex;
         context.elapsed = time - active.startTime;
         context.timelineTime = time;
@@ -52,6 +61,7 @@ struct LyricRenderContext
             if (event.startTime >= 0.0 && event.startTime < active.startTime)
             {
                 context.previousText = event.text;
+                context.previousMarks = event.marks;
                 context.previousCueIndex = i;
                 context.previousDuration = active.startTime - event.startTime;
             }
@@ -66,6 +76,16 @@ struct LyricRenderContext
             if (normaliseLine(events[(size_t)i].text) == normalised)
                 ++context.repeatIndex;
         return context;
+    }
+
+    // Sets the drop fields for this moment (call every frame: they change
+    // with time within a cue).
+    void applyDrops(const std::vector<DropMarker>& drops, double time)
+    {
+        sinceDrop = -1.0;
+        dropKind = 0;
+        for (const auto& drop : drops)
+            if (drop.time <= time) { sinceDrop = time - drop.time; dropKind = drop.kind; }
     }
 
     // Lowercase words without punctuation, single-spaced.

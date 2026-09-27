@@ -121,6 +121,7 @@ private:
 
     ExportSettings armedSettings;
     std::vector<LyricEvent> armedEvents;
+    std::vector<DropMarker> armedDrops;
     LookParams armedInitialParams;
     double armedSampleRate = 44100.0;
 

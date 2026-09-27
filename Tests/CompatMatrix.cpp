@@ -112,16 +112,10 @@ std::vector<Param> parameters(const juce::AudioProcessorValueTreeState& apvts)
         return std::abs(high - current) >= std::abs(low - current) ? high : low;
     };
     const LookParams defaults = [] { LookParams p; return p; }();
-    for (const auto& field : PresetBlend::fields)
+    for (const auto& control : lookControls)
     {
-        if (LookModifiers::retired(field.id)) continue;
-        result.push_back({ field.id, field.member, nullptr, testValueFor(field.id, defaults.*(field.member)) });
-    }
-    for (const auto& effect : creativeEffectDefinitions)
-    {
-        const juce::String id(effect.id);
-        if (LookModifiers::retired(id) || id.startsWith("byp_")) continue;
-        result.push_back({ id, nullptr, effect.member, testValueFor(id, defaults.effects.*(effect.member)) });
+        if (control.hidden) continue; // Bypass switches.
+        result.push_back({ control.id, control.field, control.effect, testValueFor(control.id, control.get(defaults)) });
     }
     return result;
 }

@@ -251,11 +251,27 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         inspector.setSize(contentWidth, inspector.getContentHeight());
         settingsViewport.setViewPosition(0, 0);
     };
+    inspector.onHeightChanged = [this]
+    {
+        // Same page, different height (hints appeared): keep the scroll.
+        const auto position = settingsViewport.getViewPosition();
+        const int contentWidth = juce::jmax(100, settingsViewport.getMaximumVisibleWidth());
+        inspector.setSize(contentWidth, inspector.getContentHeight());
+        settingsViewport.setViewPosition(position);
+    };
     // The processor loads the font; the preview gets it with the look.
     inspector.onCustomFontSelected = [this](const juce::File& fontFile)
     {
         processor.setCustomFontPath(fontFile.getFullPathName());
     };
+    inspector.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
+    inspector.scriptHasMarks = [this]
+    {
+        for (const auto& event : processor.getLyricManager().getEvents())
+            if (event.marks.isNotEmpty()) return true;
+        return false;
+    };
+    inspector.onDifferentPerSection = [this] { makeSnapshotPerSection(); };
 
     // Export button
     addAndMakeVisible(exportButton);
@@ -1363,6 +1379,16 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         }
     }
 
+    if (hasTransportPosition && !isPlaying)
+        processor.setPreviewTime(currentTime); // The Blend lane follows the playhead while stopped too.
+    {
+        // Hold backslash for before/after on the open Design page.
+        auto* focused = juce::Component::getCurrentlyFocusedComponent();
+        const bool typing = dynamic_cast<juce::TextEditor*>(focused) != nullptr;
+        const bool held = !typing && juce::KeyPress::isKeyCurrentlyDown('\\');
+        if (held != comparingKeyHeld) comparingKeyHeld = held;
+    }
+
     if (timingModeActive && hasTransportPosition)
     {
         if (isPlaying)
@@ -1479,6 +1505,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             auto context = cueContext;
             context.elapsed = currentTime - events[(size_t)idx].startTime;
             context.timelineTime = currentTime;
+            context.applyDrops(processor.getLyricManager().getDrops(), currentTime);
             lyricPreview.setLyricFrame(events[idx].text, context);
         }
         else
@@ -1583,7 +1610,35 @@ void LyricVSTAudioProcessorEditor::wireParameters()
 
 void LyricVSTAudioProcessorEditor::updateLook()
 {
-    lyricPreview.setParams(processor.getPreviewLook());
+    auto look = processor.getPreviewLook();
+    // Preview-only views from the look stack: solo an effect, or hold
+    // Before / after (or the backslash key) to hide the open page.
+    auto view = inspector.getPreviewOverride();
+    if (comparingKeyHeld && view.hiddenPage < 0 && inspector.getPageId() != DesignPanel::stackPageId)
+        view.hiddenPage = inspector.getPageId() - 1;
+    if (view.soloPage >= 0 || view.hiddenPage >= 0)
+    {
+        const auto adjust = [&view](LookParams& params)
+        {
+            if (view.soloPage >= 0) LookAdvice::soloPage(params, (LookPage)view.soloPage);
+            if (view.hiddenPage >= 0) LookAdvice::withoutPage(params, (LookPage)view.hiddenPage);
+        };
+        adjust(look);
+        if (look.blendBank != nullptr)
+        {
+            // Keep the adjusted bank while nothing changes: a new pointer re-renders.
+            if (previewBankSource != look.blendBank || previewBankView != view)
+            {
+                auto bank = *look.blendBank;
+                for (auto& slot : bank.slots) adjust(slot.look);
+                previewBankSource = look.blendBank;
+                previewBankView = view;
+                previewBank = std::make_shared<const PresetBlendBank>(std::move(bank));
+            }
+            look.blendBank = previewBank;
+        }
+    }
+    lyricPreview.setParams(look);
 }
 
 void LyricVSTAudioProcessorEditor::refreshPresetList()
@@ -1620,10 +1675,8 @@ void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
         }
     };
 
-    for (const auto& field : PresetBlend::fields)
-        setParam(field.id, preset.*(field.presetMember));
-    for (const auto& effect : creativeEffectDefinitions)
-        setParam(effect.id, preset.effects.*(effect.member));
+    for (const auto& control : lookControls)
+        setParam(control.id, control.get(preset.look));
     // A host value may already equal the preset's while the layer (the entered
     // snapshot) differs; make sure the whole preset reaches the edited look.
     auto look = processor.getRawLook();
@@ -1806,11 +1859,11 @@ void LyricVSTAudioProcessorEditor::startTour()
         { "4. The foundations",
           "Design holds the basic controls every look starts from. Typography sets size, brightness, glow and the typeface. "
           "Try dragging Size and Glow now: the preview updates instantly.",
-          region(2), showDesign(1) },
+          region(2), showDesign(DesignPanel::pageId(LookPage::type)) },
         { "Colours",
           "Background / Foreground sets the palette every effect uses. Swap the two Values for black on white, "
           "or raise Saturation for colour.",
-          region(2), showDesign(10) },
+          region(2), showDesign(DesignPanel::pageId(LookPage::colour)) },
         { "5. Creative Effects",
           "Bigger ideas live here: CRT texture, Watercolor, Cut-Paper, Melisma, Decode, Ransom, Living Letters, beat choreography "
           "and audio visualization. A lit dot means the effect is on in this look; click the dot to bypass it. Click a row to open it; the back arrow returns here.",
@@ -1851,4 +1904,9 @@ void LyricVSTAudioProcessorEditor::startTour()
     addAndMakeVisible(*tour);
     tour->setBounds(getLocalBounds());
     tour->start();
+}
+
+void LyricVSTAudioProcessorEditor::makeSnapshotPerSection()
+{
+    hoverHelp.showNotice("Tag sections in the script first (right-click a line > Section)");
 }

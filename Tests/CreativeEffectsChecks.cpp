@@ -5,6 +5,7 @@
 #include "../Source/LyricText.h"
 #include "../Source/PresetBlend.h"
 #include "../Source/LookModifiers.h"
+#include "../Source/LookAdvice.h"
 #include "../Source/AudioVisual.h"
 #include <array>
 #include <cmath>
@@ -47,7 +48,6 @@ LookParams cleanParams()
     params.chromatic = 0.0f;
     params.shake = 0.0f;
     params.sensitivity = 0.0f;
-    params.spectrumInfluence = 0.0f;
     params.crtStatic = 0.0f;
     params.shadowBrightness = 0.0f;
     params.shadowBlur = 0.0f;
@@ -88,17 +88,31 @@ void checkNeutralDefaults()
 {
     const CreativeEffects defaults;
     std::set<std::string> ids;
-    for (const auto& definition : creativeEffectDefinitions)
+    const LookParams look;
+    for (const auto& control : lookControls)
     {
-        const std::string id = definition.id;
-        require(ids.insert(id).second, "unique effect ID: " + id);
-        require(closeEnough(defaults.*(definition.member), definition.defaultValue),
+        const std::string id = control.id;
+        require(ids.insert(id).second, "unique control ID: " + id);
+        require((control.field == nullptr) != (control.effect == nullptr), "control has one home: " + id);
+        require(closeEnough(control.get(look), control.defaultValue),
                 "struct and registry defaults agree: " + id);
-        require(definition.defaultValue >= definition.minimum
-                    && definition.defaultValue <= definition.maximum,
+        require(control.defaultValue >= control.minimum
+                    && control.defaultValue <= control.maximum,
                 "default is inside its parameter range: " + id);
-        require(id == definition.xmlAttribute, "stable preset attribute: " + id);
+        require(control.unit != ControlUnit::choice || control.choices != nullptr, "menu has labels: " + id);
     }
+    // Every page's bypass and activity ids are real controls, and the
+    // registry is grouped by page in stack order.
+    for (const auto& page : lookPages)
+    {
+        if (page.bypassId != nullptr)
+            require(findControl(page.bypassId) != nullptr, std::string("bypass exists: ") + page.bypassId);
+        for (const auto& id : LookAdvice::activeIdsOf(page))
+            require(findControl(id) != nullptr, "activity control exists: " + id.toStdString());
+    }
+    for (size_t i = 1; i < lookControls.size(); ++i)
+        require((int)lookControls[i].page >= (int)lookControls[i - 1].page,
+                std::string("controls are in stack order: ") + lookControls[i].id);
     require(defaults.gradeExposure == 0.0f && defaults.gradeContrast == 1.0f
                 && defaults.gradeSaturation == 1.0f && defaults.gradeWarmth == 0.0f,
             "grading defaults are neutral");
@@ -475,7 +489,6 @@ AddedLight measureAddedLight(const juce::Image& withEffect, const juce::Image& w
 void checkPreviewQualityConsistency()
 {
     auto clean = cleanParams();
-    clean.bgBrightness = 0.0f;
     clean.textSize = 220.0f;
     clean.textSaturation = 0.0f;
     clean.textBrightness = 0.5f;
@@ -533,81 +546,68 @@ void checkPreviewQualityConsistency()
 void checkParameterState()
 {
     LyricVSTAudioProcessor processor;
-    const auto initial = processor.getCurrentLook().effects;
-    CreativeEffects expected;
+    const auto initial = processor.getCurrentLook();
+    LookParams expected = initial;
     int index = 0;
-    for (const auto& definition : creativeEffectDefinitions)
+    int parameterIndex = 1; // Blend comes first.
+    for (const auto& control : lookControls)
     {
-        const std::string id = definition.id;
-        auto* parameter = processor.getAPVTS().getParameter(definition.id);
-        require(parameter != nullptr, "processor publishes effect: " + id);
-        require(closeEnough(initial.*(definition.member), startupDefaultValue(definition.id, definition.defaultValue)),
-                "processor default matches defaultIdea: " + id);
+        const std::string id = control.id;
+        if (id == "text_size") ++parameterIndex; // The typeface sits just before Size.
+        auto* parameter = processor.getAPVTS().getParameter(control.id);
+        require(parameter != nullptr, "processor publishes control: " + id);
+        require(closeEnough(control.get(initial), startupDefaultValue(control.id, control.defaultValue)),
+                "processor default matches startup default: " + id);
         if (parameter == nullptr)
             continue;
-
-        // Undo revisions sit after the original 13; preset_blend (77) sits
-        // before the style-combiner effects.
-        const int expectedIndex = index < (int)originalCreativeEffectCount ? 37 + index
-                                : index < (int)preBlendCreativeEffectCount ? 39 + index : 40 + index;
-        require(parameter->getParameterIndex() == expectedIndex,
-                "existing automation indices stay stable and ink is appended: " + id);
+        require(parameter->getParameterIndex() == parameterIndex++,
+                "parameters follow the look stack order: " + id);
 
         // Distinct, interior fractional values catch swapped fields as well as
         // accidental integer truncation, clamping, and normalized/raw mixups.
-        const float fraction = 0.17f + 0.6f * static_cast<float>(index++)
-                                     / (creativeEffectDefinitions.size() - 1);
-        float raw = definition.minimum
-                  + (definition.maximum - definition.minimum) * fraction;
-        if (isSteppedUnit(definition.unit)) raw = std::round(raw); // Menus, checkboxes, counts.
-        expected.*(definition.member) = raw;
+        const float fraction = 0.17f + 0.6f * static_cast<float>(index++) / (lookControls.size() - 1);
+        float raw = control.minimum + (control.maximum - control.minimum) * fraction;
+        if (control.stepped()) raw = std::round(raw); // Menus, checkboxes, counts.
+        control.ref(expected) = raw;
         parameter->setValueNotifyingHost(parameter->convertTo0to1(raw));
     }
-    const auto changed = processor.getCurrentLook().effects;
-    for (const auto& definition : creativeEffectDefinitions)
-        require(closeEnough(changed.*(definition.member), expected.*(definition.member)),
-                std::string("parameter reaches renderer: ") + definition.id);
+    const auto changed = processor.getCurrentLook();
+    for (const auto& control : lookControls)
+        require(closeEnough(control.get(changed), control.get(expected)),
+                std::string("parameter reaches renderer: ") + control.id);
 
     juce::MemoryBlock state;
     processor.getStateInformation(state);
-    require(state.getSize() > 0, "processor serializes effect state");
+    require(state.getSize() > 0, "processor serializes the look");
     LyricVSTAudioProcessor restored;
     restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    const auto restoredEffects = restored.getCurrentLook().effects;
-    for (const auto& definition : creativeEffectDefinitions)
+    const auto restoredLook = restored.getCurrentLook();
+    for (const auto& control : lookControls)
     {
-        const std::string id = definition.id;
-        require(closeEnough(restoredEffects.*(definition.member), expected.*(definition.member)),
-                "project state restores effect: " + id);
-        if (const auto* raw = restored.getAPVTS().getRawParameterValue(definition.id))
-            require(closeEnough(raw->load(), expected.*(definition.member)),
+        const std::string id = control.id;
+        require(closeEnough(control.get(restoredLook), control.get(expected)),
+                "project state restores control: " + id);
+        if (const auto* raw = restored.getAPVTS().getRawParameterValue(control.id))
+            require(closeEnough(raw->load(), control.get(expected)),
                     "restored APVTS value matches renderer: " + id);
         else
-            require(false, "restored effect has a raw parameter: " + id);
+            require(false, "restored control has a raw parameter: " + id);
     }
 
-    // Both historic state layouts lack the new controls. Loading them into an
-    // instance that already has a creative look must actively reset additions.
+    // A project saved before a control existed loads it at its default.
     auto oldTree = processor.getAPVTS().copyState();
-    for (const auto& definition : creativeEffectDefinitions)
-        oldTree.removeChild(oldTree.getChildWithProperty("id", definition.id), nullptr);
-    for (const bool wrapped : { false, true })
-    {
-        restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-        auto oldXml = oldTree.createXml();
-        if (wrapped)
-        {
-            auto wrapper = std::make_unique<juce::XmlElement>("LyricVSTWrapper");
-            wrapper->addChildElement(oldXml.release());
-            oldXml = std::move(wrapper);
-        }
-        juce::MemoryBlock legacy;
-        juce::AudioProcessor::copyXmlToBinary(*oldXml, legacy);
-        restored.setStateInformation(legacy.getData(), static_cast<int>(legacy.getSize()));
-        for (const auto& definition : creativeEffectDefinitions)
-            require(closeEnough(restored.getCurrentLook().effects.*(definition.member), definition.defaultValue),
-                    std::string("legacy project resets new effect: ") + definition.id);
-    }
+    for (const auto& control : lookControls)
+        if (control.page == LookPage::quick)
+            oldTree.removeChild(oldTree.getChildWithProperty("id", control.id), nullptr);
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    auto oldXml = oldTree.createXml();
+    juce::MemoryBlock older;
+    juce::AudioProcessor::copyXmlToBinary(*oldXml, older);
+    restored.setStateInformation(older.getData(), static_cast<int>(older.getSize()));
+    for (const auto& control : lookControls)
+        if (control.page == LookPage::quick)
+            require(closeEnough(control.get(restored.getCurrentLook()), startupDefaultValue(control.id, control.defaultValue)),
+                    std::string("older project loads a new control at its default: ") + control.id);
 }
 
 juce::Image renderInk(const LookParams& p, const LyricRenderContext& context = {},
@@ -750,7 +750,7 @@ void checkWatercolor(const juce::String& galleryDirectory)
 void checkPaletteAndPaper(const juce::String& galleryDirectory)
 {
     auto p = cleanParams();
-    p.textHue = p.textSaturation = p.bgBrightness = 0.0f;
+    p.textHue = p.textSaturation = 0.0f;
     p.textBrightness = 1.0f;
     p.sensitivity = 1.0f;
     p.effects.inkPaper = p.effects.cutGrain = 0.0f;
@@ -999,7 +999,7 @@ void checkStyleCombiner()
     };
     const auto plain = frame(base);
     auto retired = base;
-    retired.effects.layoutPose = 1.0f; retired.effects.signalOverMaterials = 1.0f; retired.effects.inkGlowStain = 1.0f;
+    retired.effects.layoutPose = 1.0f; retired.effects.signalOverMaterials = 1.0f;
     require(differentPixels(plain, frame(retired)) == 0, "retired Style mix controls change nothing");
 
     // A little Cut-Paper already moves the CRT lyric toward the paper poses.

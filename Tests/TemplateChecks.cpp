@@ -39,8 +39,8 @@ int main()
         require(bank->slots.size() == 3 && bank->slots[0].name == "Tuff" && bank->slots[1].name == "Minimalist CRT"
                     && bank->slots[2].name == "Night Signal" && !message.contains("missing"),
                 "the newcomer demo loads Tuff, Minimalist CRT and Night Signal");
-        require(bank->slots[0].look.textSize == presets.getPresetByName("Tuff").textSize
-                    && processor.getRawLook().textSize == presets.getPresetByName("Tuff").textSize,
+        require(bank->slots[0].look.textSize == presets.getPresetByName("Tuff").look.textSize
+                    && processor.getRawLook().textSize == presets.getPresetByName("Tuff").look.textSize,
                 "the entered demo snapshot is loaded into the edited look");
 
         // Unmodified snapshots are stored as references; edited ones in full.
@@ -64,7 +64,7 @@ int main()
 
         // A user-preset reference follows the preset; a missing one is flagged.
         VisualPreset mine = presets.getPresetByName("Soft Minimal");
-        mine.name = "Mine"; mine.isFactory = false; mine.glow = 0.42f;
+        mine.name = "Mine"; mine.isFactory = false; mine.look.glow = 0.42f;
         presets.savePreset(mine);
         PresetBlendBank referenceBank;
         referenceBank.slots.resize(2);
@@ -92,7 +92,7 @@ int main()
         PresetManager freshPresets;
         TemplateManager freshTemplates(freshPresets);
         // A clashing preset with different values forces a rename.
-        VisualPreset clash = mine; clash.glow = 0.1f;
+        VisualPreset clash = mine; clash.look.glow = 0.1f;
         freshPresets.savePreset(clash);
         const auto summary = freshTemplates.importBank(bankFile);
         require(summary.contains("Imported 1 preset") && summary.contains("2 templates") && summary.contains("renamed"),

@@ -6,6 +6,7 @@
 #include "VideoExporter.h"
 #include "PresetBlend.h"
 #include "AudioVisual.h"
+#include <array>
 #include <map>
 
 class LyricVSTAudioProcessor : public juce::AudioProcessor,
@@ -56,6 +57,30 @@ public:
     VideoExporter& getExporter() { return exporter; }
 
     LookParams getCurrentLook() const;
+    // The Blend position in use: the Blend parameter, or the script's Blend
+    // lane at the transport time when the lane is followed.
+    float getEffectiveBlend() const;
+    float getEffectiveBlendAt(double time) const;
+    // The transport time the preview shows (from the host, or the editor
+    // while stopped), for the Blend lane.
+    void setPreviewTime(double seconds) { transportSeconds.store(seconds); }
+    double getTransportSeconds() const { return transportSeconds.load(); }
+    // Drop markers and Blend lane, copied from the script for the audio thread.
+    struct Arrangement
+    {
+        std::vector<DropMarker> drops;
+        std::vector<BlendKey> blendLane;
+        bool followBlendLane = false;
+    };
+    std::shared_ptr<const Arrangement> getArrangement() const
+    {
+        const juce::SpinLock::ScopedLockType lock(snapshotLock);
+        return arrangement;
+    }
+    // Recent vocal-band onsets heard during playback (song seconds), for
+    // timing suggestions. Message thread.
+    std::vector<double> getOnsets() const;
+    void clearOnsets();
     // The look being edited, read from the look layer (see below).
     LookParams getRawLook() const;
     // The host-visible parameter values (only differ from the layer after a
@@ -116,19 +141,35 @@ private:
     juce::AudioProcessorValueTreeState parameters;
     std::shared_ptr<const PresetBlendBank> blendBank;
     std::shared_ptr<const CustomFontState> customFont;
+    std::shared_ptr<const Arrangement> arrangement = std::make_shared<Arrangement>();
+    int arrangementVersion = -1;
+    void refreshArrangement();
+    std::atomic<double> transportSeconds { 0.0 };
+    // Onsets: detected on the audio thread into a small ring, collected on
+    // the message thread.
+    static constexpr int onsetRingSize = 256;
+    std::array<std::atomic<double>, onsetRingSize> onsetRing {};
+    std::atomic<int> onsetWrite { 0 };
+    int onsetRead = 0;
+    std::vector<double> onsets;
+    float onsetEnergy = 0.0f, onsetAverage = 0.0f;
+    double lastOnset = -1.0;
     juce::String loadedCustomFontPath;
     mutable juce::SpinLock snapshotLock;
     // Loads the custom font whenever the project's font path changes.
     void refreshCustomFont();
     // Parameter value pointers resolved once, instead of a string lookup per
     // field on every getRawLook call.
-    std::vector<std::pair<float LookParams::*, std::atomic<float>*>> rawFields;
-    std::vector<std::pair<float CreativeEffects::*, std::atomic<float>*>> rawEffects;
+    std::vector<std::pair<const struct LookControl*, std::atomic<float>*>> rawControls;
     std::atomic<float>* rawFontChoice = nullptr;
     std::atomic<float>* rawBlend = nullptr;
-    // Look layer storage: one value per visual field, effect and the font.
-    std::vector<std::pair<float LookParams::*, std::unique_ptr<std::atomic<float>>>> layerFields;
-    std::vector<std::pair<float CreativeEffects::*, std::unique_ptr<std::atomic<float>>>> layerEffects;
+    // Look layer storage: one value per look control, and the font.
+    struct LayerValue
+    {
+        const struct LookControl* control;
+        std::unique_ptr<std::atomic<float>> value;
+    };
+    std::vector<LayerValue> layerControls;
     std::atomic<float> layerFontChoice { 0.0f };
     std::map<juce::String, std::atomic<float>*> layerById; // Built once; read-only after.
     std::atomic<int> layerVersion { 0 };
@@ -161,8 +202,11 @@ private:
     void timerCallback() override
     {
         applyPendingContentEdit();
+        refreshArrangement();
+        collectOnsets();
         followBlendHome();
     }
+    void collectOnsets();
 
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessor)

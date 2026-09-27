@@ -29,6 +29,11 @@ void require(bool condition, const char* message)
         throw std::runtime_error(message);
 }
 
+void require(bool condition, const juce::String& message)
+{
+    require(condition, message.toRawUTF8());
+}
+
 void requireCleanUiText(const juce::String& text, const char* field)
 {
     require(!text.contains("Click the value to type; double-click the slider to reset."),
@@ -232,34 +237,28 @@ void checkPublishedParameters(LyricVSTAudioProcessor& processor)
                          - restored.getAPVTS().getRawParameterValue(id)->load()) < 0.001f,
                 "Startup look overwrote a restored project parameter");
     }
-    // New controls must not silently shift the IDs/order of existing DAW automation.
-    constexpr std::array<const char*, 37> expectedIDs {
-        "glow", "bloom", "scanlines", "warp", "noise", "chromatic",
-        "bg_brightness", "bg_rotation", "bg_scale", "bg_blur",
-        "text_size", "text_brightness", "tracking", "opacity",
-        "shake", "camera_zoom", "camera_rotation", "sensitivity", "spectrum_influence",
-        "bass_sens", "mid_sens", "treble_sens", "color_tint", "crt_static", "static_brightness",
-        "font_choice", "text_hue", "text_saturation", "render_scale",
-        "shadow_offset_x", "shadow_offset_y", "shadow_blur", "shadow_brightness",
-        "film_grain", "light_leak", "light_leak_hue", "line_spacing"
-    };
+    // Host parameters: Blend, then every look control in look stack order
+    // (the typeface just before Size), then preview quality and the two
+    // content revision channels.
+    juce::StringArray expectedIDs { "preset_blend" };
+    for (const auto& control : lookControls)
+    {
+        if (juce::String(control.id) == "text_size") expectedIDs.add("font_choice");
+        expectedIDs.add(control.id);
+    }
+    expectedIDs.addArray({ "render_scale", "content_revision", "script_revision" });
     const auto& parameters = processor.getParameters();
-    require(parameters.size() == (int)(expectedIDs.size() + creativeEffectDefinitions.size() + 3),
-            "The processor's retained and new creative parameters are incomplete");
-    require(processor.getAPVTS().getParameter("content_revision")->getParameterIndex() == 50,
-            "Content edit parameter was not appended after existing parameters");
-    require(processor.getAPVTS().getParameter("script_revision")->getParameterIndex() == 51,
-            "Script edit parameter was not appended after the existing content parameter");
-    for (int index = 0; index < (int)expectedIDs.size(); ++index)
+    require(parameters.size() == expectedIDs.size(), "The processor publishes every look control once");
+    for (int index = 0; index < juce::jmin(parameters.size(), expectedIDs.size()); ++index)
     {
         auto* parameter = dynamic_cast<juce::AudioProcessorParameterWithID*>(parameters[index]);
-        require(parameter != nullptr && parameter->paramID == expectedIDs[(size_t)index],
-                "Published parameter IDs or order changed");
+        require(parameter != nullptr && parameter->paramID == expectedIDs[index],
+                "Published parameters are not in look stack order");
         require(parameter->getParameterIndex() == index
-                    && processor.getAPVTS().getParameter(expectedIDs[(size_t)index]) == parameter,
+                    && processor.getAPVTS().getParameter(expectedIDs[index]) == parameter,
                 "Host parameter indices and the parameter state disagree");
     }
-    std::cout << "Passed: all 37 retained parameter IDs and host automation order\n";
+    std::cout << "Passed: " << expectedIDs.size() << " parameters in look stack order\n";
 }
 
 void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
@@ -271,24 +270,12 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     inspector.setVisible(true);
     inspector.setSize(254, inspector.getContentHeight());
 
-    auto* page = findComponent<juce::ComboBox>(inspector, [](auto& combo)
+    const auto checkLayout = [&](const juce::String& where)
     {
-        return combo.getTitle() == "Design section";
-    });
-    require(page != nullptr && page->getNumItems() == 8,
-            "The Design menu should list seven sections plus Creative Effects");
-    // Page ID -> slider count. 100 is the Creative Effects list; effect pages
-    // are reached from it (tested below) and have their own IDs.
-    const std::vector<std::pair<int, int>> sliderCounts {
-        { 1, 7 }, { 2, 4 }, { 3, 3 }, { 5, 10 }, { 10, 6 }, { 6, 4 }, { 8, 5 }, { 100, 0 },
-        { 4, 7 }, { 7, 4 }, { 9, 10 }, { 11, 11 }, { 13, 9 }, { 14, 6 }, { 15, 17 }, { 16, 7 }, { 17, 8 }, { 18, 10 }, { 19, 22 } };
-    for (const auto& [pageID, expectedSliders] : sliderCounts)
-    {
-        inspector.showPage(pageID);
         require(inspector.getWidth() == 254 && inspector.getHeight() == inspector.getContentHeight(),
-                "Changing Design sections did not update the narrow inspector's content height");
+                "Changing Design pages did not update the narrow inspector's content height: " + where);
         std::vector<juce::Rectangle<int>> occupied;
-        int sliderCount = 0;
+        int controls = 0;
         int lastControlBottom = 0;
         for (auto* child : inspector.getChildren())
         {
@@ -296,82 +283,113 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
                 continue;
             const auto bounds = child->getBounds();
             require(!bounds.isEmpty() && inspector.getLocalBounds().contains(bounds),
-                    "A visible Design control is outside the narrow inspector's content bounds");
+                    "A visible Design control is outside the narrow inspector: " + where);
             for (const auto& previous : occupied)
-                require(!bounds.intersects(previous), "Visible Design controls overlap in the narrow rail");
+                require(!bounds.intersects(previous), "Visible Design controls overlap in the narrow rail: " + where);
             occupied.push_back(bounds);
             lastControlBottom = juce::jmax(lastControlBottom, bounds.getBottom());
-            if (dynamic_cast<juce::Slider*>(child) != nullptr)
-                ++sliderCount;
+            if (dynamic_cast<juce::Slider*>(child) != nullptr || dynamic_cast<juce::ToggleButton*>(child) != nullptr
+                || dynamic_cast<juce::ComboBox*>(child) != nullptr)
+                ++controls;
         }
-        require(sliderCount == expectedSliders,
-                "A Design page contains missing or obsolete effect controls");
-        require(inspector.getContentHeight() >= lastControlBottom + 8,
-                "The Design controls lack bottom padding");
+        require(inspector.getContentHeight() >= lastControlBottom + 6, "The Design controls lack bottom padding: " + where);
         checkComponentUiText(inspector);
+        return controls;
+    };
+
+    // The look stack: every stage, every page, the quick macros.
+    inspector.showPage(DesignPanel::stackPageId);
+    int macros = 0;
+    for (const auto& control : lookControls) macros += control.page == LookPage::quick ? 1 : 0;
+    require(checkLayout("look stack") == macros, "The look stack shows the quick macros");
+    for (const auto& info : lookPages)
+    {
+        if (info.page == LookPage::quick) continue;
+        auto* row = findComponent<juce::Button>(inspector, [&info](auto& b)
+        {
+            return b.getTitle() == juce::String("Look stack: ") + info.name;
+        });
+        require(row != nullptr && row->isVisible(), juce::String("The look stack lists ") + info.name);
     }
 
-    // Audio response routes reveal their control on its own page.
-    inspector.showPage(2);
-    inspector.revealControl("bloom");
-    auto* bloom = findComponent<juce::Slider>(inspector, [](auto& slider) { return slider.getTitle() == "Bloom"; });
-    require(bloom != nullptr && bloom->isVisible(), "Revealing a control opens its Design page");
+    // Every page shows exactly its own controls (bypass switches are the dots).
+    for (const auto& info : lookPages)
+    {
+        if (info.page == LookPage::quick) continue;
+        inspector.showPage(DesignPanel::pageId(info.page));
+        int expected = info.page == LookPage::type ? 1 : 0; // Typeface.
+        for (const auto& control : lookControls)
+            expected += control.page == info.page && !control.hidden ? 1 : 0;
+        require(checkLayout(info.name) == expected, juce::String("A Design page shows the wrong controls: ") + info.name);
+        auto* back = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Back to the look stack"; });
+        require(back != nullptr && back->isVisible(), "Every page has a way back to the look stack");
+    }
 
-    const auto checkUnit = [&](int pageID, const juce::String& title, double rawValue,
+    // Opening a page from the stack and returning.
+    inspector.showPage(DesignPanel::stackPageId);
+    auto* inkRow = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Look stack: Watercolor"; });
+    require(inkRow != nullptr && inkRow->isVisible(), "The look stack does not list Watercolor");
+    inkRow->onClick();
+    auto* back = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Back to the look stack"; });
+    require(inspector.getPageId() == DesignPanel::pageId(LookPage::watercolor) && back != nullptr && back->isVisible()
+                && !inkRow->isVisible(),
+            "Opening a page must show its controls and a back link");
+    back->onClick();
+    require(inspector.getPageId() == DesignPanel::stackPageId && inkRow->isVisible() && !back->isVisible(),
+            "Back link did not return to the look stack");
+
+    // Search finds a control on any page and reveals it.
+    auto* search = findComponent<juce::TextEditor>(inspector, [](auto& e) { return e.getTitle() == "Search controls"; });
+    require(search != nullptr && search->isVisible(), "The look stack has a control search");
+    search->setText("bloom", false);
+    search->onTextChange(); // TextEditor posts its change message; run it now.
+    auto* result = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Search result: Bloom"; });
+    require(result != nullptr && result->isVisible(), "Searching bloom lists the Bloom control");
+    if (result != nullptr) result->onClick();
+    auto* bloom = findComponent<juce::Slider>(inspector, [](auto& slider) { return slider.getTitle() == "Bloom"; });
+    require(inspector.getPageId() == DesignPanel::pageId(LookPage::light) && bloom != nullptr && bloom->isVisible(),
+            "A search result opens its control's page");
+
+    const auto checkUnit = [&](LookPage page, const juce::String& title, double rawValue,
                                const juce::String& expectedText, const juce::String& typedNumber,
                                double expectedTypedValue)
     {
-        inspector.showPage(pageID);
+        inspector.showPage(DesignPanel::pageId(page));
         auto* slider = findComponent<juce::Slider>(inspector, [&title](auto& candidate)
         {
             return candidate.isVisible() && candidate.getTitle() == title;
         });
         require(slider != nullptr && (bool)slider->textFromValueFunction
                     && (bool)slider->valueFromTextFunction,
-                "A Design slider is missing its value formatter or parser");
+                "A Design slider is missing its value formatter or parser: " + title);
+        if (slider == nullptr) return;
         const auto formatted = slider->textFromValueFunction(rawValue);
-        require(formatted == expectedText, "A Design slider displayed the wrong value or unit");
+        require(formatted == expectedText, "A Design slider displayed the wrong value or unit: " + title);
         require(std::abs(slider->valueFromTextFunction(formatted) - rawValue) < 0.000001,
-                "A displayed Design value cannot round-trip back to its raw parameter value");
+                "A displayed Design value cannot round-trip back to its raw parameter value: " + title);
         require(std::abs(slider->valueFromTextFunction(typedNumber) - expectedTypedValue) < 0.000001,
-                "Typing a Design value without the suffix changed its unit meaning");
+                "Typing a Design value without the suffix changed its unit meaning: " + title);
     };
-    checkUnit(1, "Opacity", 0.37, "37%", "42", 0.42);
-    checkUnit(1, "Brightness", 1.25, "125%", "150", 1.5);
-    checkUnit(1, "Glow", 1.75, "175%", "250", 2.5);
-    checkUnit(1, "Bloom", 0.35, "35%", "50", 0.5);
-    checkUnit(2, "Bass", 1.42, "1.42x", "0.8", 0.8);
-    checkUnit(3, "Zoom", 1.25, "1.25x", "1.5", 1.5);
-    checkUnit(3, "Rotation", -45.0, "-45" + juce::String::charToString(0x00b0), "90", 90.0);
-    checkUnit(5, "Horizontal", -12.0, "-12 px", "8", 8.0);
-    checkUnit(5, "Vertical", 9.0, "9 px", "-7", -7.0);
-    checkUnit(6, "Exposure", -1.25, "-1.25 EV", "0.5", 0.5);
-    checkUnit(6, "Warmth", -0.6, "-60%", "40", 0.4);
-    checkUnit(7, "Echo", 0.4, "40%", "50", 0.5);
-    checkUnit(9, "Absorb time", 0.8, "0.8 s", "1.25 s", 1.25);
-    checkUnit(9, "Watercolor blend", 0.4, "40%", "75", 0.75);
-    checkUnit(10, "Value", 0.6, "60%", "25", 0.25);
-    checkUnit(11, "Pose hold", 0.16, "0.16 s", "0.25 s", 0.25);
-    checkUnit(8, "Letterbox", 0.12, "12%", "18", 0.18);
-
-    // Creative Effects: the menu entry opens the list; a row opens its page
-    // with a back link; the back link and the menu entry both return.
-    page->setSelectedId(100, juce::sendNotificationSync);
-    auto* inkRow = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Creative effect: Watercolor"; });
-    require(inkRow != nullptr && inkRow->isVisible(), "Creative Effects list does not show Watercolor");
-    inkRow->onClick();
-    auto* back = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Back to Creative Effects"; });
-    require(inspector.getPageId() == 9 && back != nullptr && back->isVisible() && !inkRow->isVisible()
-                && page->getText().contains("Watercolor"),
-            "Opening an effect must show its controls, a back link and a breadcrumb");
-    back->onClick();
-    require(inspector.getPageId() == 100 && inkRow->isVisible() && !back->isVisible(), "Back link did not return to the list");
-    inkRow->onClick();
-    page->setSelectedId(100, juce::sendNotificationSync);
-    require(inspector.getPageId() == 100, "Choosing Creative Effects in the menu did not return to the list");
+    checkUnit(LookPage::colour, "Opacity", 0.37, "37%", "42", 0.42);
+    checkUnit(LookPage::colour, "Brightness", 1.25, "125%", "150", 1.5);
+    checkUnit(LookPage::light, "Glow", 1.75, "175%", "250", 2.5);
+    checkUnit(LookPage::light, "Bloom", 0.35, "35%", "50", 0.5);
+    checkUnit(LookPage::audio, "Bass", 1.42, "1.42x", "0.8", 0.8);
+    checkUnit(LookPage::camera, "Zoom", 1.25, "1.25x", "1.5", 1.5);
+    checkUnit(LookPage::camera, "Rotation", -45.0, "-45" + juce::String::charToString(0x00b0), "90", 90.0);
+    checkUnit(LookPage::light, "Horizontal", -12.0, "-12 px", "8", 8.0);
+    checkUnit(LookPage::light, "Vertical", 9.0, "9 px", "-7", -7.0);
+    checkUnit(LookPage::grade, "Exposure", -1.25, "-1.25 EV", "0.5", 0.5);
+    checkUnit(LookPage::grade, "Warmth", -0.6, "-60%", "40", 0.4);
+    checkUnit(LookPage::prism, "Echo", 0.4, "40%", "50", 0.5);
+    checkUnit(LookPage::watercolor, "Absorb time", 0.8, "0.8 s", "1.25 s", 1.25);
+    checkUnit(LookPage::watercolor, "Watercolor blend", 0.4, "40%", "75", 0.75);
+    checkUnit(LookPage::colour, "Value", 0.6, "60%", "25", 0.25);
+    checkUnit(LookPage::cutPaper, "Pose hold", 0.16, "0.16 s", "0.25 s", 0.25);
+    checkUnit(LookPage::frame, "Letterbox", 0.12, "12%", "18", 0.18);
 
     inspector.setLookAndFeel(nullptr);
-    std::cout << "Passed: narrow Design layouts, Creative Effects navigation, supported controls, and all value units\n";
+    std::cout << "Passed: look stack, every page's controls, search, navigation and all value units\n";
 }
 
 class EditorInteractionChecks final : private juce::Timer
@@ -497,12 +515,12 @@ private:
         auto* parameter = processor.getAPVTS().getParameter("font_choice");
         require(parameter != nullptr, "Published font parameter was not found");
         require(parameter->getNormalisableRange().start == 0.0f
-                    && parameter->getNormalisableRange().end == 7.0f,
-                "Published font range changed; existing normalized automation would shift");
+                    && parameter->getNormalisableRange().end == 6.0f,
+                "Published font range: six built-in typefaces and the custom font");
 
-        for (int rawValue = 0; rawValue <= 7; ++rawValue)
+        for (int rawValue = 0; rawValue <= 6; ++rawValue)
         {
-            parameter->setValueNotifyingHost((float)rawValue / 7.0f);
+            parameter->setValueNotifyingHost((float)rawValue / 6.0f);
             const int expectedItem = rawValue < 6 ? rawValue + 1 : 7;
             require(fontCombo->getSelectedId() == expectedItem,
                     "Host font value maps to the wrong visible typeface");
@@ -516,7 +534,7 @@ private:
         inspector->detachFromParameters();
         inspector->attachToParameters(processor.getAPVTS());
         require(fontCombo->getSelectedId() == 7,
-                "Reattaching the editor did not restore legacy custom font 7");
+                "Reattaching the editor did not restore the custom font");
 
         // Let any accidentally queued ComboBox notifications arrive before checking.
         schedule([this] { checkFontSelectionAndPaste(); });
@@ -586,10 +604,10 @@ private:
             require(juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load())
                         == rawValue,
                     "Selecting a built-in typeface wrote the wrong raw font value");
-            require(std::abs(parameter->getValue() - (float)rawValue / 7.0f) < 0.0001f,
+            require(std::abs(parameter->getValue() - (float)rawValue / 6.0f) < 0.0001f,
                     "Selecting a built-in typeface changed its published automation mapping");
         }
-        std::cout << "Passed: legacy font mapping, silent restoration, and built-in selection\n";
+        std::cout << "Passed: font mapping, silent restoration, and built-in selection\n";
 
         auto* addRow = findComponent<juce::TextEditor>(*editor, [](auto& textEditor)
         {

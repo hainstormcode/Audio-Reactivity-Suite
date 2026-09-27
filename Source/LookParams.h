@@ -23,7 +23,6 @@ struct LookParams
     float warp = 0.1f;
     float noise = 0.05f;
     float chromatic = 0.1f;
-    float bgBrightness = 0.1f;
     float textSize = 60.0f;
     float opacity = 1.0f;
     float shake = 0.0f;
@@ -40,7 +39,6 @@ struct LookParams
     float tracking = 0.0f;
     float cameraZoom = 1.0f;
     float cameraRotation = 0.0f;
-    float spectrumInfluence = 0.5f;
     float bassSens = 1.0f;
     float midSens = 1.0f;
     float trebleSens = 1.0f;
@@ -69,7 +67,6 @@ struct LookParams
             && warp == o.warp
             && noise == o.noise
             && chromatic == o.chromatic
-            && bgBrightness == o.bgBrightness
             && textSize == o.textSize
             && opacity == o.opacity
             && shake == o.shake
@@ -86,7 +83,6 @@ struct LookParams
             && tracking == o.tracking
             && cameraZoom == o.cameraZoom
             && cameraRotation == o.cameraRotation
-            && spectrumInfluence == o.spectrumInfluence
             && bassSens == o.bassSens
             && midSens == o.midSens
             && trebleSens == o.trebleSens

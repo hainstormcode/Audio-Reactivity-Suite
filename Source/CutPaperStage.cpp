@@ -24,7 +24,7 @@ CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const LookPara
       light(params, bass, mid, treble), accent(palette.shiftedPigment(48.0f)), words(layout.words)
 {
     prepare(params, width, height);
-    if (letters == nullptr || !LetterStyle::reshapes(params)) return;
+    if (letters == nullptr || !LetterStyle::reshapes(params, letters->context)) return;
     // Each word is drawn on its own glyph raster, centred like its plain
     // field, so the staged pose places the styled letters exactly.
     int lastPiece = -1, lastLeavingPiece = -1;

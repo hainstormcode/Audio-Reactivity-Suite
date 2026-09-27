@@ -32,6 +32,8 @@ LyricRenderContext leavingContextFor(const LyricRenderContext& context)
     leaving.duration = context.previousDuration;
     leaving.previousText = {};
     leaving.previousCueIndex = -1;
+    leaving.marks = context.previousMarks;
+    leaving.previousMarks = {};
     return leaving;
 }
 
@@ -146,40 +148,37 @@ private:
 
 void LookFrame::resolveLook(const LookParams& lookParams, const juce::String& cueText, double timeSeconds)
 {
-    // Look modifiers (repetition, beat choreography) adjust this look's
-    // numbers for this frame only; host parameters are never touched.
+    // Look modifiers (macros, repetition, beat choreography, drops) adjust
+    // this look's numbers for this frame only; host parameters are never
+    // touched. Macros first, then bypass (so a bypassed effect stays off).
     params = lookParams;
-    // Bypassed Creative Effects are muted first (their modifiers included).
+    LookModifiers::applyMacros(params);
     applyBypass(params);
-    // Audio response > Spectrum is retired: every look uses the former
-    // default, half steady and half audio-shaped (Intensity sets the depth).
-    params.spectrumInfluence = 0.5f;
     // Rows and fit come from the look before per-frame modifiers, so beat or
     // repetition size pulses still pulse (and never reflow the rows). The
     // fitted size goes in first, so a pulse is not lost to the size
     // control's upper limit.
     text = LyricText::wrapToFrame(cueText, params, width, height);
-    LookModifiers::apply(params, context);
-    // Effects combine automatically as soon as they are both on (the old
-    // Style mix controls are retired): Cut-Paper poses the CRT lyric in step
-    // with its paper, so partial blends line up; the CRT texture reaches the
-    // materials, in the amounts its own controls set; and the lyric glow
-    // stains Watercolor, in proportion to Glow.
+    LookModifiers::apply(params, context, { bass, mid, treble });
+    // Effects combine automatically as soon as they are both on: Cut-Paper
+    // poses the CRT lyric in step with its paper, so partial blends line up,
+    // and the CRT texture reaches the materials in the amounts its own
+    // controls set.
     auto& effects = params.effects;
     effects.layoutPose = juce::jlimit(0.0f, 1.0f, effects.cutAmount);
     effects.signalOverMaterials = 1.0f;
-    effects.inkGlowStain = 1.0f;
     materialOnly = effects.inkAmount >= 1.0f || effects.cutAmount >= 1.0f;
     t = (float)((effects.inkAmount > 0.0f || effects.cutAmount > 0.0f) && context.timed
                 ? context.timelineTime : timeSeconds);
 
     // Per-band sensitivity, half steady and half audio-shaped.
+    constexpr float audioShaped = 0.5f;
     const float adjBass = bass * params.bassSens;
     const float adjMid = mid * params.midSens;
     const float adjTreble = treble * params.trebleSens;
-    specBass = adjBass + (1.0f - adjBass) * (1.0f - params.spectrumInfluence);
-    specMid = adjMid + (1.0f - adjMid) * (1.0f - params.spectrumInfluence);
-    specTreble = adjTreble + (1.0f - adjTreble) * (1.0f - params.spectrumInfluence);
+    specBass = adjBass + (1.0f - adjBass) * (1.0f - audioShaped);
+    specMid = adjMid + (1.0f - adjMid) * (1.0f - audioShaped);
+    specTreble = adjTreble + (1.0f - adjTreble) * (1.0f - audioShaped);
 
     materialFontKey = params.customFont != nullptr ? params.customFont->key : juce::String();
     // Shared Layout & Motion stage: staged once, drawn by Cut-Paper and, when
@@ -187,7 +186,7 @@ void LookFrame::resolveLook(const LookParams& lookParams, const juce::String& cu
     posedText = effects.layoutPose > 0.0f;
     if (posedText || effects.cutAmount > 0.0f)
         posedLayout = PosedLayout::stage(text, params, context, width, height, bass, treble, materialFontKey);
-    styledLetters = LetterStyle::active(params);
+    styledLetters = LetterStyle::active(params, context);
     letterFrame.emplace(LetterStyle::Frame { params, context, bass, treble });
     leavingFrame.emplace(LetterStyle::Frame { params, leavingContext, bass, treble });
     visualize = context.audio != nullptr && AudioVisual::active(params.effects);
@@ -491,7 +490,7 @@ void LookFrame::buildMaterials()
         // The paint follows the lyric as the CRT layer draws it: letter
         // effects and the posed layout.
         std::optional<juce::Image> styledMask;
-        if (LetterStyle::reshapes(params) || inkPosed)
+        if (LetterStyle::reshapes(params, context) || inkPosed)
         {
             const int referenceWidth = WatercolorFrame::referenceWidth(width, height);
             styledMask = juce::Image(juce::Image::ARGB, referenceWidth, 700, true);

@@ -1,31 +1,55 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "CreativeEffects.h"
+#include "LookControls.h"
+#include "LookAdvice.h"
+#include <map>
+#include <set>
 
 class NonScrollSlider : public juce::Slider
 {
 public:
     using juce::Slider::Slider;
+    std::function<void()> onContextMenu;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
         if (auto* viewport = findParentComponentOfClass<juce::Viewport>())
             viewport->mouseWheelMove(e.getEventRelativeTo(viewport), wheel);
     }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() && onContextMenu) { onContextMenu(); return; }
+        juce::Slider::mouseDown(e);
+    }
 };
 
+// Preview-only view options set from the look stack: solo one effect, or
+// hide one page (before/after). Never saved, never sent to the host.
+struct PreviewOverride
+{
+    int soloPage = -1;    // LookPage index, or -1.
+    int hiddenPage = -1;  // LookPage index, or -1.
+    bool operator==(const PreviewOverride&) const = default;
+};
+
+// The Design panel: the look stack. Its home page lists every stage of the
+// look in render order (Quick, Words, Colour, Medium, Artwork, Light, Lens,
+// Scene & frame, Movement) with the pages in each; a page holds that part's
+// controls. Controls explain themselves when they currently do nothing, and
+// every control has a right-click menu (reset, pulse on beat, follow a band).
 class DesignPanel : public juce::Component, private juce::Timer
 {
 public:
+    static constexpr int stackPageId = 100;
+    static int pageId(LookPage page) { return (int)page + 1; }
+
     DesignPanel();
-    // Opens the page holding this control, scrolls it into view and outlines
-    // it with a border that pulses and fades out over five seconds.
-    void revealControl(const juce::String& paramId);
-    void paintOverChildren(juce::Graphics& g) override;
     ~DesignPanel() override;
 
     void paint(juce::Graphics& g) override;
+    void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
+    void mouseUp(const juce::MouseEvent& e) override;
 
     void attachToParameters(juce::AudioProcessorValueTreeState& apvts);
     void detachFromParameters();
@@ -34,136 +58,104 @@ public:
     void showValues(const std::function<float(const juce::String&)>& valueFor);
 
     int getContentHeight() const;
-    // Page IDs: main sections 1-11, Creative Effects hub 100, effects 4/7/9/11/12/13+.
-    void showPage(int pageId);
-    int getPageId() const { return (int)currentPage; }
-    // Lights the hub's active-effect dots when values change (cheap; call often).
+    // Page IDs: the look stack is 100; pages are pageId(LookPage).
+    void showPage(int id);
+    int getPageId() const;
+    // Refreshes dots, badges and hints (cheap; call often).
     void refreshCreativeList();
+    // Opens the page holding this control, scrolls it into view and outlines
+    // it with a border that pulses and fades out over five seconds.
+    void revealControl(const juce::String& paramId);
+
+    // Randomise the unlocked stages (or one stage), or vary them a little.
+    void randomise(int stage = -1);
+    void vary();
+    bool isStageLocked(LookStage stage) const { return lockedStages.count(stage) > 0; }
+    void setStageLocked(LookStage stage, bool locked);
+
+    PreviewOverride getPreviewOverride() const;
+    // Before/after: while held, the preview hides the open page's effect.
+    void setComparing(bool held);
+
+    // Value shown for a control (the look being edited).
+    float valueOf(const juce::String& id) const;
+    // Sets a control through the host (one gesture), like a slider drag.
+    void setControl(const juce::String& id, float value);
 
     std::function<void(const juce::File&)> onCustomFontSelected;
-    std::function<void()> onLayoutChanged;
+    std::function<void()> onLayoutChanged;   // Page changed: resize and scroll to the top.
+    std::function<void()> onHeightChanged;   // Same page, different height.
+    std::function<void()> onDifferentPerSection;
+    std::function<bool()> scriptHasMarks;
+    std::function<void(const juce::String&)> onNotice;
 
 private:
-    enum class Page
-    {
-        type = 1,
-        react,
-        motion,
-        crt,
-        scene,
-        grade,
-        prism,
-        atmosphere,
-        watercolor,
-        palette,
-        cutPaper,
-        combine,
-        repetition,
-        melisma,
-        beat,
-        decode,
-        ransom,
-        living,
-        audioViz,
-        creativeHub = 100
-    };
-
-    // One row of the Creative Effects landing list.
-    struct CreativeItem
-    {
-        Page page;
-        const char* name;
-        const char* blurb;
-        std::vector<juce::String> activeIds; // Any above zero lights the dot.
-        const char* bypassId;                 // The dot's bypass switch.
-    };
-    class CreativeRow;
+    class StackRow;
+    class StageHeader;
+    class ResultRow;
     class BackButton;
-    std::vector<CreativeItem> creativeItems;
-    std::vector<std::unique_ptr<CreativeRow>> creativeRows;
-    std::unique_ptr<BackButton> backButton;
-    bool isCreativePage(Page page) const;
-    const CreativeItem* creativeItemFor(Page page) const;
-    float controlValue(const juce::String& paramId) const;
-    bool isBypassed(const juce::String& bypassId) const;
-    void toggleBypass(const juce::String& bypassId);
+    struct ControlRow;
+
     juce::AudioProcessorValueTreeState* parameters = nullptr;
-    // Audio response: the controls audio is moving right now.
+    int currentPage = stackPageId;
+    std::vector<std::unique_ptr<ControlRow>> rows;
+    std::map<juce::String, ControlRow*> rowById;
+    std::vector<std::unique_ptr<StackRow>> stackRows;
+    std::vector<std::unique_ptr<StageHeader>> stageHeaders;
+    std::vector<std::unique_ptr<ResultRow>> results, staleResults;
+    std::unique_ptr<BackButton> backButton;
     std::unique_ptr<class AudioRoutesList> audioRoutes;
-    static constexpr int audioRoutesHeight = 168;
-    int audioRoutesTop() const;
+    juce::TextEditor search;
+    juce::TextButton randomiseButton { "Randomise" }, varyButton { "Vary" };
+    juce::TextButton compareButton { "Before / after" };
+    std::set<LookStage> lockedStages;
+    int soloPage = -1;
+    bool comparing = false;
+    juce::Random random;
+
     juce::String highlightedControl;
     double highlightStart = 0.0;
     static constexpr double highlightSeconds = 5.0;
+    int refreshCount = 0;
+
+    bool onStack() const { return currentPage == stackPageId; }
+    LookPage page() const { return (LookPage)(currentPage - 1); }
+    void addControl(const LookControl* control);
+    void addFontRow();
+    ControlRow* rowFor(const juce::String& id) const;
+    bool rowVisible(const ControlRow& row) const;
+    void updateVisibility();
+    void rebuildResults();
+    void updateHints(bool relayout);
+    void showControlMenu(const LookControl& control);
+    void addPulse(const LookControl& control, int source, int rate);
+    void toggleBypass(const LookPageInfo& info);
     juce::Rectangle<int> controlBounds(const juce::String& paramId) const;
     void timerCallback() override;
+    // Walks the visible content top to bottom; drives layout, painting and height.
+    struct Layout
+    {
+        std::function<void(juce::Rectangle<int>)> header, description, search, buttons, contrast, routes;
+        std::function<void(StageHeader&, juce::Rectangle<int>)> stage;
+        std::function<void(StackRow&, juce::Rectangle<int>)> stackRow;
+        std::function<void(ResultRow&, juce::Rectangle<int>)> result;
+        std::function<void(ControlRow&, juce::Rectangle<int>, const juce::String& section)> control;
+    };
+    int walk(const Layout& layout) const;
+
+    static constexpr int padding = 6;
+    static constexpr int searchHeight = 30;
+    static constexpr int buttonRowHeight = 30;
+    static constexpr int stageHeight = 46;
+    static constexpr int stackRowHeight = 46;
+    static constexpr int resultHeight = 34;
     static constexpr int backRowHeight = 34;
-    static constexpr int creativeRowHeight = 56;
-
-    struct SliderEntry
-    {
-        juce::String paramId;
-        juce::String label;
-        juce::String tooltip;
-        juce::String sectionHeading;
-        Page page = Page::type;
-        std::unique_ptr<juce::Slider> slider;
-        std::unique_ptr<juce::Label> labelComponent;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-    };
-
-    struct FontEntry
-    {
-        juce::String paramId;
-        juce::String label;
-        Page page = Page::type;
-        std::unique_ptr<juce::ComboBox> combo;
-        std::unique_ptr<juce::Label> labelComponent;
-        // Raw 6 and legacy raw 7 both represent the Custom font item. The
-        // separate Choose font file action is never published as a parameter.
-        int rawValue = 0;
-        std::unique_ptr<juce::ParameterAttachment> attachment;
-    };
-
-    // Menus and checkboxes for stepped creative controls (choice/toggle units).
-    struct ChoiceEntry
-    {
-        juce::String paramId;
-        juce::String sectionHeading;
-        Page page = Page::type;
-        bool isToggle = false;
-        std::unique_ptr<juce::ComboBox> combo;
-        std::unique_ptr<juce::ToggleButton> toggle;
-        std::unique_ptr<juce::Label> labelComponent;
-        // Menu item index == parameter value (ranges can exceed the item count).
-        std::unique_ptr<juce::ParameterAttachment> comboAttachment;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachment;
-        juce::Component& control() { return isToggle ? (juce::Component&)*toggle : (juce::Component&)*combo; }
-    };
-    std::vector<std::unique_ptr<ChoiceEntry>> choices;
-    // Slider and choice rows in the order they were added (fonts come first).
-    struct RowRef { bool isChoice; size_t index; };
-    std::vector<RowRef> rowOrder;
-    void addChoice(Page page, const CreativeEffectDefinition& effect);
-
-    juce::ComboBox pageSelector;
-    Page currentPage = Page::type;
-    std::vector<std::unique_ptr<SliderEntry>> sliders;
-    std::vector<std::unique_ptr<FontEntry>> fontEntries;
-
-    void addSlider(Page page, const juce::String& paramId, const juce::String& label,
-                   const juce::String& tooltip = {}, const juce::String& sectionHeading = {});
-    void addFontSelector(Page page, const juce::String& paramId, const juce::String& label);
-    void updatePageVisibility();
-    void forEachVisibleControl(const std::function<void(juce::Label&, juce::Component&,
-                                                       const juce::String&)>& visitor) const;
-    juce::String getPageDescription() const;
-
-    static constexpr int selectorHeight = 34;
-    static constexpr int descriptionHeight = 44;
+    static constexpr int descriptionHeight = 46;
+    static constexpr int contrastHeight = 30;
     static constexpr int sectionHeight = 24;
     static constexpr int rowHeight = 40;
-    static constexpr int topPadding = 4;
+    static constexpr int hintHeight = 16;
+    static constexpr int audioRoutesHeight = 168;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DesignPanel)
 };

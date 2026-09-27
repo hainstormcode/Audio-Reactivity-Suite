@@ -1,109 +1,125 @@
 #include "DesignPanel.h"
 #include "LyricLookAndFeel.h"
-#include "CreativeEffects.h"
-#include "MaterialPalette.h"
 #include "LookModifiers.h"
 #include "AudioRoutes.h"
 
-// A Creative Effects list row: status dot, name, one-line description, chevron.
-// The dot on a Creative Effects row: lit when the effect is on, hollow when
-// it is bypassed. Hover highlights it; a click toggles the bypass without
-// changing any of the effect's settings.
-class BypassDot final : public juce::Component, public juce::SettableTooltipClient
+namespace
 {
-public:
-    std::function<bool()> isActive, isBypassed;
-    std::function<void()> onToggle;
-    juce::String effectName;
+const juce::Colour labelColour = LyricTheme::text.withAlpha(0.82f);
 
-    BypassDot()
+juce::String formatValue(const LookControl& control, double value)
+{
+    switch (control.unit)
     {
-        setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        setTitle("Bypass");
+        case ControlUnit::count: return juce::String(juce::roundToInt(value));
+        case ControlUnit::hertz: return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " Hz";
+        case ControlUnit::lufs: return juce::String(juce::roundToInt(value)) + " LUFS";
+        case ControlUnit::percent: return juce::String(juce::roundToInt(value * 100.0)) + "%";
+        case ControlUnit::degrees: return juce::String(juce::roundToInt(value)) + juce::String::charToString(0x00b0);
+        case ControlUnit::pixels: return juce::String(juce::roundToInt(value)) + " px";
+        default: break;
     }
+    if (std::abs(value) < 0.005) value = 0.0;
+    const auto number = juce::String(value, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+    if (control.unit == ControlUnit::multiplier) return number + "x";
+    if (control.unit == ControlUnit::stops) return number + " EV";
+    if (control.unit == ControlUnit::seconds) return number + " s";
+    return number;
+}
 
-    void paint(juce::Graphics& g) override
-    {
-        const bool bypassed = isBypassed && isBypassed();
-        const bool active = isActive && isActive();
-        const auto centre = getLocalBounds().toFloat().getCentre();
-        if (isMouseOver(true))
-        {
-            g.setColour(LyricTheme::accent.withAlpha(isMouseButtonDown() ? 0.4f : 0.22f));
-            g.fillEllipse(juce::Rectangle<float>(18.0f, 18.0f).withCentre(centre));
-        }
-        const auto dot = juce::Rectangle<float>(8.0f, 8.0f).withCentre(centre);
-        if (bypassed)
-        {
-            g.setColour(active ? LyricTheme::accent.withAlpha(0.8f) : LyricTheme::muted);
-            g.drawEllipse(dot.reduced(0.5f), 1.4f);
-        }
-        else
-        {
-            g.setColour(active ? LyricTheme::accent : LyricTheme::border);
-            g.fillEllipse(dot);
-        }
-    }
+bool isHueControl(const juce::String& id)
+{
+    return id.endsWith("hue") && !id.startsWith("rep_");
+}
+}
 
-    juce::String getTooltip() override
-    {
-        return (isBypassed && isBypassed() ? "Bypassed. Click to turn " : "Click to bypass ")
-             + effectName + (isBypassed && isBypassed() ? " back on." : " (its settings stay as they are).");
-    }
+// --- One control on a page ------------------------------------------------------
 
-    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
-    void mouseExit(const juce::MouseEvent&) override { repaint(); }
-    void mouseDown(const juce::MouseEvent&) override { repaint(); }
-    void mouseUp(const juce::MouseEvent& e) override
+struct DesignPanel::ControlRow
+{
+    const LookControl* control = nullptr; // nullptr: the typeface row.
+    std::unique_ptr<juce::Label> label;
+    std::unique_ptr<NonScrollSlider> slider;
+    std::unique_ptr<juce::ToggleButton> toggle;
+    std::unique_ptr<juce::ComboBox> combo;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sliderAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachment;
+    std::unique_ptr<juce::ParameterAttachment> comboAttachment;
+    int fontValue = 0; // Typeface row: 0-5 built in, 6 custom.
+    LookAdvice::Hint hint;
+    bool hintRepeats = false; // Same hint as the row above: dimmed, text shown once.
+    juce::Rectangle<int> hintBounds;
+    bool showsHint() const { return !hint.isEmpty() && !hintRepeats; }
+
+    juce::String id() const { return control != nullptr ? juce::String(control->id) : juce::String("font_choice"); }
+    LookPage page() const { return control != nullptr ? control->page : LookPage::type; }
+    juce::String section() const { return control != nullptr ? juce::String(control->section) : juce::String("TYPEFACE"); }
+    juce::Component& component() const
     {
-        repaint();
-        if (getLocalBounds().contains(e.getPosition()) && onToggle) onToggle();
+        if (slider) return *slider;
+        if (toggle) return *toggle;
+        return *combo;
     }
 };
 
-class DesignPanel::CreativeRow final : public juce::Button
+// --- A page row on the look stack --------------------------------------------------
+
+class DesignPanel::StackRow final : public juce::Button
 {
 public:
-    CreativeRow(const CreativeItem& source, std::function<bool()> activeState, std::function<bool()> bypassState,
-                std::function<void()> toggleBypass)
-        : juce::Button(source.name), item(source), isActive(std::move(activeState)), isBypassed(std::move(bypassState))
+    StackRow(const LookPageInfo& pageInfo, DesignPanel& panel) : juce::Button(pageInfo.name), info(pageInfo), owner(panel)
     {
-        setTitle(juce::String("Creative effect: ") + source.name);
-        setTooltip(juce::String(source.name) + ": " + source.blurb + ". Click to edit.");
+        setTitle(juce::String("Look stack: ") + info.name);
+        setTooltip(juce::String(info.name) + ": " + info.blurb + ". Click to edit."
+                   + (info.bypassId != nullptr ? " Click the dot to bypass; Alt-click it to solo." : ""));
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        dot.isActive = isActive;
-        dot.isBypassed = isBypassed;
-        dot.effectName = source.name;
-        dot.onToggle = [this, toggle = std::move(toggleBypass)] { toggle(); refresh(); };
-        addAndMakeVisible(dot);
     }
 
-    bool refresh()
-    {
-        const int now = (isActive() ? 1 : 0) + (isBypassed() ? 2 : 0);
-        if (now == state) return false;
-        state = now;
-        repaint();
-        dot.repaint();
-        return true;
-    }
+    const LookPageInfo& info;
+    juce::String badge;
+    bool lit = false, bypassed = false, solo = false;
 
-    void resized() override
-    {
-        // Centred on the dot column the row paints around (see paintButton).
-        dot.setBounds(juce::Rectangle<int>(24, 24).withCentre({ 16, getHeight() / 2 }));
-    }
+    juce::Rectangle<float> dotArea() const { return { 4.0f, 0.0f, 26.0f, (float)getHeight() }; }
 
     void paintButton(juce::Graphics& g, bool over, bool down) override
     {
-        auto bounds = getLocalBounds().toFloat().reduced(1.0f, 3.0f);
+        auto bounds = getLocalBounds().toFloat().reduced(1.0f, 2.5f);
         g.setColour((over ? LyricTheme::elevated : LyricTheme::raised).darker(down ? 0.1f : 0.0f));
         g.fillRoundedRectangle(bounds, 7.0f);
         g.setColour(over ? LyricTheme::accent.withAlpha(0.55f) : LyricTheme::borderSoft);
         g.drawRoundedRectangle(bounds.reduced(0.5f), 7.0f, 1.0f);
-        auto content = bounds.reduced(10.0f, 6.0f);
-        content.removeFromLeft(10.0f); // The bypass dot (a child) sits here.
-        content.removeFromLeft(8.0f);
+        auto content = bounds.reduced(10.0f, 5.0f);
+        content.removeFromLeft(18.0f);
+        const auto centre = dotArea().getCentre();
+        if (info.bypassId != nullptr)
+        {
+            if (dotHover)
+            {
+                g.setColour(LyricTheme::accent.withAlpha(0.22f));
+                g.fillEllipse(juce::Rectangle<float>(18.0f, 18.0f).withCentre(centre));
+            }
+            const auto dot = juce::Rectangle<float>(8.0f, 8.0f).withCentre(centre);
+            if (bypassed)
+            {
+                g.setColour(lit ? LyricTheme::accent.withAlpha(0.8f) : LyricTheme::muted);
+                g.drawEllipse(dot.reduced(0.5f), 1.4f);
+            }
+            else
+            {
+                g.setColour(lit ? LyricTheme::accent : LyricTheme::border);
+                g.fillEllipse(dot);
+            }
+            if (solo)
+            {
+                g.setColour(LyricTheme::accent);
+                g.drawEllipse(juce::Rectangle<float>(15.0f, 15.0f).withCentre(centre), 1.2f);
+            }
+        }
+        else
+        {
+            g.setColour(LyricTheme::subtle);
+            g.fillRoundedRectangle(juce::Rectangle<float>(6.0f, 2.0f).withCentre(centre), 1.0f);
+        }
         const auto chevronArea = content.removeFromRight(14.0f);
         juce::Path chevron;
         const auto c = chevronArea.getCentre();
@@ -112,31 +128,131 @@ public:
         chevron.lineTo(c.x - 2.5f, c.y + 5.0f);
         g.setColour(over ? LyricTheme::text : LyricTheme::muted);
         g.strokePath(chevron, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        const bool bypassed = isBypassed();
         g.setColour(bypassed ? LyricTheme::muted : LyricTheme::text);
         g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
-        g.drawText(item.name + juce::String(bypassed ? "  (bypassed)" : ""),
+        g.drawText(juce::String(info.name) + (bypassed ? "  (bypassed)" : solo ? "  (solo)" : ""),
                    content.removeFromTop(content.getHeight() * 0.5f), juce::Justification::bottomLeft, true);
-        g.setColour(LyricTheme::muted);
+        g.setColour(badge.isNotEmpty() ? LyricTheme::accent : LyricTheme::muted);
         g.setFont(juce::FontOptions(10.5f));
-        g.drawText(item.blurb, content, juce::Justification::topLeft, true);
+        g.drawText(badge.isNotEmpty() ? badge : juce::String(info.blurb), content, juce::Justification::topLeft, true);
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        const bool hover = info.bypassId != nullptr && dotArea().contains(e.position);
+        if (hover != dotHover) { dotHover = hover; repaint(); }
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+    void mouseExit(const juce::MouseEvent& e) override { dotHover = false; juce::Button::mouseExit(e); }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (info.bypassId != nullptr && dotArea().contains(e.position) && !e.mouseWasDraggedSinceMouseDown())
+        {
+            setState(juce::Button::buttonNormal);
+            if (e.mods.isAltDown()) owner.soloPage = owner.soloPage == (int)info.page ? -1 : (int)info.page;
+            else owner.toggleBypass(info);
+            owner.refreshCreativeList();
+            return;
+        }
+        juce::Button::mouseUp(e);
     }
 
 private:
-    const CreativeItem& item;
-    std::function<bool()> isActive, isBypassed;
-    BypassDot dot;
-    int state = -1;
+    DesignPanel& owner;
+    bool dotHover = false;
 };
 
-// "< Creative Effects" link shown above an effect's controls.
+// --- A stage heading on the look stack, with randomise and lock -------------------
+
+class DesignPanel::StageHeader final : public juce::Component
+{
+public:
+    StageHeader(const LookStageInfo& stageInfo, DesignPanel& panel) : info(stageInfo), owner(panel)
+    {
+        dice.setTooltip("Randomise this stage");
+        dice.onClick = [this] { owner.randomise((int)info.stage); };
+        lock.setTooltip("Lock this stage: Randomise and Vary leave it alone");
+        lock.setClickingTogglesState(true);
+        lock.onClick = [this] { owner.setStageLocked(info.stage, lock.getToggleState()); };
+        for (auto* button : { &dice, &lock })
+        {
+            button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+            button->setColour(juce::TextButton::buttonOnColourId, LyricTheme::accent.withAlpha(0.35f));
+            button->setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
+            button->setColour(juce::TextButton::textColourOnId, LyricTheme::text);
+            addAndMakeVisible(button);
+        }
+        setTitle(juce::String("Stage: ") + info.name);
+    }
+
+    const LookStageInfo& info;
+    juce::TextButton dice { "Dice" }, lock { "Lock" };
+
+    void paint(juce::Graphics& g) override
+    {
+        auto area = getLocalBounds().reduced(4, 2);
+        area.removeFromRight(102);
+        g.setColour(LyricTheme::borderSoft);
+        g.drawHorizontalLine(1, 4.0f, (float)getWidth() - 4.0f);
+        g.setColour(LyricTheme::text);
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.drawText(juce::String(info.name).toUpperCase(), area.removeFromTop(20).withTrimmedTop(4),
+                   juce::Justification::centredLeft, true);
+        g.setColour(LyricTheme::muted);
+        g.setFont(juce::FontOptions(10.0f));
+        g.drawFittedText(info.purpose, area, juce::Justification::topLeft, 2, 0.9f);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(4, 8).removeFromRight(98);
+        lock.setBounds(area.removeFromRight(46).withSizeKeepingCentre(46, 24));
+        area.removeFromRight(4);
+        dice.setBounds(area.removeFromRight(46).withSizeKeepingCentre(46, 24));
+    }
+
+private:
+    DesignPanel& owner;
+};
+
+// --- A search result -----------------------------------------------------------------
+
+class DesignPanel::ResultRow final : public juce::Button
+{
+public:
+    ResultRow(juce::String title, juce::String detail, juce::String target, bool isPage)
+        : juce::Button(title), name(std::move(title)), where(std::move(detail)), id(std::move(target)), page(isPage)
+    {
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        setTitle("Search result: " + name);
+    }
+    juce::String name, where, id;
+    bool page;
+
+    void paintButton(juce::Graphics& g, bool over, bool) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(1.0f, 2.0f);
+        g.setColour(over ? LyricTheme::elevated : LyricTheme::raised);
+        g.fillRoundedRectangle(bounds, 6.0f);
+        auto content = bounds.reduced(10.0f, 2.0f);
+        g.setColour(LyricTheme::text);
+        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        g.drawText(name, content.removeFromLeft(content.getWidth() * 0.5f), juce::Justification::centredLeft, true);
+        g.setColour(page ? LyricTheme::accent : LyricTheme::muted);
+        g.setFont(juce::FontOptions(10.5f));
+        g.drawText(where, content, juce::Justification::centredRight, true);
+    }
+};
+
+// --- "< Look stack" link shown above a page's controls -------------------------------
+
 class DesignPanel::BackButton final : public juce::Button
 {
 public:
-    BackButton() : juce::Button("Back to Creative Effects")
+    BackButton() : juce::Button("Back to the look stack")
     {
-        setTitle("Back to Creative Effects");
-        setTooltip("Back to the list of Creative Effects");
+        setTitle("Back to the look stack");
+        setTooltip("Back to every stage of the look");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
     juce::String pageName;
@@ -156,159 +272,90 @@ public:
         arrow.startNewSubPath(c.x + 2.5f, c.y - 5.0f);
         arrow.lineTo(c.x - 2.5f, c.y);
         arrow.lineTo(c.x + 2.5f, c.y + 5.0f);
-        g.setColour(over ? LyricTheme::text : LyricTheme::accent);
+        g.setColour(LyricTheme::accent);
         g.strokePath(arrow, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        content.removeFromLeft(4.0f);
-        g.setFont(juce::FontOptions(11.5f));
-        const juce::String link = "Creative Effects";
-        const float linkWidth = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), link) + 4.0f;
-        g.drawText(link, content.removeFromLeft(linkWidth), juce::Justification::centredLeft, false);
-        g.setColour(LyricTheme::subtle);
-        g.drawText("/", content.removeFromLeft(12.0f), juce::Justification::centred, false);
+        content.removeFromLeft(6.0f);
         g.setColour(LyricTheme::text);
         g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
         g.drawText(pageName, content, juce::Justification::centredLeft, true);
     }
 };
 
+// --- Construction --------------------------------------------------------------------
+
 DesignPanel::DesignPanel()
 {
-    addAndMakeVisible(pageSelector);
-    pageSelector.addItem("Typography", (int)Page::type);
-    pageSelector.addItem("Audio response", (int)Page::react);
-    pageSelector.addItem("Motion", (int)Page::motion);
-    pageSelector.addItem("Scene & light", (int)Page::scene);
-    pageSelector.addItem("Background / Foreground", (int)Page::palette);
-    pageSelector.addItem("Colour grade", (int)Page::grade);
-    pageSelector.addItem("Atmosphere", (int)Page::atmosphere);
-    pageSelector.addSeparator();
-    pageSelector.addItem("Creative Effects", (int)Page::creativeHub);
-    pageSelector.setSelectedId((int)currentPage, juce::dontSendNotification);
-
-    // The Creative Effects landing list. Each effect keeps its own page; the
-    // list shows which ones are active in the current look.
-    creativeItems = {
-        { Page::crt, "CRT texture", "Scanlines, curvature, noise and static", { "scanlines", "warp", "noise", "crt_static", "chromatic" }, "byp_crt" },
-        { Page::watercolor, "Watercolor", "Wet paint that soaks into paper", { "ink_amount" }, "byp_ink" },
-        { Page::cutPaper, "Cut-Paper Stage", "Posed paper cutouts with stop-motion", { "cut_amount" }, "byp_cut" },
-        { Page::prism, "Prism & echo", "Colour split and offset echoes", { "prism_amount", "echo_amount" }, "byp_prism" },
-        { Page::repetition, "Repetition", "Repeated lines evolve each time they return", { "rep_amount" }, "byp_rep" },
-        { Page::melisma, "Melisma", "Held notes stretch the sung word", { "mel_amount" }, "byp_mel" },
-        { Page::beat, "Beat choreography", "Pulse any control on the song's beat", { "beat1_target", "beat2_target", "beat3_target", "beat4_target" }, "byp_beat" },
-        { Page::decode, "Decode", "Letters resolve like a split-flap or a terminal", { "dec_amount" }, "byp_dec" },
-        { Page::ransom, "Ransom & Chaos", "Letters break out into cutout collage type", { "ran_chaos" }, "byp_ran" },
-        { Page::living, "Living Letters", "Tendrils grow from the letters as they hold", { "liv_amount" }, "byp_liv" },
-        { Page::audioViz, "Audio visualization", "Oscilloscope, colour-coded waveform and loudness art", { "sc_amount", "wf_amount", "lu_amount" }, "byp_viz" },
-    };
-    for (const auto& item : creativeItems)
+    addFontRow();
+    // Bypass switches get rows too (never shown) so the stack's dots read
+    // the look being edited, like every other control.
+    for (const auto& control : lookControls)
+        addControl(&control);
+    // The typeface row was added first; move it to just before Size.
     {
-        auto row = std::make_unique<CreativeRow>(item, [this, ids = item.activeIds]
+        auto font = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row->control == nullptr; });
+        auto size = std::find_if(rows.begin(), rows.end(),
+                                 [](const auto& row) { return row->control != nullptr && juce::String(row->control->id) == "text_size"; });
+        if (font != rows.end() && size != rows.end())
         {
-            for (const auto& id : ids)
-                if (std::abs(controlValue(id)) > 0.005f) return true;
-            return false;
-        },
-        [this, id = juce::String(item.bypassId)] { return isBypassed(id); },
-        [this, id = juce::String(item.bypassId)] { toggleBypass(id); });
-        row->onClick = [this, page = item.page] { showPage((int)page); };
-        addChildComponent(row.get());
-        creativeRows.push_back(std::move(row));
+            auto moved = std::move(*font);
+            rows.erase(font);
+            size = std::find_if(rows.begin(), rows.end(),
+                                [](const auto& row) { return row->control != nullptr && juce::String(row->control->id) == "text_size"; });
+            rows.insert(size, std::move(moved));
+        }
+    }
+    for (auto& row : rows) rowById[row->id()] = row.get();
+
+    for (const auto& stage : lookStages)
+    {
+        auto header = std::make_unique<StageHeader>(stage, *this);
+        addChildComponent(*header);
+        stageHeaders.push_back(std::move(header));
+    }
+    for (const auto& info : lookPages)
+    {
+        if (info.page == LookPage::quick) continue; // Its knobs sit right on the stack.
+        auto row = std::make_unique<StackRow>(info, *this);
+        row->onClick = [this, page = info.page] { showPage(pageId(page)); };
+        addChildComponent(*row);
+        stackRows.push_back(std::move(row));
     }
     backButton = std::make_unique<BackButton>();
-    backButton->onClick = [this] { showPage((int)Page::creativeHub); };
-    addChildComponent(backButton.get());
-    pageSelector.setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
-    pageSelector.setColour(juce::ComboBox::textColourId, LyricTheme::text);
-    pageSelector.setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
-    pageSelector.setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
-    pageSelector.setTitle("Design section");
-    pageSelector.setTooltip("Choose which part of the look to edit. All sections affect the same preview.");
-    pageSelector.onChange = [this]
+    backButton->onClick = [this] { showPage(stackPageId); };
+    addChildComponent(*backButton);
+
+    search.setTextToShowWhenEmpty("Search every control...", LyricTheme::muted);
+    search.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+    search.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
+    search.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
+    search.setColour(juce::TextEditor::textColourId, LyricTheme::text);
+    search.setTitle("Search controls");
+    search.setTooltip("Type a control's name (glow, blur, hue...) to find it on any page");
+    search.onTextChange = [this] { rebuildResults(); updateVisibility(); resized(); if (onHeightChanged) onHeightChanged(); };
+    search.onEscapeKey = [this] { search.clear(); rebuildResults(); updateVisibility(); resized(); if (onHeightChanged) onHeightChanged(); };
+    addChildComponent(search);
+
+    for (auto* button : { &randomiseButton, &varyButton, &compareButton })
     {
-        if (const int id = pageSelector.getSelectedId(); id != 0)
-            showPage(id);
-    };
+        button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
+        button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+        addChildComponent(button);
+    }
+    randomiseButton.setTooltip("A new random look for every stage that is not locked (Lock sits on each stage)");
+    randomiseButton.onClick = [this] { randomise(); };
+    varyButton.setTooltip("Nudge the unlocked stages a little: the same idea, slightly different");
+    varyButton.onClick = [this] { vary(); };
+    compareButton.setTooltip("Hold to see the look without this page (hold the \\\\ key anywhere for the same)");
+    compareButton.onStateChange = [this] { setComparing(compareButton.isDown()); };
 
-    // Type
-    addSlider(Page::type, "text_size", "Size", "Lyric type size, scaled to the output frame", "TYPE & SPACING");
-    addSlider(Page::type, "tracking", "Letter width", "Expand or condense the lyric letterforms");
-    addSlider(Page::type, "line_spacing", "Line height", "Wrapped-line spacing as a multiple of the type size");
-    addSlider(Page::type, "text_brightness", "Brightness", "Brightness of the lyric text; 100% is the reference level", "COLOUR");
-    addSlider(Page::type, "opacity", "Opacity", "Overall lyric opacity");
-    addSlider(Page::type, "glow", "Glow", "Audio-reactive text glow; values above 100% intensify the effect", "LIGHT");
-    addSlider(Page::type, "bloom", "Bloom", "Highlight bloom around bright areas");
-    addFontSelector(Page::type, "font_choice", "Typeface");
-
-    // Audio response
-    addSlider(Page::react, "sensitivity", "Intensity", "Overall audio response; 1x is normal sensitivity", "RESPONSE");
-    addSlider(Page::react, "bass_sens", "Bass", "Low-frequency response; 1x is normal sensitivity");
-    addSlider(Page::react, "mid_sens", "Mids", "Mid-frequency response; 1x is normal sensitivity");
-    addSlider(Page::react, "treble_sens", "Treble", "High-frequency response; 1x is normal sensitivity");
     audioRoutes = std::make_unique<AudioRoutesList>([this]
     {
-        return activeAudioRoutes([this](const char* id)
-        {
-            const auto* value = parameters != nullptr ? parameters->getRawParameterValue(id) : nullptr;
-            return value != nullptr ? value->load() : 0.0f;
-        });
+        return activeAudioRoutes([this](const char* id) { return valueOf(id); });
     });
     audioRoutes->onReveal = [this](const juce::String& id) { revealControl(id); };
     addChildComponent(*audioRoutes);
 
-    // Motion
-    addSlider(Page::motion, "shake", "Shake", "Bass-driven camera movement. Adjust its response in Audio response.", "CAMERA");
-    addSlider(Page::motion, "camera_zoom", "Zoom", "Camera magnification; 1x shows the original framing");
-    addSlider(Page::motion, "camera_rotation", "Rotation", "Rotate the camera; 0 degrees is level");
-
-    // CRT texture
-    addSlider(Page::crt, "scanlines", "Scanlines", "CRT scanline intensity", "SCREEN");
-    addSlider(Page::crt, "warp", "Curvature", "CRT screen curvature");
-    addSlider(Page::crt, "chromatic", "RGB split", "Separate the red, green and blue channels at edges");
-    addSlider(Page::crt, "noise", "Noise", "Fine analogue noise", "TEXTURE");
-    addSlider(Page::crt, "crt_static", "Static", "CRT static amount");
-    addSlider(Page::crt, "static_brightness", "Static level", "Static brightness");
-    addSlider(Page::crt, "film_grain", "Film grain", "Cinematic grain texture");
-
-    // Scene and light
-    addSlider(Page::scene, "bg_rotation", "Rotation", "Rotates the backdrop (lyric shadow and light leak) around the frame centre", "BACKGROUND");
-    addSlider(Page::scene, "bg_scale", "Scale", "Magnifies the backdrop (lyric shadow and light leak); 1x is the original scale");
-    addSlider(Page::scene, "bg_blur", "Blur", "Softens the backdrop: blurs the lyric shadow and spreads the light leak");
-    addSlider(Page::scene, "shadow_offset_x", "Horizontal", "Horizontal lyric shadow offset in output pixels", "SHADOW");
-    addSlider(Page::scene, "shadow_offset_y", "Vertical", "Vertical lyric shadow offset in output pixels");
-    addSlider(Page::scene, "shadow_blur", "Softness", "Lyric shadow softness");
-    addSlider(Page::scene, "shadow_brightness", "Brightness", "Lyric shadow brightness");
-    addSlider(Page::scene, "light_leak", "Light leak", "Cinematic light-leak amount", "LIGHT & TINT");
-    addSlider(Page::scene, "light_leak_hue", "Leak hue", "Light-leak colour");
-    addSlider(Page::scene, "color_tint", "Scene tint", "Overall scene colour tint");
-
-    addSlider(Page::palette, "text_hue", "Hue", "Foreground hue, shared by every material. Raise Saturation to see colour.", "FOREGROUND");
-    addSlider(Page::palette, "text_saturation", "Saturation", "Foreground colour intensity. Zero gives black, grey or white, depending on Value.");
-
-    for (const auto& effect : creativeEffectDefinitions)
-    {
-        const auto page = effect.page == CreativeEffectPage::grade ? Page::grade
-                        : effect.page == CreativeEffectPage::prism ? Page::prism
-                        : effect.page == CreativeEffectPage::watercolor ? Page::watercolor
-                        : effect.page == CreativeEffectPage::palette ? Page::palette
-                        : effect.page == CreativeEffectPage::cutPaper ? Page::cutPaper
-                        : effect.page == CreativeEffectPage::combine ? Page::combine
-                        : effect.page == CreativeEffectPage::repetition ? Page::repetition
-                        : effect.page == CreativeEffectPage::melisma ? Page::melisma
-                        : effect.page == CreativeEffectPage::beat ? Page::beat
-                        : effect.page == CreativeEffectPage::decode ? Page::decode
-                        : effect.page == CreativeEffectPage::ransom ? Page::ransom
-                        : effect.page == CreativeEffectPage::living ? Page::living
-                        : effect.page == CreativeEffectPage::audioViz ? Page::audioViz
-                        : effect.page == CreativeEffectPage::typography ? Page::type : Page::atmosphere;
-        // Retired controls are hidden; bypass switches live on the list's dots.
-        if (LookModifiers::retired(effect.id) || juce::String(effect.id).startsWith("byp_")) continue;
-        if (effect.unit == CreativeEffectUnit::choice || effect.unit == CreativeEffectUnit::toggle)
-            addChoice(page, effect);
-        else
-            addSlider(page, effect.id, effect.name, effect.tooltip, effect.section);
-    }
-
-    updatePageVisibility();
+    updateVisibility();
 }
 
 DesignPanel::~DesignPanel()
@@ -316,103 +363,550 @@ DesignPanel::~DesignPanel()
     detachFromParameters();
 }
 
+void DesignPanel::addFontRow()
+{
+    auto row = std::make_unique<ControlRow>();
+    row->label = std::make_unique<juce::Label>();
+    row->label->setText("Typeface", juce::dontSendNotification);
+    row->combo = std::make_unique<juce::ComboBox>();
+    for (const auto* name : { "Default Sans", "Courier", "Typewriter", "Monaco", "Impact", "Georgia", "Custom font" })
+        row->combo->addItem(name, row->combo->getNumItems() + 1);
+    row->combo->addSeparator();
+    row->combo->addItem("Choose font file...", 8);
+    row->combo->setTitle("Lyric typeface");
+    row->combo->setTooltip("Choose a built-in typeface, or use Choose font file to load or replace a custom font.");
+    row->combo->onChange = [this, fontRow = row.get()]
+    {
+        auto* combo = fontRow->combo.get();
+        const int selectedId = combo->getSelectedId();
+        if (selectedId != 7 && selectedId != 8)
+        {
+            if (selectedId >= 1 && selectedId <= 6 && fontRow->comboAttachment != nullptr)
+                fontRow->comboAttachment->setValueAsCompleteGesture((float)(selectedId - 1));
+            return;
+        }
+        // The chooser is an action, not a value: restore the current item.
+        combo->setSelectedId(fontRow->fontValue >= 6 ? 7 : fontRow->fontValue + 1, juce::dontSendNotification);
+        if (!onCustomFontSelected || fontRow->comboAttachment == nullptr) return;
+        auto chooser = std::make_shared<juce::FileChooser>(
+            "Choose a font", juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.ttf;*.otf");
+        juce::Component::SafePointer<DesignPanel> safeThis(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [chooser, safeThis, fontRow](const juce::FileChooser& fc)
+            {
+                const auto file = fc.getResult();
+                if (safeThis == nullptr || !file.existsAsFile() || !safeThis->onCustomFontSelected
+                    || fontRow->comboAttachment == nullptr)
+                    return;
+                safeThis->onCustomFontSelected(file);
+                if (safeThis == nullptr || fontRow->comboAttachment == nullptr) return;
+                fontRow->comboAttachment->setValueAsCompleteGesture(6.0f);
+                fontRow->combo->setSelectedId(7, juce::dontSendNotification);
+            });
+    };
+    rows.push_back(std::move(row));
+}
+
+void DesignPanel::addControl(const LookControl* control)
+{
+    auto row = std::make_unique<ControlRow>();
+    row->control = control;
+    row->label = std::make_unique<juce::Label>();
+    row->label->setText(control->name, juce::dontSendNotification);
+    row->label->setTooltip(control->tooltip);
+    const juce::String id = control->id;
+    if (control->unit == ControlUnit::toggle)
+    {
+        row->toggle = std::make_unique<juce::ToggleButton>(control->name);
+        row->toggle->setTitle(control->name);
+        row->toggle->setButtonText("On");
+        row->toggle->setTooltip(control->tooltip);
+        row->toggle->setColour(juce::ToggleButton::textColourId, LyricTheme::muted);
+        row->toggle->setColour(juce::ToggleButton::tickColourId, LyricTheme::accent);
+        row->toggle->setColour(juce::ToggleButton::tickDisabledColourId, LyricTheme::subtle);
+    }
+    else if (control->unit == ControlUnit::choice)
+    {
+        row->combo = std::make_unique<juce::ComboBox>();
+        row->combo->setTitle(control->name);
+        row->combo->setTooltip(control->tooltip);
+        if (juce::String(control->choices) == "@targets")
+        {
+            // Modulation targets, grouped by page (item ID = target index + 1).
+            const auto& targets = LookModifiers::targets();
+            row->combo->addItem(targets[0].name, 1);
+            std::map<int, juce::PopupMenu> byPage;
+            std::vector<int> order;
+            for (size_t i = 1; i < targets.size(); ++i)
+            {
+                const int page = (int)targets[i].control->page;
+                if (byPage.find(page) == byPage.end()) order.push_back(page);
+                byPage[page].addItem((int)i + 1, targets[i].control->name);
+            }
+            for (int page : order)
+                row->combo->getRootMenu()->addSubMenu(pageInfo((LookPage)page).name, byPage[page]);
+        }
+        else
+        {
+            const auto labels = juce::StringArray::fromTokens(control->choices != nullptr ? control->choices : "", "|", "");
+            for (int i = 0; i < labels.size(); ++i)
+                row->combo->addItem(labels[i], i + 1);
+        }
+    }
+    else
+    {
+        row->slider = std::make_unique<NonScrollSlider>();
+        row->slider->setTitle(control->name);
+        row->slider->setDescription(control->tooltip);
+        row->slider->setTooltip(control->tooltip);
+        row->slider->getProperties().set("hueTrack", isHueControl(id));
+        row->slider->setSliderStyle(juce::Slider::LinearHorizontal);
+        row->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 23);
+        row->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
+        row->slider->setColour(juce::Slider::thumbColourId, LyricTheme::text);
+        row->slider->setColour(juce::Slider::textBoxTextColourId, LyricTheme::text);
+        row->slider->setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::raised);
+        row->slider->setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
+        row->slider->onContextMenu = [this, control] { showControlMenu(*control); };
+        if (control->page == LookPage::colour)
+            row->slider->onValueChange = [this] { repaint(); };
+    }
+    rows.push_back(std::move(row));
+}
+
+// --- Parameters -------------------------------------------------------------------------
+
+void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
+{
+    parameters = &apvts;
+    for (auto& row : rows)
+    {
+        auto* parameter = apvts.getParameter(row->id());
+        if (parameter == nullptr) continue;
+        auto& label = *row->label;
+        label.setJustificationType(juce::Justification::centredLeft);
+        label.setFont(juce::FontOptions(11.5f));
+        label.setColour(juce::Label::textColourId, labelColour);
+        label.setInterceptsMouseClicks(true, false);
+        label.addMouseListener(this, false);
+        addChildComponent(label);
+        if (row->control == nullptr)
+        {
+            row->combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
+            row->combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
+            row->combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
+            row->combo->setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
+            addChildComponent(*row->combo);
+            row->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
+                [fontRow = row.get()](float value)
+                {
+                    fontRow->fontValue = juce::jlimit(0, 6, juce::roundToInt(value));
+                    // Parameter restores and host automation must never launch a chooser.
+                    fontRow->combo->setSelectedId(fontRow->fontValue >= 6 ? 7 : fontRow->fontValue + 1,
+                                                  juce::dontSendNotification);
+                }, apvts.undoManager);
+            row->comboAttachment->sendInitialUpdate();
+            continue;
+        }
+        const auto& control = *row->control;
+        if (row->slider)
+        {
+            addChildComponent(*row->slider);
+            row->slider->setDoubleClickReturnValue(true, parameter->convertFrom0to1(parameter->getDefaultValue()));
+            row->sliderAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+                apvts, row->id(), *row->slider);
+            row->slider->textFromValueFunction = [&control](double value) { return formatValue(control, value); };
+            row->slider->valueFromTextFunction = [&control](const juce::String& text)
+            {
+                return text.getDoubleValue() / (control.unit == ControlUnit::percent ? 100.0 : 1.0);
+            };
+            row->slider->updateText();
+        }
+        else if (row->toggle)
+        {
+            addChildComponent(*row->toggle);
+            row->toggleAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+                apvts, row->id(), *row->toggle);
+        }
+        else
+        {
+            auto* combo = row->combo.get();
+            combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
+            combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
+            combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
+            combo->setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
+            addChildComponent(*combo);
+            row->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
+                [combo](float value) { combo->setSelectedId(juce::roundToInt(value) + 1, juce::dontSendNotification); },
+                apvts.undoManager);
+            combo->onChange = [attachment = row->comboAttachment.get(), combo]
+            {
+                if (combo->getSelectedId() > 0)
+                    attachment->setValueAsCompleteGesture((float)(combo->getSelectedId() - 1));
+            };
+            row->comboAttachment->sendInitialUpdate();
+        }
+    }
+    updateVisibility();
+    updateHints(false);
+}
+
+void DesignPanel::detachFromParameters()
+{
+    for (auto& row : rows)
+    {
+        if (row->combo && row->control != nullptr) row->combo->onChange = nullptr;
+        row->sliderAttachment.reset();
+        row->toggleAttachment.reset();
+        row->comboAttachment.reset();
+    }
+}
+
+void DesignPanel::showValues(const std::function<float(const juce::String&)>& valueFor)
+{
+    for (auto& row : rows)
+    {
+        const float value = valueFor(row->id());
+        if (!std::isfinite(value)) continue;
+        if (row->control == nullptr)
+        {
+            row->fontValue = juce::jlimit(0, 6, juce::roundToInt(value));
+            row->combo->setSelectedId(row->fontValue >= 6 ? 7 : row->fontValue + 1, juce::dontSendNotification);
+        }
+        else if (row->slider) row->slider->setValue(value, juce::dontSendNotification);
+        else if (row->toggle) row->toggle->setToggleState(value >= 0.5f, juce::dontSendNotification);
+        else row->combo->setSelectedId(juce::roundToInt(value) + 1, juce::dontSendNotification);
+    }
+    refreshCreativeList();
+    repaint();
+}
+
+DesignPanel::ControlRow* DesignPanel::rowFor(const juce::String& id) const
+{
+    const auto found = rowById.find(id);
+    return found != rowById.end() ? found->second : nullptr;
+}
+
+float DesignPanel::valueOf(const juce::String& id) const
+{
+    if (const auto* row = rowFor(id))
+    {
+        if (row->control == nullptr) return (float)row->fontValue;
+        if (row->slider) return (float)row->slider->getValue();
+        if (row->toggle) return row->toggle->getToggleState() ? 1.0f : 0.0f;
+        return (float)juce::jmax(0, row->combo->getSelectedId() - 1);
+    }
+    if (parameters != nullptr)
+        if (const auto* value = parameters->getRawParameterValue(id)) return value->load();
+    return 0.0f;
+}
+
+void DesignPanel::setControl(const juce::String& id, float value)
+{
+    if (parameters == nullptr) return;
+    if (auto* parameter = parameters->getParameter(id))
+    {
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+        parameter->endChangeGesture();
+    }
+}
+
+void DesignPanel::toggleBypass(const LookPageInfo& info)
+{
+    if (info.bypassId != nullptr)
+        setControl(info.bypassId, valueOf(info.bypassId) >= 0.5f ? 0.0f : 1.0f);
+}
+
+// --- Pages and visibility -----------------------------------------------------------------
+
+int DesignPanel::getPageId() const { return currentPage; }
+
+void DesignPanel::showPage(int id)
+{
+    currentPage = id == stackPageId ? stackPageId : juce::jlimit(1, (int)LookPage::repetition + 1, id);
+    if (!onStack())
+        backButton->pageName = pageInfo(page()).name;
+    comparing = false;
+    updateHints(false);
+    updateVisibility();
+    setSize(getWidth(), getContentHeight());
+    resized();
+    repaint();
+    if (onLayoutChanged) onLayoutChanged();
+}
+
+bool DesignPanel::rowVisible(const ControlRow& row) const
+{
+    if (row.control != nullptr && row.control->hidden) return false;
+    if (onStack()) return search.getText().isEmpty() && row.page() == LookPage::quick;
+    return row.page() == page();
+}
+
+void DesignPanel::updateVisibility()
+{
+    const bool searching = onStack() && search.getText().isNotEmpty();
+    search.setVisible(onStack());
+    randomiseButton.setVisible(onStack() && !searching);
+    varyButton.setVisible(onStack() && !searching);
+    for (auto& header : stageHeaders) header->setVisible(onStack() && !searching);
+    for (auto& row : stackRows) row->setVisible(onStack() && !searching);
+    for (auto& result : results) result->setVisible(searching);
+    backButton->setVisible(!onStack());
+    compareButton.setVisible(!onStack() && page() != LookPage::type && page() != LookPage::colour);
+    audioRoutes->setVisible(!onStack() && page() == LookPage::audio);
+    if (audioRoutes->isVisible()) audioRoutes->refresh();
+    for (auto& row : rows)
+    {
+        const bool visible = rowVisible(*row) && parameters != nullptr;
+        row->label->setVisible(visible);
+        row->component().setVisible(visible);
+    }
+}
+
+void DesignPanel::rebuildResults()
+{
+    // A result's click rebuilds the list: delete the old rows afterwards.
+    for (auto& result : results)
+    {
+        removeChildComponent(result.get());
+        staleResults.push_back(std::move(result));
+    }
+    results.clear();
+    if (!staleResults.empty())
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<DesignPanel>(this)]
+        {
+            if (safe != nullptr) safe->staleResults.clear();
+        });
+    const auto query = search.getText().trim().toLowerCase();
+    if (query.isEmpty()) return;
+    for (const auto& info : lookPages)
+        if (juce::String(info.name).toLowerCase().contains(query) || juce::String(info.blurb).toLowerCase().contains(query))
+        {
+            auto result = std::make_unique<ResultRow>(info.name, "Page in " + juce::String(stageInfo(info.stage).name),
+                                                      juce::String(pageId(info.page)), true);
+            result->onClick = [this, id = pageId(info.page)] { search.clear(); rebuildResults(); showPage(id); };
+            addAndMakeVisible(*result);
+            results.push_back(std::move(result));
+        }
+    for (const auto& control : lookControls)
+    {
+        if (control.hidden || results.size() >= 40) continue;
+        const bool nameMatch = juce::String(control.name).toLowerCase().contains(query)
+                            || juce::String(control.id).replaceCharacter('_', ' ').contains(query);
+        const bool textMatch = juce::String(control.tooltip).toLowerCase().contains(query)
+                            || juce::String(control.section).toLowerCase().contains(query);
+        if (!nameMatch && !textMatch) continue;
+        auto result = std::make_unique<ResultRow>(control.name, pageInfo(control.page).name, control.id, false);
+        result->onClick = [this, id = juce::String(control.id)] { search.clear(); rebuildResults(); revealControl(id); };
+        addAndMakeVisible(*result);
+        // Name matches first.
+        if (nameMatch)
+        {
+            auto position = std::find_if(results.begin(), results.end(), [](const auto& r) { return !r->page; });
+            while (position != results.end() && juce::String((*position)->name).toLowerCase().contains(query)) ++position;
+            results.insert(position, std::move(result));
+        }
+        else results.push_back(std::move(result));
+    }
+    if (results.empty())
+    {
+        auto none = std::make_unique<ResultRow>("No control matches", "try glow, blur, hue, size...", juce::String(), false);
+        none->setEnabled(false);
+        addAndMakeVisible(*none);
+        results.push_back(std::move(none));
+    }
+}
+
+// --- Layout -----------------------------------------------------------------------------------
+
+int DesignPanel::walk(const Layout& layout) const
+{
+    int y = padding;
+    const int width = getWidth();
+    const auto full = [&](int height) { return juce::Rectangle<int>(0, y, width, height); };
+    if (onStack())
+    {
+        if (layout.search) layout.search(full(searchHeight).reduced(8, 0));
+        y += searchHeight + 6;
+        if (search.getText().isNotEmpty())
+        {
+            for (const auto& result : results)
+            {
+                if (layout.result) layout.result(*result, full(resultHeight).reduced(8, 0));
+                y += resultHeight;
+            }
+            return y + padding;
+        }
+        if (layout.buttons) layout.buttons(full(buttonRowHeight).reduced(8, 0));
+        y += buttonRowHeight + 4;
+        for (const auto& header : stageHeaders)
+        {
+            if (layout.stage) layout.stage(*header, full(stageHeight).reduced(4, 0));
+            y += stageHeight;
+            if (header->info.stage == LookStage::quick)
+            {
+                for (const auto& row : rows)
+                    if (row->page() == LookPage::quick)
+                    {
+                        if (layout.control) layout.control(*row, full(rowHeight + (row->showsHint() ? hintHeight : 0)), {});
+                        y += rowHeight + (row->showsHint() ? hintHeight : 0);
+                    }
+                continue;
+            }
+            for (const auto& row : stackRows)
+                if (row->info.stage == header->info.stage)
+                {
+                    if (layout.stackRow) layout.stackRow(*row, full(stackRowHeight).reduced(8, 0));
+                    y += stackRowHeight;
+                }
+        }
+        return y + padding;
+    }
+
+    if (layout.header) layout.header(full(backRowHeight).reduced(4, 0));
+    y += backRowHeight;
+    if (layout.description) layout.description(full(descriptionHeight).reduced(9, 0));
+    y += descriptionHeight;
+    if (page() == LookPage::colour)
+    {
+        if (layout.contrast) layout.contrast(full(contrastHeight).reduced(9, 2));
+        y += contrastHeight;
+    }
+    for (const auto& row : rows)
+    {
+        if (row->page() != page()) continue;
+        const auto section = row->section();
+        if (section.isNotEmpty()) y += sectionHeight;
+        const int height = rowHeight + (row->showsHint() ? hintHeight : 0);
+        if (layout.control) layout.control(*row, full(height), section);
+        y += height;
+    }
+    if (page() == LookPage::audio)
+    {
+        y += sectionHeight;
+        if (layout.routes) layout.routes(full(audioRoutesHeight).reduced(8, 0));
+        y += audioRoutesHeight + 8;
+    }
+    return y + padding;
+}
+
+int DesignPanel::getContentHeight() const
+{
+    return walk({});
+}
+
+void DesignPanel::resized()
+{
+    const int labelWidth = juce::jlimit(80, 96, getWidth() / 3);
+    Layout layout;
+    layout.search = [this](juce::Rectangle<int> r) { search.setBounds(r); };
+    layout.result = [](ResultRow& row, juce::Rectangle<int> r) { row.setBounds(r); };
+    layout.buttons = [this](juce::Rectangle<int> r)
+    {
+        randomiseButton.setBounds(r.removeFromLeft(r.getWidth() / 2 - 3));
+        r.removeFromLeft(6);
+        varyButton.setBounds(r);
+    };
+    layout.stage = [](StageHeader& header, juce::Rectangle<int> r) { header.setBounds(r); };
+    layout.stackRow = [](StackRow& row, juce::Rectangle<int> r) { row.setBounds(r); };
+    layout.header = [this](juce::Rectangle<int> r)
+    {
+        if (compareButton.isVisible())
+        {
+            compareButton.setBounds(r.removeFromRight(98).reduced(0, 5));
+            r.removeFromRight(4);
+        }
+        backButton->setBounds(r);
+    };
+    layout.routes = [this](juce::Rectangle<int> r) { audioRoutes->setBounds(r); };
+    layout.control = [labelWidth](ControlRow& row, juce::Rectangle<int> r, const juce::String&)
+    {
+        row.label->setBounds(9, r.getY() + 6, labelWidth, 27);
+        row.component().setBounds(labelWidth + 14, r.getY() + 5, juce::jmax(40, r.getWidth() - labelWidth - 23), 30);
+        row.hintBounds = !row.showsHint() ? juce::Rectangle<int>()
+                                            : juce::Rectangle<int>(9, r.getY() + rowHeight - 4, r.getWidth() - 18, hintHeight);
+    };
+    walk(layout);
+}
+
 void DesignPanel::paint(juce::Graphics& g)
 {
     g.fillAll(LyricTheme::panel);
-
-    const int backHeight = isCreativePage(currentPage) ? backRowHeight : 0;
-    const int descriptionY = topPadding + selectorHeight + backHeight + 7;
-    g.setColour(LyricTheme::muted);
-    g.setFont(juce::FontOptions(11.5f));
-    g.drawFittedText(getPageDescription(), 9, descriptionY, getWidth() - 18,
-                     descriptionHeight - 8, juce::Justification::topLeft, 2, 0.9f);
-
-    int y = topPadding + selectorHeight + backHeight + descriptionHeight;
-    const auto paletteValue = [this](const char* id)
+    Layout layout;
+    layout.description = [this, &g](juce::Rectangle<int> r)
     {
-        for (const auto& entry : sliders)
-            if (entry->paramId == id) return (float)entry->slider->getValue();
-        return 0.0f;
+        const auto& info = pageInfo(page());
+        g.setColour(LyricTheme::muted);
+        g.setFont(juce::FontOptions(11.0f));
+        g.drawFittedText(juce::String(info.blurb) + ".", r.removeFromTop(16), juce::Justification::centredLeft, 1, 0.9f);
+        g.setColour(LyricTheme::accent.withAlpha(0.85f));
+        g.setFont(juce::FontOptions(10.5f));
+        g.drawFittedText(info.tryThis, r, juce::Justification::topLeft, 2, 0.9f);
     };
-    forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
+    layout.contrast = [this, &g](juce::Rectangle<int> r)
+    {
+        const auto contrast = LookAdvice::contrastOf([this](const juce::String& id) { return valueOf(id); });
+        const bool guard = valueOf("contrast_guard") >= 0.5f;
+        g.setColour(LyricTheme::raised);
+        g.fillRoundedRectangle(r.toFloat(), 5.0f);
+        const bool readable = contrast.shown >= 2.95f;
+        g.setColour(readable ? LyricTheme::accent : LyricTheme::danger);
+        g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre({ (float)r.getX() + 11.0f, (float)r.getCentreY() }));
+        g.setColour(LyricTheme::text);
+        g.setFont(juce::FontOptions(11.0f));
+        juce::String text = "Contrast " + juce::String(contrast.asSet, 1) + ":1";
+        if (guard && contrast.adjusted())
+            text += "  ->  shown at " + juce::String(contrast.shown, 1) + ":1 (kept readable)";
+        else
+            text += contrast.asSet >= 4.5f ? "  (easy to read)" : contrast.asSet >= 3.0f ? "  (readable)" : "  (hard to read)";
+        g.drawText(text, r.withTrimmedLeft(22), juce::Justification::centredLeft, true);
+    };
+    layout.control = [&g, this](ControlRow& row, juce::Rectangle<int> r, const juce::String& section)
     {
         if (section.isNotEmpty())
         {
+            const int y = r.getY() - sectionHeight;
             g.setColour(LyricTheme::borderSoft);
             g.drawHorizontalLine(y + 1, 9.0f, (float)getWidth() - 9.0f);
             g.setColour(LyricTheme::subtle);
             g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-            g.drawText(section, 9, y + 5, getWidth() - 18, sectionHeight - 6,
-                       juce::Justification::centredLeft);
-            if (currentPage == Page::palette)
+            g.drawText(section, 9, y + 5, getWidth() - 18, sectionHeight - 6, juce::Justification::centredLeft);
+            if (page() == LookPage::colour && (section == "FOREGROUND" || section == "BACKGROUND"))
             {
                 const bool background = section == "BACKGROUND";
                 const auto colour = juce::Colour::fromHSV(
-                    paletteValue(background ? "background_hue" : "text_hue") / 360.0f,
-                    paletteValue(background ? "background_saturation" : "text_saturation"),
-                    paletteValue(background ? "background_value" : "foreground_value"), 1.0f);
+                    valueOf(background ? "background_hue" : "text_hue") / 360.0f,
+                    valueOf(background ? "background_saturation" : "text_saturation"),
+                    valueOf(background ? "background_value" : "foreground_value"), 1.0f);
                 const juce::Rectangle<float> swatch((float)getWidth() - 100.0f, (float)y + 7, 20, 11);
                 g.setColour(colour); g.fillRoundedRectangle(swatch, 2.0f);
                 g.setColour(LyricTheme::border); g.drawRoundedRectangle(swatch, 2.0f, 1.0f);
                 g.setColour(LyricTheme::muted);
-                g.drawText("#" + colour.toDisplayString(false), getWidth() - 74, y + 4, 66, 17,
-                           juce::Justification::centredRight);
+                g.drawText("#" + colour.toDisplayString(false), getWidth() - 74, y + 4, 66, 17, juce::Justification::centredRight);
             }
-            y += sectionHeight;
         }
-        y += rowHeight;
-    });
-    if (currentPage == Page::react)
+        if (row.showsHint())
+        {
+            const auto area = row.hintBounds.toFloat();
+            g.setColour(LyricTheme::muted);
+            g.setFont(juce::FontOptions(10.0f));
+            juce::String text = row.hint.text;
+            if (row.hint.fixId.isNotEmpty()) text += "  -  " + row.hint.fixLabel;
+            g.setColour(row.hint.fixId.isNotEmpty() ? LyricTheme::accent.withAlpha(0.9f) : LyricTheme::muted);
+            g.drawText(text, area, juce::Justification::centredLeft, true);
+        }
+    };
+    walk(layout);
+
+    if (!onStack() && page() == LookPage::audio)
     {
-        g.setColour(LyricTheme::borderSoft);
-        g.drawHorizontalLine(y + 1, 9.0f, (float)getWidth() - 9.0f);
+        const auto r = audioRoutes->getBounds();
         g.setColour(LyricTheme::subtle);
         g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        g.drawText("MOVED BY AUDIO (CLICK TO FIND)", 9, y + 5, getWidth() - 18, sectionHeight - 6,
+        g.drawText("MOVED BY AUDIO (CLICK TO FIND)", 9, r.getY() - sectionHeight + 5, getWidth() - 18, sectionHeight - 6,
                    juce::Justification::centredLeft);
     }
-}
-
-juce::Rectangle<int> DesignPanel::controlBounds(const juce::String& paramId) const
-{
-    for (const auto& entry : sliders)
-        if (entry->paramId == paramId && entry->slider->isVisible())
-            return entry->labelComponent->getBounds().getUnion(entry->slider->getBounds());
-    for (const auto& entry : choices)
-        if (entry->paramId == paramId && entry->control().isVisible())
-            return entry->labelComponent->getBounds().getUnion(entry->control().getBounds());
-    return {};
-}
-
-void DesignPanel::revealControl(const juce::String& paramId)
-{
-    auto page = Page::type;
-    bool found = false;
-    for (const auto& entry : sliders)
-        if (!found && entry->paramId == paramId) { page = entry->page; found = true; }
-    for (const auto& entry : choices)
-        if (!found && entry->paramId == paramId) { page = entry->page; found = true; }
-    if (!found) return;
-    showPage((int)page);
-    highlightedControl = paramId;
-    highlightStart = juce::Time::getMillisecondCounterHiRes() / 1000.0;
-    startTimerHz(30);
-    // Bring the control into view inside the Design panel's scroller.
-    const auto bounds = controlBounds(paramId);
-    if (auto* viewport = findParentComponentOfClass<juce::Viewport>(); viewport != nullptr && !bounds.isEmpty())
-        viewport->setViewPosition(0, juce::jmax(0, bounds.getCentreY() - viewport->getViewHeight() / 2));
-    repaint();
-}
-
-void DesignPanel::timerCallback()
-{
-    const double age = juce::Time::getMillisecondCounterHiRes() / 1000.0 - highlightStart;
-    if (highlightedControl.isEmpty() || age > highlightSeconds)
-    {
-        highlightedControl.clear();
-        stopTimer();
-    }
-    repaint();
 }
 
 void DesignPanel::paintOverChildren(juce::Graphics& g)
@@ -432,521 +926,285 @@ void DesignPanel::paintOverChildren(juce::Graphics& g)
     g.drawRoundedRectangle(box, 6.0f, 2.0f);
 }
 
-int DesignPanel::audioRoutesTop() const
-{
-    int y = topPadding + selectorHeight + descriptionHeight;
-    forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
-    {
-        y += rowHeight + (section.isNotEmpty() ? sectionHeight : 0);
-    });
-    return y + sectionHeight;
-}
-
-void DesignPanel::resized()
-{
-    auto bounds = getLocalBounds();
-    pageSelector.setBounds(8, topPadding, bounds.getWidth() - 16, selectorHeight);
-    const bool inEffect = isCreativePage(currentPage);
-    const int backHeight = inEffect ? backRowHeight : 0;
-    if (inEffect)
-        backButton->setBounds(4, topPadding + selectorHeight + 4, bounds.getWidth() - 8, backRowHeight - 4);
-
-    int y = topPadding + selectorHeight + backHeight + descriptionHeight;
-    if (currentPage == Page::creativeHub)
-        for (auto& row : creativeRows)
-        {
-            row->setBounds(8, y, bounds.getWidth() - 16, creativeRowHeight);
-            y += creativeRowHeight;
-        }
-    const int labelWidth = juce::jlimit(80, 96, bounds.getWidth() / 3);
-    forEachVisibleControl([&](juce::Label& label, juce::Component& control, const juce::String& section)
-    {
-        if (section.isNotEmpty())
-            y += sectionHeight;
-        label.setBounds(9, y + 6, labelWidth, 27);
-        control.setBounds(labelWidth + 14, y + 5,
-                          juce::jmax(40, bounds.getWidth() - labelWidth - 23), 30);
-        y += rowHeight;
-    });
-    if (audioRoutes != nullptr)
-        audioRoutes->setBounds(8, audioRoutesTop(), bounds.getWidth() - 16, audioRoutesHeight);
-}
-
-int DesignPanel::getContentHeight() const
-{
-    int height = topPadding + selectorHeight + descriptionHeight + 8
-               + (isCreativePage(currentPage) ? backRowHeight : 0)
-               + (currentPage == Page::creativeHub ? creativeRowHeight * (int)creativeRows.size() : 0);
-    forEachVisibleControl([&](juce::Label&, juce::Component&, const juce::String& section)
-    {
-        height += rowHeight + (section.isNotEmpty() ? sectionHeight : 0);
-    });
-    if (currentPage == Page::react)
-        height += sectionHeight + audioRoutesHeight + 8;
-    return height;
-}
-
-void DesignPanel::addSlider(Page page, const juce::String& paramId,
-                                  const juce::String& label, const juce::String& tooltip,
-                                  const juce::String& sectionHeading)
-{
-    auto entry = std::make_unique<SliderEntry>();
-    entry->page = page;
-    entry->paramId = paramId;
-    entry->label = label;
-    entry->tooltip = tooltip;
-    entry->sectionHeading = sectionHeading;
-
-    entry->labelComponent = std::make_unique<juce::Label>();
-    entry->labelComponent->setText(label, juce::dontSendNotification);
-    entry->labelComponent->setJustificationType(juce::Justification::centredLeft);
-    entry->labelComponent->setFont(juce::FontOptions(11.5f));
-    entry->labelComponent->setColour(juce::Label::textColourId, LyricTheme::text.withAlpha(0.82f));
-    entry->labelComponent->setTooltip(tooltip);
-
-    entry->slider = std::make_unique<NonScrollSlider>();
-    entry->slider->setTitle(label);
-    entry->slider->setDescription(tooltip);
-    entry->slider->getProperties().set("hueTrack", paramId == "text_hue" || paramId == "light_leak_hue"
-                                                  || paramId == "gradient_hue"
-                                                  || paramId == "ink_hue" || paramId == "ink_accent_hue"
-                                                  || paramId == "background_hue");
-    entry->slider->setSliderStyle(juce::Slider::LinearHorizontal);
-    entry->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 23);
-    entry->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
-    entry->slider->setColour(juce::Slider::thumbColourId, LyricTheme::text);
-    entry->slider->setColour(juce::Slider::textBoxTextColourId, LyricTheme::text);
-    entry->slider->setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::raised);
-    entry->slider->setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
-    entry->slider->setTooltip(tooltip);
-    if (page == Page::palette)
-        entry->slider->onValueChange = [this] { repaint(); };
-
-    addAndMakeVisible(entry->labelComponent.get());
-    addAndMakeVisible(entry->slider.get());
-    rowOrder.push_back({ false, sliders.size() });
-    sliders.push_back(std::move(entry));
-}
-
-void DesignPanel::addChoice(Page page, const CreativeEffectDefinition& effect)
-{
-    auto entry = std::make_unique<ChoiceEntry>();
-    entry->page = page;
-    entry->paramId = effect.id;
-    entry->sectionHeading = effect.section;
-    entry->isToggle = effect.unit == CreativeEffectUnit::toggle;
-    entry->labelComponent = std::make_unique<juce::Label>();
-    entry->labelComponent->setText(effect.name, juce::dontSendNotification);
-    entry->labelComponent->setJustificationType(juce::Justification::centredLeft);
-    entry->labelComponent->setFont(juce::FontOptions(11.5f));
-    entry->labelComponent->setColour(juce::Label::textColourId, LyricTheme::text.withAlpha(0.82f));
-    entry->labelComponent->setTooltip(effect.tooltip);
-    if (entry->isToggle)
-    {
-        entry->toggle = std::make_unique<juce::ToggleButton>(effect.name);
-        entry->toggle->setTitle(effect.name);
-        entry->toggle->setButtonText("On");
-        entry->toggle->setTooltip(effect.tooltip);
-        entry->toggle->setColour(juce::ToggleButton::textColourId, LyricTheme::muted);
-        entry->toggle->setColour(juce::ToggleButton::tickColourId, LyricTheme::accent);
-        entry->toggle->setColour(juce::ToggleButton::tickDisabledColourId, LyricTheme::subtle);
-    }
-    else
-    {
-        entry->combo = std::make_unique<juce::ComboBox>();
-        entry->combo->setTitle(effect.name);
-        entry->combo->setTooltip(effect.tooltip);
-        juce::StringArray labels;
-        if (juce::String(effect.choices) == "@targets")
-            // Retired targets keep their index (saved projects store it) but
-            // are no longer offered.
-            for (const auto& target : LookModifiers::targets())
-                labels.add(LookModifiers::retired(target.id) ? juce::String() : target.name);
-        else
-            labels.addTokens(effect.choices != nullptr ? effect.choices : "", "|", "");
-        for (int i = 0; i < labels.size(); ++i)
-            if (labels[i].isNotEmpty() || i == 0)
-                entry->combo->addItem(labels[i], i + 1);
-        entry->combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
-        entry->combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
-        entry->combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
-        entry->combo->setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
-    }
-    addAndMakeVisible(entry->labelComponent.get());
-    addAndMakeVisible(entry->control());
-    rowOrder.push_back({ true, choices.size() });
-    choices.push_back(std::move(entry));
-}
-
-void DesignPanel::addFontSelector(Page page, const juce::String& paramId,
-                                        const juce::String& label)
-{
-    auto entry = std::make_unique<FontEntry>();
-    entry->page = page;
-    entry->paramId = paramId;
-    entry->label = label;
-
-    entry->labelComponent = std::make_unique<juce::Label>();
-    entry->labelComponent->setText(label, juce::dontSendNotification);
-    entry->labelComponent->setJustificationType(juce::Justification::centredLeft);
-    entry->labelComponent->setFont(juce::FontOptions(11.5f));
-    entry->labelComponent->setColour(juce::Label::textColourId, LyricTheme::text.withAlpha(0.82f));
-
-    entry->combo = std::make_unique<juce::ComboBox>();
-    entry->combo->addItem("Default Sans", 1);
-    entry->combo->addItem("Courier", 2);
-    entry->combo->addItem("Typewriter", 3);
-    entry->combo->addItem("Monaco", 4);
-    entry->combo->addItem("Impact", 5);
-    entry->combo->addItem("Georgia", 6);
-    entry->combo->addItem("Custom font", 7);
-    entry->combo->addSeparator();
-    entry->combo->addItem("Choose font file...", 8);
-    entry->combo->setTitle("Lyric typeface");
-    entry->combo->setTooltip("Choose a built-in typeface, or use Choose font file to load or replace a custom font.");
-    entry->combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
-    entry->combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
-    entry->combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
-    entry->combo->setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
-    entry->combo->onChange = [this, fontEntry = entry.get()]
-    {
-        auto* combo = fontEntry->combo.get();
-        const int selectedId = combo->getSelectedId();
-        if (selectedId != 7 && selectedId != 8)
-        {
-            if (selectedId >= 1 && selectedId <= 6 && fontEntry->attachment != nullptr)
-                fontEntry->attachment->setValueAsCompleteGesture((float)(selectedId - 1));
-            return;
-        }
-
-        // The chooser is an action, not a font parameter value. Restoring the
-        // current item immediately also makes the action repeatable for Custom.
-        combo->setSelectedId(fontEntry->rawValue >= 6 ? 7 : fontEntry->rawValue + 1,
-                             juce::dontSendNotification);
-
-        if (!onCustomFontSelected || fontEntry->attachment == nullptr)
-        {
-            combo->setSelectedId(fontEntry->rawValue >= 6 ? 7 : fontEntry->rawValue + 1,
-                                 juce::dontSendNotification);
-            return;
-        }
-
-        // Do not publish a custom selection until the chooser succeeds. Cancelling
-        // therefore leaves the exact previous raw value (including legacy 7) intact.
-        auto chooser = std::make_shared<juce::FileChooser>(
-            "Choose a font", juce::File::getSpecialLocation(juce::File::userHomeDirectory),
-            "*.ttf;*.otf");
-        juce::Component::SafePointer<DesignPanel> safeThis(this);
-        juce::Component::SafePointer<juce::ComboBox> safeCombo(combo);
-        chooser->launchAsync(juce::FileBrowserComponent::openMode
-                             | juce::FileBrowserComponent::canSelectFiles,
-            [chooser, safeThis, safeCombo, fontEntry](const juce::FileChooser& fc)
-            {
-                const auto file = fc.getResult();
-                if (safeThis == nullptr || safeCombo == nullptr)
-                    return;
-
-                if (file.existsAsFile() && safeThis->onCustomFontSelected
-                    && fontEntry->attachment != nullptr)
-                {
-                    safeThis->onCustomFontSelected(file);
-                    if (safeThis == nullptr || safeCombo == nullptr
-                        || fontEntry->attachment == nullptr)
-                        return;
-                    const int customValue = fontEntry->rawValue >= 6 ? fontEntry->rawValue : 6;
-                    fontEntry->attachment->setValueAsCompleteGesture((float)customValue);
-                    safeCombo->setSelectedId(7, juce::dontSendNotification);
-                }
-                else
-                {
-                    safeCombo->setSelectedId(fontEntry->rawValue >= 6 ? 7 : fontEntry->rawValue + 1,
-                                             juce::dontSendNotification);
-                }
-            });
-    };
-
-    addAndMakeVisible(entry->labelComponent.get());
-    addAndMakeVisible(entry->combo.get());
-    fontEntries.push_back(std::move(entry));
-}
-
-void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
-{
-    parameters = &apvts;
-    for (auto& entry : sliders)
-    {
-        if (auto* parameter = apvts.getParameter(entry->paramId))
-        {
-            const auto defaultValue = parameter->convertFrom0to1(parameter->getDefaultValue());
-            entry->slider->setDoubleClickReturnValue(true, defaultValue);
-        }
-        entry->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            apvts, entry->paramId, *entry->slider);
-        const CreativeEffectDefinition* creative = nullptr;
-        for (const auto& effect : creativeEffectDefinitions)
-            if (entry->paramId == effect.id) creative = &effect;
-        const bool percentage = creative != nullptr ? creative->unit == CreativeEffectUnit::percent
-            : (entry->slider->getMinimum() == 0.0 && entry->slider->getMaximum() == 1.0)
-              || entry->paramId == "text_brightness" || entry->paramId == "glow";
-        const bool degrees = creative != nullptr ? creative->unit == CreativeEffectUnit::degrees
-            : entry->paramId.contains("rotation") || entry->paramId.contains("hue");
-        const bool multiplier = creative != nullptr ? creative->unit == CreativeEffectUnit::multiplier
-            : entry->paramId == "sensitivity" || entry->paramId.endsWith("_sens")
-                             || entry->paramId == "camera_zoom" || entry->paramId == "bg_scale"
-                             || entry->paramId == "line_spacing";
-        const bool stops = creative != nullptr && creative->unit == CreativeEffectUnit::stops;
-        const bool seconds = creative != nullptr && creative->unit == CreativeEffectUnit::seconds;
-        const bool pixels = entry->paramId == "shadow_offset_x" || entry->paramId == "shadow_offset_y";
-        const bool count = creative != nullptr && creative->unit == CreativeEffectUnit::count;
-        const bool hertz = creative != nullptr && creative->unit == CreativeEffectUnit::hertz;
-        const bool lufs = creative != nullptr && creative->unit == CreativeEffectUnit::lufs;
-        entry->slider->textFromValueFunction = [percentage, degrees, multiplier, pixels, stops, seconds, count, hertz, lufs](double value)
-        {
-            if (count) return juce::String(juce::roundToInt(value));
-            if (hertz) return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " Hz";
-            if (lufs) return juce::String(juce::roundToInt(value)) + " LUFS";
-            if (percentage) return juce::String(juce::roundToInt(value * 100.0)) + "%";
-            if (degrees) return juce::String(juce::roundToInt(value)) + juce::String::charToString(0x00b0);
-            if (std::abs(value) < 0.005) value = 0.0;
-            const auto number = juce::String(value, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
-            if (multiplier) return number + "x";
-            if (stops) return number + " EV";
-            if (seconds) return number + " s";
-            if (pixels) return juce::String(juce::roundToInt(value)) + " px";
-            return number;
-        };
-        entry->slider->valueFromTextFunction = [percentage](const juce::String& text)
-        {
-            return text.getDoubleValue() / (percentage ? 100.0 : 1.0);
-        };
-        entry->slider->updateText();
-    }
-
-    for (auto& entry : choices)
-    {
-        if (entry->isToggle)
-            entry->toggleAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-                apvts, entry->paramId, *entry->toggle);
-        else if (auto* parameter = apvts.getParameter(entry->paramId))
-        {
-            auto* combo = entry->combo.get();
-            entry->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
-                [combo](float value)
-                {
-                    combo->setSelectedItemIndex(juce::jlimit(0, combo->getNumItems() - 1, juce::roundToInt(value)),
-                                                juce::dontSendNotification);
-                }, apvts.undoManager);
-            combo->onChange = [attachment = entry->comboAttachment.get(), combo]
-            {
-                attachment->setValueAsCompleteGesture((float)combo->getSelectedItemIndex());
-            };
-            entry->comboAttachment->sendInitialUpdate();
-        }
-    }
-
-    for (auto& entry : fontEntries)
-    {
-        entry->attachment.reset();
-        if (auto* parameter = apvts.getParameter(entry->paramId))
-        {
-            entry->attachment = std::make_unique<juce::ParameterAttachment>(
-                *parameter, [fontEntry = entry.get()](float value)
-                {
-                    fontEntry->rawValue = juce::jlimit(0, 7, juce::roundToInt(value));
-                    // Parameter restores and host automation must never launch a chooser.
-                    fontEntry->combo->setSelectedId(fontEntry->rawValue >= 6 ? 7
-                                                                          : fontEntry->rawValue + 1,
-                                                    juce::dontSendNotification);
-                }, apvts.undoManager);
-            entry->attachment->sendInitialUpdate();
-        }
-    }
-}
-
-void DesignPanel::showValues(const std::function<float(const juce::String&)>& valueFor)
-{
-    for (auto& entry : sliders)
-        if (const float value = valueFor(entry->paramId); std::isfinite(value))
-            entry->slider->setValue(value, juce::dontSendNotification);
-    for (auto& entry : choices)
-    {
-        const float value = valueFor(entry->paramId);
-        if (!std::isfinite(value)) continue;
-        if (entry->isToggle) entry->toggle->setToggleState(value >= 0.5f, juce::dontSendNotification);
-        else entry->combo->setSelectedItemIndex(juce::roundToInt(value), juce::dontSendNotification);
-    }
-    for (auto& entry : fontEntries)
-    {
-        if (!std::isfinite(valueFor(entry->paramId))) continue;
-        entry->rawValue = juce::jlimit(0, 7, juce::roundToInt(valueFor(entry->paramId)));
-        entry->combo->setSelectedId(entry->rawValue >= 6 ? 7 : entry->rawValue + 1,
-                                    juce::dontSendNotification);
-    }
-    repaint();
-}
-
-void DesignPanel::detachFromParameters()
-{
-    for (auto& entry : sliders)
-        entry->attachment.reset();
-    for (auto& entry : choices)
-    {
-        if (entry->combo) entry->combo->onChange = nullptr;
-        entry->comboAttachment.reset();
-        entry->toggleAttachment.reset();
-    }
-    for (auto& entry : fontEntries)
-        entry->attachment.reset();
-}
-
-
-void DesignPanel::updatePageVisibility()
-{
-    for (auto& entry : sliders)
-    {
-        const bool visible = entry->page == currentPage;
-        entry->labelComponent->setVisible(visible);
-        entry->slider->setVisible(visible);
-    }
-    for (auto& entry : fontEntries)
-    {
-        const bool visible = entry->page == currentPage;
-        entry->labelComponent->setVisible(visible);
-        entry->combo->setVisible(visible);
-    }
-    for (auto& entry : choices)
-    {
-        const bool visible = entry->page == currentPage;
-        entry->labelComponent->setVisible(visible);
-        entry->control().setVisible(visible);
-    }
-    for (auto& row : creativeRows)
-    {
-        row->setVisible(currentPage == Page::creativeHub);
-        row->refresh();
-    }
-    backButton->setVisible(isCreativePage(currentPage));
-    audioRoutes->setVisible(currentPage == Page::react);
-    if (currentPage == Page::react) audioRoutes->refresh();
-    if (const auto* item = creativeItemFor(currentPage))
-        backButton->pageName = item->name;
-    resized();
-    repaint();
-}
-
-bool DesignPanel::isCreativePage(Page page) const
-{
-    return creativeItemFor(page) != nullptr;
-}
-
-const DesignPanel::CreativeItem* DesignPanel::creativeItemFor(Page page) const
-{
-    for (const auto& item : creativeItems)
-        if (item.page == page) return &item;
-    return nullptr;
-}
-
-bool DesignPanel::isBypassed(const juce::String& bypassId) const
-{
-    if (parameters == nullptr) return false;
-    const auto* value = parameters->getRawParameterValue(bypassId);
-    return value != nullptr && value->load() >= 0.5f;
-}
-
-void DesignPanel::toggleBypass(const juce::String& bypassId)
-{
-    if (parameters == nullptr) return;
-    if (auto* parameter = parameters->getParameter(bypassId))
-    {
-        // One host gesture: undoable, and recorded in the edited snapshot.
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost(isBypassed(bypassId) ? 0.0f : 1.0f);
-        parameter->endChangeGesture();
-    }
-}
-
-float DesignPanel::controlValue(const juce::String& paramId) const
-{
-    for (const auto& entry : sliders)
-        if (entry->paramId == paramId) return (float)entry->slider->getValue();
-    for (const auto& entry : choices)
-        if (entry->paramId == paramId)
-            return entry->isToggle ? (entry->toggle->getToggleState() ? 1.0f : 0.0f)
-                                   : (float)entry->combo->getSelectedItemIndex();
-    return 0.0f;
-}
-
-void DesignPanel::showPage(int pageId)
-{
-    currentPage = (Page)pageId;
-    // Inside an effect the dropdown reads as a breadcrumb; choosing Creative
-    // Effects in it (or the back link) returns to the list.
-    if (const auto* item = creativeItemFor(currentPage))
-        pageSelector.setText(juce::String("Creative Effects  /  ") + item->name, juce::dontSendNotification);
-    else
-        pageSelector.setSelectedId(pageId, juce::dontSendNotification);
-    updatePageVisibility();
-    setSize(getWidth(), getContentHeight());
-    if (onLayoutChanged)
-        onLayoutChanged();
-}
+// --- Live state: dots, badges, hints --------------------------------------------------------
 
 void DesignPanel::refreshCreativeList()
 {
-    if (currentPage == Page::creativeHub)
-        for (auto& row : creativeRows)
-            row->refresh();
+    const LookAdvice::ValueOf value = [this](const juce::String& id) { return valueOf(id); };
+    for (auto& row : stackRows)
+    {
+        const bool lit = row->info.bypassId != nullptr && LookAdvice::pageOn(row->info, value);
+        const bool bypassed = LookAdvice::pageBypassed(row->info, value);
+        const bool solo = soloPage == (int)row->info.page;
+        const auto badge = LookAdvice::interactionBadge(row->info.page, value);
+        if (lit != row->lit || bypassed != row->bypassed || solo != row->solo || badge != row->badge)
+        {
+            row->lit = lit; row->bypassed = bypassed; row->solo = solo; row->badge = badge;
+            row->repaint();
+        }
+    }
+    // Hints change the layout, so they are checked a few times a second.
+    if (++refreshCount % 4 == 0) updateHints(true);
 }
 
-void DesignPanel::forEachVisibleControl(
-    const std::function<void(juce::Label&, juce::Component&, const juce::String&)>& visitor) const
+void DesignPanel::updateHints(bool relayout)
 {
-    // One traversal drives painting, child bounds and scroll height, keeping the
-    // section spacing consistent even in the narrow Design rail.
-    for (const auto& entry : fontEntries)
-        if (entry->page == currentPage)
-            visitor(*entry->labelComponent, *entry->combo, "TYPEFACE");
-    for (const auto& row : rowOrder)
+    const LookAdvice::ValueOf value = [this](const juce::String& id) { return valueOf(id); };
+    const bool marks = scriptHasMarks ? scriptHasMarks() : false;
+    bool changed = false;
+    const ControlRow* previous = nullptr;
+    for (auto& row : rows)
     {
-        if (row.isChoice)
+        if (row->control == nullptr || row->control->hidden) continue;
+        auto hint = LookAdvice::whyInactive(*row->control, value, marks);
+        const bool repeats = previous != nullptr && !hint.isEmpty() && previous->page() == row->page()
+                          && previous->hint.text == hint.text;
+        if (hint.text != row->hint.text || hint.fixId != row->hint.fixId || repeats != row->hintRepeats)
         {
-            auto& entry = *choices[row.index];
-            if (entry.page == currentPage)
-                visitor(*entry.labelComponent, entry.control(), entry.sectionHeading);
+            changed = changed || rowVisible(*row);
+            row->hint = std::move(hint);
+            row->hintRepeats = repeats;
+            const float alpha = row->hint.isEmpty() ? 1.0f : 0.5f;
+            row->label->setAlpha(alpha);
+            row->component().setAlpha(row->hint.isEmpty() ? 1.0f : 0.65f);
         }
+        previous = row.get();
+    }
+    if (changed && relayout)
+    {
+        setSize(getWidth(), getContentHeight());
+        resized();
+        repaint();
+        if (onHeightChanged) onHeightChanged();
+    }
+}
+
+void DesignPanel::mouseUp(const juce::MouseEvent& e)
+{
+    const auto position = e.getEventRelativeTo(this).getPosition();
+    // Right-click on a control's name opens its menu.
+    if (e.mods.isPopupMenu())
+        for (const auto& row : rows)
+            if (row->control != nullptr && e.eventComponent == row->label.get())
+            {
+                showControlMenu(*row->control);
+                return;
+            }
+    for (const auto& row : rows)
+        if (rowVisible(*row) && row->hint.fixId.isNotEmpty() && row->hintBounds.contains(position))
+        {
+            setControl(row->hint.fixId, row->hint.fixValue);
+            if (onNotice) onNotice(row->hint.fixLabel + ": done");
+            return;
+        }
+}
+
+// --- Right-click menu ----------------------------------------------------------------------
+
+void DesignPanel::addPulse(const LookControl& control, int source, int rate)
+{
+    const int target = LookModifiers::targetIndex(control.id);
+    if (target <= 0) return;
+    int slot = 0;
+    for (int k = 1; k <= 4 && slot == 0; ++k)
+        if (valueOf("beat" + juce::String(k) + "_target") < 0.5f) slot = k;
+    if (slot == 0)
+    {
+        if (onNotice) onNotice("All four Beat choreography pulses are in use: clear one on the Beat choreography page");
+        return;
+    }
+    const juce::String prefix = "beat" + juce::String(slot) + "_";
+    setControl(prefix + "target", (float)target);
+    setControl(prefix + "source", (float)source);
+    setControl(prefix + "depth", source == 0 ? 0.2f : 0.3f);
+    if (source == 0) setControl(prefix + "rate", (float)rate);
+    if (valueOf("byp_beat") >= 0.5f) setControl("byp_beat", 0.0f);
+    if (valueOf("beat_amount") < 0.05f) setControl("beat_amount", 1.0f);
+    if (onNotice)
+        onNotice(juce::String(control.name) + (source == 0 ? " now pulses on the beat" : " now follows the music")
+                 + " (Beat choreography, pulse " + juce::String(slot) + ")");
+}
+
+void DesignPanel::showControlMenu(const LookControl& control)
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());
+    const juce::String id = control.id;
+    menu.addSectionHeader(control.name);
+    menu.addItem(1, "Reset to default");
+    const bool modulatable = LookModifiers::targetIndex(id) > 0;
+    std::vector<int> slotsOnThis;
+    for (int k = 1; k <= 4; ++k)
+        if ((int)std::lround(valueOf("beat" + juce::String(k) + "_target")) == LookModifiers::targetIndex(id) && modulatable)
+            slotsOnThis.push_back(k);
+    if (modulatable)
+    {
+        juce::PopupMenu pulse;
+        pulse.addItem(10, "Every bar");
+        pulse.addItem(11, "Every half bar");
+        pulse.addItem(12, "Every beat");
+        pulse.addItem(13, "Every eighth note");
+        menu.addSubMenu("Pulse on the beat", pulse);
+        juce::PopupMenu follow;
+        follow.addItem(21, "The bass");
+        follow.addItem(22, "The mids");
+        follow.addItem(23, "The treble");
+        menu.addSubMenu("Follow the level of", follow);
+        if (!slotsOnThis.empty()) menu.addItem(30, "Stop pulsing / following");
+    }
+    menu.addSeparator();
+    if (findControl(id) != nullptr)
+        for (const auto& route : activeAudioRoutes([this](const char* rid) { return valueOf(rid); }))
+            if (route.control == id) { menu.addItem(40, "Show in Moved by audio"); break; }
+    menu.addItem(50, "Different per section...");
+    juce::Component::SafePointer<DesignPanel> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(),
+        [safe, &control, slotsOnThis](int choice)
+        {
+            if (safe == nullptr || choice == 0) return;
+            if (choice == 1)
+            {
+                if (safe->parameters != nullptr)
+                    if (auto* parameter = safe->parameters->getParameter(control.id))
+                        safe->setControl(control.id, parameter->convertFrom0to1(parameter->getDefaultValue()));
+            }
+            else if (choice >= 10 && choice <= 13) safe->addPulse(control, 0, choice - 9); // Rate: bar=1 ... eighth=4.
+            else if (choice >= 21 && choice <= 23) safe->addPulse(control, choice - 20, 3);
+            else if (choice == 30)
+                for (int k : slotsOnThis) safe->setControl("beat" + juce::String(k) + "_target", 0.0f);
+            else if (choice == 40) safe->showPage(pageId(LookPage::audio));
+            else if (choice == 50 && safe->onDifferentPerSection) safe->onDifferentPerSection();
+        });
+}
+
+// --- Randomise, vary, lock --------------------------------------------------------------------
+
+void DesignPanel::setStageLocked(LookStage stage, bool locked)
+{
+    if (locked) lockedStages.insert(stage); else lockedStages.erase(stage);
+    for (auto& header : stageHeaders)
+        if (header->info.stage == stage) header->lock.setToggleState(locked, juce::dontSendNotification);
+}
+
+void DesignPanel::randomise(int stage)
+{
+    const auto included = [&](const LookControl& control)
+    {
+        const auto controlStage = pageInfo(control.page).stage;
+        if (stage >= 0) return (int)controlStage == stage;
+        return lockedStages.count(controlStage) == 0;
+    };
+    int changedCount = 0;
+    std::map<juce::String, float> values;
+    for (const auto& control : lookControls)
+    {
+        if (!LookAdvice::randomisable(control) || !included(control)) continue;
+        const auto& info = pageInfo(control.page);
+        const auto switchIds = LookAdvice::activeIdsOf(info);
+        float value = 0.0f;
+        if (control.stepped())
+            value = (float)random.nextInt(juce::Range<int>((int)control.minimum, (int)control.maximum + 1));
         else
         {
-            const auto& entry = *sliders[row.index];
-            if (entry.page == currentPage)
-                visitor(*entry.labelComponent, *entry.slider, entry.sectionHeading);
+            const auto range = LookAdvice::randomRange(control);
+            value = range.low + random.nextFloat() * (range.high - range.low);
         }
+        // Effects switch on now and then, so a random look is not all effects at once.
+        if (info.bypassId != nullptr && switchIds.contains(control.id))
+            value = random.nextFloat() < 0.3f ? juce::jmax(value, 0.5f) : 0.0f;
+        values[control.id] = value;
     }
+    // Palettes that read: light words on dark, or dark words on light.
+    if (values.count("background_value"))
+    {
+        const bool light = random.nextFloat() < 0.35f;
+        values["background_value"] = light ? 0.85f + 0.13f * random.nextFloat() : 0.02f + 0.18f * random.nextFloat();
+        values["foreground_value"] = light ? 0.05f + 0.3f * random.nextFloat() : 0.8f + 0.2f * random.nextFloat();
+        values["background_saturation"] = 0.5f * random.nextFloat();
+        values["text_saturation"] = 0.8f * random.nextFloat();
+    }
+    for (const auto& [id, value] : values)
+    {
+        setControl(id, value);
+        ++changedCount;
+    }
+    if ((stage < 0 && lockedStages.count(LookStage::words) == 0) || stage == (int)LookStage::words)
+        if (parameters != nullptr && random.nextFloat() < 0.5f) setControl("font_choice", (float)random.nextInt(6));
+    if (onNotice)
+        onNotice(stage >= 0 ? juce::String("Randomised ") + stageInfo((LookStage)stage).name
+                            : juce::String("Randomised ") + juce::String(changedCount) + " controls"
+                              + (lockedStages.empty() ? juce::String() : " (locked stages kept)"));
 }
 
-juce::String DesignPanel::getPageDescription() const
+void DesignPanel::vary()
 {
-    switch (currentPage)
+    int changedCount = 0;
+    for (const auto& control : lookControls)
     {
-        case Page::type:   return "Shape the words, then finish with Glow and Bloom. Colours live in Background / Foreground.";
-        case Page::react:  return "Play audio in your DAW to tune the response. Start with Intensity.";
-        case Page::motion: return "Frame with Zoom and Rotation. Add Shake for movement with the beat.";
-        case Page::crt:    return "Build an analogue look. Start low and layer the textures.";
-        case Page::scene:  return "Set the background, separate the lyric with shadow, then add light.";
-        case Page::grade:  return "Grade the whole frame. Try muted tones for intimate tracks or vivid colour for pop.";
-        case Page::prism:  return "Split colour and layer offset echoes for electronic, psychedelic or dream-pop looks.";
-        case Page::atmosphere: return "Build a coloured backdrop, soften the edges or add a cinematic frame.";
-        case Page::watercolor: return "Paint follows your foreground and background. Timed words soak in and leave a fading stain.";
-        case Page::palette: return "Colours shared by every effect. Value: 0% black, 100% white (at zero Saturation).";
-        case Page::cutPaper: return "Cut, layer and pose each word. Record cue timing for a stop-motion slide and tumble.";
-        case Page::combine: return "Make the styles act on each other. All mixes are continuous, so snapshots blend between them.";
-        case Page::creativeHub: return "Pick an effect to edit it. A lit dot means the effect is active in this look; click a dot to bypass the effect without changing its settings.";
-        case Page::repetition: return "Repeated lines evolve each time they return, counted from the script (earlier lines do not need to have played). Single-word repeats are ignored unless enabled.";
-        case Page::melisma: return "Held notes stretch the sung word. Record cue timing: a long cue on a short word holds the note.";
-        case Page::beat: return "Pulse any control on the DAW's beat. Choose a target, depth, rate and pulse curve.";
-        case Page::decode: return "Letters cycle through characters and resolve as the line arrives. Record cue timing to see it.";
-        case Page::ransom: return "Letters break out into mismatched cutout type. Chaos decides how many letters rebel.";
-        case Page::living: return "Tendrils grow from the letters while a line holds.";
-        case Page::audioViz: return "Draw the audio into the scene: oscilloscope, colour-coded waveform and loudness art.";
+        if (!LookAdvice::randomisable(control) || control.stepped()) continue;
+        if (lockedStages.count(pageInfo(control.page).stage) > 0) continue;
+        const float current = valueOf(control.id);
+        // Only what the look already uses: switched-off effects stay off.
+        const auto& info = pageInfo(control.page);
+        if (info.bypassId != nullptr && !LookAdvice::pageOn(info, [this](const juce::String& id) { return valueOf(id); }))
+            continue;
+        if (LookAdvice::activeIdsOf(info).contains(control.id)) continue;
+        const float span = control.maximum - control.minimum;
+        float next = current + (random.nextFloat() * 2.0f - 1.0f) * 0.08f * span;
+        next = control.circular() ? control.minimum + std::fmod(next - control.minimum + span, span)
+                                  : juce::jlimit(control.minimum, control.maximum, next);
+        setControl(control.id, next);
+        ++changedCount;
     }
+    if (onNotice) onNotice("Varied " + juce::String(changedCount) + " controls a little");
+}
+
+// --- Solo and before/after ----------------------------------------------------------------------
+
+PreviewOverride DesignPanel::getPreviewOverride() const
+{
+    PreviewOverride result;
+    result.soloPage = soloPage;
+    if (comparing && !onStack()) result.hiddenPage = (int)page();
+    return result;
+}
+
+void DesignPanel::setComparing(bool held)
+{
+    comparing = held;
+}
+
+// --- Reveal ---------------------------------------------------------------------------------------
+
+juce::Rectangle<int> DesignPanel::controlBounds(const juce::String& paramId) const
+{
+    if (const auto* row = rowFor(paramId); row != nullptr && row->label->isVisible())
+        return row->label->getBounds().getUnion(row->component().getBounds());
     return {};
+}
+
+void DesignPanel::revealControl(const juce::String& paramId)
+{
+    const auto* row = rowFor(paramId);
+    if (row == nullptr) return;
+    if (row->page() == LookPage::quick) showPage(stackPageId);
+    else showPage(pageId(row->page()));
+    highlightedControl = paramId;
+    highlightStart = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+    startTimerHz(30);
+    const auto bounds = controlBounds(paramId);
+    if (auto* viewport = findParentComponentOfClass<juce::Viewport>(); viewport != nullptr && !bounds.isEmpty())
+        viewport->setViewPosition(0, juce::jmax(0, bounds.getCentreY() - viewport->getViewHeight() / 2));
+    repaint();
+}
+
+void DesignPanel::timerCallback()
+{
+    const double age = juce::Time::getMillisecondCounterHiRes() / 1000.0 - highlightStart;
+    if (highlightedControl.isEmpty() || age > highlightSeconds)
+    {
+        highlightedControl.clear();
+        stopTimer();
+    }
+    repaint();
 }

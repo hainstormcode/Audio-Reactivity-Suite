@@ -1,4 +1,5 @@
 #include "LyricManager.h"
+#include <algorithm>
 
 LyricManager::LyricManager() : state(StateId)
 {
@@ -183,15 +184,33 @@ void LyricManager::syncToState()
         evTree.setProperty("startTime", ev.startTime, nullptr);
         evTree.setProperty("duration", ev.duration, nullptr);
         evTree.setProperty("index", ev.index, nullptr);
+        if (ev.section.isNotEmpty()) evTree.setProperty("section", ev.section, nullptr);
+        if (ev.marks.isNotEmpty()) evTree.setProperty("marks", ev.marks, nullptr);
         next.addChild(evTree, -1, nullptr);
     }
+    for (const auto& drop : drops)
+    {
+        juce::ValueTree tree("Drop");
+        tree.setProperty("time", drop.time, nullptr);
+        tree.setProperty("kind", drop.kind, nullptr);
+        next.addChild(tree, -1, nullptr);
+    }
+    for (const auto& key : blendLane)
+    {
+        juce::ValueTree tree("BlendKey");
+        tree.setProperty("time", key.time, nullptr);
+        tree.setProperty("blend", key.blend, nullptr);
+        next.addChild(tree, -1, nullptr);
+    }
+    if (followBlendLane) next.setProperty("followBlendLane", true, nullptr);
     if (next.isEquivalentTo(state))
         return;
     if (!editChanged && onEditBegin)
     {
         bool scriptChanged = next.getNumChildren() != state.getNumChildren();
         for (int i = 0; !scriptChanged && i < next.getNumChildren(); ++i)
-            scriptChanged = next.getChild(i).getProperty("text") != state.getChild(i).getProperty("text");
+            scriptChanged = next.getChild(i).getType() != state.getChild(i).getType()
+                         || next.getChild(i).getProperty("text") != state.getChild(i).getProperty("text");
         onEditBegin(scriptChanged);
     }
     editChanged = true;
@@ -239,7 +258,11 @@ bool LyricManager::splitWords()
         // A line's timestamp cannot describe its individual words. Leave
         // newly split words untimed; Undo restores the original exact timing.
         for (const auto& token : tokens)
-            words.push_back({ token, -1.0, 0.0, (int)words.size() });
+        {
+            LyricEvent word { token, -1.0, 0.0, (int)words.size() };
+            word.section = event.section;
+            words.push_back(word);
+        }
     }
     if (!changed) return false;
     events = std::move(words);
@@ -250,15 +273,128 @@ bool LyricManager::splitWords()
 void LyricManager::syncFromState()
 {
     events.clear();
+    drops.clear();
+    blendLane.clear();
+    followBlendLane = state.getProperty("followBlendLane", false);
     for (int i = 0; i < state.getNumChildren(); ++i)
     {
         auto child = state.getChild(i);
+        if (child.hasType("Drop"))
+        {
+            drops.push_back({ (double)child.getProperty("time", 0.0), (int)child.getProperty("kind", 0) });
+            continue;
+        }
+        if (child.hasType("BlendKey"))
+        {
+            blendLane.push_back({ (double)child.getProperty("time", 0.0), (float)child.getProperty("blend", 0.0f) });
+            continue;
+        }
+        if (!child.hasType(EventId)) continue;
         LyricEvent ev;
         ev.text = child.getProperty("text");
         ev.startTime = child.getProperty("startTime");
         ev.duration = child.getProperty("duration");
-        ev.index = child.getProperty("index");
+        ev.index = (int)events.size();
+        ev.section = child.getProperty("section").toString();
+        ev.marks = child.getProperty("marks").toString();
         events.push_back(ev);
     }
     stateVersion.fetch_add(1);
+}
+
+void LyricManager::setSection(int index, const juce::String& section)
+{
+    if (onBeforeEdit) onBeforeEdit();
+    if (index < 0 || index >= (int)events.size()) return;
+    events[(size_t)index].section = section;
+    syncToState();
+}
+
+void LyricManager::setSections(const juce::StringArray& sectionPerLine)
+{
+    if (onBeforeEdit) onBeforeEdit();
+    for (int i = 0; i < (int)events.size() && i < sectionPerLine.size(); ++i)
+        events[(size_t)i].section = sectionPerLine[i];
+    syncToState();
+}
+
+void LyricManager::setMarks(int index, const juce::String& marks)
+{
+    if (onBeforeEdit) onBeforeEdit();
+    if (index < 0 || index >= (int)events.size()) return;
+    events[(size_t)index].marks = marks;
+    syncToState();
+}
+
+void LyricManager::setTimings(const std::vector<double>& startTimes)
+{
+    if (onBeforeEdit) onBeforeEdit();
+    for (size_t i = 0; i < events.size() && i < startTimes.size(); ++i)
+        events[i].startTime = startTimes[i];
+    // Each timed cue lasts until the next timed one.
+    for (size_t i = 0; i < events.size(); ++i)
+    {
+        events[i].duration = 0.0;
+        if (events[i].startTime < 0.0) continue;
+        for (size_t j = i + 1; j < events.size(); ++j)
+            if (events[j].startTime >= 0.0) { events[i].duration = events[j].startTime - events[i].startTime; break; }
+    }
+    syncToState();
+}
+
+bool LyricManager::splitLine(int index, int wordsInFirst)
+{
+    if (onBeforeEdit) onBeforeEdit();
+    if (index < 0 || index >= (int)events.size()) return false;
+    auto words = juce::StringArray::fromTokens(events[(size_t)index].text, false);
+    words.removeEmptyStrings();
+    if (words.size() < 2) return false;
+    wordsInFirst = juce::jlimit(1, words.size() - 1, wordsInFirst);
+    auto first = events[(size_t)index], second = first;
+    first.text = words.joinIntoString(" ", 0, wordsInFirst);
+    second.text = words.joinIntoString(" ", wordsInFirst, words.size() - wordsInFirst);
+    // Marks follow their words into the second line.
+    first.marks = second.marks = {};
+    for (int w = 0; w < words.size(); ++w)
+        if (const auto flag = wordMark(events[(size_t)index].marks, w); flag != 0)
+        {
+            if (w < wordsInFirst) first.marks = withWordMark(first.marks, w, flag);
+            else second.marks = withWordMark(second.marks, w - wordsInFirst, flag);
+        }
+    if (first.startTime >= 0.0 && first.duration > 0.0)
+    {
+        // Time shared by character count, as a sung line roughly is.
+        const double share = (double)first.text.length() / (double)juce::jmax(1, first.text.length() + second.text.length());
+        second.startTime = first.startTime + first.duration * share;
+        second.duration = first.duration - (second.startTime - first.startTime);
+        first.duration = second.startTime - first.startTime;
+    }
+    else
+    {
+        second.startTime = -1.0;
+        second.duration = 0.0;
+    }
+    events[(size_t)index] = first;
+    events.insert(events.begin() + index + 1, second);
+    for (int i = 0; i < (int)events.size(); ++i)
+        events[(size_t)i].index = i;
+    syncToState();
+    return true;
+}
+
+void LyricManager::setDrops(std::vector<DropMarker> markers)
+{
+    if (onBeforeEdit) onBeforeEdit();
+    std::sort(markers.begin(), markers.end(), [](const auto& a, const auto& b) { return a.time < b.time; });
+    drops = std::move(markers);
+    syncToState();
+}
+
+void LyricManager::setBlendLane(std::vector<BlendKey> keys, bool follow)
+{
+    if (onBeforeEdit) onBeforeEdit();
+    std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) { return a.time < b.time; });
+    blendLane = std::move(keys);
+    followBlendLane = follow;
+    syncToState();
 }

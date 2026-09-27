@@ -14,6 +14,7 @@
 #include "TemplateManager.h"
 #include "NewcomerTour.h"
 #include "PresetBlendBar.h"
+#include "LookAdvice.h"
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
 {
@@ -128,6 +129,12 @@ private:
     bool compactDesignPage = false;
 
     void updateLook();
+    bool comparingKeyHeld = false;
+    std::shared_ptr<const PresetBlendBank> previewBankSource, previewBank;
+    PreviewOverride previewBankView;
+    // Gives each tagged section its own snapshot and a Blend lane that
+    // moves between them at the section starts.
+    void makeSnapshotPerSection();
     void wireParameters();
     void refreshPresetList();
     void loadPreset(const VisualPreset& preset);

@@ -97,9 +97,14 @@ std::vector<float> stretchOf(const std::vector<Letter>& letters, float fontHeigh
     {
         const int target = (int)std::lround(e.melTarget);
         const bool everyWord = e.melWord >= 0.5f;
+        // Words marked Hold in the script are the held words, wherever they are.
+        bool marked = false;
+        for (int w = 0; w <= lastWordIndex && !marked; ++w)
+            marked = wordMark(c.marks, frame.wordOffset + w) == 'h';
         for (int w = 0; w <= lastWordIndex; ++w)
         {
-            if (!everyWord && (!lastWord || w != lastWordIndex)) continue;
+            if (marked) { if (wordMark(c.marks, frame.wordOffset + w) != 'h') continue; }
+            else if (!everyWord && (!lastWord || w != lastWordIndex)) continue;
             // The held word only stretches once the singer gets to it.
             const float held = heldStretch(e, c, wordArrival(c, frame.wordOffset + w, cueWords));
             if (held == 1.0f) continue;
@@ -140,28 +145,35 @@ int wordsIn(const juce::String& text)
     return words.size();
 }
 
-bool active(const LookParams& params)
+bool active(const LookParams& params, const LyricRenderContext& context)
 {
     const auto& e = params.effects;
-    return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f || e.livAmount > 0.0f;
+    return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f || e.livAmount > 0.0f
+        || context.marks.isNotEmpty() || context.previousMarks.isNotEmpty();
 }
 
-bool reshapes(const LookParams& params)
+bool reshapes(const LookParams& params, const LyricRenderContext& context)
 {
     const auto& e = params.effects;
-    return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f;
+    return e.melAmount > 0.0f || e.decAmount > 0.0f || e.ranChaos > 0.0f
+        || context.marks.isNotEmpty() || context.previousMarks.isNotEmpty();
 }
 
 float heldExtraWidth(const juce::String& line, const juce::Font& font, const Frame& frame, bool lastWord)
 {
-    if (frame.params.effects.melAmount <= 0.0f || !frame.context.timed) return 0.0f;
+    const bool holding = frame.params.effects.melAmount > 0.0f && frame.context.timed;
+    if (!holding && frame.context.marks.isEmpty()) return 0.0f;
     juce::GlyphArrangement arrangement;
     arrangement.addLineOfText(font, line, 0.0f, 0.0f);
     const auto letters = lettersOf(arrangement);
     const auto stretch = stretchOf(letters, font.getHeight(), frame, lastWord);
     float extra = 0.0f;
     for (size_t i = 0; i < letters.size(); ++i)
-        extra += letters[i].width * (stretch[i] - 1.0f);
+    {
+        const float emphasis = wordMark(frame.context.marks, frame.wordOffset + letters[i].word) == 'e'
+                             ? frame.params.effects.emphSize : 1.0f;
+        extra += letters[i].width * (stretch[i] * emphasis - 1.0f);
+    }
     return extra;
 }
 
@@ -185,6 +197,15 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
     const float elapsed = (float)c.elapsed;
     const int cue = c.cueIndex;
     const auto stretch = stretchOf(letters, fontHeight, frame, lastWord);
+    // Script word marks: emphasised words grow, hidden ones keep their space.
+    std::vector<float> emphasis((size_t)count, 1.0f);
+    std::vector<bool> hidden((size_t)count, false);
+    for (int i = 0; i < count; ++i)
+    {
+        const auto flag = wordMark(c.marks, frame.wordOffset + letters[(size_t)i].word);
+        if (flag == 'e' && !letters[(size_t)i].space) emphasis[(size_t)i] = e.emphSize;
+        hidden[(size_t)i] = flag == 'x';
+    }
 
     // Letter cells after stretching, re-centred like drawText.
     std::vector<float> cellLeft((size_t)count);
@@ -192,7 +213,7 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
     for (int i = 0; i < count; ++i)
     {
         cellLeft[(size_t)i] = letters[(size_t)i].left + extra;
-        extra += letters[(size_t)i].width * (stretch[(size_t)i] - 1.0f);
+        extra += letters[(size_t)i].width * (stretch[(size_t)i] * emphasis[(size_t)i] - 1.0f);
     }
     const float lineLeft = letters.front().left;
     const float lineRight = letters.back().left + letters.back().width + extra;
@@ -279,8 +300,11 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
             scaleY *= 1.0f + 0.05f * e.melVibrato * std::sin(2.0f * pi * 6.1f * elapsed + (float)i);
         }
 
-        const float cellWidth = letter.width * held;
+        const float emphasised = emphasis[(size_t)i];
+        scale *= emphasised;
+        const float cellWidth = letter.width * held * emphasised;
         const float centreX = cellLeft[(size_t)i] + shift + cellWidth * 0.5f;
+        if (hidden[(size_t)i]) continue;
         const auto placement = [&](float widthScale)
         {
             return juce::AffineTransform::scale(widthScale * scale, scaleY * scale)
@@ -378,7 +402,8 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
             }
         };
 
-        const auto ink = knockout ? juce::Colours::black : colour;
+        const auto ink = knockout ? juce::Colours::black
+                       : emphasised > 1.0f ? colour.withMultipliedAlpha(1.0f + e.emphBright) : colour;
         if (decoding && e.decReel > 0.0f)
         {
             // Reel: the strip rolls up through the letter cell.

@@ -12,15 +12,15 @@ struct StartupDefault
     float value;
 };
 
-inline constexpr std::array<StartupDefault, 48> startupDefaults {{
+inline constexpr std::array<StartupDefault, 46> startupDefaults {{
     { "glow", 0.02f }, { "bloom", 0.13f }, { "scanlines", 0.6f },
     { "warp", 0.86f }, { "noise", 0.0f }, { "chromatic", 0.07f },
-    { "bg_brightness", 0.0f }, { "text_size", 178.69f }, { "opacity", 1.0f },
+    { "text_size", 178.69f }, { "opacity", 1.0f },
     { "shake", 0.0f }, { "sensitivity", 1.0f }, { "text_hue", 0.0f },
     { "text_saturation", 0.0f }, { "text_brightness", 0.25f }, { "tracking", -0.34f },
     { "crt_static", 0.3f }, { "static_brightness", 0.3f }, { "camera_zoom", 1.37f },
     { "camera_rotation", 0.0f }, { "bass_sens", 1.0f }, { "mid_sens", 1.0f },
-    { "treble_sens", 1.0f }, { "spectrum_influence", 0.5f }, { "bg_rotation", 0.0f },
+    { "treble_sens", 1.0f }, { "bg_rotation", 0.0f },
     { "bg_scale", 1.0f }, { "bg_blur", 0.0f }, { "shadow_offset_x", -0.14f },
     { "shadow_offset_y", 6.81f }, { "shadow_blur", 20.0f }, { "shadow_brightness", 0.59f },
     { "film_grain", 0.0f }, { "light_leak", 0.0f }, { "light_leak_hue", 144.16f },

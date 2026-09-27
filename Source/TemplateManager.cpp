@@ -10,10 +10,8 @@ constexpr int bankVersion = 1;
 bool sameLook(const LookParams& a, const LookParams& b)
 {
     if (a.fontChoice != b.fontChoice) return false;
-    for (const auto& field : PresetBlend::fields)
-        if (a.*(field.member) != b.*(field.member)) return false;
-    for (const auto& effect : creativeEffectDefinitions)
-        if (a.effects.*(effect.member) != b.effects.*(effect.member)) return false;
+    for (const auto& control : lookControls)
+        if (control.get(a) != control.get(b)) return false;
     return true;
 }
 

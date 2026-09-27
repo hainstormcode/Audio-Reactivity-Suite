@@ -26,12 +26,12 @@ int main(int argc, char* argv[])
     const int width = parseDimension(argc > 2 ? argv[2] : nullptr, defaultWidth);
     const int height = parseDimension(argc > 3 ? argv[3] : nullptr, defaultHeight);
     const juce::String scenario = argc > 4 ? juce::String::fromUTF8(argv[4]) : "editor";
-    const juce::StringArray designPages { "Typography", "Audio response", "Motion",
-                                          "CRT texture", "Scene & light", "Colour grade", "Prism & echo", "Atmosphere", "Watercolor", "Background / Foreground", "Cut-Paper Stage", "Style mix" };
-    // Scenario -> inspector page ID (see DesignPanel::showPage).
-    const juce::StringArray pageScenarios { "design", "react", "motion", "crt", "scene", "grade", "prism", "atmosphere", "ink", "palette", "paper",
-                                            "mix", "repetition", "melisma", "beat", "decode", "ransom", "living", "audioviz" };
-    const int designPage = scenario == "creative" ? 99 : pageScenarios.indexOf(scenario);
+    // Scenario -> Design page, in LookPage order; "stack" (or "creative") is the look stack.
+    const juce::StringArray pageScenarios { "quick", "design", "melisma", "decode", "ransom", "living", "palette",
+                                            "ink", "paper", "audioviz", "light", "crt", "prism", "scene", "camera",
+                                            "frame", "grade", "react", "beat", "repetition" };
+    const int designPage = scenario == "creative" || scenario == "stack" ? DesignPanel::stackPageId - 1
+                                                                         : pageScenarios.indexOf(scenario);
 
     if (!output.getParentDirectory().createDirectory())
     {

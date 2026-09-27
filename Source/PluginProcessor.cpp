@@ -2,6 +2,8 @@
 #include "LyricText.h"
 #include "PluginEditor.h"
 #include "StartupDefaults.h"
+#include "LookControls.h"
+#include <algorithm>
 #include <limits>
 
 namespace
@@ -10,13 +12,13 @@ juce::ValueTree restoreParameterTree(const juce::XmlElement& xml)
 {
     auto state = juce::ValueTree::fromXml(xml);
     // JUCE retains the current value when a parameter is absent from a saved
-    // tree. Older projects must not inherit a creative look loaded previously.
-    for (const auto& effect : creativeEffectDefinitions)
-        if (!state.getChildWithProperty("id", effect.id).isValid())
+    // tree. A project must not inherit a look loaded previously.
+    for (const auto& control : lookControls)
+        if (!state.getChildWithProperty("id", control.id).isValid())
         {
             juce::ValueTree parameter("PARAM");
-            parameter.setProperty("id", effect.id, nullptr);
-            parameter.setProperty("value", effect.defaultValue, nullptr);
+            parameter.setProperty("id", control.id, nullptr);
+            parameter.setProperty("value", control.defaultValue, nullptr);
             state.appendChild(parameter, nullptr);
         }
     for (const auto* id : { "content_revision", "script_revision", "preset_blend" })
@@ -38,22 +40,14 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
-    for (const auto& field : PresetBlend::fields)
-        rawFields.emplace_back(field.member, parameters.getRawParameterValue(field.id));
-    for (const auto& effect : creativeEffectDefinitions)
-        rawEffects.emplace_back(effect.member, parameters.getRawParameterValue(effect.id));
+    for (const auto& control : lookControls)
+    {
+        rawControls.push_back({ &control, parameters.getRawParameterValue(control.id) });
+        layerControls.push_back({ &control, std::make_unique<std::atomic<float>>(0.0f) });
+        layerById[control.id] = layerControls.back().value.get();
+    }
     rawFontChoice = parameters.getRawParameterValue("font_choice");
     rawBlend = parameters.getRawParameterValue("preset_blend");
-    for (const auto& field : PresetBlend::fields)
-    {
-        layerFields.emplace_back(field.member, std::make_unique<std::atomic<float>>(0.0f));
-        layerById[field.id] = layerFields.back().second.get();
-    }
-    for (const auto& effect : creativeEffectDefinitions)
-    {
-        layerEffects.emplace_back(effect.member, std::make_unique<std::atomic<float>>(0.0f));
-        layerById[effect.id] = layerEffects.back().second.get();
-    }
     layerById["font_choice"] = &layerFontChoice;
     defaultLook = readHostLook();
     loadLayer(defaultLook);
@@ -198,10 +192,8 @@ void LyricVSTAudioProcessor::restoreBlendBank(const juce::ValueTree& state)
 
 void LyricVSTAudioProcessor::loadLayer(const LookParams& look)
 {
-    for (auto& [member, value] : layerFields)
-        value->store(look.*member);
-    for (auto& [member, value] : layerEffects)
-        value->store(look.effects.*member);
+    for (auto& layer : layerControls)
+        layer.value->store(layer.control->get(look));
     layerFontChoice.store((float)look.fontChoice);
     ++layerVersion;
 }
@@ -272,16 +264,60 @@ void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend
     blendAtEnter = rawBlend->load();
 }
 
+float LyricVSTAudioProcessor::getEffectiveBlendAt(double time) const
+{
+    const auto current = getArrangement();
+    if (current->followBlendLane && !current->blendLane.empty())
+        return juce::jlimit(0.0f, 1.0f, blendLaneValueAt(current->blendLane, time));
+    return rawBlend->load();
+}
+
+float LyricVSTAudioProcessor::getEffectiveBlend() const
+{
+    return getEffectiveBlendAt(transportSeconds.load());
+}
+
+void LyricVSTAudioProcessor::refreshArrangement()
+{
+    const int version = lyricManager.stateVersion.load();
+    if (version == arrangementVersion) return;
+    arrangementVersion = version;
+    auto next = std::make_shared<Arrangement>();
+    next->drops = lyricManager.getDrops();
+    next->blendLane = lyricManager.getBlendLane();
+    next->followBlendLane = lyricManager.isFollowingBlendLane();
+    const juce::SpinLock::ScopedLockType lock(snapshotLock);
+    arrangement = std::move(next);
+}
+
+void LyricVSTAudioProcessor::collectOnsets()
+{
+    const int written = onsetWrite.load();
+    while (onsetRead < written)
+    {
+        const double time = onsetRing[(size_t)(onsetRead % onsetRingSize)].load();
+        // Keep one onset per moment, in time order (seeks can go backwards).
+        if (std::none_of(onsets.begin(), onsets.end(), [time](double t) { return std::abs(t - time) < 0.08; }))
+            onsets.insert(std::upper_bound(onsets.begin(), onsets.end(), time), time);
+        ++onsetRead;
+    }
+    if (onsets.size() > 20000) onsets.erase(onsets.begin(), onsets.begin() + 5000);
+}
+
+std::vector<double> LyricVSTAudioProcessor::getOnsets() const { return onsets; }
+
+void LyricVSTAudioProcessor::clearOnsets() { onsets.clear(); }
+
 int LyricVSTAudioProcessor::getHomeSnapshot() const
 {
     const auto count = (int)getBlendBank()->slots.size();
-    const float blend = parameters.getRawParameterValue("preset_blend")->load();
+    const float blend = getEffectiveBlend();
     return juce::jlimit(0, count - 1, juce::roundToInt(blend * (float)(count - 1)));
 }
 
 void LyricVSTAudioProcessor::followBlendHome()
 {
-    const float blend = parameters.getRawParameterValue("preset_blend")->load();
+    const float blend = getEffectiveBlend();
     if (blend == blendAtEnter) return;
     blendAtEnter = blend;
     const int home = getHomeSnapshot();
@@ -427,6 +463,26 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             // Musical time for beat choreography in export.
             if (auto ppq = position->getPpqPosition(); ppq.hasValue()) ppqStart = *ppq;
             if (auto tempo = position->getBpm(); tempo.hasValue()) bpm = *tempo;
+            if (std::isfinite(timelineStart))
+            {
+                transportSeconds.store(timelineStart);
+                if (position->getIsPlaying())
+                {
+                    // Vocal-band onsets for timing suggestions: a rise well
+                    // above the recent average, at most every 120 ms.
+                    const float energy = analyzer.getMidLevel();
+                    onsetAverage += (energy - onsetAverage) * 0.08f;
+                    if (energy > onsetAverage * 1.6f + 0.02f && onsetEnergy <= onsetAverage * 1.6f + 0.02f
+                        && (lastOnset < 0.0 || timelineStart - lastOnset > 0.12 || timelineStart < lastOnset))
+                    {
+                        const int slot = onsetWrite.load();
+                        onsetRing[(size_t)(slot % onsetRingSize)].store(timelineStart);
+                        onsetWrite.store(slot + 1);
+                        lastOnset = timelineStart;
+                    }
+                    onsetEnergy = energy;
+                }
+            }
         }
 
     // Hosts mark their accelerated bounce path as non-realtime. Once armed,
@@ -551,117 +607,43 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
         loadLayer(bank->slots[(size_t)bank->activeSlot].look);
     }
     restoreContentHistory(wrapper->getChildByName("ContentHistory"));
+    refreshArrangement();
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
+    // Blend first: it is the one control most projects automate.
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID { "preset_blend", 1 }, "Blend", juce::NormalisableRange<float> { 0.0f, 1.0f }, 0.0f));
 
-    // Visual Parameters
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"glow", 1}, "Glow", 0.0f, 3.0f, startupDefaultValue("glow", 0.5f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bloom", 1}, "Bloom", 0.0f, 1.0f, startupDefaultValue("bloom", 0.3f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"scanlines", 1}, "Scanline Amount", 0.0f, 1.0f, startupDefaultValue("scanlines", 0.2f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"warp", 1}, "CRT Warp", 0.0f, 1.0f, startupDefaultValue("warp", 0.1f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"noise", 1}, "Noise", 0.0f, 1.0f, startupDefaultValue("noise", 0.05f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"chromatic", 1}, "Chromatic Aberation", 0.0f, 1.0f, startupDefaultValue("chromatic", 0.1f)));
-    
-    // Background
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_brightness", 1}, "Background Brightness", 0.0f, 1.0f, startupDefaultValue("bg_brightness", 0.1f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_rotation", 1}, "Background Rotation", 0.0f, 360.0f, startupDefaultValue("bg_rotation", 0.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_scale", 1}, "Background Scale", 0.1f, 2.0f, startupDefaultValue("bg_scale", 1.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bg_blur", 1}, "Background Blur", 0.0f, 1.0f, startupDefaultValue("bg_blur", 0.0f)));
-    
-    // Typography
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_size", 1}, "Text Size", 30.0f, 400.0f, startupDefaultValue("text_size", 60.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_brightness", 1}, "Text Brightness", 0.0f, 2.0f, startupDefaultValue("text_brightness", 0.8f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"tracking", 1}, "Letter Spacing", -10.0f, 50.0f, startupDefaultValue("tracking", 0.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"opacity", 1}, "Opacity", 0.0f, 1.0f, startupDefaultValue("opacity", 1.0f)));
-    
-    // Movement/Vibration
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shake", 1}, "Shake", 0.0f, 1.0f, startupDefaultValue("shake", 0.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"camera_zoom", 1}, "Camera Zoom", 0.5f, 2.0f, startupDefaultValue("camera_zoom", 1.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"camera_rotation", 1}, "Camera Rotation", -180.0f, 180.0f, startupDefaultValue("camera_rotation", 0.0f)));
-    
-    // Audio Reactivity
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"sensitivity", 1}, "Audio Sensitivity", 0.0f, 2.0f, startupDefaultValue("sensitivity", 1.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"spectrum_influence", 1}, "Spectrum Influence", 0.0f, 1.0f, startupDefaultValue("spectrum_influence", 0.5f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bass_sens", 1}, "Bass Sensitivity", 0.0f, 2.0f, startupDefaultValue("bass_sens", 1.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"mid_sens", 1}, "Mid Sensitivity", 0.0f, 2.0f, startupDefaultValue("mid_sens", 1.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"treble_sens", 1}, "Treble Sensitivity", 0.0f, 2.0f, startupDefaultValue("treble_sens", 1.0f)));
-    
-    // Color
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"color_tint", 1}, "Color Tint", 0.0f, 1.0f, startupDefaultValue("color_tint", 0.0f)));
-
-    // CRT Static background
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"crt_static", 1}, "CRT Static", 0.0f, 1.0f, startupDefaultValue("crt_static", 0.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"static_brightness", 1}, "Static Brightness", 0.0f, 1.0f, startupDefaultValue("static_brightness", 0.3f)));
-
-    // 0-5 are built-in fonts; 6 is the persisted custom-font slot.
-    // Keep the published range so saved host automation retains its normalized values.
-    params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"font_choice", 1}, "Font", 0, 7, 0));
-
-    // Text Color
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_hue", 1}, "Text Hue", 0.0f, 360.0f, startupDefaultValue("text_hue", 0.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"text_saturation", 1}, "Text Saturation", 0.0f, 1.0f, startupDefaultValue("text_saturation", 0.0f)));
-
-    // Settings
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"render_scale", 1}, "Preview Quality", 0.2f, 1.0f, startupDefaultValue("render_scale", 0.5f)));
-
-    // Text Shadow
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_offset_x", 1}, "Shadow Offset X", -20.0f, 20.0f, startupDefaultValue("shadow_offset_x", 2.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_offset_y", 1}, "Shadow Offset Y", -20.0f, 20.0f, startupDefaultValue("shadow_offset_y", 2.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_blur", 1}, "Shadow Blur", 0.0f, 20.0f, startupDefaultValue("shadow_blur", 4.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"shadow_brightness", 1}, "Shadow Brightness", 0.0f, 1.0f, startupDefaultValue("shadow_brightness", 0.3f)));
-
-    // Film Grain
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"film_grain", 1}, "Film Grain", 0.0f, 1.0f, startupDefaultValue("film_grain", 0.0f)));
-
-    // Light Leak
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"light_leak", 1}, "Light Leak", 0.0f, 1.0f, startupDefaultValue("light_leak", 0.0f)));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"light_leak_hue", 1}, "Light Leak Hue", 0.0f, 360.0f, startupDefaultValue("light_leak_hue", 30.0f)));
-
-    // Line Spacing
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"line_spacing", 1}, "Line Spacing", 0.5f, 3.0f, startupDefaultValue("line_spacing", 1.2f)));
-
-    // Append new effects so all retained parameter IDs and indices stay stable.
-    const auto appendCreativeParameter = [&params](const CreativeEffectDefinition& effect)
+    // Every look control, in the look stack's order. Host names carry the
+    // page for effect controls ("Watercolor Edge bleed", "Beat 2 Depth").
+    for (const auto& control : lookControls)
     {
-        const juce::String group = effect.page == CreativeEffectPage::grade ? "Grade "
-                                 : effect.page == CreativeEffectPage::prism ? "Prism "
-                                 : effect.page == CreativeEffectPage::watercolor ? "Watercolor "
-                                 : effect.page == CreativeEffectPage::palette
-                                     ? (juce::String(effect.id).startsWith("foreground") ? "Foreground " : "Background ")
-                                 : effect.page == CreativeEffectPage::cutPaper ? "Paper "
-                                 : effect.page == CreativeEffectPage::combine ? "Mix "
-                                 : effect.page == CreativeEffectPage::repetition ? "Repetition "
-                                 : effect.page == CreativeEffectPage::melisma ? "Melisma "
-                                 : effect.page == CreativeEffectPage::beat ? "Beat "
-                                 : effect.page == CreativeEffectPage::decode ? "Decode "
-                                 : effect.page == CreativeEffectPage::ransom ? "Ransom "
-                                 : effect.page == CreativeEffectPage::living ? "Living "
-                                 : effect.page == CreativeEffectPage::audioViz ? "Visualizer " : "Atmosphere ";
+        if (juce::String(control.id) == "text_size")
+            // 0-5 are the built-in typefaces; 6 is the project's custom font.
+            params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "font_choice", 1 }, "Typeface", 0, 6, 0));
+        const auto& page = pageInfo(control.page);
+        juce::String name = control.name;
+        const juce::String id = control.id;
+        if (id.startsWith("beat") && id.length() > 5 && juce::CharacterFunctions::isDigit(id[4]))
+            name = "Beat " + juce::String::charToString(id[4]) + " " + name;
+        else if (page.bypassId != nullptr && !id.startsWith("byp_"))
+            name = juce::String(page.name) + " " + name;
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID { effect.id, 1 }, group + effect.name,
-            juce::NormalisableRange<float> { effect.minimum, effect.maximum,
-                                             isSteppedUnit(effect.unit) ? 1.0f : 0.0f },
-            startupDefaultValue(effect.id, effect.defaultValue)));
-    };
-    for (size_t i = 0; i < originalCreativeEffectCount; ++i)
-        appendCreativeParameter(creativeEffectDefinitions[i]);
+            juce::ParameterID { control.id, 1 }, name,
+            juce::NormalisableRange<float> { control.minimum, control.maximum, control.stepped() ? 1.0f : 0.0f },
+            startupDefaultValue(control.id, control.defaultValue)));
+    }
 
-    // Appended, never inserted among existing automation IDs. Discrete values
-    // select persisted content snapshots for host undo/redo, not live typing.
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "render_scale", 1 }, "Preview Quality",
+                                                                 0.2f, 1.0f, startupDefaultValue("render_scale", 0.5f)));
+    // Discrete values select persisted content snapshots for host undo/redo.
     params.push_back(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID { "content_revision", 1 }, "Content edit", 0, maximumContentRevision, 0));
     params.push_back(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID { "script_revision", 1 }, "Script edit", 0, maximumContentRevision, 0));
-    for (size_t i = originalCreativeEffectCount; i < preBlendCreativeEffectCount; ++i)
-        appendCreativeParameter(creativeEffectDefinitions[i]);
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID { "preset_blend", 1 }, "Blend",
-        juce::NormalisableRange<float> { 0.0f, 1.0f }, 0.0f));
-    for (size_t i = preBlendCreativeEffectCount; i < creativeEffectDefinitions.size(); ++i)
-        appendCreativeParameter(creativeEffectDefinitions[i]);
     return { params.begin(), params.end() };
 }
 
@@ -675,18 +657,16 @@ LookParams LyricVSTAudioProcessor::getCurrentLook() const
 {
     auto result = getRawLook();
     result.blendBank = getBlendBank();
-    result.blendPosition = rawBlend->load();
+    result.blendPosition = getEffectiveBlend();
     return result;
 }
 
 LookParams LyricVSTAudioProcessor::getRawLook() const
 {
     LookParams result;
-    for (const auto& [member, value] : layerFields)
-        result.*member = value->load();
+    for (const auto& layer : layerControls)
+        layer.control->ref(result) = layer.value->load();
     result.fontChoice = (int)std::lround(layerFontChoice.load());
-    for (const auto& [member, value] : layerEffects)
-        result.effects.*member = value->load();
     result.customFont = getCustomFont();
     return result;
 }
@@ -694,11 +674,9 @@ LookParams LyricVSTAudioProcessor::getRawLook() const
 LookParams LyricVSTAudioProcessor::readHostLook() const
 {
     LookParams result;
-    for (const auto& [member, value] : rawFields)
-        result.*member = value->load();
+    for (const auto& [control, value] : rawControls)
+        control->ref(result) = value->load();
     result.fontChoice = (int)std::lround(rawFontChoice->load());
-    for (const auto& [member, value] : rawEffects)
-        result.effects.*member = value->load();
     result.customFont = getCustomFont();
     return result;
 }

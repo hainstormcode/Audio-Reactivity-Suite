@@ -108,7 +108,7 @@ void drawPosed(juce::Graphics& g, int width, int height, const juce::String& tex
                             juce::Graphics* matte, const LetterStyle::Frame* leaving,
                             std::vector<LetterStyle::LetterShape>* leavingShapes)
 {
-    const bool letters = LetterStyle::active(params);
+    const bool letters = LetterStyle::active(params, frame.context);
     int lastPiece = -1, lastLeavingPiece = -1;
     for (const auto& word : layout.words)
         (word.outgoing ? lastLeavingPiece : lastPiece) = juce::jmax(word.outgoing ? lastLeavingPiece : lastPiece, word.piece);

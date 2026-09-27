@@ -30,6 +30,7 @@ bool VideoExporter::armExport(const ExportSettings& settings,
 
     armedSettings = settings;
     armedEvents = lyricManager.getEvents();
+    armedDrops = lyricManager.getDrops();
     eventsByStart.clear();
     for (int i = 0; i < (int)armedEvents.size(); ++i)
         if (armedEvents[(size_t)i].startTime >= 0.0)
@@ -723,6 +724,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
         context.timelineTime = timelineSeconds;
     }
     context.timelineTime = timelineSeconds;
+    context.applyDrops(armedDrops, timelineSeconds);
     {
         bool visualize = AudioVisual::active(crtParams.effects);
         if (crtParams.blendBank != nullptr)

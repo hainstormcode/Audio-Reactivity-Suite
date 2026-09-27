@@ -39,6 +39,19 @@ public:
 
     std::function<void(int eventIndex, double newStartTime)> onEventTimingChanged;
     std::function<void(int eventIndex)> onEventSelected;
+    std::function<void(int eventIndex)> onEventMenu; // Right-click a cue.
+
+    // Arrangement lanes. Snapshot names give the Blend lane its rows.
+    void setSnapshots(const juce::StringArray& names);
+    // The DAW's Blend as heard during playback (drawn when the plugin does
+    // not follow its own lane).
+    void traceBlend(double time, float value);
+    void setOnsets(std::vector<double> times);
+    // Hovering a transition diamond previews it (-1: none); clicking opens its menu.
+    std::function<void(int transitionIndex)> onTransitionHover;
+    std::function<void(int transitionIndex)> onTransitionClick;
+    std::function<void()> onSnapshotPerSection;
+    std::function<void(const juce::String&)> onNotice;
 
 private:
     LyricManager& lyricManager;
@@ -57,7 +70,7 @@ private:
     int selectedEventIndex = -1;
     int hoveredEventIndex = -1;
 
-    enum class DragMode { None, MoveEvent, ResizeStart, ResizeEnd };
+    enum class DragMode { None, MoveEvent, ResizeStart, ResizeEnd, MoveKey, MoveDrop };
     DragMode dragMode = DragMode::None;
     DragMode hoveredDragMode = DragMode::None;
     int dragEventIndex = -1;
@@ -65,6 +78,13 @@ private:
     double dragOriginalStart = 0.0;
     double dragOriginalDuration = 0.0;
     bool dragChangedTiming = false;
+    int dragKeyIndex = -1, dragDropIndex = -1;
+
+    juce::StringArray snapshotNames;
+    std::vector<std::pair<double, float>> blendTrace; // (time, blend), sorted.
+    std::vector<double> onsets;
+    int hoveredTransition = -1;
+    struct TransitionMark { int x; int index; };
 
     static constexpr int rulerHeight = 28;
     static constexpr int scrollBarHeight = 14;
@@ -74,6 +94,22 @@ private:
     juce::Rectangle<int> getRulerArea() const;
     juce::Rectangle<int> getTrackArea() const;
     juce::Rectangle<int> getLaneArea() const;
+    juce::Rectangle<int> getSectionBand() const;
+    juce::Rectangle<int> getBlendLaneArea() const;
+    bool hasSections() const;
+    bool showsBlendLane() const;
+    float blendAtY(int y, bool snap) const;
+    int yAtBlend(float blend) const;
+    int keyAt(juce::Point<int> position) const;
+    int dropAt(juce::Point<int> position) const;
+    std::vector<TransitionMark> transitionMarks() const;
+    int transitionAt(juce::Point<int> position) const;
+    void paintSections(juce::Graphics& g) const;
+    void paintBlendLane(juce::Graphics& g) const;
+    void paintDrops(juce::Graphics& g) const;
+    void showLaneMenu(juce::Point<int> position);
+    void showRulerMenu(juce::Point<int> position);
+    static juce::String dropName(int kind);
     juce::Rectangle<int> getEventBounds(int index) const;
     int getEventAtPosition(juce::Point<int> pos) const;
     DragMode getDragModeAtPosition(juce::Point<int> pos, int eventIndex) const;

@@ -142,6 +142,22 @@ int main(int argc, char* argv[])
         editor.timerCallback();
     }
 
+    if (scenario == "blend-compare" || scenario == "blend-transition")
+        if (auto* bar = findChild<PresetBlendBar>(editor))
+        {
+            if (scenario == "blend-compare" && bar->onCompare) bar->onCompare(0, 2);
+            if (scenario == "blend-transition" && bar->onTransitionHover) bar->onTransitionHover(1);
+            editor.timerCallback();
+        }
+    if (scenario == "arrangement")
+    {
+        // Sections from repeats, a snapshot per section on the Blend lane, two drops.
+        lyrics.setSections(suggestSections(lyrics.getEvents()));
+        lyrics.setDrops({ { 10.2, 1 }, { 19.5, 0 } });
+        if (auto* timeline = findChild<TimelineComponent>(editor); timeline != nullptr && timeline->onSnapshotPerSection)
+            timeline->onSnapshotPerSection();
+        editor.timerCallback();
+    }
     if (scenario.startsWith("looks") || scenario == "save")
     {
         // The gallery in the rail; "looks-recipes" / "looks-stages" pick a tab.

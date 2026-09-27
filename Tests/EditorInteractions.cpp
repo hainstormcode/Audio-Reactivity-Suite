@@ -261,6 +261,51 @@ void checkPublishedParameters(LyricVSTAudioProcessor& processor)
     std::cout << "Passed: " << expectedIDs.size() << " parameters in look stack order\n";
 }
 
+void checkTimelineLanes()
+{
+    LyricManager manager;
+    for (int i = 0; i < 4; ++i)
+    {
+        manager.addEvent(i - 1, "line " + juce::String(i + 1));
+        manager.updateTiming(i, 2.0 + i * 3.0);
+    }
+    manager.setSections({ "Verse 1", "Verse 1", "Chorus", "Chorus" });
+    LyricLookAndFeel lookAndFeel;
+    TimelineComponent timeline(manager);
+    timeline.setLookAndFeel(&lookAndFeel);
+    timeline.setSize(900, 150);
+    timeline.setSnapshots({ "Verse", "Chorus", "Bridge" });
+    timeline.fitToEvents();
+    const auto click = [&](juce::Point<int> position, juce::ModifierKeys mods)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        const juce::MouseEvent event { juce::Desktop::getInstance().getMainMouseSource(), position.toFloat(), mods,
+            1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, now, position.toFloat(), now, 1, false };
+        timeline.mouseDown(event);
+        timeline.mouseUp(event);
+    };
+    // Not following: clicking the lane adds nothing.
+    const int laneY = 150 - 14 - 12;
+    int noticed = 0;
+    timeline.onNotice = [&noticed](const juce::String&) { ++noticed; };
+    click({ 300, laneY }, juce::ModifierKeys::leftButtonModifier);
+    require(manager.getBlendLane().empty() && noticed == 1, "The Blend lane only takes points once it is followed");
+    manager.setBlendLane({}, true);
+    click({ 300, laneY }, juce::ModifierKeys::leftButtonModifier);
+    require(manager.getBlendLane().size() == 1, "Clicking the followed lane adds a Blend point");
+    const float value = manager.getBlendLane().front().blend;
+    require(value == 0.0f || value == 0.5f || value == 1.0f, "A new Blend point snaps to a snapshot");
+    const double pointTime = manager.getBlendLane().front().time;
+    require(std::abs(timeline.getTimeAtX(300) - pointTime) < 0.05, "The point lands at the clicked time");
+    // A drop marker at a time, then the lane values drive the processor-side lookup.
+    manager.setDrops({ { 5.0, 1 } });
+    require(manager.getDrops().size() == 1 && manager.getDrops()[0].kind == 1, "Drops are stored with their kind");
+    require(std::abs(blendLaneValueAt(manager.getBlendLane(), pointTime + 10.0) - value) < 1.0e-6f,
+            "The lane holds its last value");
+    timeline.setLookAndFeel(nullptr);
+    std::cout << "Passed: section band, Blend lane points and drops\n";
+}
+
 void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
 {
     LyricLookAndFeel lookAndFeel;
@@ -455,6 +500,7 @@ private:
         processor.prepareToPlay(48000.0, 512);
         checkPublishedParameters(processor);
         checkInspectorLayoutAndUnits(processor);
+        checkTimelineLanes();
         auto* previewQuality = processor.getAPVTS().getParameter("render_scale");
         require(previewQuality != nullptr, "Preview quality parameter was not found");
         previewQuality->setValueNotifyingHost(previewQuality->convertTo0to1(0.75f));

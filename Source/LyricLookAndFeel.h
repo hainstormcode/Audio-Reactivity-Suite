@@ -23,6 +23,15 @@ inline const juce::Colour success      { 0xff65dca3 };
 inline const juce::Colour warning      { 0xffffc56e };
 inline const juce::Colour danger       { 0xffff6f82 };
 
+// A steady colour per snapshot slot, shared by the snapshot strip and the
+// timeline's Blend lane.
+inline juce::Colour snapshotColour(int index)
+{
+    static const juce::Colour colours[] { juce::Colour(0xff9387ff), juce::Colour(0xff62c8ff), juce::Colour(0xffff8fb1),
+                                          juce::Colour(0xff65dca3), juce::Colour(0xffffc56e), juce::Colour(0xffc39bff) };
+    return colours[(size_t)juce::jmax(0, index) % 6];
+}
+
 // A steady colour per song section name (chorus, verse 2, ...), shared by
 // the script and the timeline.
 inline juce::Colour sectionColour(const juce::String& section)

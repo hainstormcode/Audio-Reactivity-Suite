@@ -126,6 +126,11 @@ private:
     juce::Viewport galleryViewport;
     bool showGallery = false;
     std::optional<LookParams> hoverLook; // A gallery card under the pointer.
+    int transitionPreview = -1;           // A transition node under the pointer (loops in the preview).
+    double transitionPreviewStartMs = 0.0;
+    std::optional<std::pair<int, int>> comparePair; // Two snapshots side by side.
+    double compareStartedMs = 0.0;
+    int lastPreviewState = 0;
     std::unique_ptr<juce::Component> presetOverlay;
     void setGalleryOpen(bool open);
     void refreshGallery();

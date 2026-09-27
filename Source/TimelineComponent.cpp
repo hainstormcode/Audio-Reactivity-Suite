@@ -185,6 +185,22 @@ void TimelineComponent::paint(juce::Graphics& g)
             drawEvent(i);
     drawEvent(selectedEventIndex);
 
+    // Heard vocal starts, as faint ticks under the cues.
+    if (!onsets.empty())
+    {
+        const auto lane = getLaneArea();
+        g.setColour(LyricTheme::accentBlue.withAlpha(0.55f));
+        for (const double onset : onsets)
+        {
+            const int x = trackArea.getX() + juce::roundToInt((onset - viewOffset) * pixelsPerSecond);
+            if (x >= trackArea.getX() && x <= trackArea.getRight())
+                g.drawVerticalLine(x, (float)lane.getBottom() - 4.0f, (float)lane.getBottom());
+        }
+    }
+    paintSections(g);
+    paintBlendLane(g);
+    paintDrops(g);
+
     const int playheadX = trackArea.getX()
                         + juce::roundToInt((playheadTime - viewOffset) * pixelsPerSecond);
     if (playheadX >= trackArea.getX() && playheadX <= trackArea.getRight())
@@ -227,7 +243,7 @@ void TimelineComponent::paint(juce::Graphics& g)
                    laneArea.reduced(16, 3),
                    juce::Justification::centred, true);
     }
-    else if (trackArea.getHeight() >= 84)
+    else if (getBlendLaneArea().isEmpty() && trackArea.getHeight() >= 84)
     {
         const int helperY = trackArea.getBottom() - 20;
         g.setColour(LyricTheme::muted.withAlpha(0.9f));
@@ -289,12 +305,63 @@ void TimelineComponent::timerCallback()
 
 void TimelineComponent::mouseDown(const juce::MouseEvent& e)
 {
-    if (!getTrackArea().contains(e.getPosition()))
+    const auto position = e.getPosition();
+    if (e.mods.isPopupMenu())
+    {
+        if (getRulerArea().contains(position) || dropAt(position) >= 0) showRulerMenu(position);
+        else if (getBlendLaneArea().contains(position)) showLaneMenu(position);
+        else if (const int cue = getEventAtPosition(position); cue >= 0)
+        {
+            selectedEventIndex = cue;
+            if (onEventSelected) onEventSelected(cue);
+            if (onEventMenu) onEventMenu(cue);
+            repaint();
+        }
+        return;
+    }
+    if (const int drop = dropAt(position); drop >= 0)
+    {
+        dragMode = DragMode::MoveDrop;
+        dragDropIndex = drop;
+        lyricManager.beginEdit();
+        repaint();
+        return;
+    }
+    if (!getTrackArea().contains(position))
         return;
 
     grabKeyboardFocus();
     suspendAutoFollow();
     updateHover(e.getPosition());
+
+    if (const int transition = transitionAt(position); transition >= 0)
+    {
+        if (onTransitionClick) onTransitionClick(transition);
+        return;
+    }
+    if (getBlendLaneArea().contains(position))
+    {
+        if (!lyricManager.isFollowingBlendLane())
+        {
+            if (onNotice) onNotice("Blend follows your DAW here. Right-click the lane > Follow this lane to draw Blend in lyricVST");
+            return;
+        }
+        int key = keyAt(position);
+        lyricManager.beginEdit();
+        if (key < 0)
+        {
+            auto keys = lyricManager.getBlendLane();
+            const BlendKey added { juce::jmax(0.0, getTimeAtX(position.x)), blendAtY(position.y, !e.mods.isAltDown()) };
+            keys.push_back(added);
+            lyricManager.setBlendLane(keys, true);
+            const auto& sorted = lyricManager.getBlendLane();
+            key = (int)(std::find(sorted.begin(), sorted.end(), added) - sorted.begin());
+        }
+        dragMode = DragMode::MoveKey;
+        dragKeyIndex = key;
+        repaint();
+        return;
+    }
 
     const int eventIndex = getEventAtPosition(e.getPosition());
     if (eventIndex >= 0)
@@ -323,6 +390,32 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
 
 void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 {
+    if (dragMode == DragMode::MoveKey && dragKeyIndex >= 0)
+    {
+        auto keys = lyricManager.getBlendLane();
+        if (dragKeyIndex >= (int)keys.size()) return;
+        const BlendKey moved { juce::jmax(0.0, getTimeAtX(e.getPosition().x)), blendAtY(e.getPosition().y, !e.mods.isAltDown()) };
+        keys[(size_t)dragKeyIndex] = moved;
+        lyricManager.setBlendLane(keys, true);
+        const auto& sorted = lyricManager.getBlendLane();
+        dragKeyIndex = (int)(std::find(sorted.begin(), sorted.end(), moved) - sorted.begin());
+        setTooltip("Blend " + juce::String(juce::roundToInt(moved.blend * 100.0f)) + "% at " + formatTime(moved.time, true));
+        repaint();
+        return;
+    }
+    if (dragMode == DragMode::MoveDrop && dragDropIndex >= 0)
+    {
+        auto drops = lyricManager.getDrops();
+        if (dragDropIndex >= (int)drops.size()) return;
+        auto moved = drops[(size_t)dragDropIndex];
+        moved.time = juce::jmax(0.0, getTimeAtX(e.getPosition().x));
+        drops[(size_t)dragDropIndex] = moved;
+        lyricManager.setDrops(drops);
+        const auto& sorted = lyricManager.getDrops();
+        dragDropIndex = (int)(std::find(sorted.begin(), sorted.end(), moved) - sorted.begin());
+        repaint();
+        return;
+    }
     if (dragMode == DragMode::None || dragEventIndex < 0)
         return;
 
@@ -374,6 +467,9 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
         lyricManager.endEdit();
     dragMode = DragMode::None;
     dragEventIndex = -1;
+    dragKeyIndex = -1;
+    dragDropIndex = -1;
+    repaint();
     dragChangedTiming = false;
     updateHover(e.getPosition());
     updateMouseCursor();
@@ -381,7 +477,15 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
 
 void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
 {
-    if (!getTrackArea().contains(e.getPosition()))
+    if (const int key = keyAt(e.getPosition()); key >= 0)
+    {
+        auto keys = lyricManager.getBlendLane();
+        keys.erase(keys.begin() + key);
+        lyricManager.setBlendLane(keys, true);
+        repaint();
+        return;
+    }
+    if (!getTrackArea().contains(e.getPosition()) || getBlendLaneArea().contains(e.getPosition()))
         return;
 
     const int eventIndex = getEventAtPosition(e.getPosition());
@@ -408,6 +512,12 @@ void TimelineComponent::mouseMove(const juce::MouseEvent& e)
 
 void TimelineComponent::mouseExit(const juce::MouseEvent&)
 {
+    if (hoveredTransition >= 0)
+    {
+        hoveredTransition = -1;
+        if (onTransitionHover) onTransitionHover(-1);
+        repaint();
+    }
     if (hoveredEventIndex != -1)
     {
         hoveredEventIndex = -1;
@@ -581,20 +691,52 @@ juce::Rectangle<int> TimelineComponent::getTrackArea() const
     return area;
 }
 
-juce::Rectangle<int> TimelineComponent::getLaneArea() const
+bool TimelineComponent::hasSections() const
+{
+    for (const auto& event : lyricManager.getEvents())
+        if (event.section.isNotEmpty() && event.startTime >= 0.0) return true;
+    return false;
+}
+
+bool TimelineComponent::showsBlendLane() const
+{
+    return snapshotNames.size() >= 2 && getTrackArea().getHeight() >= 70;
+}
+
+juce::Rectangle<int> TimelineComponent::getSectionBand() const
 {
     const auto trackArea = getTrackArea();
+    if (trackArea.isEmpty() || !hasSections()) return {};
+    return { trackArea.getX() + 4, trackArea.getY() + 3, juce::jmax(0, trackArea.getWidth() - 8), 13 };
+}
+
+juce::Rectangle<int> TimelineComponent::getBlendLaneArea() const
+{
+    auto trackArea = getTrackArea();
+    if (trackArea.isEmpty() || !showsBlendLane()) return {};
+    const int top = hasSections() ? 18 : 3;
+    const int height = juce::jlimit(24, 42, (int)std::lround((trackArea.getHeight() - top) * 0.4));
+    return { trackArea.getX() + 4, trackArea.getBottom() - height - 3, juce::jmax(0, trackArea.getWidth() - 8), height };
+}
+
+juce::Rectangle<int> TimelineComponent::getLaneArea() const
+{
+    auto trackArea = getTrackArea();
     if (trackArea.isEmpty())
         return {};
 
-    const bool hasGuidanceSpace = trackArea.getHeight() >= 84;
-    const int spaceForGuidance = hasGuidanceSpace ? 34 : 12;
+    // Cues sit between the section band and the Blend lane.
+    if (hasSections()) trackArea.removeFromTop(18);
+    if (const auto blend = getBlendLaneArea(); !blend.isEmpty())
+        trackArea.setBottom(blend.getY() - 4);
+    const bool hasGuidanceSpace = getBlendLaneArea().isEmpty() && trackArea.getHeight() >= 84;
+    const int spaceForGuidance = hasGuidanceSpace ? 34 : 4;
     const int desiredHeight = juce::jlimit(24, 54,
                                            juce::jmax(24, trackArea.getHeight() - spaceForGuidance));
-    const int laneHeight = juce::jmin(desiredHeight, trackArea.getHeight());
+    const int laneHeight = juce::jmin(desiredHeight, juce::jmax(8, trackArea.getHeight()));
     const int idealY = trackArea.getCentreY() - laneHeight / 2
                      - (hasGuidanceSpace ? 3 : 0);
-    const int laneY = juce::jlimit(trackArea.getY(), trackArea.getBottom() - laneHeight,
+    const int laneY = juce::jlimit(trackArea.getY(), juce::jmax(trackArea.getY(), trackArea.getBottom() - laneHeight),
                                      idealY);
     return { trackArea.getX() + 4, laneY,
              juce::jmax(0, trackArea.getWidth() - 8), laneHeight };
@@ -652,6 +794,54 @@ TimelineComponent::DragMode TimelineComponent::getDragModeAtPosition(
 
 void TimelineComponent::updateHover(juce::Point<int> position)
 {
+    const auto clearCueHover = [this]
+    {
+        if (hoveredEventIndex == -1) return;
+        hoveredEventIndex = -1;
+        hoveredDragMode = DragMode::None;
+        repaint();
+    };
+    const int transition = transitionAt(position);
+    if (transition != hoveredTransition)
+    {
+        hoveredTransition = transition;
+        if (onTransitionHover) onTransitionHover(transition);
+        repaint();
+    }
+    if (transition >= 0)
+    {
+        setTooltip("Transition from snapshot " + juce::String(transition + 1) + " to " + juce::String(transition + 2)
+                   + ": previewing it now. Click to choose the transition.");
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        clearCueHover();
+        return;
+    }
+    if (const int drop = dropAt(position); drop >= 0)
+    {
+        const auto& marker = lyricManager.getDrops()[(size_t)drop];
+        setTooltip(dropName(marker.kind) + " drop at " + formatTime(marker.time, true) + ". Drag to move; right-click to change or delete.");
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        clearCueHover();
+        return;
+    }
+    if (getRulerArea().contains(position))
+    {
+        setTooltip("Right-click the ruler to add a drop: a one-shot flash, zoom punch, glitch or glow burst at that moment.");
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        clearCueHover();
+        return;
+    }
+    if (getBlendLaneArea().contains(position))
+    {
+        const bool following = lyricManager.isFollowingBlendLane();
+        setTooltip(keyAt(position) >= 0 ? "Drag this Blend point; double-click or right-click to delete it."
+                   : following ? "Blend lane: click to add a point (snaps to snapshots; hold Alt for any value). Right-click for options."
+                               : "Blend lane: shows your DAW's Blend automation as it plays. Right-click > Follow this lane to draw Blend here instead.");
+        setMouseCursor(following ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+        clearCueHover();
+        return;
+    }
+
     const int newHoveredEvent = getEventAtPosition(position);
     const auto newHoverMode = newHoveredEvent >= 0
                             ? getDragModeAtPosition(position, newHoveredEvent)
@@ -780,4 +970,365 @@ juce::String TimelineComponent::formatTime(double seconds, bool includeTenths) c
     if (includeTenths && hours == 0)
         result += "." + juce::String((int)std::floor(std::fmod(seconds, 1.0) * 10.0));
     return result;
+}
+
+// --- Arrangement lanes ------------------------------------------------------------------------
+
+void TimelineComponent::setSnapshots(const juce::StringArray& names)
+{
+    if (names == snapshotNames) return;
+    snapshotNames = names;
+    repaint();
+}
+
+void TimelineComponent::traceBlend(double time, float value)
+{
+    // Keep one point per 50 ms: newer playback replaces what was there.
+    auto position = std::lower_bound(blendTrace.begin(), blendTrace.end(), std::make_pair(time - 0.05, 0.0f),
+                                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    auto end = position;
+    while (end != blendTrace.end() && end->first < time + 0.05) ++end;
+    position = blendTrace.erase(position, end);
+    blendTrace.insert(position, { time, value });
+    if (blendTrace.size() > 20000) blendTrace.erase(blendTrace.begin());
+}
+
+void TimelineComponent::setOnsets(std::vector<double> times)
+{
+    if (times == onsets) return;
+    onsets = std::move(times);
+    repaint();
+}
+
+juce::String TimelineComponent::dropName(int kind)
+{
+    static const char* names[] { "Flash", "Zoom punch", "Glitch", "Glow burst" };
+    return names[juce::jlimit(0, 3, kind)];
+}
+
+float TimelineComponent::blendAtY(int y, bool snap) const
+{
+    const auto lane = getBlendLaneArea();
+    const float value = juce::jlimit(0.0f, 1.0f, (float)(lane.getBottom() - 4 - y) / (float)juce::jmax(1, lane.getHeight() - 8));
+    if (!snap || snapshotNames.size() < 2) return value;
+    const float steps = (float)(snapshotNames.size() - 1);
+    return std::round(value * steps) / steps;
+}
+
+int TimelineComponent::yAtBlend(float blend) const
+{
+    const auto lane = getBlendLaneArea();
+    return lane.getBottom() - 4 - juce::roundToInt(juce::jlimit(0.0f, 1.0f, blend) * (float)(lane.getHeight() - 8));
+}
+
+int TimelineComponent::keyAt(juce::Point<int> position) const
+{
+    if (!lyricManager.isFollowingBlendLane()) return -1;
+    const auto trackArea = getTrackArea();
+    const auto& keys = lyricManager.getBlendLane();
+    for (int i = 0; i < (int)keys.size(); ++i)
+    {
+        const int x = trackArea.getX() + juce::roundToInt((keys[(size_t)i].time - viewOffset) * pixelsPerSecond);
+        if (std::abs(position.x - x) <= 6 && std::abs(position.y - yAtBlend(keys[(size_t)i].blend)) <= 6) return i;
+    }
+    return -1;
+}
+
+int TimelineComponent::dropAt(juce::Point<int> position) const
+{
+    const auto ruler = getRulerArea();
+    if (position.y < ruler.getBottom() - 14 || position.y > ruler.getBottom() + 2) return -1;
+    const auto trackArea = getTrackArea();
+    const auto& drops = lyricManager.getDrops();
+    for (int i = 0; i < (int)drops.size(); ++i)
+    {
+        const int x = trackArea.getX() + juce::roundToInt((drops[(size_t)i].time - viewOffset) * pixelsPerSecond);
+        if (std::abs(position.x - x) <= 6) return i;
+    }
+    return -1;
+}
+
+std::vector<TimelineComponent::TransitionMark> TimelineComponent::transitionMarks() const
+{
+    std::vector<TransitionMark> marks;
+    const auto lane = getBlendLaneArea();
+    const int count = snapshotNames.size();
+    if (lane.isEmpty() || count < 2) return marks;
+    const bool following = lyricManager.isFollowingBlendLane() && !lyricManager.getBlendLane().empty();
+    if (!following && blendTrace.empty()) return marks;
+    const auto valueAt = [&](double time)
+    {
+        if (following) return blendLaneValueAt(lyricManager.getBlendLane(), time);
+        auto it = std::lower_bound(blendTrace.begin(), blendTrace.end(), std::make_pair(time, 0.0f),
+                                   [](const auto& a, const auto& b) { return a.first < b.first; });
+        if (it == blendTrace.end()) return blendTrace.back().second;
+        return it->second;
+    };
+    const auto trackArea = getTrackArea();
+    const float steps = (float)(count - 1);
+    int previous = -1;
+    for (int x = lane.getX(); x <= lane.getRight(); x += 2)
+    {
+        const double time = getTimeAtX(x);
+        if (!following && (time < blendTrace.front().first || time > blendTrace.back().first)) { previous = -1; continue; }
+        const int nearest = juce::roundToInt(valueAt(time) * steps);
+        if (previous >= 0 && nearest != previous)
+            marks.push_back({ x, juce::jmin(previous, nearest) });
+        previous = nearest;
+    }
+    juce::ignoreUnused(trackArea);
+    return marks;
+}
+
+int TimelineComponent::transitionAt(juce::Point<int> position) const
+{
+    const auto lane = getBlendLaneArea();
+    if (lane.isEmpty() || std::abs(position.y - lane.getY()) > 8) return -1;
+    for (const auto& mark : transitionMarks())
+        if (std::abs(position.x - mark.x) <= 7) return mark.index;
+    return -1;
+}
+
+void TimelineComponent::paintSections(juce::Graphics& g) const
+{
+    const auto band = getSectionBand();
+    if (band.isEmpty()) return;
+    const auto& events = lyricManager.getEvents();
+    const auto trackArea = getTrackArea();
+    juce::Graphics::ScopedSaveState state(g);
+    g.reduceClipRegion(band);
+    size_t i = 0;
+    while (i < events.size())
+    {
+        const auto& section = events[i].section;
+        size_t end = i + 1;
+        while (end < events.size() && events[end].section == section) ++end;
+        double from = -1.0, to = -1.0;
+        for (size_t k = i; k < end; ++k)
+            if (events[k].startTime >= 0.0)
+            {
+                if (from < 0.0) from = events[k].startTime;
+                to = juce::jmax(to, events[k].startTime + (events[k].duration > 0.0 ? events[k].duration : 1.0));
+            }
+        if (section.isNotEmpty() && from >= 0.0)
+        {
+            const int x0 = trackArea.getX() + juce::roundToInt((from - viewOffset) * pixelsPerSecond);
+            const int x1 = trackArea.getX() + juce::roundToInt((to - viewOffset) * pixelsPerSecond);
+            const auto area = juce::Rectangle<int>(x0, band.getY(), juce::jmax(2, x1 - x0 - 2), band.getHeight()).toFloat();
+            const auto colour = LyricTheme::sectionColour(section);
+            g.setColour(colour.withAlpha(0.22f));
+            g.fillRoundedRectangle(area, 3.0f);
+            g.setColour(colour);
+            g.fillRect(area.withWidth(2.0f));
+            g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+            g.drawText(section.toUpperCase(), area.reduced(5.0f, 0.0f), juce::Justification::centredLeft, true);
+        }
+        i = end;
+    }
+}
+
+void TimelineComponent::paintBlendLane(juce::Graphics& g) const
+{
+    const auto lane = getBlendLaneArea();
+    if (lane.isEmpty()) return;
+    const auto trackArea = getTrackArea();
+    const int count = snapshotNames.size();
+    const bool following = lyricManager.isFollowingBlendLane();
+    const auto& keys = lyricManager.getBlendLane();
+
+    g.setColour(LyricTheme::panel.withAlpha(0.8f));
+    g.fillRoundedRectangle(lane.toFloat(), 5.0f);
+    g.setColour((following ? LyricTheme::accent : LyricTheme::border).withAlpha(following ? 0.5f : 0.6f));
+    g.drawRoundedRectangle(lane.toFloat().reduced(0.5f), 5.0f, 1.0f);
+
+    juce::Graphics::ScopedSaveState state(g);
+    g.reduceClipRegion(lane);
+    // One faint row per snapshot, numbered at the left.
+    for (int i = 0; i < count; ++i)
+    {
+        const int y = yAtBlend(count > 1 ? (float)i / (float)(count - 1) : 0.0f);
+        g.setColour(LyricTheme::snapshotColour(i).withAlpha(0.18f));
+        g.drawHorizontalLine(y, (float)lane.getX() + 14.0f, (float)lane.getRight());
+        if (lane.getHeight() >= 30 || i == 0 || i == count - 1)
+        {
+            g.setColour(LyricTheme::snapshotColour(i).withAlpha(0.9f));
+            g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+            g.drawText(juce::String(i + 1), lane.getX() + 3, y - 5, 10, 10, juce::Justification::centred, false);
+        }
+    }
+
+    const auto xAt = [&](double time) { return (float)trackArea.getX() + (float)((time - viewOffset) * pixelsPerSecond); };
+    const float steps = (float)juce::jmax(1, count - 1);
+    const auto drawHomeStrip = [&](const std::function<float(double)>& valueAt, double from, double to)
+    {
+        for (int x = juce::jmax(lane.getX(), (int)xAt(from)); x <= juce::jmin(lane.getRight(), (int)xAt(to)); x += 2)
+        {
+            const int nearest = juce::roundToInt(valueAt(getTimeAtX(x)) * steps);
+            g.setColour(LyricTheme::snapshotColour(nearest).withAlpha(0.7f));
+            g.fillRect(x, lane.getBottom() - 3, 2, 2);
+        }
+    };
+
+    if (following && !keys.empty())
+    {
+        juce::Path curve;
+        curve.startNewSubPath((float)lane.getX(), (float)yAtBlend(keys.front().blend));
+        for (const auto& key : keys) curve.lineTo(xAt(key.time), (float)yAtBlend(key.blend));
+        curve.lineTo((float)lane.getRight(), (float)yAtBlend(keys.back().blend));
+        drawHomeStrip([&](double t) { return blendLaneValueAt(keys, t); }, getTimeAtX(lane.getX()), getTimeAtX(lane.getRight()));
+        g.setColour(LyricTheme::accent);
+        g.strokePath(curve, juce::PathStrokeType(1.6f));
+        for (int i = 0; i < (int)keys.size(); ++i)
+        {
+            const auto centre = juce::Point<float>(xAt(keys[(size_t)i].time), (float)yAtBlend(keys[(size_t)i].blend));
+            g.setColour(LyricTheme::canvas);
+            g.fillEllipse(juce::Rectangle<float>(8.0f, 8.0f).withCentre(centre));
+            g.setColour(i == dragKeyIndex ? LyricTheme::text : LyricTheme::accent);
+            g.drawEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(centre), 1.6f);
+        }
+    }
+    else if (!blendTrace.empty())
+    {
+        juce::Path trace;
+        bool started = false;
+        double previousTime = -1.0;
+        for (const auto& [time, value] : blendTrace)
+        {
+            const float x = xAt(time), y = (float)yAtBlend(value);
+            if (!started || time - previousTime > 0.5) trace.startNewSubPath(x, y);
+            else trace.lineTo(x, y);
+            started = true;
+            previousTime = time;
+        }
+        drawHomeStrip([&](double t)
+        {
+            auto it = std::lower_bound(blendTrace.begin(), blendTrace.end(), std::make_pair(t, 0.0f),
+                                       [](const auto& a, const auto& b) { return a.first < b.first; });
+            return it == blendTrace.end() ? blendTrace.back().second : it->second;
+        }, blendTrace.front().first, blendTrace.back().first);
+        g.setColour(LyricTheme::muted.withAlpha(0.9f));
+        g.strokePath(trace, juce::PathStrokeType(1.2f));
+    }
+    if (!following && (blendTrace.empty() || lane.getHeight() >= 30))
+    {
+        g.setColour(LyricTheme::subtle);
+        g.setFont(juce::FontOptions(9.5f));
+        g.drawText(blendTrace.empty() ? "BLEND: follows your DAW's automation (traced while playing). Right-click to draw it here instead"
+                                      : "BLEND from your DAW. Right-click to draw it here instead",
+                   lane.reduced(18, 2), juce::Justification::centredRight, true);
+    }
+    else if (following && keys.empty())
+    {
+        g.setColour(LyricTheme::muted);
+        g.setFont(juce::FontOptions(9.5f));
+        g.drawText("BLEND LANE: click to add a point (it snaps to snapshots; Alt for any value)", lane.reduced(18, 2),
+                   juce::Justification::centredLeft, true);
+    }
+    // Transition diamonds where the nearest snapshot changes.
+    for (const auto& mark : transitionMarks())
+    {
+        const auto centre = juce::Point<float>((float)mark.x, (float)lane.getY() + 1.0f);
+        juce::Path diamond;
+        diamond.addPolygon(centre, 4, mark.index == hoveredTransition ? 6.5f : 5.0f, juce::MathConstants<float>::pi * 0.25f);
+        g.setColour(mark.index == hoveredTransition ? LyricTheme::text : LyricTheme::warning);
+        g.fillPath(diamond);
+    }
+}
+
+void TimelineComponent::paintDrops(juce::Graphics& g) const
+{
+    const auto trackArea = getTrackArea();
+    const auto ruler = getRulerArea();
+    for (int i = 0; i < (int)lyricManager.getDrops().size(); ++i)
+    {
+        const auto& drop = lyricManager.getDrops()[(size_t)i];
+        const int x = trackArea.getX() + juce::roundToInt((drop.time - viewOffset) * pixelsPerSecond);
+        if (x < trackArea.getX() || x > trackArea.getRight()) continue;
+        const juce::Colour colour = LyricTheme::warning;
+        g.setColour(colour.withAlpha(0.25f));
+        for (int y = trackArea.getY(); y < trackArea.getBottom(); y += 6)
+            g.drawVerticalLine(x, (float)y, (float)juce::jmin(y + 3, trackArea.getBottom()));
+        juce::Path bolt;
+        const float top = (float)ruler.getBottom() - 13.0f;
+        bolt.startNewSubPath((float)x + 2.0f, top);
+        bolt.lineTo((float)x - 3.0f, top + 7.0f);
+        bolt.lineTo((float)x + 1.0f, top + 7.0f);
+        bolt.lineTo((float)x - 2.0f, top + 13.0f);
+        bolt.lineTo((float)x + 4.0f, top + 5.0f);
+        bolt.lineTo((float)x, top + 5.0f);
+        bolt.closeSubPath();
+        g.setColour(i == dragDropIndex ? LyricTheme::text : colour);
+        g.fillPath(bolt);
+    }
+}
+
+void TimelineComponent::showLaneMenu(juce::Point<int> position)
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());
+    const int key = keyAt(position);
+    const bool following = lyricManager.isFollowingBlendLane();
+    if (key >= 0) menu.addItem(1, "Delete this point");
+    menu.addItem(2, "Follow this lane instead of DAW automation", true, following);
+    menu.addItem(3, "Make a snapshot for each section", true);
+    menu.addItem(4, "Clear the lane", !lyricManager.getBlendLane().empty());
+    juce::Component::SafePointer<TimelineComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, key, following](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        auto& manager = safe->lyricManager;
+        auto keys = manager.getBlendLane();
+        if (choice == 1 && key >= 0 && key < (int)keys.size())
+        {
+            keys.erase(keys.begin() + key);
+            manager.setBlendLane(keys, following);
+        }
+        else if (choice == 2)
+        {
+            manager.setBlendLane(keys, !following);
+            if (safe->onNotice)
+                safe->onNotice(!following ? "Blend now follows the lane drawn here: click the lane to add points"
+                                          : "Blend follows your DAW's automation again");
+        }
+        else if (choice == 3 && safe->onSnapshotPerSection) safe->onSnapshotPerSection();
+        else if (choice == 4) manager.setBlendLane({}, following);
+        safe->repaint();
+    });
+}
+
+void TimelineComponent::showRulerMenu(juce::Point<int> position)
+{
+    juce::PopupMenu menu, add;
+    menu.setLookAndFeel(&getLookAndFeel());
+    const int drop = dropAt(position);
+    const double time = juce::jmax(0.0, getTimeAtX(position.x));
+    for (int kind = 0; kind < 4; ++kind) add.addItem(10 + kind, dropName(kind));
+    if (drop >= 0)
+    {
+        const int current = lyricManager.getDrops()[(size_t)drop].kind;
+        juce::PopupMenu change;
+        for (int kind = 0; kind < 4; ++kind) change.addItem(20 + kind, dropName(kind), true, kind == current);
+        menu.addSubMenu("Drop kind", change);
+        menu.addItem(2, "Delete this drop");
+    }
+    else
+        menu.addSubMenu("Add a drop here (" + formatTime(time, true) + ")", add);
+    juce::Component::SafePointer<TimelineComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, drop, time](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        auto drops = safe->lyricManager.getDrops();
+        if (choice >= 10 && choice < 14)
+        {
+            drops.push_back({ time, choice - 10 });
+            if (safe->onNotice)
+                safe->onNotice(dropName(choice - 10) + " drop added: a one-shot hit at " + safe->formatTime(time, true)
+                               + " (strength: Beat choreography > Drop hits)");
+        }
+        else if (choice >= 20 && choice < 24 && drop >= 0 && drop < (int)drops.size()) drops[(size_t)drop].kind = choice - 20;
+        else if (choice == 2 && drop >= 0 && drop < (int)drops.size()) drops.erase(drops.begin() + drop);
+        else return;
+        safe->lyricManager.setDrops(drops);
+        safe->repaint();
+    });
 }

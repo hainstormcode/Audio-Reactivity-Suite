@@ -1,6 +1,8 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "LyricLookAndFeel.h"
+#include "LookLibrary.h"
+#include "LookAdvice.h"
 
 // Compact, horizontally scrollable scene strip. Its sole automation control is
 // Blend; selecting scenes never floods the host with dozens of parameter edits.
@@ -57,6 +59,16 @@ public:
     }
 
     std::function<void(bool)> onSlotWarning;
+    // Hovering a transition node previews it (-1: none).
+    std::function<void(int transitionIndex)> onTransitionHover;
+    // Compare two snapshots side by side in the preview.
+    std::function<void(int first, int second)> onCompare;
+    std::function<void(const juce::String&)> onNotice;
+
+    void showTransitionMenu(int index)
+    {
+        if (index >= 0 && index < (int)dots.size()) transitionMenu((size_t)index);
+    }
 
     void resized() override
     {
@@ -97,9 +109,13 @@ private:
             if (modifiers.isPopupMenu()) { if (onMenu) onMenu(); }
             else if (onClick) onClick();
         }
+        int slotIndex = 0;
         void paintButton(juce::Graphics& g, bool over, bool down) override
         {
             juce::TextButton::paintButton(g, over, down);
+            // The snapshot's colour, as on the timeline's Blend lane.
+            g.setColour(LyricTheme::snapshotColour(slotIndex).withAlpha(0.85f));
+            g.fillRoundedRectangle(6.0f, (float)getHeight() * 0.5f - 5.0f, 3.0f, 10.0f, 1.5f);
             if (!entered) return;
             auto bounds = getLocalBounds().toFloat().reduced(1.0f);
             // A snapshot other than home is only a temporary edit: it blinks.
@@ -184,6 +200,9 @@ private:
     {
     public:
         explicit TransitionDot(PresetTransition value) : juce::Button("Transition"), mode(value) {}
+        std::function<void(bool)> onHover;
+        void mouseEnter(const juce::MouseEvent& e) override { juce::Button::mouseEnter(e); if (onHover) onHover(true); }
+        void mouseExit(const juce::MouseEvent& e) override { juce::Button::mouseExit(e); if (onHover) onHover(false); }
         void paintButton(juce::Graphics& g, bool over, bool) override
         {
             const auto centre = getLocalBounds().toFloat().getCentre();
@@ -240,6 +259,7 @@ private:
             for (size_t i = 0; i < bank->slots.size(); ++i)
             {
                 auto button = std::make_unique<SlotButton>(juce::String((int)i + 1) + "  " + bank->slots[i].name);
+                button->slotIndex = (int)i;
                 const bool entered = (int)i == bank->activeSlot;
                 button->entered = entered;
                 button->temporary = false; // Updated every tick in sync().
@@ -247,7 +267,7 @@ private:
                 button->setTooltip("Snapshot " + juce::String((int)i + 1) + ": " + bank->slots[i].name
                     + (entered ? ". Editing: Design changes this snapshot's look. Unless it is nearest Blend, the edit is temporary: moving Blend enters the nearest snapshot."
                                  : ". Click to edit this snapshot; the one you leave keeps its settings.")
-                    + " Right-click for presets, reset or removal.");
+                    + " Right-click to duplicate, vary, copy a stage from another snapshot, compare, or remove it.");
                 button->onClick = [this, i] { processor.enterBlendSlot((int)i); };
                 button->onMenu = [this, i] { slotMenu(i); };
                 strip.addAndMakeVisible(*button);
@@ -259,6 +279,7 @@ private:
                     dot->setTooltip("Between slots " + juce::String((int)i + 1) + " and " + juce::String((int)i + 2)
                                     + ": " + PresetBlend::transitionName(bank->slots[i].transition) + ". Click to change the transition (not part of undo or automation).");
                     dot->onClick = [this, i] { transitionMenu(i); };
+                    dot->onHover = [this, i](bool over) { if (onTransitionHover) onTransitionHover(over ? (int)i : -1); };
                     strip.addAndMakeVisible(*dot);
                     dots.push_back(std::move(dot));
                 }
@@ -359,12 +380,29 @@ private:
     {
         const auto bank = processor.getBlendBank();
         const auto available = presets.getPresets();
-        juce::PopupMenu menu, factory, user;
+        juce::PopupMenu menu, factory, user, copyStage, compare;
         menu.setLookAndFeel(&getLookAndFeel());
         for (size_t i = 0; i < available.size(); ++i)
             (available[i].isFactory ? factory : user).addItem(100 + (int)i, available[i].name);
-        menu.addSubMenu("Factory presets", factory);
-        menu.addSubMenu("Your presets", user, user.getNumItems() > 0);
+        for (size_t other = 0; other < bank->slots.size(); ++other)
+        {
+            if (other == index) continue;
+            juce::PopupMenu stages;
+            for (const auto& info : lookStages)
+                if (LookLibrary::stageCanBeSaved(info.stage))
+                    stages.addItem(1000 + (int)other * 16 + (int)info.stage, info.name);
+            const auto label = juce::String((int)other + 1) + "  " + bank->slots[other].name;
+            copyStage.addSubMenu(label, stages);
+            compare.addItem(500 + (int)other, label);
+        }
+        menu.addSectionHeader("Snapshot " + juce::String((int)index + 1));
+        menu.addItem(3, "Duplicate", bank->slots.size() < PresetBlendBank::maximumSlots);
+        menu.addItem(4, "Vary a little");
+        menu.addSubMenu("Copy a stage from", copyStage, bank->slots.size() > 1);
+        menu.addSubMenu("Compare side by side with", compare, bank->slots.size() > 1);
+        menu.addSeparator();
+        menu.addSubMenu("Factory looks", factory);
+        menu.addSubMenu("Your looks", user, user.getNumItems() > 0);
         menu.addItem(1, "Reset to default look");
         menu.addSeparator();
         menu.addItem(2, "Remove snapshot...", bank->slots.size() > 1);
@@ -376,12 +414,48 @@ private:
                 // (e.g. by Blend entering another snapshot) while the menu was open.
                 if (safe == nullptr || choice == 0) return;
                 if (choice == 2) { safe->confirmRemove(index); return; }
+                if (choice >= 500 && choice < 1000) { if (safe->onCompare) safe->onCompare((int)index, choice - 500); return; }
                 auto& processor = safe->processor;
                 auto edited = *processor.getBlendBank();
                 if (index >= edited.slots.size()) return;
+                // The entered snapshot's live look is in the look layer.
+                const auto lookOf = [&](size_t slot)
+                {
+                    auto look = (int)slot == edited.activeSlot ? processor.getRawLook() : edited.slots[slot].look;
+                    look.customFont.reset();
+                    return look;
+                };
                 auto& slot = edited.slots[index];
                 const bool entered = (int)index == edited.activeSlot;
                 if (choice == 1) { slot.name = "Default"; slot.look = processor.getDefaultLook(); }
+                else if (choice == 3)
+                {
+                    auto copy = slot;
+                    copy.look = lookOf(index);
+                    copy.name = slot.name + " copy";
+                    edited.slots.insert(edited.slots.begin() + (long)index + 1, copy);
+                    if (edited.activeSlot > (int)index) ++edited.activeSlot;
+                    processor.setBlendBank(std::move(edited));
+                    if (safe->onNotice) safe->onNotice("Duplicated snapshot " + juce::String((int)index + 1)
+                                                        + ": Blend positions of later snapshots moved along");
+                    return;
+                }
+                else if (choice == 4)
+                {
+                    slot.look = varied(lookOf(index));
+                    if (safe->onNotice) safe->onNotice("Varied snapshot " + juce::String((int)index + 1) + " a little");
+                }
+                else if (choice >= 1000)
+                {
+                    const size_t source = (size_t)((choice - 1000) / 16);
+                    const auto stage = (LookStage)((choice - 1000) % 16);
+                    if (source >= edited.slots.size()) return;
+                    auto look = lookOf(index);
+                    LookLibrary::apply(look, LookLibrary::capture(lookOf(source), stage, {}));
+                    slot.look = look;
+                    if (safe->onNotice) safe->onNotice("Copied " + juce::String(stageInfo(stage).name) + " from snapshot "
+                                                        + juce::String((int)source + 1));
+                }
                 else if (choice >= 100 && (size_t)(choice - 100) < available.size())
                 {
                     const auto& preset = available[(size_t)(choice - 100)];
@@ -394,6 +468,25 @@ private:
                 processor.setBlendBank(std::move(edited));
                 if (entered) processor.loadLayer(look); // Silent, like entering.
             });
+    }
+
+    // Small random changes to the controls the look already uses.
+    static LookParams varied(LookParams look)
+    {
+        juce::Random random;
+        for (const auto& control : lookControls)
+        {
+            if (control.stepped() || control.hidden || control.page == LookPage::quick) continue;
+            const auto& info = pageInfo(control.page);
+            if (info.bypassId != nullptr && !LookAdvice::pageOn(info, LookAdvice::valuesOf(look))) continue;
+            if (LookAdvice::activeIdsOf(info).contains(control.id)) continue;
+            const float span = control.maximum - control.minimum;
+            float next = control.get(look) + (random.nextFloat() * 2.0f - 1.0f) * 0.08f * span;
+            next = control.circular() ? control.minimum + std::fmod(next - control.minimum + span, span)
+                                      : juce::jlimit(control.minimum, control.maximum, next);
+            control.ref(look) = next;
+        }
+        return look;
     }
 
     void confirmRemove(size_t index)

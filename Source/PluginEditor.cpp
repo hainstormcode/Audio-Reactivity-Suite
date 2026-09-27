@@ -32,7 +32,8 @@ EditorRegions makeEditorRegions(juce::Rectangle<int> bounds, bool showDesign = f
     regions.footer = bounds.removeFromBottom(footerHeight);
 
     auto body = bounds.reduced(outerMargin, 11);
-    const int timelineHeight = juce::jlimit(142, 178, (int)std::lround(body.getHeight() * 0.245));
+    // Room for the section band, cues and the Blend lane.
+    const int timelineHeight = juce::jlimit(150, 236, (int)std::lround(body.getHeight() * 0.29));
     regions.timelineCard = body.removeFromBottom(timelineHeight);
     body.removeFromBottom(panelGap);
 
@@ -100,8 +101,10 @@ void drawSectionTitle(juce::Graphics& g, juce::Rectangle<int> card,
 {
     auto header = card.withHeight(cardHeaderHeight).reduced(12, 0);
     g.setColour(LyricTheme::text);
-    g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
-    g.drawText(title, header.removeFromLeft(140), juce::Justification::centredLeft, false);
+    const juce::Font titleFont(juce::FontOptions(12.5f, juce::Font::bold));
+    g.setFont(titleFont);
+    const int titleWidth = juce::jmax(140, juce::GlyphArrangement::getStringWidthInt(titleFont, title) + 12);
+    g.drawText(title, header.removeFromLeft(titleWidth), juce::Justification::centredLeft, true);
     if (detail.isNotEmpty())
     {
         header.removeFromRight(juce::jmin(reservedRight, header.getWidth()));
@@ -239,6 +242,15 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     timeline.onEventSelected = [this](int idx) {
         lyricEditor.selectRow(idx, false);
     };
+    timeline.onEventMenu = [this](int idx) { lyricEditor.showLineMenu(idx); };
+    timeline.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
+    timeline.onSnapshotPerSection = [this] { makeSnapshotPerSection(); };
+    timeline.onTransitionHover = [this](int index)
+    {
+        transitionPreview = index;
+        transitionPreviewStartMs = juce::Time::getMillisecondCounterHiRes();
+    };
+    timeline.onTransitionClick = [this](int index) { blendBar.showTransitionMenu(index); };
 
     // Inspector inside viewport for scrollable settings
     settingsViewport.setViewedComponent(&inspector, false);
@@ -386,6 +398,20 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addAndMakeVisible(hoverHelp);
     hoverHelp.setDefaultText("Hover over a control to learn what it does.");
     addAndMakeVisible(blendBar);
+    blendBar.onTransitionHover = [this](int index)
+    {
+        transitionPreview = index;
+        transitionPreviewStartMs = juce::Time::getMillisecondCounterHiRes();
+    };
+    blendBar.onCompare = [this](int first, int second)
+    {
+        comparePair = std::make_pair(first, second);
+        compareStartedMs = juce::Time::getMillisecondCounterHiRes();
+        hoverHelp.showNotice("Comparing snapshot " + juce::String(first + 1) + " (left) with " + juce::String(second + 1)
+                             + " (right). Click anywhere to stop");
+        repaint();
+    };
+    blendBar.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
     blendBar.onSlotWarning = [this](bool warn)
     {
         hoverHelp.setWarningText(warn ? "6+ snapshots: many snapshots can significantly increase CPU usage and lag, especially with heavy effects and transitions. Use fewer snapshots if playback slows." : "");
@@ -841,7 +867,11 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     const int totalSeconds = juce::jmax(0, (int)transportTime);
     stageDetail += juce::String(totalSeconds / 60) + ":"
                 + juce::String(totalSeconds % 60).paddedLeft('0', 2);
-    drawSectionTitle(g, regions.previewCard, hoverLook.has_value() ? "Preview  /  trying a look" : "Preview",
+    const juce::String previewTitle = hoverLook.has_value() ? "Preview  /  trying a look"
+        : comparePair.has_value() ? "Preview  /  " + juce::String(comparePair->first + 1) + " | " + juce::String(comparePair->second + 1)
+        : transitionPreview >= 0 ? "Preview  /  transition " + juce::String(transitionPreview + 1) + " > " + juce::String(transitionPreview + 2)
+        : juce::String("Preview");
+    drawSectionTitle(g, regions.previewCard, previewTitle,
                      regions.previewCard.getWidth() >= 560 ? stageDetail : juce::String{},
                      regions.previewCard.getWidth() >= 640 ? 444 : 302);
     if (!regions.compact)
@@ -1093,6 +1123,11 @@ void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
 
 void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 {
+    if (comparePair.has_value() && juce::Time::getMillisecondCounterHiRes() - compareStartedMs > 300.0)
+    {
+        comparePair.reset();
+        repaint();
+    }
     auto* target = event.originalComponent;
     bool clickedControl = false;
     for (auto* component = target; component != nullptr && component != this;
@@ -1216,6 +1251,21 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             historyPanel->refresh();
         historyButton.setButtonText(history.canUndo() ? "History (" + juce::String(history.getPosition()) + ")" : "History");
         costMeter.setCost(lyricPreview.getLastCost(), lyricPreview.getRenderScale());
+        // Arrangement lanes: snapshot rows, the DAW's Blend as it plays, heard vocals.
+        juce::StringArray names;
+        for (const auto& slot : bank->slots) names.add(slot.name);
+        timeline.setSnapshots(names);
+        if (isPlaying && hasTransportPosition)
+            timeline.traceBlend(currentTime, processor.getAPVTS().getRawParameterValue("preset_blend")->load());
+        timeline.setOnsets(processor.getOnsets());
+        // The preview header names what is being previewed.
+        const int previewState = (hoverLook.has_value() ? 1 : 0) + (comparePair.has_value() ? 2 : 0)
+                               + (transitionPreview >= 0 ? 4 + transitionPreview * 8 : 0);
+        if (previewState != lastPreviewState)
+        {
+            lastPreviewState = previewState;
+            repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).previewCard.withHeight(cardHeaderHeight));
+        }
     }
     {
         // Hold backslash for before/after on the open Design page.
@@ -1448,6 +1498,41 @@ void LyricVSTAudioProcessorEditor::updateLook()
         trying.customFont = look.customFont;
         lyricPreview.setParams(trying);
         return;
+    }
+    if (const auto bank = processor.getBlendBank(); bank != nullptr && bank->slots.size() >= 2)
+    {
+        const int count = (int)bank->slots.size();
+        const auto slotLook = [&](int index)
+        {
+            auto slot = index == bank->activeSlot ? processor.getRawLook() : bank->slots[(size_t)index].look;
+            slot.customFont = look.customFont;
+            return slot;
+        };
+        if (comparePair.has_value() && comparePair->first < count && comparePair->second < count)
+        {
+            // Side by side: a two-snapshot bank held halfway through a swipe.
+            PresetBlendBank pair;
+            pair.slots.resize(2);
+            pair.slots[0].look = slotLook(comparePair->first);
+            pair.slots[1].look = slotLook(comparePair->second);
+            pair.slots[0].transition = PresetTransition::swipe;
+            for (auto& slot : pair.slots) slot.pendingDefault = false;
+            auto compared = pair.slots[0].look;
+            compared.blendBank = std::make_shared<const PresetBlendBank>(std::move(pair));
+            compared.blendPosition = 0.5f;
+            lyricPreview.setParams(compared);
+            return;
+        }
+        if (transitionPreview >= 0 && transitionPreview + 1 < count)
+        {
+            // Loop the transition: from one snapshot to the next and back.
+            const double seconds = (juce::Time::getMillisecondCounterHiRes() - transitionPreviewStartMs) / 1000.0;
+            const float phase = 0.5f - 0.5f * (float)std::cos(seconds * juce::MathConstants<double>::twoPi / 2.6);
+            auto looping = processor.getCurrentLook(); // The whole bank, even while another snapshot is entered.
+            looping.blendPosition = ((float)transitionPreview + phase) / (float)(count - 1);
+            lyricPreview.setParams(looping);
+            return;
+        }
     }
     // Preview-only views from the look stack: solo an effect, or hold
     // Before / after (or the backslash key) to hide the open page.
@@ -1847,7 +1932,85 @@ void LyricVSTAudioProcessorEditor::startTour()
 
 void LyricVSTAudioProcessorEditor::makeSnapshotPerSection()
 {
-    hoverHelp.showNotice("Tag sections in the script first (right-click a line > Section)");
+    auto& manager = processor.getLyricManager();
+    bool tagged = false;
+    for (const auto& event : manager.getEvents()) tagged = tagged || event.section.isNotEmpty();
+    if (!tagged && !lyricEditor.suggestSectionsFromRepeats())
+    {
+        hoverHelp.showNotice("Tag sections first: right-click the first line of each section in the script");
+        return;
+    }
+    // Sections share a snapshot by kind: Verse 1 and Verse 2 are both "Verse".
+    const auto kindOf = [](const juce::String& section)
+    {
+        return section.trimCharactersAtEnd(" 0123456789").trim();
+    };
+    const auto& events = manager.getEvents();
+    struct Run { juce::String kind; double start; };
+    std::vector<Run> runs;
+    juce::StringArray kinds;
+    for (size_t i = 0; i < events.size(); ++i)
+    {
+        if (events[i].section.isEmpty() || (i > 0 && events[i - 1].section == events[i].section)) continue;
+        const auto kind = kindOf(events[i].section);
+        kinds.addIfNotAlreadyThere(kind);
+        for (size_t k = i; k < events.size() && events[k].section == events[i].section; ++k)
+            if (events[k].startTime >= 0.0) { runs.push_back({ kind, events[k].startTime }); break; }
+    }
+    if (runs.empty())
+    {
+        hoverHelp.showNotice("Time the lines first: each section's snapshot starts where its first line is sung");
+        return;
+    }
+    auto bank = *processor.getBlendBank();
+    auto current = processor.getRawLook();
+    current.customFont.reset();
+    bank.slots[(size_t)bank.activeSlot].look = current;
+    // One snapshot per kind: reuse one already named after it, then untouched
+    // defaults, then add new ones (starting from the look being edited).
+    std::vector<int> slotFor;
+    std::vector<bool> used(bank.slots.size(), false);
+    for (const auto& kind : kinds)
+    {
+        int found = -1;
+        for (size_t i = 0; i < bank.slots.size() && found < 0; ++i)
+            if (!used[i] && bank.slots[i].name == kind) found = (int)i;
+        for (size_t i = 0; i < bank.slots.size() && found < 0; ++i)
+            if (!used[i] && bank.slots[i].name == "Default" && bank.slots[i].look == processor.getDefaultLook()) found = (int)i;
+        if (found < 0 && bank.slots.size() < PresetBlendBank::maximumSlots)
+        {
+            auto& added = bank.slots.emplace_back();
+            added.look = current;
+            added.pendingDefault = false;
+            used.push_back(false);
+            found = (int)bank.slots.size() - 1;
+        }
+        if (found < 0) break;
+        if (bank.slots[(size_t)found].name == "Default") bank.slots[(size_t)found].look = current;
+        bank.slots[(size_t)found].name = kind;
+        used[(size_t)found] = true;
+        slotFor.push_back(found);
+    }
+    const int count = (int)bank.slots.size();
+    processor.setBlendBank(bank);
+    // The Blend lane moves to each section's snapshot just before it starts.
+    std::vector<BlendKey> keys;
+    float previous = -1.0f;
+    for (const auto& run : runs)
+    {
+        const int index = kinds.indexOf(run.kind);
+        if (index < 0 || index >= (int)slotFor.size()) continue;
+        const float value = count > 1 ? (float)slotFor[(size_t)index] / (float)(count - 1) : 0.0f;
+        if (previous >= 0.0f && std::abs(previous - value) > 1.0e-4f)
+            keys.push_back({ juce::jmax(0.0, run.start - 0.4), previous });
+        keys.push_back({ run.start, value });
+        previous = value;
+    }
+    if (!keys.empty()) keys.front().time = 0.0;
+    manager.setBlendLane(keys, true);
+    timeline.refreshEvents();
+    hoverHelp.showNotice("Each section has its own snapshot (" + kinds.joinIntoString(", ")
+                         + "). Click one above to change it; the Blend lane on the timeline moves between them.");
 }
 
 // --- Render cost meter ---------------------------------------------------------------------

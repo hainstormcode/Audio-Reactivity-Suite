@@ -708,6 +708,42 @@ void checkLookLibrary()
     scratch.deleteRecursively();
 }
 
+void checkScriptHelpers()
+{
+    std::vector<LyricEvent> events;
+    for (const auto* line : { "we turn the static", "into something golden", "city lights", "fade away",
+                              "we turn the static", "into something golden", "a new part here",
+                              "we turn the static!", "into something golden", "goodbye" })
+        events.push_back({ line, -1.0, 0.0, (int)events.size() });
+    const auto sections = suggestSections(events);
+    require(sections.size() == (int)events.size(), "a section per line");
+    require(sections[0] == "Chorus" && sections[1] == "Chorus" && sections[2] == "Verse 1" && sections[4] == "Chorus"
+                && sections[6] == "Bridge" && sections[7] == "Chorus" && sections[9] == "Outro",
+            "repeated lines are the chorus, the rest verses, bridge and outro: " + sections.joinIntoString(",").toStdString());
+    events.pop_back();
+    std::vector<LyricEvent> noRepeats { { "one", -1.0, 0.0, 0 }, { "two", -1.0, 0.0, 1 } };
+    require(suggestSections(noRepeats).isEmpty(), "nothing is suggested without repeats");
+
+    require(balancedSplit("we turn the static into something golden") == 4, "split in the middle by length");
+    require(balancedSplit("single") == 0, "one word cannot split");
+    LyricEvent quick { "a line with far too many characters for its time", 10.0, 1.0, 0 };
+    LyricEvent easy { "slow line", 10.0, 3.0, 0 };
+    LyricEvent untimed { "untimed", -1.0, 0.0, 0 };
+    require(isHardToRead(quick) && !isHardToRead(easy) && !isHardToRead(untimed), "reading speed warnings");
+
+    LyricManager manager;
+    manager.addEvent(-1, "we turn the static into something golden");
+    manager.updateTiming(0, 10.0);
+    manager.addEvent(0, "next");
+    manager.updateTiming(1, 14.0);
+    manager.setMarks(0, withWordMark({}, 5, 'h'));
+    require(manager.splitLine(0, balancedSplit(manager.getEvents()[0].text)), "split a timed line");
+    const auto& split = manager.getEvents();
+    require(split.size() == 3 && split[0].text == "we turn the static" && split[1].text == "into something golden"
+                && split[1].startTime > 10.0 && split[1].startTime < 14.0 && wordMark(split[1].marks, 1) == 'h',
+            "a split shares its time by length and marks follow their words");
+}
+
 void checkRenderCost()
 {
     auto look = cleanParams();
@@ -1312,6 +1348,7 @@ int main(int argc, char* argv[])
     checkLookHistory();
     checkLookLibrary();
     checkRenderCost();
+    checkScriptHelpers();
     checkWatercolor(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();

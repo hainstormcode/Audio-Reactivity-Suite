@@ -100,6 +100,50 @@ void LyricLineEditorComponent::ListContentComponent::paint(juce::Graphics& g)
     owner.paintListContent(g);
 }
 
+void LyricLineEditorComponent::ListContentComponent::mouseUp(const juce::MouseEvent& e)
+{
+    // The reading-speed warning splits its line in one click.
+    if (owner.lyricManager == nullptr) return;
+    const auto& events = owner.lyricManager->getEvents();
+    for (int i = 0; i < (int)owner.rows.size() && i < (int)events.size(); ++i)
+        if (owner.statusIconBounds(i).contains(e.getPosition()) && isHardToRead(events[(size_t)i]))
+        {
+            owner.splitRow(i, balancedSplit(events[(size_t)i].text));
+            return;
+        }
+}
+
+void LyricLineEditorComponent::ListContentComponent::mouseMove(const juce::MouseEvent& e)
+{
+    bool overIcon = false;
+    if (owner.lyricManager != nullptr)
+    {
+        const auto& events = owner.lyricManager->getEvents();
+        for (int i = 0; i < (int)owner.rows.size() && i < (int)events.size() && !overIcon; ++i)
+            overIcon = owner.statusIconBounds(i).contains(e.getPosition()) && isHardToRead(events[(size_t)i]);
+    }
+    setMouseCursor(overIcon ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    setTooltip(overIcon ? "Hard to read in time: click to split this line in two" : juce::String());
+}
+
+void LyricLineEditorComponent::NavTextEditor::addPopupMenuItems(juce::PopupMenu& menu, const juce::MouseEvent* event)
+{
+    LyricTextEditor::addPopupMenuItems(menu, event);
+    if (owner != nullptr && !isAddRow)
+    {
+        menu.addSeparator();
+        owner->addLineMenuItems(menu, rowIndex);
+    }
+}
+
+void LyricLineEditorComponent::NavTextEditor::performPopupMenuAction(int menuItemID)
+{
+    if (owner != nullptr && menuItemID >= menuBase)
+        owner->performLineMenuAction(rowIndex, menuItemID);
+    else
+        LyricTextEditor::performPopupMenuAction(menuItemID);
+}
+
 bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& key)
 {
     if (owner == nullptr)
@@ -275,7 +319,12 @@ void LyricLineEditorComponent::rebuildRows()
     }
     for (int i = 0; i < (int)rows.size(); ++i)
     {
-        rows[(size_t)i].textEditor->setText(lyricManager->getEvents()[(size_t)i].text, false);
+        auto& editor = *rows[(size_t)i].textEditor;
+        if (editor.getText() != lyricManager->getEvents()[(size_t)i].text)
+        {
+            editor.setText(lyricManager->getEvents()[(size_t)i].text, false);
+            if (!editor.hasKeyboardFocus(false)) editor.setCaretPosition(0); // Long lines show their start.
+        }
         updateAccessibilityForRow(i);
     }
 
@@ -314,6 +363,7 @@ void LyricLineEditorComponent::appendRowWidgets(int i)
         grabKeyboardFocus();
         selectRow(capturedIndex, false);
     };
+    row.numberBtn->onMenu = [this, capturedIndex] { showLineMenu(capturedIndex); };
     listContent.addAndMakeVisible(row.numberBtn.get());
 
     row.textEditor = std::make_unique<NavTextEditor>();
@@ -334,6 +384,7 @@ void LyricLineEditorComponent::appendRowWidgets(int i)
                               LyricTheme::accent.withAlpha(0.30f));
     row.textEditor->setFont(juce::FontOptions(13.5f));
     row.textEditor->setText(lyricManager->getEvents()[(size_t)i].text, false);
+    row.textEditor->setCaretPosition(0);
     row.textEditor->onTextChange = [this, capturedIndex]
     {
         if (!rebuilding)
@@ -355,14 +406,45 @@ int LyricLineEditorComponent::getFirstRowY() const
     return pad + (rows.empty() ? emptyStateHeight : 0);
 }
 
+bool LyricLineEditorComponent::startsSection(int index) const
+{
+    if (lyricManager == nullptr || index < 0 || index >= lyricManager->getNumEvents()) return false;
+    const auto& events = lyricManager->getEvents();
+    const auto& section = events[(size_t)index].section;
+    return section.isNotEmpty() && (index == 0 || events[(size_t)index - 1].section != section);
+}
+
+void LyricLineEditorComponent::computeRowTops()
+{
+    rowTops.clear();
+    int y = getFirstRowY();
+    for (int i = 0; i < (int)rows.size(); ++i)
+    {
+        if (startsSection(i)) y += sectionHeadHeight;
+        rowTops.push_back(y);
+        y += rowHeight + rowGap;
+    }
+    rowTops.push_back(y); // The add row.
+}
+
 int LyricLineEditorComponent::getRowY(int index) const
 {
+    if (index >= 0 && index < (int)rowTops.size()) return rowTops[(size_t)index];
     return getFirstRowY() + index * (rowHeight + rowGap);
+}
+
+juce::Rectangle<int> LyricLineEditorComponent::statusIconBounds(int index) const
+{
+    const int contentWidth = listContent.getWidth();
+    const int timingWidth = contentWidth >= 300 ? 54 : 0;
+    const int deleteX = contentWidth - deleteBtnWidth - pad - 2;
+    return { deleteX - timingWidth - statusIconWidth, getRowY(index), statusIconWidth, rowHeight };
 }
 
 void LyricLineEditorComponent::layoutRows()
 {
     const int viewportWidth = juce::jmax(1, viewport.getWidth() - viewport.getScrollBarThickness());
+    computeRowTops();
     const int addRowY = getRowY((int)rows.size());
     const int contentHeight = juce::jmax(viewport.getHeight(), addRowY + rowHeight + pad);
     listContent.setSize(viewportWidth, contentHeight);
@@ -378,7 +460,7 @@ void LyricLineEditorComponent::layoutRows()
         const int y = getRowY(i);
         row.numberBtn->setBounds(pad + 2, y, labelWidth, rowHeight);
         row.textEditor->setBounds(editorX, y + 3,
-                                  juce::jmax(24, deleteX - timingWidth - editorX - 3),
+                                  juce::jmax(24, deleteX - timingWidth - statusIconWidth - editorX - 3),
                                   rowHeight - 6);
         row.deleteBtn->setBounds(deleteX, y, deleteBtnWidth, rowHeight);
     }
@@ -438,6 +520,14 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
         const bool isSelected = i == selectedRow;
         const bool isTimed = events != nullptr && i < (int)events->size()
                           && (*events)[i].startTime >= 0.0;
+        const juce::String section = events != nullptr && i < (int)events->size() ? (*events)[(size_t)i].section : juce::String();
+        if (startsSection(i))
+        {
+            g.setColour(LyricTheme::sectionColour(section));
+            g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+            g.drawText(section.toUpperCase(), rowBounds.getX() + 4, rowBounds.getY() - sectionHeadHeight + 2,
+                       rowBounds.getWidth() - 8, sectionHeadHeight - 4, juce::Justification::centredLeft, true);
+        }
 
         g.setColour(isSelected ? LyricTheme::accent.withAlpha(0.105f)
                                : LyricTheme::raised.withAlpha(0.48f));
@@ -445,6 +535,31 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
         g.setColour(isSelected ? LyricTheme::accent.withAlpha(0.48f)
                                : LyricTheme::borderSoft.withAlpha(0.85f));
         g.drawRoundedRectangle(rowBounds.toFloat().reduced(0.5f), rowCornerRadius, 1.0f);
+        if (section.isNotEmpty())
+        {
+            g.setColour(LyricTheme::sectionColour(section).withAlpha(0.8f));
+            g.fillRoundedRectangle((float)rowBounds.getX() + 1.5f, (float)rowBounds.getY() + 8.0f, 2.5f,
+                                   (float)rowBounds.getHeight() - 16.0f, 1.2f);
+        }
+        if (events != nullptr && i < (int)events->size())
+        {
+            const auto& event = (*events)[(size_t)i];
+            const auto icon = statusIconBounds(i).toFloat().withSizeKeepingCentre(13.0f, 13.0f);
+            if (isHardToRead(event))
+            {
+                g.setColour(LyricTheme::warning.withAlpha(0.2f));
+                g.fillEllipse(icon);
+                g.setColour(LyricTheme::warning);
+                g.drawEllipse(icon.reduced(0.5f), 1.0f);
+                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+                g.drawText("!", icon, juce::Justification::centred, false);
+            }
+            else if (event.marks.isNotEmpty())
+            {
+                g.setColour(LyricTheme::accent);
+                g.fillEllipse(icon.withSizeKeepingCentre(5.0f, 5.0f));
+            }
+        }
 
         const float dotX = (float)(pad + labelWidth + statusWidth / 2 + 1);
         const float dotY = (float)rowBounds.getCentreY();
@@ -722,7 +837,28 @@ void LyricLineEditorComponent::updateAccessibilityForRow(int index)
 
     rows[index].textEditor->setTitle("Lyric line " + lineNumber);
     rows[index].textEditor->setDescription(timingStatus + ". Edit: " + preview);
-    rows[index].textEditor->setTooltip(timingStatus);
+    juce::String tip = timingStatus;
+    if (event.section.isNotEmpty()) tip << "  /  " << event.section;
+    if (isHardToRead(event))
+    {
+        const double speed = readingSpeed(event);
+        tip << "  /  Hard to read: " << event.text.trim().length() << " characters"
+            << (speed > 0.0 ? " in " + juce::String(event.duration, 1) + " s (" + juce::String(juce::roundToInt(speed)) + " per second)"
+                            : juce::String())
+            << ". Click the ! or right-click > Split line";
+    }
+    if (event.marks.isNotEmpty())
+    {
+        auto words = juce::StringArray::fromTokens(event.text, false);
+        words.removeEmptyStrings();
+        juce::StringArray marked;
+        for (int w = 0; w < words.size(); ++w)
+            if (const auto flag = wordMark(event.marks, w); flag != 0)
+                marked.add((flag == 'e' ? "emphasise " : flag == 'h' ? "hold " : "hide ") + words[w]);
+        if (!marked.isEmpty()) tip << "  /  " << marked.joinIntoString(", ");
+    }
+    tip << "  /  Right-click for sections, word marks and split";
+    rows[index].textEditor->setTooltip(tip);
 
     rows[index].deleteBtn->setTitle("Delete lyric line " + lineNumber);
     rows[index].deleteBtn->setDescription("Delete " + preview);
@@ -736,4 +872,175 @@ juce::String LyricLineEditorComponent::formatTimestamp(double seconds)
     const double secondsInMinute = clamped - (double)minutes * 60.0;
     return juce::String(minutes) + ":"
          + juce::String(secondsInMinute, 1).paddedLeft('0', 4);
+}
+
+// --- Line menu -----------------------------------------------------------------------------
+
+namespace
+{
+const juce::StringArray sectionPresets { "Intro", "Verse", "Pre-chorus", "Chorus", "Bridge", "Outro" };
+}
+
+void LyricLineEditorComponent::addLineMenuItems(juce::PopupMenu& menu, int row)
+{
+    if (lyricManager == nullptr || row < 0 || row >= lyricManager->getNumEvents()) return;
+    const auto& event = lyricManager->getEvents()[(size_t)row];
+
+    juce::PopupMenu sections;
+    for (int i = 0; i < sectionPresets.size(); ++i)
+        sections.addItem(menuBase + i, sectionPresets[i], true,
+                         event.section.startsWith(sectionPresets[i]) && event.section.length() <= sectionPresets[i].length() + 3);
+    sections.addItem(menuBase + 90, "Custom name...");
+    sections.addItem(menuBase + 91, "No section", event.section.isNotEmpty());
+    sections.addSeparator();
+    sections.addItem(menuBase + 92, "Suggest sections from repeated lines");
+    sections.addItem(menuBase + 93, "Clear every section");
+    menu.addSubMenu("Section starts here", sections);
+
+    auto words = juce::StringArray::fromTokens(event.text, false);
+    words.removeEmptyStrings();
+    juce::PopupMenu wordMenu;
+    for (int w = 0; w < juce::jmin(24, words.size()); ++w)
+    {
+        const auto flag = wordMark(event.marks, w);
+        juce::PopupMenu one;
+        one.addItem(menuBase + 1000 + w * 10 + 1, "Emphasise (bigger, brighter)", true, flag == 'e');
+        one.addItem(menuBase + 1000 + w * 10 + 2, "Hold the note (Melisma)", true, flag == 'h');
+        one.addItem(menuBase + 1000 + w * 10 + 3, "Hide", true, flag == 'x');
+        one.addItem(menuBase + 1000 + w * 10 + 4, "No mark", flag != 0);
+        const juce::String mark = flag == 'e' ? "  (emphasised)" : flag == 'h' ? "  (held)" : flag == 'x' ? "  (hidden)" : "";
+        wordMenu.addSubMenu(words[w] + mark, one);
+    }
+    menu.addSubMenu("Mark a word", wordMenu, words.size() > 0);
+
+    juce::PopupMenu split;
+    split.addItem(menuBase + 2000, "In two, evenly", words.size() >= 2);
+    split.addSeparator();
+    for (int k = 1; k < juce::jmin(24, words.size()); ++k)
+        split.addItem(menuBase + 2000 + k, "After \"" + words[k - 1] + "\"");
+    menu.addSubMenu(isHardToRead(event) ? "Split line (hard to read in time)" : "Split line", split, words.size() >= 2);
+    menu.addItem(menuBase + 3000, "Clear this line's timing", event.startTime >= 0.0);
+}
+
+void LyricLineEditorComponent::showLineMenu(int row)
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());
+    addLineMenuItems(menu, row);
+    juce::Component::SafePointer<LyricLineEditorComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, row](int choice)
+    {
+        if (safe != nullptr && choice >= menuBase) safe->performLineMenuAction(row, choice);
+    });
+}
+
+void LyricLineEditorComponent::performLineMenuAction(int row, int id)
+{
+    if (lyricManager == nullptr || row < 0 || row >= lyricManager->getNumEvents()) return;
+    commitPendingText();
+    const int item = id - menuBase;
+    const auto& event = lyricManager->getEvents()[(size_t)row];
+    if (item >= 0 && item < sectionPresets.size())
+    {
+        auto name = sectionPresets[item];
+        if (name == "Verse")
+        {
+            // Verse 1, Verse 2...: numbered by the verses before this line.
+            juce::StringArray seen;
+            for (int i = 0; i < row; ++i)
+                if (const auto& s = lyricManager->getEvents()[(size_t)i].section; s.startsWith("Verse")) seen.addIfNotAlreadyThere(s);
+            name << " " << (seen.size() + 1);
+        }
+        setSectionFrom(row, name);
+    }
+    else if (item == 90)
+    {
+        auto* window = new juce::AlertWindow("Section name", "Name the section that starts at line " + juce::String(row + 1) + ".",
+                                             juce::MessageBoxIconType::NoIcon, this);
+        window->setLookAndFeel(&getLookAndFeel());
+        window->addTextEditor("name", event.section.isNotEmpty() ? event.section : juce::String("Hook"), "Section");
+        window->addButton("Set section", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<LyricLineEditorComponent> safe(this);
+        window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, row](int result)
+        {
+            const auto name = window->getTextEditorContents("name").trim();
+            if (safe != nullptr && result == 1 && name.isNotEmpty()) safe->setSectionFrom(row, name);
+        }), true);
+    }
+    else if (item == 91) setSectionFrom(row, {});
+    else if (item == 92) suggestSectionsFromRepeats();
+    else if (item == 93)
+    {
+        juce::StringArray none;
+        for (int i = 0; i < lyricManager->getNumEvents(); ++i) none.add({});
+        lyricManager->setSections(none);
+        rebuildRows();
+        if (onLyricsChanged) onLyricsChanged();
+    }
+    else if (item >= 1000 && item < 2000)
+    {
+        const int word = (item - 1000) / 10, choice = (item - 1000) % 10;
+        const juce::juce_wchar flag = choice == 1 ? 'e' : choice == 2 ? 'h' : choice == 3 ? 'x' : 0;
+        lyricManager->setMarks(row, withWordMark(event.marks, word, flag));
+        updateAccessibilityForRow(row);
+        listContent.repaint();
+        if (onLyricsChanged) onLyricsChanged();
+        if (onNotice && flag == 'e') onNotice("Emphasised words grow and brighten: set how much under Type & layout > Emphasis");
+        if (onNotice && flag == 'h') onNotice("The held word stretches when Melisma is on (Words > Melisma)");
+    }
+    else if (item >= 2000 && item < 3000)
+        splitRow(row, item == 2000 ? balancedSplit(event.text) : item - 2000);
+    else if (item == 3000)
+    {
+        lyricManager->clearTiming(row);
+        rebuildRows();
+        if (onLyricsChanged) onLyricsChanged();
+    }
+}
+
+void LyricLineEditorComponent::setSectionFrom(int row, const juce::String& name)
+{
+    if (lyricManager == nullptr || row < 0 || row >= lyricManager->getNumEvents()) return;
+    const auto& events = lyricManager->getEvents();
+    juce::StringArray sections;
+    for (const auto& event : events) sections.add(event.section);
+    // From this line until the section changes (to the end, if nothing is tagged after it).
+    const auto original = sections[row];
+    for (int i = row; i < sections.size() && sections[i] == original; ++i)
+        sections.set(i, name);
+    lyricManager->setSections(sections);
+    rebuildRows();
+    if (onLyricsChanged) onLyricsChanged();
+}
+
+bool LyricLineEditorComponent::suggestSectionsFromRepeats()
+{
+    if (lyricManager == nullptr) return false;
+    const auto suggested = suggestSections(lyricManager->getEvents());
+    if (suggested.isEmpty())
+    {
+        if (onNotice) onNotice("No repeated lines found: tag sections by right-clicking the first line of each");
+        return false;
+    }
+    lyricManager->setSections(suggested);
+    rebuildRows();
+    if (onLyricsChanged) onLyricsChanged();
+    juce::StringArray names;
+    for (const auto& name : suggested) names.addIfNotAlreadyThere(name);
+    if (onNotice) onNotice("Suggested sections: " + names.joinIntoString(", ") + ". Right-click a line to change one");
+    return true;
+}
+
+void LyricLineEditorComponent::splitRow(int row, int wordsInFirst)
+{
+    if (lyricManager == nullptr || wordsInFirst <= 0) return;
+    commitPendingText();
+    if (lyricManager->splitLine(row, wordsInFirst))
+    {
+        rebuildRows();
+        selectRow(row + 1, false);
+        if (onLyricsChanged) onLyricsChanged();
+        if (onNotice) onNotice("Split line " + juce::String(row + 1) + " in two; its time is shared by length");
+    }
 }

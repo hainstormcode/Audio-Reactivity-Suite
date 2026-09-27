@@ -4,6 +4,7 @@
 #include <atomic>
 #include <vector>
 #include <string>
+#include <map>
 
 struct LyricEvent
 {
@@ -74,6 +75,84 @@ inline juce::String withWordMark(const juce::String& marks, int index, juce::juc
             kept.add(token);
     if (flag != 0) kept.add(juce::String(index) + juce::String::charToString(flag));
     return kept.joinIntoString(",");
+}
+
+// Script helpers -------------------------------------------------------------------
+
+// Characters per second a timed line asks the viewer to read (0 if untimed).
+inline double readingSpeed(const LyricEvent& event)
+{
+    if (event.startTime < 0.0 || event.duration <= 0.05) return 0.0;
+    return (double)event.text.trim().length() / event.duration;
+}
+
+// Comfortable limits: faster than this, or longer than this, is hard to read.
+inline constexpr double comfortableCharactersPerSecond = 20.0;
+inline constexpr int comfortableLineLength = 48;
+
+inline bool isHardToRead(const LyricEvent& event)
+{
+    return readingSpeed(event) > comfortableCharactersPerSecond
+        || event.text.trim().length() > comfortableLineLength;
+}
+
+// Words in the first half when a line is split in two (by characters, at a
+// word boundary); 0 if it cannot be split.
+inline int balancedSplit(const juce::String& text)
+{
+    auto words = juce::StringArray::fromTokens(text, false);
+    words.removeEmptyStrings();
+    if (words.size() < 2) return 0;
+    const int total = words.joinIntoString(" ").length();
+    int best = 1, bestDifference = total, length = 0;
+    for (int k = 1; k < words.size(); ++k)
+    {
+        length += words[k - 1].length() + (k > 1 ? 1 : 0);
+        const int difference = std::abs(total - 2 * length);
+        if (difference < bestDifference) { bestDifference = difference; best = k; }
+    }
+    return best;
+}
+
+// Sections suggested from the script: runs of repeated lines are the
+// chorus, the other runs verses (a late short run between choruses is the
+// bridge). Empty when nothing repeats.
+inline juce::StringArray suggestSections(const std::vector<LyricEvent>& events)
+{
+    const auto normalise = [](const juce::String& text)
+    {
+        return text.toLowerCase().retainCharacters("abcdefghijklmnopqrstuvwxyz0123456789 ").trim();
+    };
+    std::map<juce::String, int> counts;
+    for (const auto& event : events) ++counts[normalise(event.text)];
+    std::vector<bool> repeated;
+    bool any = false;
+    for (const auto& event : events)
+    {
+        const bool isRepeated = counts[normalise(event.text)] >= 2 && normalise(event.text).isNotEmpty();
+        repeated.push_back(isRepeated);
+        any = any || isRepeated;
+    }
+    juce::StringArray result;
+    if (!any) return result;
+    // Runs of equal "repeated" state.
+    struct Run { size_t start, end; bool chorus; };
+    std::vector<Run> runs;
+    for (size_t i = 0; i < events.size(); ++i)
+        if (runs.empty() || runs.back().chorus != repeated[i]) runs.push_back({ i, i + 1, repeated[i] });
+        else runs.back().end = i + 1;
+    int verse = 0, choruses = 0;
+    for (size_t r = 0; r < runs.size(); ++r)
+    {
+        const auto& run = runs[r];
+        juce::String name;
+        if (run.chorus) { name = "Chorus"; ++choruses; }
+        else if (choruses >= 2 && run.end - run.start <= 4 && r + 1 < runs.size()) name = "Bridge";
+        else if (choruses >= 1 && r + 1 == runs.size() && run.end - run.start <= 2) name = "Outro";
+        else name = "Verse " + juce::String(++verse);
+        for (size_t i = run.start; i < run.end; ++i) result.add(name);
+    }
+    return result;
 }
 
 class LyricManager

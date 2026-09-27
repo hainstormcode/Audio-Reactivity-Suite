@@ -96,6 +96,15 @@ int main(int argc, char* argv[])
                 parameter->setValueNotifyingHost(parameter->convertTo0to1(control.get(preset.look)));
     }
 
+    if (scenario == "script-tools")
+    {
+        // Sections from the repeated lines, a marked word, a line too long to
+        // read in its time, and timing armed with the metronome.
+        lyrics.setSections(suggestSections(lyrics.getEvents()));
+        lyrics.setMarks(1, withWordMark({}, 2, 'e'));
+        lyrics.updateEventText(3, "when the night comes alive and every window burns like a signal fire");
+    }
+
     if (scenario.startsWith("blend"))
     {
         PresetBlendBank bank;
@@ -148,18 +157,18 @@ int main(int argc, char* argv[])
             if (auto* save = findButton(editor, "Save look...")) save->onClick();
     }
     if (scenario.startsWith("export") || scenario == "focus"
-        || scenario == "timing-armed" || designPage >= 0)
+        || scenario == "timing-armed" || scenario == "script-tools" || designPage >= 0)
     {
         const auto target = scenario.startsWith("export") ? "Export video"
                           : scenario == "focus" ? "Focus"
-                          : scenario == "timing-armed" ? "Start timing"
+                          : scenario == "timing-armed" || scenario == "script-tools" ? "Start timing"
                           : "Design";
         const auto children = editor.getChildren();
         for (auto* child : children)
             if (auto* button = dynamic_cast<juce::TextButton*>(child))
                 if (button->getButtonText() == target && button->onClick)
                 {
-                    if (scenario == "timing-armed")
+                    if (scenario == "timing-armed" || scenario == "script-tools")
                         button->setToggleState(true, juce::dontSendNotification);
                     button->onClick();
                     break;

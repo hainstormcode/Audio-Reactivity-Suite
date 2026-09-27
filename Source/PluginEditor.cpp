@@ -219,6 +219,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         }
         repaint();
     };
+    lyricEditor.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
     lyricEditor.onSelectionChanged = [this](int index)
     {
         timeline.selectEvent(index);
@@ -445,31 +446,22 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     audioMeters.setTitle("Low, mid and high audio levels");
     audioMeters.setTooltip("Logarithmic band levels: -60 to 0 dBFS. Each band uses the same scale.");
 
-    // Clear all timing button (subtle, bottom-left)
+    // Timing tools: nudge, snap, word-by-word and clearing.
     addAndMakeVisible(clearTimingButton);
-    clearTimingButton.setButtonText("Clear timing");
+    clearTimingButton.setButtonText("Tools");
     clearTimingButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    clearTimingButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
-    clearTimingButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::raised);
-    clearTimingButton.setColour(juce::TextButton::textColourOnId, LyricTheme::muted);
-    clearTimingButton.setTooltip("Clear all timing assignments on the timeline");
-    clearTimingButton.onClick = [this]
+    clearTimingButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    clearTimingButton.setTooltip("Timing tools: move every cue earlier or later, snap cues to the beat or to the vocals heard during playback, time word by word, or clear timing");
+    clearTimingButton.onClick = [this] { showTimingTools(); };
+
+    addChildComponent(tapButton);
+    tapButton.setColour(juce::TextButton::buttonColourId, LyricTheme::danger.withAlpha(0.85f));
+    tapButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+    tapButton.setTooltip("Tap as each line starts (same as the Down Arrow key)");
+    tapButton.onClick = [this]
     {
-        juce::NativeMessageBox::showOkCancelBox(
-            juce::AlertWindow::WarningIcon,
-            "Clear All Timing?",
-            "This will remove the timing assignments for all lines.\nThe lyrics themselves will not be deleted.",
-            this,
-            juce::ModalCallbackFunction::create([safeThis = juce::Component::SafePointer<LyricVSTAudioProcessorEditor>(this)](int result)
-            {
-                if (result == 1 && safeThis != nullptr)
-                {
-                    safeThis->processor.getLyricManager().clearAllTiming();
-                    safeThis->timeline.refreshEvents();
-                    safeThis->lyricEditor.rebuild();
-                    safeThis->statusLabel.setText("All timing cleared", juce::dontSendNotification);
-                }
-            }));
+        if (transportPlaying) recordTimingTap(transportTime);
+        else statusLabel.setText("Play the DAW first, then tap as each line is sung", juce::dontSendNotification);
     };
 
     addAndMakeVisible(timingModeButton);
@@ -856,6 +848,49 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
         drawSectionTitle(g, regions.inspectorCard, showGallery ? "Looks" : "Design");
     drawSectionTitle(g, regions.timelineCard, "Timeline",
                      juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 358);
+    if (timingModeActive)
+    {
+        // Visual metronome from the host tempo, with a one-bar count-in
+        // when playback starts while timing is armed.
+        auto area = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7)
+                        .withTrimmedLeft(96 + 88 + 14).withWidth(170);
+        if (!hostTempoKnown)
+        {
+            g.setColour(LyricTheme::muted);
+            g.setFont(juce::FontOptions(10.5f));
+            g.drawText("Play to see the beat", area, juce::Justification::centredLeft, true);
+        }
+        else
+        {
+            const int beatsPerBar = juce::jlimit(1, 12, hostBeatsPerBar);
+            const double intoCount = hostPpq - countInStartPpq;
+            if (transportPlaying && countInStartPpq >= 0.0 && intoCount >= 0.0 && intoCount < beatsPerBar)
+            {
+                g.setColour(LyricTheme::warning);
+                g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+                g.drawText("Count-in  " + juce::String(beatsPerBar - (int)std::floor(intoCount)), area,
+                           juce::Justification::centredLeft, false);
+            }
+            else
+            {
+                const int beat = (int)std::floor(std::fmod(juce::jmax(0.0, hostPpq), (double)beatsPerBar));
+                const float phase = (float)(hostPpq - std::floor(hostPpq));
+                for (int i = 0; i < beatsPerBar; ++i)
+                {
+                    const bool now = transportPlaying && i == beat;
+                    const float size = now ? 10.0f - 4.0f * phase : 6.0f;
+                    const auto dot = juce::Rectangle<float>(size, size)
+                                         .withCentre({ (float)area.getX() + 8.0f + (float)i * 16.0f, (float)area.getCentreY() });
+                    g.setColour(now ? (i == 0 ? LyricTheme::warning : LyricTheme::accent) : LyricTheme::border);
+                    g.fillEllipse(dot);
+                }
+                g.setColour(LyricTheme::muted);
+                g.setFont(juce::FontOptions(10.0f));
+                g.drawText(juce::String(juce::roundToInt(hostBpm)) + " BPM",
+                           area.withTrimmedLeft(beatsPerBar * 16 + 6), juce::Justification::centredLeft, false);
+            }
+        }
+    }
 
     // Quiet status strip
     g.setColour(LyricTheme::panel);
@@ -893,6 +928,7 @@ void LyricVSTAudioProcessorEditor::resized()
         galleryViewport.setVisible(false);
         statusLabel.setVisible(false);
         clearTimingButton.setVisible(false);
+        tapButton.setVisible(false);
         exportButton.setVisible(false);
         exportPanel.setVisible(false);
         previewQualitySlider.setVisible(false);
@@ -920,6 +956,7 @@ void LyricVSTAudioProcessorEditor::resized()
         exportButton.setVisible(false);
         fullscreenButton.setVisible(false);
         clearTimingButton.setVisible(false);
+        tapButton.setVisible(false);
         previewQualitySlider.setVisible(false);
         previewQualityLabel.setVisible(false);
         audioMeters.setVisible(false);
@@ -993,7 +1030,9 @@ void LyricVSTAudioProcessorEditor::resized()
     costMeter.setBounds(previewHeader.removeFromRight(118));
 
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
-    clearTimingButton.setBounds(timelineHeader.removeFromRight(90));
+    tapButton.setVisible(timingModeActive);
+    tapButton.setBounds(timelineHeader.withTrimmedLeft(96).withWidth(88));
+    clearTimingButton.setBounds(timelineHeader.removeFromRight(70));
     timelineHeader.removeFromRight(7);
     timingModeButton.setBounds(timelineHeader.removeFromRight(104));
     timelineHeader.removeFromRight(12);
@@ -1034,6 +1073,8 @@ void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
     timingGlowStartedMs = juce::Time::getMillisecondCounterHiRes();
     timingModeButton.setToggleState(armed, juce::dontSendNotification);
     timingModeButton.setButtonText(armed ? "Timing armed" : "Start timing");
+    countInStartPpq = armed && transportPlaying && hostTempoKnown ? hostPpq : -1.0;
+    tapButton.setVisible(armed && !previewFullscreen && !showExportPanel);
     wasDownArrowDown = false;
     wasDeleteDown = false;
     repaint();
@@ -1140,6 +1181,16 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             }
             const auto ppq = position->getPpqPosition();
             lyricPreview.setBeat(ppq.hasValue() ? *ppq : 0.0, ppq.hasValue());
+            const auto bpm = position->getBpm();
+            hostTempoKnown = ppq.hasValue() && bpm.hasValue() && *bpm > 1.0;
+            if (hostTempoKnown)
+            {
+                hostBpm = *bpm;
+                hostPpq = *ppq;
+                hostTime = currentTime;
+            }
+            if (const auto signature = position->getTimeSignature(); signature.hasValue() && signature->numerator > 0)
+                hostBeatsPerBar = signature->numerator;
         }
     }
 
@@ -1174,6 +1225,8 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         if (held != comparingKeyHeld) comparingKeyHeld = held;
     }
 
+    if (timingModeActive && isPlaying && !transportPlaying)
+        countInStartPpq = hostTempoKnown ? hostPpq : -1.0; // Playback just started: count in one bar.
     if (timingModeActive && hasTransportPosition)
     {
         if (isPlaying)
@@ -1235,18 +1288,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     if (timingModeActive && timingShortcutHasFocus
         && isDownNow && !wasDownArrowDown && isPlaying && !events.empty())
     {
-        int idx = processor.getLyricManager().getFirstUnassignedIndex();
-        if (idx >= 0)
-        {
-            processor.getLyricManager().updateTiming(idx, currentTime);
-            timeline.refreshEvents();
-            timeline.selectEvent(idx);
-            lyricEditor.selectRow(idx, false);
-            statusLabel.setText("Recorded line " + juce::String(idx + 1) + "/" +
-                               juce::String((int)events.size()),
-                               juce::dontSendNotification);
-            repaint();
-        }
+        recordTimingTap(currentTime);
     }
     wasDownArrowDown = isDownNow;
 
@@ -1328,7 +1370,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             if (event.startTime >= 0.0)
                 ++timedCount;
 
-        clearTimingButton.setEnabled(timedCount > 0);
+        clearTimingButton.setEnabled(!events.empty());
         timelineFitButton.setEnabled(timedCount > 0);
 
         if (events.empty())
@@ -1862,4 +1904,177 @@ void RenderCostMeter::paint(juce::Graphics& g)
 void RenderCostMeter::mouseUp(const juce::MouseEvent&)
 {
     if (known && onShowPart) onShowPart(cost.heaviest());
+}
+
+// --- Timing tools -------------------------------------------------------------------------
+
+void LyricVSTAudioProcessorEditor::recordTimingTap(double time)
+{
+    auto& manager = processor.getLyricManager();
+    const int idx = manager.getFirstUnassignedIndex();
+    if (idx < 0) return;
+    manager.updateTiming(idx, time);
+    timeline.refreshEvents();
+    timeline.selectEvent(idx);
+    lyricEditor.selectRow(idx, false);
+    statusLabel.setText("Recorded line " + juce::String(idx + 1) + "/" + juce::String(manager.getNumEvents()),
+                        juce::dontSendNotification);
+    repaint();
+}
+
+void LyricVSTAudioProcessorEditor::showTimingTools()
+{
+    const auto& events = processor.getLyricManager().getEvents();
+    int timed = 0;
+    for (const auto& event : events) timed += event.startTime >= 0.0 ? 1 : 0;
+    const auto onsets = processor.getOnsets();
+    juce::PopupMenu menu, nudge;
+    menu.setLookAndFeel(&lookAndFeel);
+    nudge.addItem(1, "Earlier by 0.25 s");
+    nudge.addItem(2, "Earlier by 0.1 s");
+    nudge.addItem(3, "Earlier by 0.05 s");
+    nudge.addSeparator();
+    nudge.addItem(4, "Later by 0.05 s");
+    nudge.addItem(5, "Later by 0.1 s");
+    nudge.addItem(6, "Later by 0.25 s");
+    menu.addSectionHeader("Every timed cue");
+    menu.addSubMenu("Move all cues", nudge, timed > 0);
+    menu.addItem(10, hostTempoKnown ? "Snap to the nearest beat (" + juce::String(juce::roundToInt(hostBpm)) + " BPM)"
+                                    : juce::String("Snap to the nearest beat (play the DAW once for its tempo)"),
+                 timed > 0 && hostTempoKnown);
+    menu.addItem(11, "Snap to the nearest half beat", timed > 0 && hostTempoKnown);
+    menu.addItem(12, "Snap to the vocals heard during playback (" + juce::String((int)onsets.size()) + " heard)",
+                 timed > 0 && !onsets.empty());
+    menu.addItem(13, "Forget the heard vocals", !onsets.empty());
+    menu.addSeparator();
+    menu.addSectionHeader("Recording");
+    menu.addItem(20, "Time word by word...", !events.empty());
+    menu.addItem(21, "Clear all timing...", timed > 0);
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&clearTimingButton), [safe](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        static constexpr double nudges[] { 0.0, -0.25, -0.1, -0.05, 0.05, 0.1, 0.25 };
+        if (choice >= 1 && choice <= 6) safe->nudgeAllCues(nudges[choice]);
+        else if (choice == 10) safe->snapCuesToBeat(1.0);
+        else if (choice == 11) safe->snapCuesToBeat(0.5);
+        else if (choice == 12) safe->snapCuesToOnsets();
+        else if (choice == 13) { safe->processor.clearOnsets(); safe->hoverHelp.showNotice("Forgot the heard vocals"); }
+        else if (choice == 20) safe->timeWordByWord();
+        else if (choice == 21) safe->confirmClearTiming();
+    });
+}
+
+void LyricVSTAudioProcessorEditor::nudgeAllCues(double seconds)
+{
+    auto& manager = processor.getLyricManager();
+    std::vector<double> starts;
+    for (const auto& event : manager.getEvents())
+        starts.push_back(event.startTime >= 0.0 ? juce::jmax(0.0, event.startTime + seconds) : -1.0);
+    manager.setTimings(starts);
+    timeline.refreshEvents();
+    lyricEditor.rebuild();
+    hoverHelp.showNotice("Moved every cue " + juce::String(std::abs(seconds), 2) + " s " + (seconds < 0.0 ? "earlier" : "later"));
+}
+
+void LyricVSTAudioProcessorEditor::snapCuesToBeat(double beats)
+{
+    if (!hostTempoKnown || hostBpm <= 1.0) return;
+    // The host's grid: its quarter-note position at a known song time.
+    const double secondsPerBeat = 60.0 / hostBpm;
+    auto& manager = processor.getLyricManager();
+    std::vector<double> starts;
+    int moved = 0;
+    for (const auto& event : manager.getEvents())
+    {
+        if (event.startTime < 0.0) { starts.push_back(-1.0); continue; }
+        const double ppq = hostPpq + (event.startTime - hostTime) / secondsPerBeat;
+        const double snapped = std::round(ppq / beats) * beats;
+        const double time = juce::jmax(0.0, hostTime + (snapped - hostPpq) * secondsPerBeat);
+        moved += std::abs(time - event.startTime) > 1.0e-3 ? 1 : 0;
+        starts.push_back(time);
+    }
+    manager.setTimings(starts);
+    timeline.refreshEvents();
+    lyricEditor.rebuild();
+    hoverHelp.showNotice("Snapped " + juce::String(moved) + " cues to the nearest " + (beats < 1.0 ? "half beat" : "beat")
+                         + " at " + juce::String(juce::roundToInt(hostBpm)) + " BPM");
+}
+
+void LyricVSTAudioProcessorEditor::snapCuesToOnsets()
+{
+    const auto onsets = processor.getOnsets();
+    if (onsets.empty()) return;
+    auto& manager = processor.getLyricManager();
+    std::vector<double> starts;
+    int moved = 0;
+    double totalShift = 0.0;
+    for (const auto& event : manager.getEvents())
+    {
+        if (event.startTime < 0.0) { starts.push_back(-1.0); continue; }
+        // The nearest heard onset within a quarter second; otherwise unchanged.
+        double best = event.startTime, bestDistance = 0.25;
+        for (const double onset : onsets)
+            if (const double distance = std::abs(onset - event.startTime); distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = onset;
+            }
+        if (std::abs(best - event.startTime) > 1.0e-3) { ++moved; totalShift += std::abs(best - event.startTime); }
+        starts.push_back(best);
+    }
+    if (moved == 0)
+    {
+        hoverHelp.showNotice("No heard vocal starts close to your cues: nothing moved");
+        return;
+    }
+    // A suggestion, never automatic: say what will move before moving it.
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    juce::NativeMessageBox::showOkCancelBox(juce::AlertWindow::QuestionIcon, "Snap cues to the vocals?",
+        "Move " + juce::String(moved) + " cues to the vocal starts heard during playback (on average "
+            + juce::String(totalShift / moved, 2) + " s each)? Host undo puts them back.",
+        this, juce::ModalCallbackFunction::create([safe, starts, moved](int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            safe->processor.getLyricManager().setTimings(starts);
+            safe->timeline.refreshEvents();
+            safe->lyricEditor.rebuild();
+            safe->hoverHelp.showNotice("Moved " + juce::String(moved) + " cues to the heard vocals");
+        }));
+}
+
+void LyricVSTAudioProcessorEditor::timeWordByWord()
+{
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    juce::NativeMessageBox::showOkCancelBox(juce::AlertWindow::QuestionIcon, "Time word by word?",
+        "Every word becomes its own cue (host undo restores the lines and their timing). Timing is then armed: play the "
+        "DAW and tap Down Arrow, or the Tap button, on each word.",
+        this, juce::ModalCallbackFunction::create([safe](int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            safe->lyricEditor.commitPendingText();
+            safe->processor.getLyricManager().splitWords();
+            safe->lyricEditor.rebuild();
+            safe->timeline.refreshEvents();
+            safe->setTimingArmed(true);
+            safe->resized();
+        }));
+}
+
+void LyricVSTAudioProcessorEditor::confirmClearTiming()
+{
+    juce::NativeMessageBox::showOkCancelBox(
+        juce::AlertWindow::WarningIcon, "Clear All Timing?",
+        "This will remove the timing assignments for all lines.\nThe lyrics themselves will not be deleted.",
+        this,
+        juce::ModalCallbackFunction::create([safeThis = juce::Component::SafePointer<LyricVSTAudioProcessorEditor>(this)](int result)
+        {
+            if (result == 1 && safeThis != nullptr)
+            {
+                safeThis->processor.getLyricManager().clearAllTiming();
+                safeThis->timeline.refreshEvents();
+                safeThis->lyricEditor.rebuild();
+                safeThis->statusLabel.setText("All timing cleared", juce::dontSendNotification);
+            }
+        }));
 }

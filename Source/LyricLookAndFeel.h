@@ -22,6 +22,20 @@ inline const juce::Colour accentBlue   { 0xff62c8ff };
 inline const juce::Colour success      { 0xff65dca3 };
 inline const juce::Colour warning      { 0xffffc56e };
 inline const juce::Colour danger       { 0xffff6f82 };
+
+// A steady colour per song section name (chorus, verse 2, ...), shared by
+// the script and the timeline.
+inline juce::Colour sectionColour(const juce::String& section)
+{
+    const auto key = section.toLowerCase().upToFirstOccurrenceOf(" ", false, false);
+    if (key == "chorus") return juce::Colour(0xffff8fb1);
+    if (key == "verse") return juce::Colour(0xff7cc4ff);
+    if (key == "bridge") return juce::Colour(0xffffc56e);
+    if (key == "intro" || key == "outro") return juce::Colour(0xff9ce0b8);
+    if (key == "pre-chorus") return juce::Colour(0xffc39bff);
+    const auto hue = (float)(key.hashCode() & 0xffff) / 65535.0f;
+    return juce::Colour::fromHSV(hue, 0.45f, 0.95f, 1.0f);
+}
 }
 
 class LyricLookAndFeel final : public juce::LookAndFeel_V4

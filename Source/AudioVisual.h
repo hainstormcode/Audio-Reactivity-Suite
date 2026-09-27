@@ -18,6 +18,13 @@ struct AudioVisualFrame
     std::vector<Column> columns;    // 100 per second, oldest first.
     double sampleRate = 44100.0;
     float momentary = -70.0f, shortTerm = -70.0f, integrated = -70.0f; // LUFS (BS.1770)
+    // Loudness history: LUFS of the 1 s window ending at each 100 ms block,
+    // oldest first (up to the last minute). `historyEnd` is the absolute
+    // block count (so history entries keep stable identities as they scroll)
+    // and `historyPhase` how far (0-1) the next block has filled.
+    std::vector<float> history;
+    int historyEnd = 0;
+    float historyPhase = 0.0f;
 };
 
 class AudioVisualFeed

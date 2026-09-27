@@ -1373,11 +1373,32 @@ void checkAudioVisualization()
     const auto plain = render(look);
     for (auto member : { &CreativeEffects::scAmount, &CreativeEffects::wfAmount, &CreativeEffects::luAmount,
                          &CreativeEffects::vmAmount, &CreativeEffects::spAmount,
+                         &CreativeEffects::skAmount, &CreativeEffects::auAmount, &CreativeEffects::slAmount,
                          &CreativeEffects::stAmount })
     {
         auto shown = look;
         shown.effects.*member = 1.0f;
         require(differentPixels(plain, render(shown)) > 100, "each audio visualization draws into the scene");
+    }
+    {
+        // The skyline's windows flicker with the music (and the song so far
+        // shows as buildings).
+        auto city = cleanParams(); // No animated noise: only the windows move.
+        city.effects.skAmount = 1.0f;
+        city.effects.skSeconds = 10.0f;
+        city.effects.luTarget = -26.0f;
+        const auto renderAt = [&](double time)
+        {
+            juce::Image image(juce::Image::ARGB, 320, 180, true);
+            juce::Graphics g(image);
+            FrameRenderer::render(g, 320, 180, time, "sound", city, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, context);
+            return image;
+        };
+        require(differentPixels(renderAt(1.0), renderAt(1.2)) > 10, "skyline windows flicker over time");
+        city.effects.skWindows = 0.0f;
+        require(differentPixels(renderAt(1.0), renderAt(1.2)) == 0, "without windows the skyline holds still");
+        require(frame->history.size() >= 30 && std::abs(frame->history.back() + 20.0f) < 0.5f,
+                "the loudness history keeps each moment's LUFS");
     }
     for (const float style : { 1.0f, 2.0f })
     {

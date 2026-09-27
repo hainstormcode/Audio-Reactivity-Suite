@@ -76,6 +76,12 @@ struct CreativeEffects
     float wfAmount = 0.0f, wfRing = 0.0f, wfHeight = 0.4f, wfY = 0.7f, wfSeconds = 4.0f, wfMirror = 1.0f, wfColour = 0.8f;
     // Loudness art (LUFS): a sun (style 0) or horizon bars (style 1).
     float luAmount = 0.0f, luStyle = 0.0f, luSize = 0.6f, luTarget = -14.0f, luReadout = 1.0f, luHue = 40.0f, luColour = 0.6f;
+    // Loudness skyline (a building per half second of loudness history).
+    float skAmount = 0.0f, skHeight = 0.45f, skSeconds = 30.0f, skWindows = 1.0f, skShift = 1.0f, skQuietHue = 220.0f, skLoudHue = 330.0f;
+    // Aurora curtain (height: short-term loudness, shimmer: momentary).
+    float auAmount = 0.0f, auHeight = 0.5f, auShimmer = 0.4f, auShift = 1.0f, auQuietHue = 150.0f, auLoudHue = 290.0f;
+    // Stage lights around the frame's edges (momentary loudness).
+    float slAmount = 0.0f, slReach = 0.5f, slBeams = 1.0f, slPrimaryHue = 35.0f, slSecondaryHue = 200.0f;
     // Level meters: stereo peak meters at the frame's sides. Style: 0 colour
     // bars, 1 gradient, 2 background (lightens or darkens what is behind).
     float vmAmount = 0.0f, vmStyle = 0.0f, vmWidth = 0.35f, vmLength = 0.7f, vmFloor = -48.0f, vmHold = 1.0f;
@@ -136,7 +142,8 @@ inline void applyBypass(Params& p)
     e.livAmount *= keep(e.bypLiv);
     const float viz = keep(e.bypViz);
     e.scAmount *= viz; e.wfAmount *= viz;
-    e.luAmount *= keep(e.bypLoud);
+    const float loud = keep(e.bypLoud);
+    e.luAmount *= loud; e.skAmount *= loud; e.auAmount *= loud; e.slAmount *= loud;
     e.vmAmount *= keep(e.bypMeter);
     e.spAmount *= keep(e.bypSpec);
     e.stAmount *= keep(e.bypStereo);

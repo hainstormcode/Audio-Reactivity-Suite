@@ -1,4 +1,5 @@
 #include "AudioVisual.h"
+#include "MaterialMath.h"
 #include <juce_dsp/juce_dsp.h>
 #include <cmath>
 #include <map>
@@ -133,6 +134,8 @@ std::shared_ptr<const AudioVisualFrame> AudioVisualFeed::snapshot() const
         frame->columns.resize((size_t)columnCount);
         for (int i = 0; i < columnCount; ++i)
             frame->columns[(size_t)i] = columnRing[(size_t)((columnWrite - columnCount + i + maxColumns) % maxColumns)];
+        frame->historyEnd = blockCount;
+        frame->historyPhase = blockLength > 0 ? (float)blockFill / (float)blockLength : 0.0f;
         const int stored = juce::jmin(blockCount, (int)blocks.size());
         energies.resize((size_t)stored);
         for (int i = 0; i < stored; ++i)
@@ -147,6 +150,17 @@ std::shared_ptr<const AudioVisualFrame> AudioVisualFeed::snapshot() const
         return sum / count;
     };
     frame->momentary = toLufs(meanOfLast(4));   // 400 ms
+    {
+        constexpr int historyBlocks = 600, window = 10;
+        const int count = (int)energies.size();
+        for (int i = juce::jmax(0, count - historyBlocks); i < count; ++i)
+        {
+            double sum = 0.0;
+            int used = 0;
+            for (int k = juce::jmax(0, i - window + 1); k <= i; ++k) { sum += energies[(size_t)k]; ++used; }
+            frame->history.push_back(toLufs(used > 0 ? sum / used : 0.0));
+        }
+    }
     frame->shortTerm = toLufs(meanOfLast(30));  // 3 s
     // Integrated: 400 ms windows every 100 ms, absolute gate -70 LUFS, then a
     // relative gate 10 LU below the gated mean.
@@ -175,7 +189,8 @@ namespace AudioVisual
 bool active(const CreativeEffects& e, Layer layer)
 {
     const bool tube = e.scAmount > 0.0f || e.wfAmount > 0.0f || e.luAmount > 0.0f;
-    const bool overlay = e.vmAmount > 0.0f || e.spAmount > 0.0f || e.stAmount > 0.0f;
+    const bool overlay = e.vmAmount > 0.0f || e.spAmount > 0.0f || e.stAmount > 0.0f
+                      || e.skAmount > 0.0f || e.auAmount > 0.0f || e.slAmount > 0.0f;
     return layer == Layer::tube ? tube : layer == Layer::overlay ? overlay : tube || overlay;
 }
 
@@ -543,6 +558,202 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
 }
 
 
+// 0-1 for a loudness in LUFS: 0 at 30 LU below the target, 1 at the target.
+float loudnessLevel(float lufs, float target)
+{
+    return juce::jlimit(0.0f, 1.0f, (lufs - (target - 30.0f)) / 30.0f);
+}
+
+// The colour for this song so far: quiet to loud by integrated loudness
+// (from 12 LU below the target to the target), or the quiet colour alone.
+juce::Colour loudnessColour(float quietHue, float loudHue, bool shift, const AudioVisualFrame& f, float target)
+{
+    if (!shift || f.integrated <= -69.9f) return hued(quietHue, 1.0f);
+    const float t = juce::jlimit(0.0f, 1.0f, (f.integrated - (target - 12.0f)) / 12.0f);
+    // Along the shorter way round the colour wheel.
+    const float delta = std::remainder(loudHue - quietHue, 360.0f);
+    return hued(quietHue + delta * t, 1.0f);
+}
+
+void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
+                 double time)
+{
+    // Windows flicker with the music: how loud this moment is decides how
+    // many are lit, and each blinks on its own about 12 times a second.
+    const float moment = loudnessLevel(f.momentary, e.luTarget);
+    const int flickerStep = (int)std::floor(time * 12.0);
+    const float a = alpha * e.skAmount;
+    const int count = (int)f.history.size();
+    if (count < 2) return;
+    constexpr int blocksPerBuilding = 5; // Half a second each.
+    const int buildings = juce::jlimit(4, 120, juce::roundToInt(e.skSeconds * 2.0f));
+    const float buildingWidth = w / (float)buildings;
+    const auto colour = loudnessColour(e.skQuietHue, e.skLoudHue, e.skShift >= 0.5f, f, e.luTarget);
+    // Scroll smoothly: the newest building grows in from the right edge.
+    const float scroll = ((float)(f.historyEnd % blocksPerBuilding) + f.historyPhase) / (float)blocksPerBuilding;
+    const int newest = f.historyEnd / blocksPerBuilding; // Absolute building number, stable while scrolling.
+    const float baseline = h;
+    const float maxHeight = h * 0.6f * e.skHeight;
+    // A faint horizon at the target.
+    const float targetY = baseline - maxHeight;
+    for (float x = 0.0f; x < w; x += 12.0f)
+    {
+        g.setColour(colour.withAlpha(a * 0.25f));
+        g.fillRect(x, targetY, 6.0f, 1.0f);
+    }
+    for (int k = 0; k <= buildings; ++k)
+    {
+        const int building = newest - k;
+        const int endBlock = building * blocksPerBuilding - 1 - (f.historyEnd - count);
+        if (endBlock < 0 || endBlock >= count) continue;
+        float lufs = -70.0f;
+        for (int b = juce::jmax(0, endBlock - blocksPerBuilding + 1); b <= endBlock; ++b) lufs = juce::jmax(lufs, f.history[(size_t)b]);
+        const float level = loudnessLevel(lufs, e.luTarget);
+        if (level <= 0.01f) continue;
+        const float right = w - ((float)k - 1.0f + scroll) * buildingWidth;
+        const float gap = juce::jmax(1.0f, buildingWidth * 0.12f);
+        const juce::Rectangle<float> body(right - buildingWidth + gap * 0.5f, baseline - level * maxHeight,
+                                          buildingWidth - gap, level * maxHeight);
+        // Rooflines vary a little per building (stable as it scrolls).
+        const float roof = MaterialMath::hash(building, 7) < 0.3f ? body.getWidth() * 0.35f : 0.0f;
+        juce::Path shape;
+        shape.startNewSubPath(body.getX(), body.getBottom());
+        shape.lineTo(body.getX(), body.getY() + roof * 0.6f);
+        if (roof > 0.0f)
+        {
+            shape.lineTo(body.getCentreX() - roof * 0.5f, body.getY() + roof * 0.6f);
+            shape.lineTo(body.getCentreX(), body.getY());
+            shape.lineTo(body.getCentreX() + roof * 0.5f, body.getY() + roof * 0.6f);
+        }
+        else
+            shape.lineTo(body.getRight(), body.getY());
+        shape.lineTo(body.getRight(), body.getY() + roof * 0.6f);
+        shape.lineTo(body.getRight(), body.getBottom());
+        shape.closeSubPath();
+        g.setColour(colour.withAlpha(a * 0.35f));
+        g.fillPath(shape);
+        g.setColour(colour.withAlpha(a * 0.8f));
+        g.strokePath(shape, juce::PathStrokeType(1.0f));
+        // Windows flicker on with the moment's loudness; towers that were
+        // louder than the target light up more of theirs.
+        if (e.skWindows >= 0.5f && moment > 0.05f)
+        {
+            const float cell = juce::jmax(3.0f, body.getWidth() * 0.22f);
+            const float share = moment * moment * (0.35f + 0.65f * level) + (lufs > e.luTarget ? 0.2f : 0.0f);
+            int index = 0;
+            for (float y = body.getY() + roof + cell; y < body.getBottom() - cell; y += cell * 1.6f)
+                for (float x = body.getX() + cell * 0.6f; x < body.getRight() - cell; x += cell * 1.6f, ++index)
+                {
+                    const int window = building * 97 + index;
+                    // A steady tendency per window, plus a fresh flicker each step.
+                    const float tendency = MaterialMath::hash(window, 13);
+                    const float flicker = MaterialMath::hash(window + flickerStep * 7919, 29);
+                    if (tendency * 0.6f + flicker * 0.4f < share)
+                    {
+                        const float glow = 0.55f + 0.45f * MaterialMath::hash(window + flickerStep * 104729, 41);
+                        g.setColour(juce::Colours::white.interpolatedWith(colour, 0.35f).withAlpha(juce::jlimit(0.0f, 1.0f, a * glow)));
+                        g.fillRect(x, y, cell * 0.8f, cell);
+                    }
+                }
+        }
+    }
+}
+
+void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
+                double time)
+{
+    const float a = alpha * e.auAmount;
+    const float level = loudnessLevel(f.shortTerm, e.luTarget);
+    const float moment = loudnessLevel(f.momentary, e.luTarget);
+    const auto colour = loudnessColour(e.auQuietHue, e.auLoudHue, e.auShift >= 0.5f, f, e.luTarget);
+    const float reach = h * 0.75f * e.auHeight * (0.15f + 0.85f * level);
+    const float speed = 0.3f + 2.2f * e.auShimmer * (0.4f + moment);
+    const float t = (float)time;
+    constexpr int curtains = 3;
+    // Thin overlapping rays: bright near their lower edge, fading upward.
+    const float strip = juce::jmax(1.0f, w / 700.0f);
+    for (int c = 0; c < curtains; ++c)
+    {
+        const auto tone = hued(colour.getHue() * 360.0f + (float)(c - 1) * 16.0f, 1.0f, 0.7f);
+        const float offset = (float)c * 1.7f;
+        for (float x = 0.0f; x < w; x += strip)
+        {
+            const float u = x / w;
+            const float fold = 0.5f + 0.5f * std::sin(u * (4.0f + c * 1.5f) + t * 0.22f * (1.0f + c * 0.3f) + offset);
+            const float ripple = 0.5f + 0.5f * std::sin(u * 38.0f * (0.6f + e.auShimmer) + t * speed * 3.0f + offset * 2.0f);
+            // Irregular rays: incommensurate waves, drifting slowly.
+            const float rays = juce::jlimit(0.0f, 1.0f, 0.55f + 0.2f * std::sin(u * 173.0f + fold * 7.0f + offset * 5.0f + t * 0.3f)
+                                                        + 0.15f * std::sin(u * 61.3f - t * 0.17f + offset)
+                                                        + 0.1f * std::sin(u * 419.0f + fold * 3.0f));
+            const float bottom = h * (0.06f + 0.05f * (float)c) + reach * (0.55f + 0.45f * fold) * (0.9f + 0.1f * ripple);
+            const float length = reach * (0.7f + 0.3f * rays);
+            const float top = bottom - length;
+            const float brightness = a * rays * (0.14f + 0.2f * ripple * e.auShimmer + 0.12f * moment) * (1.0f - 0.2f * (float)c);
+            juce::ColourGradient curtain(tone.withAlpha(0.0f), x, top, tone.withAlpha(0.0f), x, bottom, false);
+            curtain.addColour(0.85, tone.withAlpha(juce::jlimit(0.0f, 1.0f, brightness)));
+            g.setGradientFill(curtain);
+            g.fillRect(x, top, strip, length);
+        }
+    }
+}
+
+void drawStageLights(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
+                     double time)
+{
+    const float moment = loudnessLevel(f.momentary, e.luTarget);
+    const float a = alpha * e.slAmount * (0.08f + 0.92f * moment * moment);
+    if (a <= 0.002f) return;
+    const auto primary = hued(e.slPrimaryHue, 1.0f, 0.8f), secondary = hued(e.slSecondaryHue, 1.0f, 0.8f);
+    const float reach = juce::jmin(w, h) * (0.08f + 0.35f * e.slReach) * (0.6f + 0.4f * moment);
+    const float t = (float)time;
+    // The wash along each edge: primary top and bottom, secondary at the sides.
+    const auto wash = [&](juce::Colour colour, juce::Point<float> from, juce::Point<float> to, juce::Rectangle<float> area, float strength)
+    {
+        juce::ColourGradient gradient(colour.withAlpha(juce::jlimit(0.0f, 1.0f, a * strength)), from, colour.withAlpha(0.0f), to, false);
+        g.setGradientFill(gradient);
+        g.fillRect(area);
+    };
+    wash(primary, { 0.0f, 0.0f }, { 0.0f, reach }, { 0.0f, 0.0f, w, reach }, 0.45f);
+    wash(primary, { 0.0f, h }, { 0.0f, h - reach }, { 0.0f, h - reach, w, reach }, 0.45f);
+    wash(secondary, { 0.0f, 0.0f }, { reach, 0.0f }, { 0.0f, 0.0f, reach, h }, 0.4f);
+    wash(secondary, { w, 0.0f }, { w - reach, 0.0f }, { w - reach, 0.0f, reach, h }, 0.4f);
+    // Fixtures along the top and bottom, alternating colours, each with a
+    // hot spot and (optionally) a beam that sways a little.
+    constexpr int fixtures = 7;
+    for (int edge = 0; edge < 2; ++edge)
+        for (int i = 0; i < fixtures; ++i)
+        {
+            const auto colour = (i + edge) % 2 == 0 ? primary : secondary;
+            const float x = w * ((float)i + 0.5f) / (float)fixtures;
+            const float y = edge == 0 ? 0.0f : h;
+            const float chase = 0.7f + 0.3f * std::sin(t * 2.3f + (float)i * 1.3f + (float)edge * 2.0f);
+            const float strength = a * chase;
+            const float spot = reach * 0.45f;
+            juce::ColourGradient hot(colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength)), x, y,
+                                     colour.withAlpha(0.0f), x + spot, y, true);
+            g.setGradientFill(hot);
+            g.fillEllipse(x - spot, y - spot, spot * 2.0f, spot * 2.0f);
+            if (e.slBeams >= 0.5f)
+            {
+                const float sway = 0.35f * std::sin(t * 0.7f + (float)i * 0.9f + (float)edge);
+                const float length = h * (0.18f + 0.3f * moment) * (0.6f + 0.8f * e.slReach);
+                const float direction = edge == 0 ? 1.0f : -1.0f;
+                const juce::Point<float> tip { x + std::sin(sway) * length, y + direction * std::cos(sway) * length };
+                const float spread = length * 0.18f;
+                juce::Path beam;
+                beam.startNewSubPath(x - spot * 0.15f, y);
+                beam.lineTo(tip.x - spread, tip.y);
+                beam.lineTo(tip.x + spread, tip.y);
+                beam.lineTo(x + spot * 0.15f, y);
+                beam.closeSubPath();
+                juce::ColourGradient cone(colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength * 0.28f)), x, y,
+                                          colour.withAlpha(0.0f), tip.x, tip.y, false);
+                g.setGradientFill(cone);
+                g.fillPath(beam);
+            }
+        }
+}
+
 void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
 {
     const float a = alpha * e.spAmount;
@@ -671,6 +882,9 @@ void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,
 {
     const float w = (float)width, h = (float)height;
     const bool tube = layer != Layer::overlay, overlay = layer != Layer::tube;
+    if (overlay && e.auAmount > 0.0f) drawAurora(g, w, h, e, frame, alpha, time);
+    if (overlay && e.skAmount > 0.0f) drawSkyline(g, w, h, e, frame, alpha, time);
+    if (overlay && e.slAmount > 0.0f) drawStageLights(g, w, h, e, frame, alpha, time);
     if (overlay && e.spAmount > 0.0f) drawSpectrum(g, w, h, e, frame, alpha);
     if (tube && e.wfAmount > 0.0f) drawWaveform(g, w, h, e, frame, alpha);
     if (tube && e.luAmount > 0.0f) drawLoudness(g, w, h, e, frame, alpha);

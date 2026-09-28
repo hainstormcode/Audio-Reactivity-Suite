@@ -45,7 +45,6 @@ public:
     void setSnapshots(const juce::StringArray& names);
     // The DAW's Blend as heard during playback (drawn when the plugin does
     // not follow its own lane).
-    void traceBlend(double time, float value);
     // Hovering a transition diamond previews it (-1: none); clicking opens its menu.
     std::function<void(int transitionIndex)> onTransitionHover;
     std::function<void(int transitionIndex)> onTransitionClick;
@@ -80,7 +79,6 @@ private:
     int dragKeyIndex = -1, dragDropIndex = -1;
 
     juce::StringArray snapshotNames;
-    std::vector<std::pair<double, float>> blendTrace; // (time, blend), sorted.
     int hoveredTransition = -1;
     struct TransitionMark { int x; int index; };
 

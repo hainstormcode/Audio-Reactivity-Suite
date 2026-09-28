@@ -95,10 +95,6 @@ target_sources(LyricVST PRIVATE
     Source/PresetBlendBar.h
     Source/LookControls.h
     Source/LookAdvice.h
-    Source/LookLibrary.cpp
-    Source/LookLibrary.h
-    Source/LookGallery.cpp
-    Source/LookGallery.h
     Source/RenderCost.h
     Source/ColourPicker.cpp
     Source/ColourPicker.h

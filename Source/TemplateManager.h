@@ -40,7 +40,7 @@ public:
     static juce::File getTemplateDirectory();
     static constexpr const char* fileExtension = ".lyrictemplate";
     static constexpr const char* bankExtension = ".lyricbank";
-    static constexpr const char* newcomerDemoName = "Newcomer demo";
+    static constexpr const char* newcomerDemoName = "Newcomer Demo";
     static juce::ValueTree newcomerDemo();
     // Script lines the demo adds to an empty project.
     static juce::StringArray newcomerDemoLyrics();

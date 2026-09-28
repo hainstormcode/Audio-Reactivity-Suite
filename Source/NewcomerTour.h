@@ -19,7 +19,7 @@ public:
 
     explicit NewcomerTour(std::vector<Step> tourSteps) : steps(std::move(tourSteps))
     {
-        setTitle("Newcomer tour");
+        setTitle("Newcomer Demo");
         setWantsKeyboardFocus(true);
         for (auto* button : { &back, &next, &skip })
         {
@@ -47,8 +47,9 @@ public:
         index = juce::jlimit(0, (int)steps.size() - 1, step);
         if (steps[(size_t)index].onEnter) steps[(size_t)index].onEnter();
         back.setEnabled(index > 0);
-        next.setButtonText(index + 1 < (int)steps.size() ? "Next" : "Start creating");
-        skip.setButtonText(index + 1 < (int)steps.size() ? "Skip tour" : "Close");
+        // The last step hands over to the quick start.
+        next.setButtonText(index + 1 < (int)steps.size() ? "Next" : "Open the quick start");
+        skip.setVisible(index + 1 < (int)steps.size());
         layoutCard();
         repaint();
     }
@@ -82,7 +83,7 @@ public:
         const auto& step = steps[(size_t)index];
         g.setColour(LyricTheme::accent);
         g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-        g.drawText("NEWCOMER TOUR  /  " + juce::String(index + 1) + " OF " + juce::String((int)steps.size()),
+        g.drawText("NEWCOMER DEMO  /  " + juce::String(index + 1) + " OF " + juce::String((int)steps.size()),
                    content.removeFromTop(16), juce::Justification::centredLeft, false);
         g.setColour(LyricTheme::text);
         g.setFont(juce::FontOptions(17.0f, juce::Font::bold));
@@ -121,7 +122,7 @@ private:
     std::vector<Step> steps;
     int index = 0;
     juce::Rectangle<int> card;
-    juce::TextButton back { "Back" }, next { "Next" }, skip { "Skip tour" };
+    juce::TextButton back { "Back" }, next { "Next" }, skip { "Skip to quick start" };
 
     juce::Rectangle<int> targetBounds() const
     {
@@ -155,10 +156,10 @@ private:
         }
         card = placed;
         auto buttons = card.reduced(16, 12).removeFromBottom(30);
-        next.setBounds(buttons.removeFromRight(118));
+        next.setBounds(buttons.removeFromRight(index + 1 < (int)steps.size() ? 118 : 160));
         buttons.removeFromRight(6);
         back.setBounds(buttons.removeFromRight(64));
-        skip.setBounds(card.getRight() - 96, card.getY() + 10, 82, 24);
+        skip.setBounds(card.getRight() - 150, card.getY() + 10, 136, 24);
     }
 
     void finish()

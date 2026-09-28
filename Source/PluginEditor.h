@@ -15,7 +15,6 @@
 #include "NewcomerTour.h"
 #include "PresetBlendBar.h"
 #include "LookAdvice.h"
-#include "LookGallery.h"
 #include "RenderCost.h"
 #include "FrameFormats.h"
 #include "QuickStart.h"
@@ -126,19 +125,14 @@ private:
     juce::TextButton fullscreenButton{"Fullscreen"};
     bool previewFullscreen = false;
 
-    // Looks: the gallery (in the right rail) and the save dialog.
+    // Looks: the library window (browse, apply, save).
     PresetManager presetManager;
     PresetBlendBar blendBar { processor, presetManager };
     juce::TextButton looksButton { "Looks" };
-    LookGallery gallery { presetManager };
-    juce::Viewport galleryViewport;
-    bool showGallery = false;
-    std::optional<LookParams> hoverLook; // A gallery card under the pointer.
     int transitionPreview = -1;           // A transition node under the pointer (loops in the preview).
     double transitionPreviewStartMs = 0.0;
     int lastPreviewState = 0;
     std::unique_ptr<juce::Component> presetOverlay;
-    void setGalleryOpen(bool open);
     // Quick start: the guided first run, in the right rail.
     QuickStartPanel quickStart { processor.getAPVTS() };
     juce::Viewport quickStartViewport;
@@ -148,10 +142,8 @@ private:
     // First-use tips for effect combinations (each shown once per project).
     double lastTipMs = 0.0;
     void showCombinationTips();
-    void refreshGallery();
     // Replaces the edited look (one host edit per control) and names the step.
     void applyLook(const LookParams& look, const juce::String& label, const juce::String& snapshotName = {});
-    void promptSaveStage();
     // Project: templates (all snapshots), preset banks, the demo and tour.
     TemplateManager templates { presetManager };
     juce::TextButton projectButton { "Project" };
@@ -220,7 +212,8 @@ private:
     void makeSnapshotPerSection();
     void wireParameters();
     void loadPreset(const VisualPreset& preset);
-    void openSaveLookDialog();
+    // The Looks library over the editor; saveMode names and saves the edited look.
+    void openLooksLibrary(bool saveMode);
     void setTimingArmed(bool armed);
     void updatePreviewVisibility();
 

@@ -135,7 +135,7 @@ int main(int argc, char* argv[])
     // welcome and advance the tour that many steps.
     if (scenario.startsWith("tour"))
     {
-        if (auto* demo = findButton(editor, "Try the demo")) demo->onClick();
+        if (auto* demo = findButton(editor, "Newcomer Demo")) demo->onClick();
         const int steps = scenario.fromFirstOccurrenceOf("-", false, false).getIntValue();
         for (int i = 0; i < steps; ++i)
             if (auto* next = findButton(editor, "Next")) next->onClick();
@@ -173,20 +173,8 @@ int main(int argc, char* argv[])
             timeline->onSnapshotPerSection();
         editor.timerCallback();
     }
-    if (scenario.startsWith("looks") || scenario == "save")
-    {
-        // The gallery in the rail; "looks-recipes" / "looks-stages" pick a tab.
-        if (auto* looks = findButton(editor, "Looks")) looks->onClick();
-        if (auto* gallery = findChild<LookGallery>(editor))
-        {
-            if (scenario == "looks-recipes") gallery->showTab(LookGallery::Tab::recipes);
-            if (scenario == "looks-stages") gallery->showTab(LookGallery::Tab::stages);
-            juce::Thread::sleep(4000);
-            gallery->collectThumbnails();
-        }
-        if (scenario == "save")
-            if (auto* save = findButton(editor, "Save look...")) save->onClick();
-    }
+    if (scenario == "looks")
+        if (auto* looks = findButton(editor, "Looks")) looks->onClick(); // The Looks library window.
     if (scenario.startsWith("export") || scenario == "focus"
         || scenario == "timing-armed" || scenario == "script-tools" || designPage >= 0)
     {

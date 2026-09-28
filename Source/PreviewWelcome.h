@@ -24,13 +24,6 @@ public:
         detail.setColour(juce::Label::textColourId, LyricTheme::muted);
         detail.setJustificationType(juce::Justification::centred);
 
-        addAndMakeVisible(quickStart);
-        quickStart.setButtonText("Quick start");
-        quickStart.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
-        quickStart.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
-        quickStart.setTooltip("Six guided steps from lyrics to a finished video");
-        quickStart.onClick = [this] { if (onQuickStart) onQuickStart(); };
-
         addAndMakeVisible(addLyrics);
         addLyrics.setButtonText("Add lyrics");
         addLyrics.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
@@ -39,10 +32,10 @@ public:
         addLyrics.onClick = [this] { if (onAddLyrics) onAddLyrics(); };
 
         addAndMakeVisible(tryDemo);
-        tryDemo.setButtonText("Try the demo");
-        tryDemo.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-        tryDemo.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-        tryDemo.setTooltip("Load the newcomer demo (three example looks) and take a short guided tour");
+        tryDemo.setButtonText("Newcomer Demo");
+        tryDemo.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+        tryDemo.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+        tryDemo.setTooltip("Load three example looks, take a short guided tour, then follow six quick-start steps to a finished video");
         tryDemo.onClick = [this] { if (onTryDemo) onTryDemo(); };
     }
 
@@ -87,18 +80,15 @@ public:
         heading.setFont(juce::FontOptions(getWidth() < 460 ? 21.0f : 24.0f, juce::Font::bold));
         detail.setBounds(content.removeFromTop(37));
         content.removeFromTop(12);
-        auto buttons = content.removeFromTop(32).withSizeKeepingCentre(juce::jmin(getWidth() - 16, 110 + 8 + 100 + 8 + 116), 32);
-        const int each = (buttons.getWidth() - 16) / 3;
-        quickStart.setBounds(buttons.removeFromLeft(each));
+        auto buttons = content.removeFromTop(32).withSizeKeepingCentre(juce::jmin(getWidth() - 16, 140 + 8 + 120), 32);
+        tryDemo.setBounds(buttons.removeFromLeft((buttons.getWidth() - 8) * 140 / 260));
         buttons.removeFromLeft(8);
-        addLyrics.setBounds(buttons.removeFromLeft(each));
-        buttons.removeFromLeft(8);
-        tryDemo.setBounds(buttons);
+        addLyrics.setBounds(buttons);
     }
 
-    std::function<void()> onAddLyrics, onTryDemo, onQuickStart;
+    std::function<void()> onAddLyrics, onTryDemo;
 
 private:
     juce::Label heading, detail;
-    juce::TextButton quickStart, addLyrics, tryDemo;
+    juce::TextButton tryDemo, addLyrics;
 };

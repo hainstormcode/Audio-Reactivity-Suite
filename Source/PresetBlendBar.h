@@ -2,7 +2,6 @@
 #include <set>
 #include "PluginProcessor.h"
 #include "LyricLookAndFeel.h"
-#include "LookLibrary.h"
 #include "LookAdvice.h"
 
 // Compact, horizontally scrollable scene strip. Its sole automation control is

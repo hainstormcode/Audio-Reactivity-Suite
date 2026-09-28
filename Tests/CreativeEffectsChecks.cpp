@@ -6,7 +6,6 @@
 #include "../Source/PresetBlend.h"
 #include "../Source/LookModifiers.h"
 #include "../Source/LookAdvice.h"
-#include "../Source/LookLibrary.h"
 #include "../Source/RenderCost.h"
 #include "../Source/PaletteTools.h"
 #include "../Source/FrameFormats.h"
@@ -613,57 +612,6 @@ void checkParameterState()
         if (control.page == LookPage::quick)
             require(closeEnough(control.get(restored.getCurrentLook()), startupDefaultValue(control.id, control.defaultValue)),
                     std::string("older project loads a new control at its default: ") + control.id);
-}
-
-void checkLookLibrary()
-{
-    PresetManager presets;
-    require(LookLibrary::tagsFor(presets.getPresetByName("Watercolor").look).contains("Paper & ink"), "Watercolor is paper & ink");
-    require(LookLibrary::tagsFor(presets.getPresetByName("Tuff").look).contains("Retro CRT"), "Tuff is retro CRT");
-    require(LookLibrary::tagsFor(LookLibrary::cleanBase()).contains("Clean"), "the clean base is clean");
-    std::set<std::string> names;
-    for (const auto& recipe : LookLibrary::recipes())
-    {
-        require(names.insert(recipe.name.toStdString()).second && recipe.note.length() > 40, "recipes are named and explained");
-        // Every recipe keeps the words readable.
-        const auto contrast = LookAdvice::contrastOf(LookAdvice::valuesOf(recipe.look));
-        require(contrast.shown >= 3.0f, "recipe is readable: " + recipe.name.toStdString());
-        require(differentPixels(render(recipe.look), render(LookLibrary::cleanBase())) > 1000,
-                "recipe visibly differs from the clean base: " + recipe.name.toStdString());
-    }
-    for (const auto& stage : LookLibrary::factoryStageLooks())
-        for (const auto& [id, value] : stage.values)
-        {
-            const auto* control = findControl(id);
-            require(control != nullptr && pageInfo(control->page).stage == stage.stage,
-                    "stage look only sets its own stage: " + stage.name.toStdString() + " " + id.toStdString());
-        }
-
-    // Capture one stage from a look and apply it to another.
-    auto source = presets.getPresetByName("Tuff").look;
-    auto target = presets.getPresetByName("Watercolor").look;
-    const auto lens = LookLibrary::capture(source, LookStage::lens, "Tuff lens");
-    auto combined = target;
-    LookLibrary::apply(combined, lens);
-    for (const auto& control : lookControls)
-    {
-        const bool inLens = pageInfo(control.page).stage == LookStage::lens;
-        require(closeEnough(control.get(combined), control.get(inLens ? source : target)),
-                std::string("stage look changes exactly its stage: ") + control.id);
-    }
-    // Saved stage looks round-trip through the library folder.
-    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("lyricvst-stage-check");
-    scratch.deleteRecursively();
-    PresetManager::setLibraryDirectoryForTesting(scratch);
-    require(LookLibrary::saveStageLook(lens), "saving a stage look");
-    const auto loaded = LookLibrary::loadStageLooks();
-    const auto found = std::find_if(loaded.begin(), loaded.end(), [](const auto& s) { return s.name == "Tuff lens"; });
-    require(found != loaded.end() && found->stage == LookStage::lens && !found->isFactory
-                && found->values.size() == lens.values.size(),
-            "a saved stage look loads back");
-    require(LookLibrary::deleteStageLook("Tuff lens"), "deleting a stage look");
-    PresetManager::setLibraryDirectoryForTesting({});
-    scratch.deleteRecursively();
 }
 
 void checkScriptHelpers()
@@ -1472,7 +1420,6 @@ int main(int argc, char* argv[])
     checkDeterministicRendering();
     checkPreviewQualityConsistency();
     checkParameterState();
-    checkLookLibrary();
     checkRenderCost();
     checkGradeAndLut();
     checkScriptHelpers();

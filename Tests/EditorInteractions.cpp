@@ -1,5 +1,8 @@
 #include "../Source/PluginEditor.h"
 #include "../Source/PresetBlendBar.h"
+#include "../Source/NewcomerTour.h"
+#include "../Source/QuickStart.h"
+#include "../Source/PreviewWelcome.h"
 #include "../Source/StartupDefaults.h"
 
 #include <array>
@@ -689,7 +692,47 @@ private:
         processor.loadLayer(originalLook);
         inspector->showPage(DesignPanel::stackPageId);
         std::cout << "Passed: toolbar search, Clear timing, per-snapshot edits and snapshot selection\n";
-        finish(0);
+        checkNewcomerDemo();
+    }
+
+    // The Newcomer Demo: the tour, then the quick start, whose "One look per
+    // section" works even though the demo's lyrics never repeat.
+    void checkNewcomerDemo()
+    {
+        auto* project = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Project"; });
+        require(project != nullptr, "Project button");
+        auto& lyrics = processor.getLyricManager();
+        {
+            LyricManager::ScopedEdit edit(lyrics);
+            while (lyrics.getNumEvents() > 0) lyrics.removeEvent(0);
+        }
+        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
+        editor->timerCallback();
+        auto* demo = findComponent<juce::TextButton>(*welcome, [](auto& b) { return b.getButtonText() == "Newcomer Demo"; });
+        require(demo != nullptr && (bool)demo->onClick, "The welcome offers the Newcomer Demo");
+        demo->onClick();
+        auto* tour = findComponent<NewcomerTour>(*editor, [](auto&) { return true; });
+        require(tour != nullptr, "The Newcomer Demo starts its tour");
+        tour->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        schedule([this]
+        {
+            auto* panel = findComponent<QuickStartPanel>(*editor, [](auto&) { return true; });
+            require(findComponent<NewcomerTour>(*editor, [](auto&) { return true; }) == nullptr
+                        && panel != nullptr && panel->findParentComponentOfClass<juce::Viewport>() != nullptr
+                        && panel->findParentComponentOfClass<juce::Viewport>()->isVisible(),
+                    "The Newcomer Demo ends in the quick start");
+            auto& manager = processor.getLyricManager();
+            std::vector<double> starts;
+            for (int i = 0; i < manager.getNumEvents(); ++i) starts.push_back(1.0 + i * 2.0);
+            manager.setTimings(starts);
+            auto* perSection = findComponent<juce::TextButton>(*panel, [](auto& b) { return b.getButtonText() == "One look per section"; });
+            require(perSection != nullptr, "The quick start has One look per section");
+            perSection->onClick();
+            require(processor.getBlendBank()->slots.size() >= 2 && manager.isFollowingBlendLane() && !manager.getBlendLane().empty(),
+                    "One look per section makes snapshots and a Blend lane without repeated lines");
+            std::cout << "Passed: Newcomer Demo hands over to the quick start; one look per section\n";
+            finish(0);
+        });
     }
 
     void checkExportView()
@@ -1011,47 +1054,42 @@ private:
         processor.setPlayHead(nullptr);
         std::cout << "Passed: timing glow, initial arm, playback stop, missing transport, and rearming\n";
 
-        // Looks opens the gallery in the right rail, beside the preview.
+        // Looks opens the library over the editor; applying a look replaces
+        // the edited snapshot.
         auto* looks = findComponent<juce::TextButton>(*editor, [](auto& button)
         {
             return button.getButtonText() == "Looks";
         });
         require(looks != nullptr, "Looks button is missing");
         looks->onClick();
-        auto* gallery = findComponent<LookGallery>(*editor, [](auto&) { return true; });
-        require(gallery != nullptr && gallery->isShowing() && gallery->getNumVisibleItems() > 5,
-                "The Looks gallery did not open with the look collection");
-        auto* renderer = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
-        require(renderer != nullptr && renderer->isVisible(), "The preview must stay visible beside the gallery");
-        const auto* tuff = [&]() -> const LookGallery::Item*
+        auto* library = findComponent<juce::ListBox>(*editor, [](auto& list) { return list.getTitle() == "Looks"; });
+        require(library != nullptr && library->getModel() != nullptr && library->getModel()->getNumRows() > 5,
+                "The Looks library did not open with the look collection");
+        auto* overlay = library->getParentComponent();
+        const auto shows = [overlay](const juce::String& text)
         {
-            for (int i = 0; i < gallery->getNumVisibleItems(); ++i)
-                if (gallery->getVisibleItem(i)->name == "Tuff") return gallery->getVisibleItem(i);
-            return nullptr;
-        }();
-        require(tuff != nullptr, "The gallery lists the factory looks");
-        const float tuffSize = tuff->look.textSize;
-        gallery->onApply(*tuff);
+            return findComponent<juce::Label>(*overlay, [&text](auto& label) { return label.isVisible() && label.getText() == text; }) != nullptr;
+        };
+        for (int row = 0; row < library->getModel()->getNumRows() && !shows("Tuff"); ++row)
+            library->selectRow(row);
+        require(shows("Tuff"), "The library lists the factory looks");
+        const float tuffSize = PresetManager().getPresetByName("Tuff").look.textSize;
+        auto* apply = findComponent<juce::TextButton>(*overlay, [](auto& b) { return b.getButtonText() == "Apply look"; });
+        require(apply != nullptr && apply->isVisible(), "The library has Apply look");
+        checkComponentUiText(*overlay);
+        apply->onClick();
         require(std::abs(processor.getRawLook().textSize - tuffSize) < 0.01f
                     && processor.getBlendBank()->slots[(size_t)processor.getBlendBank()->activeSlot].name == "Tuff",
-                "Applying a gallery look did not replace the edited snapshot");
-        gallery->showTab(LookGallery::Tab::recipes);
-        require(gallery->getNumVisibleItems() >= 6 && gallery->getVisibleItem(0)->note.isNotEmpty(),
-                "Recipes list their notes");
-        gallery->showTab(LookGallery::Tab::stages);
-        require(gallery->getNumVisibleItems() >= 20, "Stage looks are listed");
-        checkComponentUiText(*gallery);
-        looks->onClick();
-        require(!gallery->isShowing(), "Looks closes the gallery again");
+                "Applying a look from the library did not replace the edited snapshot");
         schedule([this]
         {
             editor->timerCallback();
             auto* renderer = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
             require(renderer != nullptr && renderer->isVisible(),
-                    "Preview is not visible after closing the gallery");
-            closeEditorWithOverlay("Save look...", false);
+                    "Preview is not visible after closing the library");
+            closeEditorWithOverlay("Looks", false);
             createEditor();
-            closeEditorWithOverlay("Save look...", true);
+            closeEditorWithOverlay("Looks", true);
             // Drain the queued dismissal after its editor has gone.
             schedule([this]
             {

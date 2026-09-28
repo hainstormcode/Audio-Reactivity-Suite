@@ -399,16 +399,17 @@ void checkGuiCommitsAndParameters()
     require(std::abs(slider->getValue() - glow->convertFrom0to1(before)) < 0.001,
             "Host parameter undo did not update the GUI");
     parameterEdits.events.clear();
-    // Applying a look from the gallery is one host edit per changed control.
+    // Applying a look from the Looks library is one host edit per changed control.
     auto* looks = find<juce::TextButton>(editor, [](auto& button) { return button.getButtonText() == "Looks"; });
     require(looks != nullptr, "Looks button was not found");
     looks->onClick();
-    auto* gallery = find<LookGallery>(editor, [](auto&) { return true; });
-    require(gallery != nullptr && gallery->getNumVisibleItems() > 0
-                && gallery->getVisibleItem(0)->name == "Classic CRT", "Looks gallery was not found");
-    gallery->onApply(*gallery->getVisibleItem(0));
+    auto* library = find<juce::ListBox>(editor, [](auto& list) { return list.getTitle() == "Looks"; });
+    require(library != nullptr, "Looks library was not found");
+    library->selectRow(1); // The first look, under the Hainstorm heading.
+    auto* apply = find<juce::TextButton>(editor, [](auto& b) { return b.getButtonText() == "Apply look"; });
+    require(apply != nullptr, "Apply look was not found");
+    apply->onClick();
     parameterEdits.requireOneEdit();
-    looks->onClick();
     glow->removeListener(&parameterEdits);
 
     auto* ink = processor.getAPVTS().getParameter("ink_amount");

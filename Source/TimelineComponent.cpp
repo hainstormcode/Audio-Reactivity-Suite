@@ -969,18 +969,6 @@ void TimelineComponent::setSnapshots(const juce::StringArray& names)
     repaint();
 }
 
-void TimelineComponent::traceBlend(double time, float value)
-{
-    // Keep one point per 50 ms: newer playback replaces what was there.
-    auto position = std::lower_bound(blendTrace.begin(), blendTrace.end(), std::make_pair(time - 0.05, 0.0f),
-                                     [](const auto& a, const auto& b) { return a.first < b.first; });
-    auto end = position;
-    while (end != blendTrace.end() && end->first < time + 0.05) ++end;
-    position = blendTrace.erase(position, end);
-    blendTrace.insert(position, { time, value });
-    if (blendTrace.size() > 20000) blendTrace.erase(blendTrace.begin());
-}
-
 juce::String TimelineComponent::dropName(int kind)
 {
     static const char* names[] { "Flash", "Zoom punch", "Glitch", "Glow burst" };
@@ -1036,22 +1024,14 @@ std::vector<TimelineComponent::TransitionMark> TimelineComponent::transitionMark
     const int count = snapshotNames.size();
     if (lane.isEmpty() || count < 2) return marks;
     const bool following = lyricManager.isFollowingBlendLane() && !lyricManager.getBlendLane().empty();
-    if (!following && blendTrace.empty()) return marks;
-    const auto valueAt = [&](double time)
-    {
-        if (following) return blendLaneValueAt(lyricManager.getBlendLane(), time);
-        auto it = std::lower_bound(blendTrace.begin(), blendTrace.end(), std::make_pair(time, 0.0f),
-                                   [](const auto& a, const auto& b) { return a.first < b.first; });
-        if (it == blendTrace.end()) return blendTrace.back().second;
-        return it->second;
-    };
+    if (!following) return marks;
+    const auto valueAt = [&](double time) { return blendLaneValueAt(lyricManager.getBlendLane(), time); };
     const auto trackArea = getTrackArea();
     const float steps = (float)(count - 1);
     int previous = -1;
     for (int x = lane.getX(); x <= lane.getRight(); x += 2)
     {
         const double time = getTimeAtX(x);
-        if (!following && (time < blendTrace.front().first || time > blendTrace.back().first)) { previous = -1; continue; }
         const int nearest = juce::roundToInt(valueAt(time) * steps);
         if (previous >= 0 && nearest != previous)
             marks.push_back({ x, juce::jmin(previous, nearest) });
@@ -1168,34 +1148,11 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
             g.drawEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(centre), 1.6f);
         }
     }
-    else if (!blendTrace.empty())
-    {
-        juce::Path trace;
-        bool started = false;
-        double previousTime = -1.0;
-        for (const auto& [time, value] : blendTrace)
-        {
-            const float x = xAt(time), y = (float)yAtBlend(value);
-            if (!started || time - previousTime > 0.5) trace.startNewSubPath(x, y);
-            else trace.lineTo(x, y);
-            started = true;
-            previousTime = time;
-        }
-        drawHomeStrip([&](double t)
-        {
-            auto it = std::lower_bound(blendTrace.begin(), blendTrace.end(), std::make_pair(t, 0.0f),
-                                       [](const auto& a, const auto& b) { return a.first < b.first; });
-            return it == blendTrace.end() ? blendTrace.back().second : it->second;
-        }, blendTrace.front().first, blendTrace.back().first);
-        g.setColour(LyricTheme::muted.withAlpha(0.9f));
-        g.strokePath(trace, juce::PathStrokeType(1.2f));
-    }
-    if (!following && (blendTrace.empty() || lane.getHeight() >= 30))
+    if (!following)
     {
         g.setColour(LyricTheme::subtle);
         g.setFont(juce::FontOptions(9.5f));
-        g.drawText(blendTrace.empty() ? "BLEND: follows your DAW's automation (traced while playing). Right-click to draw it here instead"
-                                      : "BLEND from your DAW. Right-click to draw it here instead",
+        g.drawText("BLEND: follows your DAW's automation. Right-click to draw it here instead",
                    lane.reduced(18, 2), juce::Justification::centredRight, true);
     }
     else if (following && keys.empty())

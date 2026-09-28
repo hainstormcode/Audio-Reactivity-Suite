@@ -38,10 +38,11 @@ public:
     static juce::File getPresetDirectory();
     // Tests point the whole library (presets, templates) at a scratch folder.
     static void setLibraryDirectoryForTesting(const juce::File& directory);
+    // Where a look of yours with this name is stored.
+    juce::File getPresetFile(const juce::String& name);
 
 private:
     std::vector<VisualPreset> presets;
-    juce::File getPresetFile(const juce::String& name);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PresetManager)
 };

@@ -137,8 +137,10 @@ int main()
                     return b != nullptr && b->isVisible() && b->getButtonText() == text;
                 }));
             };
-            auto* demo = button("Try the demo");
+            auto* demo = button("Newcomer Demo");
             require(demo != nullptr, "the empty-project welcome offers the demo");
+            require(button("Quick start") == nullptr && button("Take the tour") == nullptr,
+                    "the quick start and the tour are only part of the Newcomer Demo");
             demo->onClick();
             auto* tour = dynamic_cast<NewcomerTour*>(find(editor, [](juce::Component& c) { return dynamic_cast<NewcomerTour*>(&c) != nullptr; }));
             require(tour != nullptr && tour->getNumSteps() == 11 && tour->getStepIndex() == 0, "the demo starts the tour");
@@ -147,7 +149,9 @@ int main()
                     "the demo loads its looks and fills an empty script");
             for (int i = 1; i < tour->getNumSteps(); ++i)
                 button("Next")->onClick();
-            require(tour->getStepIndex() == 10 && button("Start creating") != nullptr, "the tour ends on its last step");
+            require(tour->getStepIndex() == 10 && button("Open the quick start") != nullptr
+                        && button("Skip to quick start") == nullptr,
+                    "the tour ends by handing over to the quick start");
         }
 
         scratch.deleteRecursively();

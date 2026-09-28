@@ -382,7 +382,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         { "Add your lyrics", "Paste the whole song into Script: each line becomes a cue, and repeated lines are tagged as the chorus.",
           "Add lyrics", [this] { return !processor.getLyricManager().getEvents().empty(); },
           [this] { if (previewWelcome.onAddLyrics) previewWelcome.onAddLyrics(); } },
-        { "Tap the timing", "Play your DAW and tap as each line starts. A one-bar count-in, a beat metronome and a Tap button help.",
+        { "Tap the timing", "Play your DAW and press Down Arrow as each line starts.",
           "Arm timing", [this]
           {
               const auto& events = processor.getLyricManager().getEvents();
@@ -489,16 +489,6 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     clearTimingButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
     clearTimingButton.setTooltip("Remove the timing of every line (the lyrics stay). Host undo puts it back.");
     clearTimingButton.onClick = [this] { confirmClearTiming(); };
-
-    addChildComponent(tapButton);
-    tapButton.setColour(juce::TextButton::buttonColourId, LyricTheme::danger.withAlpha(0.85f));
-    tapButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
-    tapButton.setTooltip("Tap as each line starts (same as the Down Arrow key)");
-    tapButton.onClick = [this]
-    {
-        if (transportPlaying) recordTimingTap(transportTime);
-        else statusLabel.setText("Play the DAW first, then tap as each line is sung", juce::dontSendNotification);
-    };
 
     addAndMakeVisible(timingModeButton);
     timingModeButton.setClickingTogglesState(true);
@@ -1112,50 +1102,6 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
         drawSectionTitle(g, regions.inspectorCard, showQuickStart ? "Quick start" : "Design");
     drawSectionTitle(g, regions.timelineCard, "Timeline",
                      juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 358);
-    if (timingModeActive)
-    {
-        // Visual metronome from the host tempo, with a one-bar count-in
-        // when playback starts while timing is armed.
-        auto area = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7)
-                        .withTrimmedLeft(96 + 88 + 14).withWidth(170);
-        if (!hostTempoKnown)
-        {
-            g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(10.5f));
-            g.drawText("Play to see the beat", area, juce::Justification::centredLeft, true);
-        }
-        else
-        {
-            const int beatsPerBar = juce::jlimit(1, 12, hostBeatsPerBar);
-            const double intoCount = hostPpq - countInStartPpq;
-            if (transportPlaying && countInStartPpq >= 0.0 && intoCount >= 0.0 && intoCount < beatsPerBar)
-            {
-                g.setColour(LyricTheme::warning);
-                g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-                g.drawText("Count-in  " + juce::String(beatsPerBar - (int)std::floor(intoCount)), area,
-                           juce::Justification::centredLeft, false);
-            }
-            else
-            {
-                const int beat = (int)std::floor(std::fmod(juce::jmax(0.0, hostPpq), (double)beatsPerBar));
-                const float phase = (float)(hostPpq - std::floor(hostPpq));
-                for (int i = 0; i < beatsPerBar; ++i)
-                {
-                    const bool now = transportPlaying && i == beat;
-                    const float size = now ? 10.0f - 4.0f * phase : 6.0f;
-                    const auto dot = juce::Rectangle<float>(size, size)
-                                         .withCentre({ (float)area.getX() + 8.0f + (float)i * 16.0f, (float)area.getCentreY() });
-                    g.setColour(now ? (i == 0 ? LyricTheme::warning : LyricTheme::accent) : LyricTheme::border);
-                    g.fillEllipse(dot);
-                }
-                g.setColour(LyricTheme::muted);
-                g.setFont(juce::FontOptions(10.0f));
-                g.drawText(juce::String(juce::roundToInt(hostBpm)) + " BPM",
-                           area.withTrimmedLeft(beatsPerBar * 16 + 6), juce::Justification::centredLeft, false);
-            }
-        }
-    }
-
     // Quiet status strip
     g.setColour(LyricTheme::panel);
     g.fillRect(regions.footer);
@@ -1202,7 +1148,6 @@ void LyricVSTAudioProcessorEditor::resized()
         quickStartViewport.setVisible(false);
         statusLabel.setVisible(false);
         clearTimingButton.setVisible(false);
-        tapButton.setVisible(false);
         exportButton.setVisible(false);
         exportPanel.setVisible(false);
         previewQualitySlider.setVisible(false);
@@ -1232,7 +1177,6 @@ void LyricVSTAudioProcessorEditor::resized()
         exportButton.setVisible(false);
         fullscreenButton.setVisible(false);
         clearTimingButton.setVisible(false);
-        tapButton.setVisible(false);
         previewQualitySlider.setVisible(false);
         previewQualityLabel.setVisible(false);
         audioMeters.setVisible(false);
@@ -1311,8 +1255,6 @@ void LyricVSTAudioProcessorEditor::resized()
     costMeter.setBounds(previewHeader.removeFromRight(90));
 
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
-    tapButton.setVisible(timingModeActive);
-    tapButton.setBounds(timelineHeader.withTrimmedLeft(96).withWidth(88));
     clearTimingButton.setBounds(timelineHeader.removeFromRight(100));
     timelineHeader.removeFromRight(7);
     timingModeButton.setBounds(timelineHeader.removeFromRight(104));
@@ -1358,8 +1300,6 @@ void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
     timingGlowStartedMs = juce::Time::getMillisecondCounterHiRes();
     timingModeButton.setToggleState(armed, juce::dontSendNotification);
     timingModeButton.setButtonText(armed ? "Timing armed" : "Start timing");
-    countInStartPpq = armed && transportPlaying && hostTempoKnown ? hostPpq : -1.0;
-    tapButton.setVisible(armed && !previewFullscreen && !showExportPanel);
     wasDownArrowDown = false;
     wasDeleteDown = false;
     repaint();
@@ -1467,15 +1407,6 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             }
             const auto ppq = position->getPpqPosition();
             lyricPreview.setBeat(ppq.hasValue() ? *ppq : 0.0, ppq.hasValue());
-            const auto bpm = position->getBpm();
-            hostTempoKnown = ppq.hasValue() && bpm.hasValue() && *bpm > 1.0;
-            if (hostTempoKnown)
-            {
-                hostBpm = *bpm;
-                hostPpq = *ppq;
-            }
-            if (const auto signature = position->getTimeSignature(); signature.hasValue() && signature->numerator > 0)
-                hostBeatsPerBar = signature->numerator;
         }
     }
 
@@ -1537,8 +1468,6 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         if (held != comparingKeyHeld) comparingKeyHeld = held;
     }
 
-    if (timingModeActive && isPlaying && !transportPlaying)
-        countInStartPpq = hostTempoKnown ? hostPpq : -1.0; // Playback just started: count in one bar.
     if (timingModeActive && hasTransportPosition)
     {
         if (isPlaying)
@@ -2047,7 +1976,7 @@ void LyricVSTAudioProcessorEditor::startTour()
           "mark where a section starts, emphasise or hold a word, or split a line that goes by too fast.",
           region(0), showScript },
         { "2. Time it to the song",
-          "Click Start timing, play your DAW and tap Down Arrow (or Tap) as each line is sung. Clear timing starts over. "
+          "Click Start timing, play your DAW and press Down Arrow as each line is sung. Clear timing starts over. "
           "Right-click the ruler to add a drop.",
           region(3), {} },
         { "3. Watch it live",

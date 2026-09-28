@@ -106,16 +106,10 @@ private:
     // Timeline
     juce::TextButton clearTimingButton{"Clear timing"};
     juce::TextButton timingModeButton{"Start timing"};
-    juce::TextButton tapButton{"Tap"};
     juce::TextButton timelineZoomOutButton{"-"};
     juce::TextButton timelineFitButton{"Fit"};
     juce::TextButton timelineZoomInButton{"+"};
     bool timingModeActive = false;
-    // Host tempo, for the metronome and count-in.
-    double hostBpm = 0.0, hostPpq = 0.0;
-    int hostBeatsPerBar = 4;
-    bool hostTempoKnown = false;
-    double countInStartPpq = -1.0; // Playback start while timing is armed.
     void recordTimingTap(double time);
     void confirmClearTiming();
     bool timingPlaybackObserved = false;

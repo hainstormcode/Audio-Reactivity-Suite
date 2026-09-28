@@ -330,6 +330,17 @@ void checkTimelineLanes()
     const auto& moved = manager.getEvents()[1];
     require(std::abs(moved.startTime - (start + 0.5)) < 0.05 && std::abs(moved.duration - length) < 1.0e-6,
             "Moving a cue keeps its length: start and end move together");
+    // Earlier: the end stays on the next line's start.
+    const double nextStart = manager.getEvents()[2].startTime, from = manager.getEvents()[1].startTime;
+    const int grabX = timeline.getXAtTime(from + 0.2);
+    timeline.mouseDown(at({ grabX, middle.y }));
+    const int earlierX = timeline.getXAtTime(from + 0.2 - 1.0);
+    timeline.mouseDrag(at({ earlierX, middle.y }));
+    timeline.mouseUp(at({ earlierX, middle.y }));
+    const auto& earlier = manager.getEvents()[1];
+    require(std::abs(earlier.startTime - (from - 1.0)) < 0.05
+                && std::abs(earlier.startTime + earlier.duration - nextStart) < 1.0e-6,
+            "Moving a cue earlier keeps its end on the next line's start");
     timeline.setLookAndFeel(nullptr);
     std::cout << "Passed: section band, Blend lane points and drops\n";
 }

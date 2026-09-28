@@ -99,7 +99,7 @@ int main(int argc, char* argv[])
     if (scenario == "script-tools")
     {
         // Sections from the repeated lines, a marked word, a line too long to
-        // read in its time, and timing armed with the metronome.
+        // read in its time, and timing armed.
         lyrics.setSections(suggestSections(lyrics.getEvents()));
         lyrics.setMarks(1, withWordMark({}, 2, 'e'));
         lyrics.updateEventText(3, "when the night comes alive and every window burns like a signal fire");

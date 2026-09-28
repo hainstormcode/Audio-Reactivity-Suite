@@ -417,11 +417,15 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 
     if (dragMode == DragMode::MoveEvent)
     {
-        // The whole cue moves: its start and its end together.
+        // Later: the whole cue moves, its start and end together. Earlier:
+        // its end stays on the next line's start (no gap opens between them).
         const double newTime = juce::jmax(0.0, dragOriginalStart + delta);
         if (onEventTimingChanged)
             onEventTimingChanged(dragEventIndex, newTime);
-        if (dragOriginalDuration > 0.0)
+        const bool nextTimed = dragEventIndex + 1 < (int)events.size() && events[(size_t)dragEventIndex + 1].startTime >= 0.0;
+        if (delta < 0.0 && nextTimed)
+            events[dragEventIndex].duration = juce::jmax(minEventDuration, events[(size_t)dragEventIndex + 1].startTime - newTime);
+        else if (dragOriginalDuration > 0.0)
             events[dragEventIndex].duration = juce::jmax(minEventDuration, dragOriginalDuration);
     }
     else if (dragMode == DragMode::ResizeEnd)

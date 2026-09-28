@@ -467,23 +467,42 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
     // fast, deterministic oscillation (seeking renders the same frame).
     const float tremble = e.livTremble * juce::jlimit(0.0f, 1.0f, frame.bass * 1.4f);
 
-    // A tiny five-petal flower in its own colour, opening as `open` goes 0 -> 1.
-    const auto drawFlower = [&](juce::Point<float> centre, int seed, float open)
+    // A tiny flower seen from the side, in its own colour, facing the way
+    // its tendril grows: a green calyx, then a fan of petals opening into a
+    // rough semicircle, the orange centre peeking between the front ones.
+    // It opens (grows and fans out) as `open` goes 0 -> 1.
+    const auto drawFlower = [&](juce::Point<float> base, float heading, int seed, float open)
     {
-        const float radius = letterHeight * 0.03f * (0.75f + 0.5f * hash(seed, 310)) * open;
-        if (radius < 0.3f) return;
-        const auto petals = juce::Colour::fromHSV(hash(seed, 320), 0.6f + 0.3f * hash(seed, 330), 1.0f, 1.0f)
-                                .withMultipliedAlpha(alpha);
-        const float turn = hash(seed, 340) * 2.0f * pi;
-        g.setColour(petals);
-        for (int petal = 0; petal < 5; ++petal)
+        const float r = letterHeight * 0.034f * (0.75f + 0.5f * hash(seed, 310)) * open;
+        if (r < 0.3f) return;
+        // Any colour but the vines' green: blue, purple, pink, red, orange, yellow.
+        const float hue = std::fmod(0.55f + 0.6f * hash(seed, 320), 1.0f), saturation = 0.45f + 0.35f * hash(seed, 330);
+        const auto back = juce::Colour::fromHSV(hue, juce::jmin(1.0f, saturation + 0.1f), 0.82f, 1.0f).withMultipliedAlpha(alpha);
+        const auto front = juce::Colour::fromHSV(hue, saturation, 1.0f, 1.0f).withMultipliedAlpha(alpha);
+        // Local frame: the stem comes in from below, the flower opens upwards (-y).
+        const auto toTip = juce::AffineTransform::rotation(heading + pi * 0.5f).translated(base);
+        const float spread = 0.55f + 0.45f * open; // Petals fan out as it opens.
+        const auto petal = [&](float degrees, float distance, float width, float length, juce::Colour colour)
         {
-            const float a = turn + (float)petal * 2.0f * pi / 5.0f;
-            g.fillEllipse(juce::Rectangle<float>(radius * 1.1f, radius * 1.1f)
-                              .withCentre(centre + juce::Point<float>(std::cos(a), std::sin(a)) * radius * 0.75f));
-        }
-        g.setColour(juce::Colour::fromHSV(0.13f, 0.7f, 1.0f, 1.0f).withMultipliedAlpha(alpha));
-        g.fillEllipse(juce::Rectangle<float>(radius * 0.7f, radius * 0.7f).withCentre(centre));
+            const float a = juce::degreesToRadians(degrees) * spread;
+            juce::Path shape;
+            shape.addEllipse(-width * r * 0.5f, -length * r * 0.5f, width * r, length * r);
+            const juce::Point<float> centre(std::sin(a) * distance * r, -0.2f * r - std::cos(a) * distance * r);
+            g.setColour(colour);
+            g.fillPath(shape, juce::AffineTransform::rotation(a).translated(centre).followedBy(toTip));
+        };
+        juce::Path calyx;
+        calyx.addEllipse(-0.28f * r, -0.3f * r, 0.56f * r, 0.36f * r);
+        g.setColour(leafColour);
+        g.fillPath(calyx, toTip);
+        for (const float degrees : { -64.0f, -32.0f, 0.0f, 32.0f, 64.0f })
+            petal(degrees, 0.5f, 0.58f, 1.0f, back);
+        juce::Path centre;
+        centre.addEllipse(-0.2f * r, -0.95f * r, 0.4f * r, 0.22f * r);
+        g.setColour(juce::Colour::fromHSV(0.1f, 0.85f, 1.0f, 1.0f).withMultipliedAlpha(alpha));
+        g.fillPath(centre, toTip);
+        for (const float degrees : { -48.0f, -16.0f, 16.0f, 48.0f })
+            petal(degrees, 0.34f, 0.5f, 0.82f, front);
     };
 
     // One tendril: a curling polyline revealed by growth, with leaves, forks
@@ -531,7 +550,7 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
         // Flowers only on main tendrils that have finished growing: they open
         // over the last stretch of growth (and close again as it wilts).
         if (depth == 0 && e.livFlowers > 0.0f && hash(seed, 300) < e.livFlowers)
-            drawFlower(tip + shiver, seed, smooth(0.88f, 1.0f, grownInTime));
+            drawFlower(tip + shiver, heading, seed, smooth(0.88f, 1.0f, grownInTime));
     };
 
     for (const auto& shape : shapes)

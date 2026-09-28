@@ -60,7 +60,7 @@ struct CreativeEffects
     float repSize = 0.35f, repGlow = 0.5f, repTremor = 0.2f, repEcho = 0.4f, repHue = 0.0f, repWear = 0.6f;
     // Melisma
     float melAmount = 0.0f, melOnset = 0.4f, melStretch = 2.5f, melTarget = 0.0f, melWord = 0.0f;
-    float melVibrato = 0.35f, melRibbon = 0.0f, melRelease = 0.5f;
+    float melVibrato = 0.35f, melRelease = 0.5f;
     // Decode
     float decAmount = 0.0f, decTime = 0.8f, decStagger = 0.6f, decRate = 16.0f, decOrder = 0.0f;
     float decSymbols = 0.3f, decFlap = 0.0f, decReel = 0.0f;
@@ -70,6 +70,7 @@ struct CreativeEffects
     // Living Letters
     float livAmount = 0.0f, livTime = 2.0f, livTendrils = 0.5f, livReach = 0.5f, livCurl = 0.6f;
     float livBranch = 0.35f, livLeaves = 0.5f, livHue = 120.0f, livColour = 0.7f, livWilt = 0.5f;
+    float livFlowers = 0.7f, livTremble = 0.5f;
     // Audio visualization
     float scAmount = 0.0f, scXY = 0.0f, scCircle = 0.0f, scSize = 0.6f, scY = 0.0f, scWidth = 0.3f;
     float scTrails = 0.4f, scGain = 1.0f, scHue = 160.0f, scColour = 0.0f;

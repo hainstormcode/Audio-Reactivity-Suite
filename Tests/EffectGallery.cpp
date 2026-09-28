@@ -42,7 +42,6 @@ std::vector<Effect> effects()
         { "mix", "Paper 40%", [](LookParams& p) { p.effects.cutAmount = juce::jmax(p.effects.cutAmount, 0.4f); } },
         { "rep", "Repetition", [](LookParams& p) { p.effects.repAmount = 1.0f; } },
         { "mel", "Melisma", [](LookParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; } },
-        { "ribbon", "Melisma ribbon", [](LookParams& p) { p.effects.melAmount = 1.0f; p.effects.melOnset = 0.2f; p.effects.melRibbon = 1.0f; } },
         { "beat", "Beat", [](LookParams& p)
           {
               p.effects.beat1Target = (float)targetIndex("text_size"); p.effects.beat1Depth = 0.15f;

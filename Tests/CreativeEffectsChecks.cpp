@@ -348,6 +348,40 @@ void checkNoTubeOutlineOnMaterials()
                               + std::to_string(spread) + ")");
 }
 
+void checkBlendOutOfMaterialsIsContinuous()
+{
+    // Blend nearly all the way out of a paper look into a textured CRT look must look
+    // like the CRT look, not carry a doubled scanline/noise haze that
+    // vanishes at 100%.
+    auto paper = cleanParams();
+    paper.effects.inkAmount = 1.0f;
+    paper.effects.backgroundValue = 0.96f;
+    paper.effects.foregroundValue = 0.3f;
+    auto tube = cleanParams();
+    tube.warp = 0.36f;
+    tube.scanlines = 0.62f;
+    tube.noise = 0.43f;
+    tube.crtStatic = 0.39f;
+    tube.effects.backgroundValue = 0.0f;
+    tube.effects.foregroundValue = 1.0f;
+    const auto mean = [](const juce::Image& image)
+    {
+        double total = 0.0;
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 0; x < image.getWidth(); ++x)
+            {
+                const auto c = image.getPixelAt(x, y);
+                total += (c.getRed() + c.getGreen() + c.getBlue()) / 3.0;
+            }
+        return total / (image.getWidth() * image.getHeight());
+    };
+    // (Blend eases its ends, so this is what 99% on the slider renders.)
+    const double almost = mean(render(PresetBlend::interpolate(paper, tube, 0.999f)));
+    const double there = mean(render(tube));
+    require(std::abs(almost - there) < 1.0, "Blend out of a paper look has no jump at the end ("
+                                               + std::to_string(almost) + " vs " + std::to_string(there) + ")");
+}
+
 void checkMelismaTiming()
 {
     // The held (last) word only stretches once the singer is estimated to
@@ -391,9 +425,6 @@ void checkMelismaTiming()
     }
     require(differentPixels(frame(plain, 3.6), frame(melisma, 3.6)) > 20,
             "Melisma stretches the last word once it is reached");
-    auto ribbon = melisma;
-    ribbon.effects.melRibbon = 1.0f;
-    require(differentPixels(frame(melisma, 3.6), frame(ribbon, 3.6)) > 20, "Melisma ribbon is visible");
 }
 
 void checkBypass()
@@ -1345,12 +1376,12 @@ void checkLetterEffects()
     base.textBrightness = 0.8f; base.textSize = 110.0f;
     LyricRenderContext cue;
     cue.timed = true; cue.cueIndex = 3; cue.duration = 4.0; cue.timelineTime = 9.0;
-    const auto frame = [&](const LookParams& p, double elapsed, double beat = 0.0)
+    const auto frame = [&](const LookParams& p, double elapsed, double beat = 0.0, float bass = 0.3f)
     {
         auto c = cue; c.elapsed = elapsed; c.beat = beat; c.beatValid = true;
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        FrameRenderer::render(g, 320, 180, 9.0, "hold the night", p, 0.3f, 0.2f, 0.2f, 1.0f, 2, true, c);
+        FrameRenderer::render(g, 320, 180, 9.0, "hold the night", p, bass, 0.2f, 0.2f, 1.0f, 2, true, c);
         return image;
     };
 
@@ -1373,6 +1404,16 @@ void checkLetterEffects()
     auto living = base; living.effects.livAmount = 1.0f;
     require(differentPixels(frame(living, 0.05), frame(living, 1.8)) > 100, "Living Letters grow while the line holds");
     require(differentPixels(frame(base, 1.8), frame(living, 1.8)) > 100, "Living Letters draw tendrils from the letters");
+    // Tiny flowers open only once the tendrils have finished growing.
+    auto bare = living; bare.effects.livFlowers = 0.0f;
+    require(differentPixels(frame(bare, 0.4), frame(living, 0.4)) == 0, "No flowers on growing tendrils");
+    require(differentPixels(frame(bare, 3.0), frame(living, 3.0)) > 5, "Flowers open at grown tendril tips");
+    // The vines tremble with the bass.
+    auto still = living; still.effects.livTremble = 0.0f;
+    require(differentPixels(frame(still, 3.0, 0.0, 0.0f), frame(living, 3.0, 0.0, 0.0f)) == 0,
+            "Without bass the vines keep still");
+    require(differentPixels(frame(still, 3.0, 0.0, 1.0f), frame(living, 3.0, 0.0, 1.0f)) > 20,
+            "Living Letters tremble with the bass");
 }
 
 
@@ -1490,6 +1531,7 @@ int main(int argc, char* argv[])
     checkMaterialCompatibility();
     checkMelismaTiming();
     checkNoTubeOutlineOnMaterials();
+    checkBlendOutOfMaterialsIsContinuous();
     checkBypass();
     checkRepetition();
     checkBeatChoreography();

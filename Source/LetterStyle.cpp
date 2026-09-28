@@ -377,54 +377,13 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
 
         // Melisma: a held letter widens a little, then repeats across its
         // cell like a written-out held note ("niiiight"). Vibrato ripples
-        // through the copies; Ribbon smears between them.
+        // through the copies.
         const float widen = juce::jmin(held, 1.4f);
         const int copies = held > 1.05f ? juce::jmax(1, juce::roundToInt(held / widen)) : 1;
         const auto drawHeld = [&](juce::Colour ink)
         {
             const float span = letter.width * held;
-            // Ribbon: a translucent streamer flows through the held letter's
-            // written-out copies, the width of the whole stretch. It tapers
-            // at both ends and waves (more with vibrato); the copies stay
-            // readable on top of it.
-            float copyAlpha = 1.0f;
-            if (e.melRibbon > 0.0f && held > 1.02f)
-            {
-                copyAlpha = 1.0f - 0.3f * e.melRibbon;
-                constexpr int points = 40;
-                const float from = -span * 0.5f, to = span * 0.5f;
-                const float middle = -font.getAscent() * 0.36f; // Around the x-height's middle.
-                const float thickness = fontHeight * 0.2f;
-                juce::Path band;
-                std::array<juce::Point<float>, points> top, bottom;
-                for (int k = 0; k < points; ++k)
-                {
-                    const float t = (float)k / (float)(points - 1);
-                    const float taper = std::pow(std::sin(t * pi), 0.6f);
-                    const float wave = std::sin(2.0f * pi * (1.1f * t - 0.8f * elapsed))
-                                     * (0.35f + e.melVibrato) * fontHeight * 0.09f
-                                     + std::sin(2.0f * pi * 5.5f * elapsed - t * 5.0f) * e.melVibrato * fontHeight * 0.03f;
-                    const float x = from + (to - from) * t;
-                    top[(size_t)k] = { x, middle + wave - thickness * 0.5f * taper };
-                    bottom[(size_t)k] = { x, middle + wave + thickness * 0.5f * taper };
-                }
-                band.startNewSubPath(top[0]);
-                for (int k = 1; k < points; ++k) band.lineTo(top[(size_t)k]);
-                for (int k = points - 1; k >= 0; --k) band.lineTo(bottom[(size_t)k]);
-                band.closeSubPath();
-                const auto toLetter = juce::AffineTransform::scale(scale, scaleY * scale).rotated(angle)
-                                          .translated(centreX, baseline + lift).followedBy(toImage);
-                letterG.setColour(ink.withMultipliedAlpha(0.6f * e.melRibbon));
-                letterG.fillPath(band, toLetter);
-                // A brighter core line along the middle of the streamer.
-                juce::Path core;
-                core.startNewSubPath((top[0] + bottom[0]) * 0.5f);
-                for (int k = 1; k < points; ++k) core.lineTo((top[(size_t)k] + bottom[(size_t)k]) * 0.5f);
-                letterG.setColour(ink.withMultipliedAlpha(0.8f * e.melRibbon));
-                letterG.strokePath(core, juce::PathStrokeType(fontHeight * 0.025f, juce::PathStrokeType::curved,
-                                                              juce::PathStrokeType::rounded), toLetter);
-            }
-            if (copies <= 1) { drawCharacter(character, ink.withMultipliedAlpha(copyAlpha), held, 0.0f); return; }
+            if (copies <= 1) { drawCharacter(character, ink, held, 0.0f); return; }
             const float step = span / (float)copies;
             for (int k = 0; k < copies; ++k)
             {
@@ -435,7 +394,7 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
                                    .translated(x * scale, ripple).rotated(angle)
                                    .translated(centreX, baseline + lift).followedBy(toImage));
                 letterG.setFont(letterFont);
-                letterG.setColour(ink.withMultipliedAlpha(copyAlpha));
+                letterG.setColour(ink);
                 letterG.drawSingleLineText(juce::String::charToString(character), 0, 0, juce::Justification::horizontallyCentred);
             }
         };
@@ -490,6 +449,9 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
         growth *= 1.0f - w * e.livWilt * 0.85f;
         droop = w * e.livWilt;
     }
+    // How far the growing has got in time (flowers open at its end, and
+    // close as the tendrils wilt), whatever the Growth amount.
+    const float grownInTime = growth;
     growth *= e.livAmount;
     if (growth <= 0.0f) return;
 
@@ -501,11 +463,36 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
     float segment = 0.0f, thickness = 0.0f;
     constexpr int segments = 12;
 
-    // One tendril: a curling polyline revealed by growth, with leaves and forks.
+    // Bass tremble: each tendril shivers sideways, more towards its tip. A
+    // fast, deterministic oscillation (seeking renders the same frame).
+    const float tremble = e.livTremble * juce::jlimit(0.0f, 1.0f, frame.bass * 1.4f);
+
+    // A tiny five-petal flower in its own colour, opening as `open` goes 0 -> 1.
+    const auto drawFlower = [&](juce::Point<float> centre, int seed, float open)
+    {
+        const float radius = letterHeight * 0.03f * (0.75f + 0.5f * hash(seed, 310)) * open;
+        if (radius < 0.3f) return;
+        const auto petals = juce::Colour::fromHSV(hash(seed, 320), 0.6f + 0.3f * hash(seed, 330), 1.0f, 1.0f)
+                                .withMultipliedAlpha(alpha);
+        const float turn = hash(seed, 340) * 2.0f * pi;
+        g.setColour(petals);
+        for (int petal = 0; petal < 5; ++petal)
+        {
+            const float a = turn + (float)petal * 2.0f * pi / 5.0f;
+            g.fillEllipse(juce::Rectangle<float>(radius * 1.1f, radius * 1.1f)
+                              .withCentre(centre + juce::Point<float>(std::cos(a), std::sin(a)) * radius * 0.75f));
+        }
+        g.setColour(juce::Colour::fromHSV(0.13f, 0.7f, 1.0f, 1.0f).withMultipliedAlpha(alpha));
+        g.fillEllipse(juce::Rectangle<float>(radius * 0.7f, radius * 0.7f).withCentre(centre));
+    };
+
+    // One tendril: a curling polyline revealed by growth, with leaves, forks
+    // and, once fully grown, sometimes a tiny flower at its tip.
     std::function<void(juce::Point<float>, float, int, float, int)> grow;
     grow = [&](juce::Point<float> point, float heading, int seed, float visible, int depth)
     {
         juce::Point<float> tip = point;
+        juce::Point<float> shiver;
         for (int k = 0; k < segments && visible > 0.0f; ++k)
         {
             const float part = juce::jmin(1.0f, visible);
@@ -515,8 +502,14 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
             heading += droop * 0.35f * (std::cos(heading) > 0.0f ? 1.0f : -1.0f);
             const juce::Point<float> next = tip + juce::Point<float>(std::cos(heading), std::sin(heading)) * segment * part;
             const float width = thickness * (1.0f - (float)k / (float)segments) * (depth == 0 ? 1.0f : 0.7f) + 0.6f;
+            // The drawn line trembles; the growth path itself stays put.
+            const juce::Point<float> offset = tremble <= 0.0f ? juce::Point<float>()
+                : juce::Point<float>(-std::sin(heading), std::cos(heading))
+                      * (std::sin(2.0f * pi * 17.0f * elapsed + hash(seed, 2) * 6.28f - (float)k * 0.7f)
+                         * tremble * letterHeight * 0.012f * (float)(k + 1) / (float)segments);
             g.setColour(vineColour);
-            g.drawLine({ tip, next }, width);
+            g.drawLine({ tip + shiver, next + offset }, width);
+            shiver = offset;
             if (part >= 1.0f && (k % 2 == 1) && hash(seed, 40 + k) < e.livLeaves)
             {
                 const float side = hash(seed, 60 + k) < 0.5f ? -1.0f : 1.0f;
@@ -535,6 +528,10 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
             tip = next;
             visible -= 1.0f;
         }
+        // Flowers only on main tendrils that have finished growing: they open
+        // over the last stretch of growth (and close again as it wilts).
+        if (depth == 0 && e.livFlowers > 0.0f && hash(seed, 300) < e.livFlowers)
+            drawFlower(tip + shiver, seed, smooth(0.88f, 1.0f, grownInTime));
     };
 
     for (const auto& shape : shapes)

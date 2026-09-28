@@ -125,7 +125,8 @@ struct LookFrame
     float splitSign = 1.0f;
     bool needChromatic = false, needScanlines = false, needNoise = false, needStatic = false;
     float noiseJump[4] {}, staticJump[4] {}, grainJump[2] {};
-    float signal = 0.0f;
+    float signal = 0.0f;       // The tube's curvature over the materials.
+    float signalTexture = 0.0f; // Its scanlines, noise and static over them (see prepareShading).
     float tR = 1.0f, tG = 1.0f, tB = 1.0f;
     float leakR = 0.0f, leakG = 0.0f, leakB = 0.0f;
     float bgCos = 1.0f, bgSin = 0.0f, bgInvScale = 1.0f, frameAspect = 1.0f;
@@ -667,6 +668,11 @@ void LookFrame::prepareShading()
     for (int i = 0; i < 4; ++i) staticJump[i] = jump(5 + i);
     grainJump[0] = jump(9); grainJump[1] = jump(10);
     signal = (ink || cutPaper) ? effects.signalOverMaterials : 0.0f;
+    // The texture is added to the materials' share of the frame only: the
+    // CRT share already carries its own. At full strength over a barely
+    // present material (Blend at 98% out of a paper look) it doubled the
+    // CRT's scanlines and noise, then vanished at 100%.
+    signalTexture = signal * (1.0f - (ink ? 1.0f - effects.inkAmount : 1.0f) * (cutPaper ? 1.0f - effects.cutAmount : 1.0f));
 
     const float warmR = 1.0f, warmG = 0.87f, warmB = 0.68f;
     const float coolR = 0.68f, coolG = 0.85f, coolB = 1.0f;
@@ -1070,7 +1076,7 @@ void LookFrame::applyTubeSignal(Rgb& c, float tubeU, float tubeV, const Material
         float scanline = std::sin(tubeV * (float)height * 1.5f) * 0.5f + 0.5f;
         scanline = std::pow(scanline, scanPow);
         const float scanMix = 1.0f - params.scanlines + params.scanlines * scanline;
-        towards(pal.background, (1.0f - scanMix) * signal);
+        towards(pal.background, (1.0f - scanMix) * signalTexture);
     }
     if (needNoise)
     {
@@ -1079,7 +1085,7 @@ void LookFrame::applyTubeSignal(Rgb& c, float tubeU, float tubeV, const Material
         const float n2 = hwNoise2dQ(tubeU * (float)width + noiseJump[2],
                                     tubeV * (float)height + noiseJump[3], noiseCell);
         const float noiseVal = (n1 + n2 * 0.5f) * 0.33f;
-        towards(pal.mapCoverage(noiseVal, noiseVal, noiseVal), noiseMix * signal);
+        towards(pal.mapCoverage(noiseVal, noiseVal, noiseVal), noiseMix * signalTexture);
     }
     if (needStatic)
     {
@@ -1094,7 +1100,7 @@ void LookFrame::applyTubeSignal(Rgb& c, float tubeU, float tubeV, const Material
         const float letter = juce::jlimit(0.0f, 1.0f, std::abs(luma(c.r, c.g, c.b)
                                                              - luma(paperBase[0], paperBase[1], paperBase[2])) / span);
         towards(pal.mapCoverage(staticColor, staticColor, staticColor),
-                params.crtStatic * signal * (1.0f - letter * 0.8f));
+                params.crtStatic * signalTexture * (1.0f - letter * 0.8f));
     }
 }
 

@@ -35,7 +35,10 @@ Require cmake "add 'C++ CMake tools for Windows' in the Visual Studio Installer"
 
 # vcpkg, with a static FFmpeg that includes x264 and the ffmpeg.exe tool.
 $triplet = "x64-windows-static"
-$vcpkg = if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } else { "$PSScriptRoot\build-windows\vcpkg" }
+# Always our own clone: Visual Studio's developer shell points VCPKG_ROOT at
+# its bundled vcpkg, which only works with a vcpkg.json manifest.
+$vcpkg = "$PSScriptRoot\build-windows\vcpkg"
+$env:VCPKG_ROOT = $vcpkg
 if (-not (Test-Path "$vcpkg\vcpkg.exe")) {
     if (-not (Test-Path $vcpkg)) { git clone --depth 1 https://github.com/microsoft/vcpkg.git $vcpkg }
     & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics

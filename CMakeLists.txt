@@ -17,6 +17,12 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(juce)
 
+# AU is Mac only.
+set(LYRICVST_FORMATS VST3)
+if(APPLE)
+    list(APPEND LYRICVST_FORMATS AU)
+endif()
+
 juce_add_plugin(LyricVST
     COMPANY_NAME "Hainstorm"
     BUNDLE_ID "com.hainstorm.LyricVSTv2"
@@ -28,7 +34,7 @@ juce_add_plugin(LyricVST
     COPY_PLUGIN_AFTER_BUILD ${LYRICVST_COPY_PLUGIN_AFTER_BUILD}
     PLUGIN_MANUFACTURER_CODE "HAIN"
     PLUGIN_CODE "LYV2"
-    FORMATS VST3 AU
+    FORMATS ${LYRICVST_FORMATS}
     # Keep the existing V2 identity for saved DAW projects; the shipping name
     # no longer needs a suffix now that the original plugin has been retired.
     PLUGIN_NAME "lyricVST"
@@ -104,33 +110,48 @@ target_sources(LyricVST PRIVATE
 )
 
 # FFmpeg
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(AVCODEC REQUIRED libavcodec)
-pkg_check_modules(AVFORMAT REQUIRED libavformat)
-pkg_check_modules(SWSCALE REQUIRED libswscale)
-pkg_check_modules(AVUTIL REQUIRED libavutil)
+if(MSVC)
+    # Windows: vcpkg's static FFmpeg (with x264), see build-windows.ps1.
+    find_package(FFMPEG REQUIRED)
+    set(AVCODEC_INCLUDE_DIRS ${FFMPEG_INCLUDE_DIRS})
+    set(FFMPEG_LIBS ${FFMPEG_LIBRARIES})
+    # A static FFmpeg also needs x264 and these Windows libraries.
+    find_library(X264_LIB NAMES libx264 x264)
+    if(X264_LIB)
+        list(APPEND FFMPEG_LIBS ${X264_LIB})
+    endif()
+    list(APPEND FFMPEG_LIBS bcrypt ws2_32 secur32 ole32 user32 strmiids mfplat mfuuid)
+    target_include_directories(LyricVST PRIVATE ${FFMPEG_INCLUDE_DIRS})
+    target_link_directories(LyricVST PRIVATE ${FFMPEG_LIBRARY_DIRS})
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(AVCODEC REQUIRED libavcodec)
+    pkg_check_modules(AVFORMAT REQUIRED libavformat)
+    pkg_check_modules(SWSCALE REQUIRED libswscale)
+    pkg_check_modules(AVUTIL REQUIRED libavutil)
 
-target_include_directories(LyricVST PRIVATE
-    ${AVCODEC_INCLUDE_DIRS}
-    ${AVFORMAT_INCLUDE_DIRS}
-    ${SWSCALE_INCLUDE_DIRS}
-    ${AVUTIL_INCLUDE_DIRS}
-)
+    target_include_directories(LyricVST PRIVATE
+        ${AVCODEC_INCLUDE_DIRS}
+        ${AVFORMAT_INCLUDE_DIRS}
+        ${SWSCALE_INCLUDE_DIRS}
+        ${AVUTIL_INCLUDE_DIRS}
+    )
 
-target_link_directories(LyricVST PRIVATE
-    ${AVCODEC_LIBRARY_DIRS}
-    ${AVFORMAT_LIBRARY_DIRS}
-    ${SWSCALE_LIBRARY_DIRS}
-    ${AVUTIL_LIBRARY_DIRS}
-)
+    target_link_directories(LyricVST PRIVATE
+        ${AVCODEC_LIBRARY_DIRS}
+        ${AVFORMAT_LIBRARY_DIRS}
+        ${SWSCALE_LIBRARY_DIRS}
+        ${AVUTIL_LIBRARY_DIRS}
+    )
 
-# Resolve full library paths for reliable linking
-find_library(AVCODEC_LIB avcodec HINTS ${AVCODEC_LIBRARY_DIRS})
-find_library(AVFORMAT_LIB avformat HINTS ${AVFORMAT_LIBRARY_DIRS})
-find_library(SWSCALE_LIB swscale HINTS ${SWSCALE_LIBRARY_DIRS})
-find_library(AVUTIL_LIB avutil HINTS ${AVUTIL_LIBRARY_DIRS})
+    # Resolve full library paths for reliable linking
+    find_library(AVCODEC_LIB avcodec HINTS ${AVCODEC_LIBRARY_DIRS})
+    find_library(AVFORMAT_LIB avformat HINTS ${AVFORMAT_LIBRARY_DIRS})
+    find_library(SWSCALE_LIB swscale HINTS ${SWSCALE_LIBRARY_DIRS})
+    find_library(AVUTIL_LIB avutil HINTS ${AVUTIL_LIBRARY_DIRS})
 
-set(FFMPEG_LIBS ${AVFORMAT_LIB} ${AVCODEC_LIB} ${SWSCALE_LIB} ${AVUTIL_LIB})
+    set(FFMPEG_LIBS ${AVFORMAT_LIB} ${AVCODEC_LIB} ${SWSCALE_LIB} ${AVUTIL_LIB})
+endif()
 
 target_link_libraries(LyricVST PRIVATE ${FFMPEG_LIBS})
 
@@ -146,6 +167,13 @@ foreach(format_target LyricVST_AU LyricVST_VST3 LyricVST_Standalone)
         target_link_libraries(${format_target} PRIVATE ${FFMPEG_LIBS})
     endif()
 endforeach()
+
+# Windows: the bounced audio is attached by ffmpeg.exe, shipped inside the
+# plug-in bundle next to the plug-in binary (LYRICVST_FFMPEG_EXE).
+if(WIN32 AND LYRICVST_FFMPEG_EXE AND TARGET LyricVST_VST3)
+    add_custom_command(TARGET LyricVST_VST3 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:LyricVST_VST3>/ffmpeg.exe")
+endif()
 
 target_compile_definitions(LyricVST PUBLIC
     JUCE_WEB_BROWSER=0

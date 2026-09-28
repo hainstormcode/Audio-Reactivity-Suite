@@ -625,10 +625,19 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
                                         const juce::String& outputPath,
                                         double durationSeconds)
 {
-    juce::String ffmpegPath = "ffmpeg";
-    static const juce::StringArray candidates = { "/opt/homebrew/bin/ffmpeg",
-                                                  "/usr/local/bin/ffmpeg",
-                                                  "/usr/bin/ffmpeg" };
+    // An ffmpeg shipped next to the plug-in binary (the Windows build does),
+    // then the usual install locations, then whatever the PATH finds.
+   #if JUCE_WINDOWS
+    const juce::String executableName = "ffmpeg.exe";
+   #else
+    const juce::String executableName = "ffmpeg";
+   #endif
+    juce::String ffmpegPath = executableName;
+    const auto pluginFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+    const juce::StringArray candidates = { pluginFolder.getChildFile(executableName).getFullPathName(),
+                                           "/opt/homebrew/bin/ffmpeg",
+                                           "/usr/local/bin/ffmpeg",
+                                           "/usr/bin/ffmpeg" };
     for (const auto& candidate : candidates)
     {
         if (juce::File(candidate).existsAsFile())

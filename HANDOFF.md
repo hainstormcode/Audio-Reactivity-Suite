@@ -110,7 +110,8 @@ render the EffectGallery sheets before and after and compare them.
 
 - **CMake 3.22+**, policy CMP0177 NEW, `LANGUAGES C CXX`, C++20
 - **JUCE 8.0.6** via `FetchContent` (JUCE 7 did not compile on macOS 26)
-- **Plugin formats:** VST3 + AU
+- **Plugin formats:** VST3 + AU on macOS; VST3 on Windows
+- **Windows:** built natively with MSVC by `build-windows.ps1` (Visual Studio 2022 or Build Tools with "Desktop development with C++", plus Git). It bootstraps vcpkg in `build-windows\vcpkg`, builds a static FFmpeg with x264 and the `ffmpeg.exe` tool (`x64-windows-static`, static MSVC runtime), builds `LyricVST_VST3`, copies `ffmpeg.exe` into the bundle next to the plug-in binary (`LYRICVST_FFMPEG_EXE`, which `bindAudioWithFfmpeg` finds there first) and collects the bundle in `dist\windows\lyricVST.vst3` (`-Install` also copies it to `C:\Program Files\Common Files\VST3`). JUCE 8 refuses MinGW (`#error` in juce_TargetPlatform.h), so cross-compiling from macOS would need clang-cl with Microsoft's SDK. On MSVC, CMake takes FFmpeg from vcpkg's `find_package(FFMPEG)` instead of pkg-config. The Windows build has not been compiled or run from here yet.
 - **Shipping product:** `lyricVST` by Hainstorm. The original V1 plugin is retired; both its VST3 and AU bundles were moved to Trash at the user's request.
 - **Visible branding:** `PLUGIN_NAME`, `PRODUCT_NAME`, description, wordmark, and generated `lyricVST_...` export filenames all use `lyricVST`. Internal bundle ID `com.hainstorm.LyricVSTv2`, plugin code `LYV2`, serialized state tags, source/build target names, and the existing `Hainstorm/LyricVST/Presets` directory deliberately remain stable for compatibility. Do not change them to the retired V1 identity.
 - **Plugin identity:** Company "Hainstorm" (HAIN), Plugin "LYV2"

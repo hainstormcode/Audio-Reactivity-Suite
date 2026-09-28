@@ -4,3 +4,5 @@ LyricVST_artefacts/
 *.user
 *.component/
 *.vst3/
+build-windows/
+dist/

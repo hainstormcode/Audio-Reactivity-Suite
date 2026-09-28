@@ -329,7 +329,10 @@ LookParams LyricVSTAudioProcessor::getPreviewLook() const
 {
     // While a snapshot other than home is entered, the preview shows it alone
     // so its edits are visible. Export and automation use the full bank.
-    if (getBlendBank()->activeSlot != getHomeSnapshot()) return getRawLook();
+    // Only until Blend moves: then the home changes at once but the entered
+    // snapshot follows on the next timer tick, and showing it alone in
+    // between flashed the other snapshot's look (light for dark) mid-blend.
+    if (getBlendBank()->activeSlot != getHomeSnapshot() && getEffectiveBlend() == blendAtEnter) return getRawLook();
     return getCurrentLook();
 }
 

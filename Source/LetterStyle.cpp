@@ -473,7 +473,7 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
     // It opens (grows and fans out) as `open` goes 0 -> 1.
     const auto drawFlower = [&](juce::Point<float> base, float heading, int seed, float open)
     {
-        const float r = letterHeight * 0.034f * (0.75f + 0.5f * hash(seed, 310)) * open;
+        const float r = letterHeight * 0.034f * e.livFlowerSize * (0.75f + 0.5f * hash(seed, 310)) * open;
         if (r < 0.3f) return;
         // Any colour but the vines' green: blue, purple, pink, red, orange, yellow.
         const float hue = std::fmod(0.55f + 0.6f * hash(seed, 320), 1.0f), saturation = 0.45f + 0.35f * hash(seed, 330);

@@ -1408,6 +1408,9 @@ void checkLetterEffects()
     auto bare = living; bare.effects.livFlowers = 0.0f;
     require(differentPixels(frame(bare, 0.4), frame(living, 0.4)) == 0, "No flowers on growing tendrils");
     require(differentPixels(frame(bare, 3.0), frame(living, 3.0)) > 5, "Flowers open at grown tendril tips");
+    auto big = living; big.effects.livFlowerSize = 3.0f;
+    require(differentPixels(frame(bare, 3.0), frame(big, 3.0)) > 2 * differentPixels(frame(bare, 3.0), frame(living, 3.0)),
+            "Flower size makes the flowers bigger");
     // The vines tremble with the bass.
     auto still = living; still.effects.livTremble = 0.0f;
     require(differentPixels(frame(still, 3.0, 0.0, 0.0f), frame(living, 3.0, 0.0, 0.0f)) == 0,

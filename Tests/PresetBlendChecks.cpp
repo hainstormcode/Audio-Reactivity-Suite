@@ -237,6 +237,11 @@ int main(int argc, char** argv)
         require(uiProcessor.getBlendBank()->activeSlot == 1 && close(layerGlow(), glow->convertFrom0to1(0.4f))
                 && uiProcessor.getPreviewLook().blendBank != nullptr, "The snapshot nearest Blend must be home");
         uiBlend->setValueNotifyingHost(1.0f);
+        // Between Blend moving and the timer entering the new home, the
+        // preview already shows the blend, never the old snapshot alone.
+        require(uiProcessor.getBlendBank()->activeSlot == 1 && uiProcessor.getHomeSnapshot() == 2
+                    && uiProcessor.getPreviewLook().blendBank != nullptr,
+                "Moving Blend never flashes the previously entered snapshot alone");
         uiProcessor.followBlendHome();
         require(uiProcessor.getBlendBank()->activeSlot == 2 && close(layerGlow(), defaultGlow)
                 && close(uiProcessor.getBlendBank()->slots[1].look.glow, glow->convertFrom0to1(0.4f)),

@@ -40,6 +40,7 @@ public:
             addAndMakeVisible(slider);
             attachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(parameters, id, slider));
             slider.onDragEnd = [this] { tweaked = true; refresh(); };
+            slider.onValueChange = [this, id, &slider] { if (onEdit) onEdit(id, (float)slider.getValue()); };
         };
         setUp(sizeLabel, sizeSlider, "Size", "text_size");
         setUp(energyLabel, energySlider, "Energy", "macro_energy");
@@ -57,6 +58,8 @@ public:
         {
             return colourOf(spec, [this](const juce::String& id)
             {
+                if (valueOf)
+                    if (const float value = valueOf(id); std::isfinite(value)) return value;
                 const auto* raw = parameters.getRawParameterValue(id);
                 return raw != nullptr ? raw->load() : 0.0f;
             });
@@ -70,6 +73,9 @@ public:
 
     std::function<void()> onClose;
     std::function<void(const ColourSpec&)> onPickColour;
+    // The entered snapshot's values, and edits made here (see DesignPanel::onEdit).
+    std::function<float(const juce::String&)> valueOf;
+    std::function<void(const juce::String&, float)> onEdit;
     bool tweaked = false; // Step 4 is done once a quick slider was moved.
 
     void setSteps(std::vector<Step> newSteps)

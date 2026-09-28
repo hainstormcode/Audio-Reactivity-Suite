@@ -961,6 +961,33 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
         }
     };
 
+    // The RGB split shows red and blue fringes on a light background too,
+    // not their complements (cyan and yellow).
+    {
+        auto dark = p;
+        dark.chromatic = 0.8f;
+        auto light = dark;
+        light.effects.foregroundValue = 0.45f;
+        light.effects.backgroundValue = 1.0f;
+        const auto darkImage = renderInk(dark, cue), lightImage = renderInk(light, cue);
+        int fringes = 0, keptHue = 0;
+        for (int y = 0; y < darkImage.getHeight(); ++y)
+            for (int x = 0; x < darkImage.getWidth(); ++x)
+            {
+                const auto a = darkImage.getPixelAt(x, y), b = lightImage.getPixelAt(x, y);
+                const bool red = a.getRed() - juce::jmax(a.getGreen(), a.getBlue()) > 50;
+                const bool blue = a.getBlue() - juce::jmax(a.getRed(), a.getGreen()) > 50;
+                if (!red && !blue) continue;
+                ++fringes;
+                if (red ? b.getRed() > b.getGreen() + 10 && b.getRed() > b.getBlue() + 10
+                        : b.getBlue() > b.getRed() + 10 && b.getBlue() > b.getGreen() + 10)
+                    ++keptHue;
+            }
+        save("palette-split-light.png", lightImage);
+        require(fringes > 50 && keptHue > fringes * 9 / 10, "RGB split fringes keep their hue on a light background ("
+                                                                + std::to_string(keptHue) + "/" + std::to_string(fringes) + ")");
+    }
+
     // Verify the whole pipeline in both directions, not just hard-coded black
     // or white end frames. Negative-space halos and material layers must invert
     // their contrast rather than disappear on a light background.
@@ -969,9 +996,11 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
         {
             auto dark = p;
             dark.glow = 0.15f; dark.bloom = 0.06f; dark.scanlines = 0.5f;
-            dark.warp = 0.2f; dark.noise = 0.12f; dark.chromatic = 0.18f;
+            // (The RGB split keeps its fringe colours instead of inverting:
+            // checked below.)
+            dark.warp = 0.2f; dark.noise = 0.12f; dark.chromatic = 0.0f;
             dark.shadowBrightness = 0.25f; dark.filmGrain = 0.1f;
-            dark.effects.prismAmount = 0.1f; dark.effects.echoAmount = 0.15f;
+            dark.effects.echoAmount = 0.15f;
             dark.effects.gradientAmount = 0.1f; dark.lightLeak = 0.1f;
             dark.effects.vignetteAmount = 0.4f;
             if (material == 1) dark.effects.inkAmount = blend;

@@ -107,6 +107,7 @@ public:
     ~ColourPickerOverlay() override;
 
     std::function<void()> onClose;
+    std::function<void(const juce::String& id, float value)> onWrite; // Each value written.
 
     void paint(juce::Graphics& g) override;
     void resized() override;

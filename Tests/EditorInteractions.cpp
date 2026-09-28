@@ -1,4 +1,5 @@
 #include "../Source/PluginEditor.h"
+#include "../Source/PresetBlendBar.h"
 #include "../Source/StartupDefaults.h"
 
 #include <array>
@@ -606,6 +607,91 @@ private:
         schedule([this] { checkFontSelectionAndPaste(); });
     }
 
+    void checkToolbarSearchAndTiming()
+    {
+        auto* search = findComponent<juce::TextEditor>(*editor, [](auto& e) { return e.getTitle() == "Search controls"; });
+        require(search != nullptr, "The toolbar has the control search");
+       #if JUCE_MAC
+        search->setText("bloom", false);
+        search->moveCaretToEnd();
+        require(search->keyPressed(juce::KeyPress(juce::KeyPress::backspaceKey, juce::ModifierKeys::commandModifier, 0))
+                    && search->isEmpty(),
+                "Command-Backspace clears the control search");
+       #endif
+        search->setText("glow", false);
+        search->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        require(search->getText() == "glow", "Escape keeps the control search text");
+        search->setText({}, false);
+        auto* clearTiming = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Clear timing"; });
+        require(clearTiming != nullptr && findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Tools"; }) == nullptr,
+                "The timeline has Clear timing instead of the Tools menu");
+    }
+
+    void checkSnapshotEdits()
+    {
+        auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        auto* bar = findComponent<PresetBlendBar>(*editor, [](auto&) { return true; });
+        require(inspector != nullptr && bar != nullptr, "Design panel and snapshot strip exist");
+        const auto original = *processor.getBlendBank();
+        const auto originalLook = processor.getRawLook();
+        auto bank = original;
+        bank.slots[(size_t)bank.activeSlot].look = processor.getRawLook();
+        bank.slots.resize(3, bank.slots[(size_t)bank.activeSlot]);
+        processor.setBlendBank(bank, false);
+        processor.enterBlendSlot(1);
+        inspector->showPage(DesignPanel::pageId(LookPage::type));
+        const auto sizeSlider = [inspector]
+        {
+            return findComponent<juce::Slider>(*inspector, [](auto& s) { return s.isVisible() && s.getTitle() == "Size"; });
+        };
+        require(sizeSlider() != nullptr, "The Size slider is on the Type page");
+        sizeSlider()->setValue(90.0, juce::sendNotificationSync);
+        processor.enterBlendSlot(0);
+        inspector->showValues([this](const juce::String& id) { return processor.getLayerValue(id); }); // As the editor's timer does.
+        // The host still holds 90 from snapshot 2; setting 90 here must still
+        // reach this snapshot.
+        sizeSlider()->setValue(90.0, juce::sendNotificationSync);
+        require(std::abs(processor.getLayerValue("text_size") - 90.0f) < 0.01f,
+                "An edit equal to the host's value (left by another snapshot) reaches the entered snapshot");
+        processor.enterBlendSlot(2);
+        require(std::abs(processor.getBlendBank()->slots[0].look.textSize - 90.0f) < 0.01f
+                    && std::abs(processor.getBlendBank()->slots[2].look.textSize - 90.0f) > 1.0f,
+                "Snapshots keep their own edits");
+        // The strip rebuilds its buttons on its timer.
+        juce::Timer::callAfterDelay(300, [this, original, originalLook] { schedule([=, this] { checkSnapshotSelection(original, originalLook); }); });
+    }
+
+    void checkSnapshotSelection(const PresetBlendBank& original, const LookParams& originalLook)
+    {
+        auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        auto* bar = findComponent<PresetBlendBar>(*editor, [](auto&) { return true; });
+        // Cmd-click and Shift-click select snapshots without entering them.
+        const auto clickSnapshot = [&](int number, juce::ModifierKeys mods) { bar->snapshotClicked(number - 1, mods); };
+        processor.enterBlendSlot(2);
+        clickSnapshot(1, juce::ModifierKeys::shiftModifier);
+        require(processor.getBlendBank()->activeSlot == 2 && bar->getSelection() == std::vector<int> { 0, 1, 2 },
+                "Shift-click selects the run from the snapshot being edited, without entering one");
+        clickSnapshot(2, juce::ModifierKeys::commandModifier);
+        require(bar->getSelection() == std::vector<int> { 0, 2 }, "Cmd-click removes a snapshot from the selection");
+        clickSnapshot(2, juce::ModifierKeys::commandModifier);
+        require(bar->getSelection() == std::vector<int> { 0, 1, 2 }, "Cmd-click adds it again");
+        clickSnapshot(2, {});
+        require(bar->getSelection().empty() && processor.getBlendBank()->activeSlot == 1,
+                "A plain click clears the selection and enters the snapshot");
+
+        processor.removeSnapshots({ 0, 2 });
+        require(processor.getBlendBank()->slots.size() == 1 && processor.getBlendBank()->activeSlot == 0,
+                "Several snapshots are removed at once");
+        processor.removeSnapshots({ 0 });
+        require(processor.getBlendBank()->slots.size() == 1, "The last snapshot always stays");
+
+        processor.setBlendBank(original, false);
+        processor.loadLayer(originalLook);
+        inspector->showPage(DesignPanel::stackPageId);
+        std::cout << "Passed: toolbar search, Clear timing, per-snapshot edits and snapshot selection\n";
+        finish(0);
+    }
+
     void checkExportView()
     {
         auto* exportButton = findComponent<juce::TextButton>(*editor, [](auto& button)
@@ -970,7 +1056,9 @@ private:
             schedule([this]
             {
                 std::cout << "Passed: hover help, modal visibility, restoration, and safe teardown\n";
-                finish(0);
+                createEditor();
+                checkToolbarSearchAndTiming();
+                checkSnapshotEdits();
             });
         });
     }

@@ -105,24 +105,19 @@ private:
     bool exportPanelAutoShown = false;
 
     // Timeline
-    juce::TextButton clearTimingButton{"Clear Timing"}; // The Timing tools menu.
+    juce::TextButton clearTimingButton{"Clear timing"};
     juce::TextButton timingModeButton{"Start timing"};
     juce::TextButton tapButton{"Tap"};
     juce::TextButton timelineZoomOutButton{"-"};
     juce::TextButton timelineFitButton{"Fit"};
     juce::TextButton timelineZoomInButton{"+"};
     bool timingModeActive = false;
-    // Host tempo, for the metronome, count-in and snapping to the beat.
-    double hostBpm = 0.0, hostPpq = 0.0, hostTime = 0.0;
+    // Host tempo, for the metronome and count-in.
+    double hostBpm = 0.0, hostPpq = 0.0;
     int hostBeatsPerBar = 4;
     bool hostTempoKnown = false;
     double countInStartPpq = -1.0; // Playback start while timing is armed.
-    void showTimingTools();
     void recordTimingTap(double time);
-    void nudgeAllCues(double seconds);
-    void snapCuesToBeat(double beats);
-    void snapCuesToOnsets();
-    void timeWordByWord();
     void confirmClearTiming();
     bool timingPlaybackObserved = false;
     double timingGlowStartedMs = 0.0;

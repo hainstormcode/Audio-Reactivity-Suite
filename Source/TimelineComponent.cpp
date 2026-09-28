@@ -185,18 +185,6 @@ void TimelineComponent::paint(juce::Graphics& g)
             drawEvent(i);
     drawEvent(selectedEventIndex);
 
-    // Heard vocal starts, as faint ticks under the cues.
-    if (!onsets.empty())
-    {
-        const auto lane = getLaneArea();
-        g.setColour(LyricTheme::accentBlue.withAlpha(0.55f));
-        for (const double onset : onsets)
-        {
-            const int x = trackArea.getX() + juce::roundToInt((onset - viewOffset) * pixelsPerSecond);
-            if (x >= trackArea.getX() && x <= trackArea.getRight())
-                g.drawVerticalLine(x, (float)lane.getBottom() - 4.0f, (float)lane.getBottom());
-        }
-    }
     paintSections(g);
     paintBlendLane(g);
     paintDrops(g);
@@ -991,13 +979,6 @@ void TimelineComponent::traceBlend(double time, float value)
     position = blendTrace.erase(position, end);
     blendTrace.insert(position, { time, value });
     if (blendTrace.size() > 20000) blendTrace.erase(blendTrace.begin());
-}
-
-void TimelineComponent::setOnsets(std::vector<double> times)
-{
-    if (times == onsets) return;
-    onsets = std::move(times);
-    repaint();
 }
 
 juce::String TimelineComponent::dropName(int kind)

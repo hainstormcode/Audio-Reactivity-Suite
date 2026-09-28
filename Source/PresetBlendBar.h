@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 #include "PluginProcessor.h"
 #include "LyricLookAndFeel.h"
 #include "LookLibrary.h"
@@ -63,6 +64,29 @@ public:
     std::function<void(int transitionIndex)> onTransitionHover;
     std::function<void(const juce::String&)> onNotice;
 
+    // A click on snapshot `index`: plain enters it, Cmd or Shift selects,
+    // right-click (or Ctrl-click) opens its menu, or the selection's.
+    void snapshotClicked(int index, juce::ModifierKeys modifiers)
+    {
+        if (index < 0 || index >= (int)buttons.size()) return;
+        const auto i = (size_t)index;
+        if (modifiers.isPopupMenu())
+        {
+            if (selection.size() > 1 && selection.count(index) > 0) { selectionMenu(i); return; }
+            clearSelection();
+            slotMenu(i);
+        }
+        else if (modifiers.isCommandDown() || modifiers.isShiftDown()) select(index, modifiers.isShiftDown());
+        else
+        {
+            clearSelection();
+            processor.enterBlendSlot(index);
+        }
+    }
+
+    // The snapshots picked with Cmd- or Shift-click (in order).
+    std::vector<int> getSelection() const { return { selection.begin(), selection.end() }; }
+
     void showTransitionMenu(int index)
     {
         if (index >= 0 && index < (int)dots.size()) transitionMenu((size_t)index);
@@ -95,22 +119,28 @@ public:
     }
 
 private:
-    // Left click enters the slot; right click (or Ctrl-click) opens its menu.
+    // Left click enters the slot; Cmd- or Shift-click selects it (with
+    // others); right click (or Ctrl-click) opens its menu.
     class SlotButton final : public juce::TextButton
     {
     public:
         using juce::TextButton::TextButton;
-        std::function<void()> onMenu;
-        bool entered = false, temporary = false;
-        void clicked(const juce::ModifierKeys& modifiers) override
-        {
-            if (modifiers.isPopupMenu()) { if (onMenu) onMenu(); }
-            else if (onClick) onClick();
-        }
+        std::function<void(juce::ModifierKeys)> onClicked;
+        bool entered = false, temporary = false, selected = false;
+        void clicked(const juce::ModifierKeys& modifiers) override { if (onClicked) onClicked(modifiers); }
         int slotIndex = 0;
         void paintButton(juce::Graphics& g, bool over, bool down) override
         {
             juce::TextButton::paintButton(g, over, down);
+            if (selected)
+            {
+                // Part of a multiple selection.
+                auto area = getLocalBounds().toFloat().reduced(2.0f);
+                g.setColour(LyricTheme::accentBlue.withAlpha(0.2f));
+                g.fillRoundedRectangle(area, 6.0f);
+                g.setColour(LyricTheme::accentBlue);
+                g.drawRoundedRectangle(area, 6.0f, 1.5f);
+            }
             // The snapshot's colour, as on the timeline's Blend lane.
             g.setColour(LyricTheme::snapshotColour(slotIndex).withAlpha(0.85f));
             g.fillRoundedRectangle(6.0f, (float)getHeight() * 0.5f - 5.0f, 3.0f, 10.0f, 1.5f);
@@ -252,6 +282,7 @@ private:
         }
         if (bank != lastBank)
         {
+            if (lastBank == nullptr || lastBank->slots.size() != bank->slots.size()) clearSelection();
             lastBank = bank;
             buttons.clear(); dots.clear();
             for (size_t i = 0; i < bank->slots.size(); ++i)
@@ -265,9 +296,10 @@ private:
                 button->setTooltip("Snapshot " + juce::String((int)i + 1) + ": " + bank->slots[i].name
                     + (entered ? ". Editing: Design changes this snapshot's look. Unless it is nearest Blend, the edit is temporary: moving Blend enters the nearest snapshot."
                                  : ". Click to edit this snapshot; the one you leave keeps its settings.")
-                    + " Right-click to duplicate, vary, choose a look, or remove it.");
-                button->onClick = [this, i] { processor.enterBlendSlot((int)i); };
-                button->onMenu = [this, i] { slotMenu(i); };
+                    + " Right-click to duplicate, vary, choose a look, or remove it. Cmd- or Shift-click to select several"
+                      " and change them together.");
+                button->selected = selection.count((int)i) > 0;
+                button->onClicked = [this, i](juce::ModifierKeys modifiers) { snapshotClicked((int)i, modifiers); };
                 strip.addAndMakeVisible(*button);
                 buttons.push_back(std::move(button));
                 if (i + 1 < bank->slots.size())
@@ -372,6 +404,129 @@ private:
                 edited.slots[index].transition = (PresetTransition)(choice - 1);
                 safe->processor.setBlendBank(std::move(edited), false);
             });
+    }
+
+    // --- Multiple selection -----------------------------------------------------------
+
+    std::set<int> selection;
+    int selectionAnchor = -1;
+
+    void clearSelection()
+    {
+        selection.clear();
+        selectionAnchor = -1;
+        for (auto& button : buttons)
+            if (button->selected) { button->selected = false; button->repaint(); }
+    }
+
+    // Cmd-click adds or removes one snapshot; Shift-click selects every
+    // snapshot from the last one picked. The snapshot being edited starts
+    // the selection.
+    void select(int index, bool range)
+    {
+        if (selection.empty())
+        {
+            selectionAnchor = processor.getBlendBank()->activeSlot;
+            selection.insert(selectionAnchor);
+        }
+        if (range)
+        {
+            const int anchor = selectionAnchor >= 0 ? selectionAnchor : index;
+            for (int i = juce::jmin(anchor, index); i <= juce::jmax(anchor, index); ++i) selection.insert(i);
+        }
+        else
+        {
+            if (selection.count(index) > 0 && selection.size() > 1) selection.erase(index);
+            else selection.insert(index);
+            selectionAnchor = index;
+        }
+        for (size_t i = 0; i < buttons.size(); ++i)
+        {
+            const bool selected = selection.count((int)i) > 0;
+            if (buttons[i]->selected != selected) { buttons[i]->selected = selected; buttons[i]->repaint(); }
+        }
+        if (onNotice && selection.size() > 1)
+            onNotice(juce::String((int)selection.size()) + " snapshots selected: right-click one of them to change them together");
+    }
+
+    void selectionMenu(size_t clicked)
+    {
+        const auto bank = processor.getBlendBank();
+        const auto available = presets.getPresets();
+        const std::vector<int> chosen(selection.begin(), selection.end());
+        const int count = (int)chosen.size();
+        juce::PopupMenu menu, factory, user;
+        menu.setLookAndFeel(&getLookAndFeel());
+        for (size_t i = 0; i < available.size(); ++i)
+            (available[i].isFactory ? factory : user).addItem(100 + (int)i, available[i].name);
+        menu.addSectionHeader(juce::String(count) + " snapshots");
+        menu.addItem(4, "Vary each a little");
+        menu.addSeparator();
+        menu.addSubMenu("Conform to a factory look", factory);
+        menu.addSubMenu("Conform to one of your looks", user, user.getNumItems() > 0);
+        menu.addSeparator();
+        menu.addItem(2, "Remove " + juce::String(count) + " snapshots...", count < (int)bank->slots.size());
+        menu.addItem(5, "Clear selection");
+        const juce::Component::SafePointer<PresetBlendBar> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(buttons[clicked].get()),
+            [safe, chosen, available](int choice)
+            {
+                if (safe == nullptr || choice == 0) return;
+                if (choice == 5) { safe->clearSelection(); return; }
+                if (choice == 2) { safe->confirmRemoveSelection(chosen); return; }
+                auto& processor = safe->processor;
+                auto edited = *processor.getBlendBank();
+                const VisualPreset* preset = choice >= 100 && (size_t)(choice - 100) < available.size()
+                                               ? &available[(size_t)(choice - 100)] : nullptr;
+                if (choice != 4 && preset == nullptr) return;
+                bool enteredChanged = false;
+                for (const int index : chosen)
+                {
+                    if (index < 0 || index >= (int)edited.slots.size()) continue;
+                    auto& slot = edited.slots[(size_t)index];
+                    const bool entered = index == edited.activeSlot;
+                    auto look = entered ? processor.getRawLook() : slot.look;
+                    look.customFont.reset();
+                    if (preset != nullptr)
+                    {
+                        slot.name = preset->name;
+                        slot.look = PresetBlend::fromPreset(*preset, look.fontChoice);
+                    }
+                    else slot.look = varied(look);
+                    enteredChanged = enteredChanged || entered;
+                }
+                const auto look = edited.slots[(size_t)edited.activeSlot].look;
+                processor.setBlendBank(std::move(edited));
+                if (enteredChanged) processor.loadLayer(look); // Silent, like entering.
+                if (safe->onNotice)
+                    safe->onNotice(preset != nullptr ? juce::String((int)chosen.size()) + " snapshots now use " + preset->name
+                                                     : "Varied " + juce::String((int)chosen.size()) + " snapshots a little");
+            });
+    }
+
+    void confirmRemoveSelection(std::vector<int> chosen)
+    {
+        const auto bank = processor.getBlendBank();
+        juce::StringArray names;
+        for (const int index : chosen)
+            if (index >= 0 && index < (int)bank->slots.size()) names.add(bank->slots[(size_t)index].name);
+        const juce::Component::SafePointer<PresetBlendBar> safe(this);
+        juce::NativeMessageBox::showOkCancelBox(juce::AlertWindow::WarningIcon,
+            "Remove " + juce::String(names.size()) + " snapshots?",
+            "Remove " + names.joinIntoString(", ") + "? Blend automation will move to the remaining snapshots' new positions.",
+            this,
+            juce::ModalCallbackFunction::create([safe, chosen, names](int result)
+            {
+                if (result != 1 || safe == nullptr) return;
+                // Only if the snapshots are still the ones confirmed.
+                const auto current = safe->processor.getBlendBank();
+                for (int k = 0; k < (int)chosen.size(); ++k)
+                    if (chosen[(size_t)k] >= (int)current->slots.size()
+                        || current->slots[(size_t)chosen[(size_t)k]].name != names[k])
+                        return;
+                safe->clearSelection();
+                safe->processor.removeSnapshots(chosen);
+            }));
     }
 
     void slotMenu(size_t index)

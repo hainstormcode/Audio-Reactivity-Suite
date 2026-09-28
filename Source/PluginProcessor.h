@@ -77,10 +77,6 @@ public:
         const juce::SpinLock::ScopedLockType lock(snapshotLock);
         return arrangement;
     }
-    // Recent vocal-band onsets heard during playback (song seconds), for
-    // timing suggestions. Message thread.
-    std::vector<double> getOnsets() const;
-    void clearOnsets();
     // The look being edited, read from the look layer (see below).
     LookParams getRawLook() const;
     // The host-visible parameter values (only differ from the layer after a
@@ -94,6 +90,11 @@ public:
     // never writes parameter values, gestures or undo steps to the DAW.
     void loadLayer(const LookParams& look);
     float getLayerValue(const juce::String& parameterID) const; // NaN if not a look parameter.
+    // An edit from the editor, straight into the entered snapshot. Editor
+    // controls also set the host parameter, but when the host already holds
+    // that value (left there by another snapshot) no change reaches
+    // parameterChanged, so the edit would otherwise be lost.
+    void setLayerValue(const juce::String& parameterID, float value);
     int getLayerVersion() const { return layerVersion.load(); }
     // The bank and custom font are immutable snapshots, swapped under a
     // per-instance spin lock (std::atomic_load on shared_ptr hides a global
@@ -129,6 +130,7 @@ public:
     void enterBlendSlot(int index);
     // Undoable. Removing the entered snapshot enters the new home snapshot.
     void removeSnapshot(int index);
+    void removeSnapshots(std::vector<int> indices); // One undo step; the last snapshot stays.
     // Replaces every snapshot (undoable), loads the entered one into the look
     // layer and moves Blend. Used by templates.
     void applyTemplateBank(PresetBlendBank bank, float blend);
@@ -156,15 +158,6 @@ private:
     int arrangementVersion = -1;
     void refreshArrangement();
     std::atomic<double> transportSeconds { 0.0 };
-    // Onsets: detected on the audio thread into a small ring, collected on
-    // the message thread.
-    static constexpr int onsetRingSize = 256;
-    std::array<std::atomic<double>, onsetRingSize> onsetRing {};
-    std::atomic<int> onsetWrite { 0 };
-    int onsetRead = 0;
-    std::vector<double> onsets;
-    float onsetEnergy = 0.0f, onsetAverage = 0.0f;
-    double lastOnset = -1.0;
     juce::String loadedCustomFontPath;
     mutable juce::SpinLock snapshotLock;
     // Loads the custom font whenever the project's font path changes.
@@ -214,10 +207,8 @@ private:
     {
         applyPendingContentEdit();
         refreshArrangement();
-        collectOnsets();
         followBlendHome();
     }
-    void collectOnsets();
 
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessor)

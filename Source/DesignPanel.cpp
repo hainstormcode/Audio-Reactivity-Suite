@@ -352,7 +352,10 @@ void DesignPanel::addFontRow()
         if (selectedId != 7 && selectedId != 8)
         {
             if (selectedId >= 1 && selectedId <= 6 && fontRow->comboAttachment != nullptr)
+            {
                 fontRow->comboAttachment->setValueAsCompleteGesture((float)(selectedId - 1));
+                if (onEdit) onEdit("font_choice", (float)(selectedId - 1));
+            }
             return;
         }
         // The chooser is an action, not a value: restore the current item.
@@ -371,6 +374,7 @@ void DesignPanel::addFontRow()
                 safeThis->onCustomFontSelected(file);
                 if (safeThis == nullptr || fontRow->comboAttachment == nullptr) return;
                 fontRow->comboAttachment->setValueAsCompleteGesture(6.0f);
+                if (safeThis->onEdit) safeThis->onEdit("font_choice", 6.0f);
                 fontRow->combo->setSelectedId(7, juce::dontSendNotification);
             });
     };
@@ -404,6 +408,10 @@ void DesignPanel::addControl(const LookControl* control)
         row->toggle->setColour(juce::ToggleButton::textColourId, LyricTheme::muted);
         row->toggle->setColour(juce::ToggleButton::tickColourId, LyricTheme::accent);
         row->toggle->setColour(juce::ToggleButton::tickDisabledColourId, LyricTheme::subtle);
+        row->toggle->onClick = [this, control, toggle = row->toggle.get()]
+        {
+            if (onEdit) onEdit(control->id, toggle->getToggleState() ? 1.0f : 0.0f);
+        };
     }
     else if (control->unit == ControlUnit::choice)
     {
@@ -447,8 +455,12 @@ void DesignPanel::addControl(const LookControl* control)
         row->slider->setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::raised);
         row->slider->setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
         row->slider->onContextMenu = [this, control] { showControlMenu(*control); };
-        if (control->page == LookPage::colour)
-            row->slider->onValueChange = [this] { repaint(); };
+        // (Values shown by showValues use dontSendNotification: only edits land here.)
+        row->slider->onValueChange = [this, control, slider = row->slider.get()]
+        {
+            if (onEdit) onEdit(control->id, (float)slider->getValue());
+            if (control->page == LookPage::colour) repaint();
+        };
     }
     rows.push_back(std::move(row));
 }
@@ -531,10 +543,11 @@ void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
             row->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
                 [combo](float value) { combo->setSelectedId(juce::roundToInt(value) + 1, juce::dontSendNotification); },
                 apvts.undoManager);
-            combo->onChange = [attachment = row->comboAttachment.get(), combo]
+            combo->onChange = [this, attachment = row->comboAttachment.get(), combo, id = row->id()]
             {
-                if (combo->getSelectedId() > 0)
-                    attachment->setValueAsCompleteGesture((float)(combo->getSelectedId() - 1));
+                if (combo->getSelectedId() <= 0) return;
+                attachment->setValueAsCompleteGesture((float)(combo->getSelectedId() - 1));
+                if (onEdit) onEdit(id, (float)(combo->getSelectedId() - 1));
             };
             row->comboAttachment->sendInitialUpdate();
         }
@@ -602,6 +615,7 @@ void DesignPanel::setControl(const juce::String& id, float value)
         parameter->beginChangeGesture();
         parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
         parameter->endChangeGesture();
+        if (onEdit) onEdit(id, parameter->convertFrom0to1(parameter->convertTo0to1(value)));
     }
 }
 

@@ -258,6 +258,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     settingsViewport.setScrollBarThickness(6);
     addAndMakeVisible(settingsViewport);
     inspector.attachToParameters(processor.getAPVTS());
+    inspector.onEdit = [this](const juce::String& id, float value) { processor.setLayerValue(id, value); };
     inspector.onLayoutChanged = [this]
     {
         const int contentWidth = juce::jmax(100, settingsViewport.getMaximumVisibleWidth());
@@ -366,7 +367,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         }
         inspector.setSearchText(controlSearch.getText().trim());
     };
-    controlSearch.onEscapeKey = [this] { controlSearch.clear(); inspector.setSearchText({}); grabKeyboardFocus(); };
+    controlSearch.onEscapeKey = [this] { grabKeyboardFocus(); }; // Leaves the search as it is.
     controlSearch.onReturnKey = [this] { controlSearch.moveCaretToEnd(); };
     inspector.onSearchCleared = [this] { controlSearch.setText({}, false); };
 
@@ -426,6 +427,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addChildComponent(quickStartViewport);
     quickStart.onClose = [this] { setQuickStartOpen(false); };
     quickStart.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
+    quickStart.valueOf = [this](const juce::String& id) { return processor.getLayerValue(id); };
+    quickStart.onEdit = [this](const juce::String& id, float value) { processor.setLayerValue(id, value); };
     previewWelcome.onQuickStart = [this] { setQuickStartOpen(true); };
     quickStart.setSteps({
         { "Add your lyrics", "Paste the whole song into Script: each line becomes a cue, and repeated lines are tagged as the chorus.",
@@ -535,13 +538,11 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     audioMeters.setTitle("Low, mid and high audio levels");
     audioMeters.setTooltip("Logarithmic band levels: -60 to 0 dBFS. Each band uses the same scale.");
 
-    // Timing tools: nudge, snap, word-by-word and clearing.
     addAndMakeVisible(clearTimingButton);
-    clearTimingButton.setButtonText("Tools");
     clearTimingButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
     clearTimingButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-    clearTimingButton.setTooltip("Timing tools: move every cue earlier or later, snap cues to the beat or to the vocals heard during playback, time word by word, or clear timing");
-    clearTimingButton.onClick = [this] { showTimingTools(); };
+    clearTimingButton.setTooltip("Remove the timing of every line (the lyrics stay). Host undo puts it back.");
+    clearTimingButton.onClick = [this] { confirmClearTiming(); };
 
     addChildComponent(tapButton);
     tapButton.setColour(juce::TextButton::buttonColourId, LyricTheme::danger.withAlpha(0.85f));
@@ -1153,7 +1154,7 @@ void LyricVSTAudioProcessorEditor::resized()
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
     tapButton.setVisible(timingModeActive);
     tapButton.setBounds(timelineHeader.withTrimmedLeft(96).withWidth(88));
-    clearTimingButton.setBounds(timelineHeader.removeFromRight(70));
+    clearTimingButton.setBounds(timelineHeader.removeFromRight(100));
     timelineHeader.removeFromRight(7);
     timingModeButton.setBounds(timelineHeader.removeFromRight(104));
     timelineHeader.removeFromRight(12);
@@ -1315,7 +1316,6 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             {
                 hostBpm = *bpm;
                 hostPpq = *ppq;
-                hostTime = currentTime;
             }
             if (const auto signature = position->getTimeSignature(); signature.hasValue() && signature->numerator > 0)
                 hostBeatsPerBar = signature->numerator;
@@ -1360,13 +1360,12 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             formatButton.setButtonText(FrameFormats::shortName(frameFormat()));
             resized();
         }
-        // Arrangement lanes: snapshot rows, the DAW's Blend as it plays, heard vocals.
+        // Arrangement lanes: snapshot rows and the DAW's Blend as it plays.
         juce::StringArray names;
         for (const auto& slot : bank->slots) names.add(slot.name);
         timeline.setSnapshots(names);
         if (isPlaying && hasTransportPosition)
             timeline.traceBlend(currentTime, processor.getAPVTS().getRawParameterValue("preset_blend")->load());
-        timeline.setOnsets(processor.getOnsets());
         // The preview header names what is being previewed.
         const int previewState = (hoverLook.has_value() ? 1 : 0)
                                + (transitionPreview >= 0 ? 4 + transitionPreview * 8 : 0);
@@ -2154,7 +2153,7 @@ void RenderCostMeter::mouseUp(const juce::MouseEvent&)
     if (known && onShowPart) onShowPart(cost.heaviest());
 }
 
-// --- Timing tools -------------------------------------------------------------------------
+// --- Timing -----------------------------------------------------------------------------
 
 void LyricVSTAudioProcessorEditor::recordTimingTap(double time)
 {
@@ -2168,145 +2167,6 @@ void LyricVSTAudioProcessorEditor::recordTimingTap(double time)
     statusLabel.setText("Recorded line " + juce::String(idx + 1) + "/" + juce::String(manager.getNumEvents()),
                         juce::dontSendNotification);
     repaint();
-}
-
-void LyricVSTAudioProcessorEditor::showTimingTools()
-{
-    const auto& events = processor.getLyricManager().getEvents();
-    int timed = 0;
-    for (const auto& event : events) timed += event.startTime >= 0.0 ? 1 : 0;
-    const auto onsets = processor.getOnsets();
-    juce::PopupMenu menu, nudge;
-    menu.setLookAndFeel(&lookAndFeel);
-    nudge.addItem(1, "Earlier by 0.25 s");
-    nudge.addItem(2, "Earlier by 0.1 s");
-    nudge.addItem(3, "Earlier by 0.05 s");
-    nudge.addSeparator();
-    nudge.addItem(4, "Later by 0.05 s");
-    nudge.addItem(5, "Later by 0.1 s");
-    nudge.addItem(6, "Later by 0.25 s");
-    menu.addSectionHeader("Every timed cue");
-    menu.addSubMenu("Move all cues", nudge, timed > 0);
-    menu.addItem(10, hostTempoKnown ? "Snap to the nearest beat (" + juce::String(juce::roundToInt(hostBpm)) + " BPM)"
-                                    : juce::String("Snap to the nearest beat (play the DAW once for its tempo)"),
-                 timed > 0 && hostTempoKnown);
-    menu.addItem(11, "Snap to the nearest half beat", timed > 0 && hostTempoKnown);
-    menu.addItem(12, "Snap to the vocals heard during playback (" + juce::String((int)onsets.size()) + " heard)",
-                 timed > 0 && !onsets.empty());
-    menu.addItem(13, "Forget the heard vocals", !onsets.empty());
-    menu.addSeparator();
-    menu.addSectionHeader("Recording");
-    menu.addItem(20, "Time word by word...", !events.empty());
-    menu.addItem(21, "Clear all timing...", timed > 0);
-    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&clearTimingButton), [safe](int choice)
-    {
-        if (safe == nullptr || choice == 0) return;
-        static constexpr double nudges[] { 0.0, -0.25, -0.1, -0.05, 0.05, 0.1, 0.25 };
-        if (choice >= 1 && choice <= 6) safe->nudgeAllCues(nudges[choice]);
-        else if (choice == 10) safe->snapCuesToBeat(1.0);
-        else if (choice == 11) safe->snapCuesToBeat(0.5);
-        else if (choice == 12) safe->snapCuesToOnsets();
-        else if (choice == 13) { safe->processor.clearOnsets(); safe->hoverHelp.showNotice("Forgot the heard vocals"); }
-        else if (choice == 20) safe->timeWordByWord();
-        else if (choice == 21) safe->confirmClearTiming();
-    });
-}
-
-void LyricVSTAudioProcessorEditor::nudgeAllCues(double seconds)
-{
-    auto& manager = processor.getLyricManager();
-    std::vector<double> starts;
-    for (const auto& event : manager.getEvents())
-        starts.push_back(event.startTime >= 0.0 ? juce::jmax(0.0, event.startTime + seconds) : -1.0);
-    manager.setTimings(starts);
-    timeline.refreshEvents();
-    lyricEditor.rebuild();
-    hoverHelp.showNotice("Moved every cue " + juce::String(std::abs(seconds), 2) + " s " + (seconds < 0.0 ? "earlier" : "later"));
-}
-
-void LyricVSTAudioProcessorEditor::snapCuesToBeat(double beats)
-{
-    if (!hostTempoKnown || hostBpm <= 1.0) return;
-    // The host's grid: its quarter-note position at a known song time.
-    const double secondsPerBeat = 60.0 / hostBpm;
-    auto& manager = processor.getLyricManager();
-    std::vector<double> starts;
-    int moved = 0;
-    for (const auto& event : manager.getEvents())
-    {
-        if (event.startTime < 0.0) { starts.push_back(-1.0); continue; }
-        const double ppq = hostPpq + (event.startTime - hostTime) / secondsPerBeat;
-        const double snapped = std::round(ppq / beats) * beats;
-        const double time = juce::jmax(0.0, hostTime + (snapped - hostPpq) * secondsPerBeat);
-        moved += std::abs(time - event.startTime) > 1.0e-3 ? 1 : 0;
-        starts.push_back(time);
-    }
-    manager.setTimings(starts);
-    timeline.refreshEvents();
-    lyricEditor.rebuild();
-    hoverHelp.showNotice("Snapped " + juce::String(moved) + " cues to the nearest " + (beats < 1.0 ? "half beat" : "beat")
-                         + " at " + juce::String(juce::roundToInt(hostBpm)) + " BPM");
-}
-
-void LyricVSTAudioProcessorEditor::snapCuesToOnsets()
-{
-    const auto onsets = processor.getOnsets();
-    if (onsets.empty()) return;
-    auto& manager = processor.getLyricManager();
-    std::vector<double> starts;
-    int moved = 0;
-    double totalShift = 0.0;
-    for (const auto& event : manager.getEvents())
-    {
-        if (event.startTime < 0.0) { starts.push_back(-1.0); continue; }
-        // The nearest heard onset within a quarter second; otherwise unchanged.
-        double best = event.startTime, bestDistance = 0.25;
-        for (const double onset : onsets)
-            if (const double distance = std::abs(onset - event.startTime); distance < bestDistance)
-            {
-                bestDistance = distance;
-                best = onset;
-            }
-        if (std::abs(best - event.startTime) > 1.0e-3) { ++moved; totalShift += std::abs(best - event.startTime); }
-        starts.push_back(best);
-    }
-    if (moved == 0)
-    {
-        hoverHelp.showNotice("No heard vocal starts close to your cues: nothing moved");
-        return;
-    }
-    // A suggestion, never automatic: say what will move before moving it.
-    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
-    juce::NativeMessageBox::showOkCancelBox(juce::AlertWindow::QuestionIcon, "Snap cues to the vocals?",
-        "Move " + juce::String(moved) + " cues to the vocal starts heard during playback (on average "
-            + juce::String(totalShift / moved, 2) + " s each)? Host undo puts them back.",
-        this, juce::ModalCallbackFunction::create([safe, starts, moved](int result)
-        {
-            if (safe == nullptr || result != 1) return;
-            safe->processor.getLyricManager().setTimings(starts);
-            safe->timeline.refreshEvents();
-            safe->lyricEditor.rebuild();
-            safe->hoverHelp.showNotice("Moved " + juce::String(moved) + " cues to the heard vocals");
-        }));
-}
-
-void LyricVSTAudioProcessorEditor::timeWordByWord()
-{
-    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
-    juce::NativeMessageBox::showOkCancelBox(juce::AlertWindow::QuestionIcon, "Time word by word?",
-        "Every word becomes its own cue (host undo restores the lines and their timing). Timing is then armed: play the "
-        "DAW and tap Down Arrow, or the Tap button, on each word.",
-        this, juce::ModalCallbackFunction::create([safe](int result)
-        {
-            if (safe == nullptr || result != 1) return;
-            safe->lyricEditor.commitPendingText();
-            safe->processor.getLyricManager().splitWords();
-            safe->lyricEditor.rebuild();
-            safe->timeline.refreshEvents();
-            safe->setTimingArmed(true);
-            safe->resized();
-        }));
 }
 
 void LyricVSTAudioProcessorEditor::confirmClearTiming()
@@ -2499,6 +2359,7 @@ void LyricVSTAudioProcessorEditor::openColourPicker(const ColourSpec& spec)
     const auto [panel, clear] = colourPickerAreas();
     colourPicker = std::make_unique<ColourPickerOverlay>(processor.getAPVTS(), spec, panel, clear,
         [this](const juce::String& id) { return processor.getLayerValue(id); });
+    colourPicker->onWrite = [this](const juce::String& id, float value) { processor.setLayerValue(id, value); };
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     colourPicker->onClose = [safe]
     {

@@ -204,6 +204,16 @@ float LyricVSTAudioProcessor::getLayerValue(const juce::String& parameterID) con
     return found != layerById.end() ? found->second->load() : std::numeric_limits<float>::quiet_NaN();
 }
 
+void LyricVSTAudioProcessor::setLayerValue(const juce::String& parameterID, float value)
+{
+    const auto found = layerById.find(parameterID);
+    if (found == layerById.end() || !std::isfinite(value)) return;
+    // Stored exactly as the parameter would hold it (range and step).
+    if (auto* parameter = parameters.getParameter(parameterID))
+        value = parameter->convertFrom0to1(parameter->convertTo0to1(value));
+    found->second->store(value);
+}
+
 void LyricVSTAudioProcessor::enterBlendSlot(int index)
 {
     applyPendingContentEdit();
@@ -223,14 +233,23 @@ void LyricVSTAudioProcessor::enterBlendSlot(int index)
     loadLayer(look); // Silent: nothing is reported to the host.
 }
 
-void LyricVSTAudioProcessor::removeSnapshot(int index)
+void LyricVSTAudioProcessor::removeSnapshot(int index) { removeSnapshots({ index }); }
+
+void LyricVSTAudioProcessor::removeSnapshots(std::vector<int> indices)
 {
     applyPendingContentEdit();
     auto bank = *getBlendBank();
-    if (index < 0 || index >= (int)bank.slots.size() || bank.slots.size() <= 1) return;
-    const bool entered = index == bank.activeSlot;
-    bank.slots.erase(bank.slots.begin() + index);
-    if (index < bank.activeSlot) --bank.activeSlot;
+    std::sort(indices.begin(), indices.end());
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+    indices.erase(std::remove_if(indices.begin(), indices.end(),
+                                 [&](int i) { return i < 0 || i >= (int)bank.slots.size(); }), indices.end());
+    // At least one snapshot always stays.
+    if (indices.empty() || indices.size() >= bank.slots.size()) return;
+    const bool entered = std::find(indices.begin(), indices.end(), bank.activeSlot) != indices.end();
+    const int before = (int)std::count_if(indices.begin(), indices.end(), [&](int i) { return i < bank.activeSlot; });
+    for (auto i = indices.rbegin(); i != indices.rend(); ++i)
+        bank.slots.erase(bank.slots.begin() + *i);
+    bank.activeSlot -= before;
     if (entered)
     {
         const float blend = parameters.getRawParameterValue("preset_blend")->load();
@@ -289,24 +308,6 @@ void LyricVSTAudioProcessor::refreshArrangement()
     const juce::SpinLock::ScopedLockType lock(snapshotLock);
     arrangement = std::move(next);
 }
-
-void LyricVSTAudioProcessor::collectOnsets()
-{
-    const int written = onsetWrite.load();
-    while (onsetRead < written)
-    {
-        const double time = onsetRing[(size_t)(onsetRead % onsetRingSize)].load();
-        // Keep one onset per moment, in time order (seeks can go backwards).
-        if (std::none_of(onsets.begin(), onsets.end(), [time](double t) { return std::abs(t - time) < 0.08; }))
-            onsets.insert(std::upper_bound(onsets.begin(), onsets.end(), time), time);
-        ++onsetRead;
-    }
-    if (onsets.size() > 20000) onsets.erase(onsets.begin(), onsets.begin() + 5000);
-}
-
-std::vector<double> LyricVSTAudioProcessor::getOnsets() const { return onsets; }
-
-void LyricVSTAudioProcessor::clearOnsets() { onsets.clear(); }
 
 int LyricVSTAudioProcessor::getHomeSnapshot() const
 {
@@ -491,26 +492,7 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             // Musical time for beat choreography in export.
             if (auto ppq = position->getPpqPosition(); ppq.hasValue()) ppqStart = *ppq;
             if (auto tempo = position->getBpm(); tempo.hasValue()) bpm = *tempo;
-            if (std::isfinite(timelineStart))
-            {
-                transportSeconds.store(timelineStart);
-                if (position->getIsPlaying())
-                {
-                    // Vocal-band onsets for timing suggestions: a rise well
-                    // above the recent average, at most every 120 ms.
-                    const float energy = analyzer.getMidLevel();
-                    onsetAverage += (energy - onsetAverage) * 0.08f;
-                    if (energy > onsetAverage * 1.6f + 0.02f && onsetEnergy <= onsetAverage * 1.6f + 0.02f
-                        && (lastOnset < 0.0 || timelineStart - lastOnset > 0.12 || timelineStart < lastOnset))
-                    {
-                        const int slot = onsetWrite.load();
-                        onsetRing[(size_t)(slot % onsetRingSize)].store(timelineStart);
-                        onsetWrite.store(slot + 1);
-                        lastOnset = timelineStart;
-                    }
-                    onsetEnergy = energy;
-                }
-            }
+            if (std::isfinite(timelineStart)) transportSeconds.store(timelineStart);
         }
 
     // Hosts mark their accelerated bounce path as non-realtime. Once armed,

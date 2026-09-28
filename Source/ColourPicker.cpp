@@ -83,6 +83,7 @@ void ColourPickerOverlay::write(const juce::String& id, float newValue)
     if (id.isEmpty()) return;
     if (auto* parameter = parameters.getParameter(id))
         parameter->setValueNotifyingHost(parameter->convertTo0to1(newValue));
+    if (onWrite) onWrite(id, newValue);
 }
 
 void ColourPickerOverlay::gesture(bool begin)

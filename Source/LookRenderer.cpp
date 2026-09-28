@@ -120,6 +120,9 @@ struct LookFrame
     int letterboxPixels = 0;
     float sinShake = 0.0f, cosShake = 0.0f, chromaticOffset = 0.0f, scanPow = 1.0f, noiseMix = 0.0f;
     float noiseCell = 1.0f, bassMul = 1.0f, finalMul = 1.0f;
+    // +1 when the lyric is lighter than the background, -1 when darker (see
+    // the RGB split in shadeCrt), fading through 0 where the two are close.
+    float splitSign = 1.0f;
     bool needChromatic = false, needScanlines = false, needNoise = false, needStatic = false;
     float noiseJump[4] {}, staticJump[4] {}, grainJump[2] {};
     float signal = 0.0f;
@@ -600,6 +603,11 @@ void LookFrame::prepareShading()
     needCamZoom = std::abs(params.cameraZoom - 1.0f) > 0.01f;
 
     palette.emplace(params.textHue, params.textSaturation, effects);
+    {
+        float span = 0.0f;
+        for (size_t k = 0; k < 3; ++k) span += palette->foreground[k] - palette->background[k];
+        splitSign = juce::jlimit(-1.0f, 1.0f, span / 0.3f);
+    }
     const float prismAngle = juce::degreesToRadians(effects.prismAngle);
     prismX = std::cos(prismAngle) * effects.prismAmount * 0.045f;
     prismY = std::sin(prismAngle) * effects.prismAmount * 0.045f;
@@ -733,6 +741,20 @@ Rgb LookFrame::shadeCrt(float u, float v, int px, int py) const
         textRgb.sampleBilinearR(warpedU + chromaticOffset + prismX, warpedV + prismY, tr);
         textRgb.sampleBilinearG(warpedU, warpedV, tg);
         textRgb.sampleBilinearB(warpedU - chromaticOffset - prismX, warpedV - prismY, tb);
+        if (splitSign < 0.999f)
+        {
+            // Coverage maps channel by channel onto the palette, so on a
+            // background lighter than the lyric a red fringe would come out
+            // cyan and a blue one yellow. Mirror the split's colour around
+            // its brightness so the fringes keep the hues they have on dark.
+            float cr, cb;
+            textRgb.sampleBilinearR(warpedU, warpedV, cr);
+            textRgb.sampleBilinearB(warpedU, warpedV, cb);
+            const float dr = tr - cr, db = tb - cb, mean = (dr + db) / 3.0f;
+            tr = cr + mean + (dr - mean) * splitSign;
+            tg += mean + (0.0f - mean) * splitSign;
+            tb = cb + mean + (db - mean) * splitSign;
+        }
     }
     else
     {

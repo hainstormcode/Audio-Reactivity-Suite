@@ -26,9 +26,10 @@ public:
     }
 };
 
-// A text field that only takes keyboard focus when clicked: moving around the
-// editor never lands in it (and highlights it) on its own.
-class ClickToFocusEditor : public juce::TextEditor
+// A text field (with Cmd-Backspace) that only takes keyboard focus when
+// clicked: moving around the editor never lands in it (and highlights it)
+// on its own.
+class ClickToFocusEditor : public LyricTextEditor
 {
 public:
     ClickToFocusEditor() { setWantsKeyboardFocus(false); }
@@ -36,11 +37,11 @@ public:
     {
         setWantsKeyboardFocus(true);
         grabKeyboardFocus();
-        juce::TextEditor::mouseDown(e);
+        LyricTextEditor::mouseDown(e);
     }
     void focusLost(FocusChangeType cause) override
     {
-        juce::TextEditor::focusLost(cause);
+        LyricTextEditor::focusLost(cause);
         setWantsKeyboardFocus(false);
     }
 };
@@ -110,6 +111,9 @@ public:
     std::function<void()> onHeightChanged;   // Same page, different height.
     std::function<void()> onDifferentPerSection;
     std::function<void(const juce::String&)> onNotice;
+    // Every value the user sets here, for the entered snapshot (see
+    // LyricVSTAudioProcessor::setLayerValue).
+    std::function<void(const juce::String& id, float value)> onEdit;
     // Search (the field lives in the toolbar): the look stack lists matching
     // pages and controls; choosing one clears the search.
     void setSearchText(const juce::String& text);

@@ -66,12 +66,11 @@ public:
 struct PreviewOverride
 {
     int soloPage = -1;    // LookPage index, or -1.
-    int hiddenPage = -1;  // LookPage index, or -1.
     bool operator==(const PreviewOverride&) const = default;
 };
 
 // The Design panel: the look stack. Its home page lists every stage of the
-// look in render order (Quick, Words, Colour, Medium, Artwork, Light, Lens,
+// look in render order (Quick, Words, Colour, Medium, Visualizers, Light, Lens,
 // Scene & frame, Movement) with the pages in each; a page holds that part's
 // controls. Controls explain themselves when they currently do nothing, and
 // every control has a right-click menu (reset, pulse on beat, follow a band).
@@ -114,7 +113,6 @@ public:
 
     PreviewOverride getPreviewOverride() const;
     // Before/after: while held, the preview hides the open page's effect.
-    void setComparing(bool held);
 
     // Value shown for a control (the look being edited).
     float valueOf(const juce::String& id) const;
@@ -158,7 +156,6 @@ private:
     ClickToFocusEditor search;
     int stackScroll = 0; // Where the look stack was scrolled, restored by Back.
     juce::TextButton randomiseButton { "Randomise" }, varyButton { "Vary" };
-    juce::TextButton compareButton { "Before / after" };
     // Colour grade: load or clear the project's .cube LUT.
     juce::TextButton lutButton { "Load .cube LUT..." }, lutClearButton { "Clear" };
     juce::String lutName;
@@ -169,7 +166,6 @@ private:
     void applyPalette(const struct PaletteTools::Palette& palette, const juce::String& what);
     void chooseImagePalette();
     int soloPage = -1;
-    bool comparing = false;
     juce::Random random;
 
     juce::String highlightedControl;
@@ -212,7 +208,7 @@ private:
     static constexpr int stackRowHeight = 46;
     static constexpr int resultHeight = 34;
     static constexpr int backRowHeight = 34;
-    static constexpr int descriptionHeight = 46;
+    static constexpr int descriptionHeight = 24;
     static constexpr int paletteHeight = 32;
     static constexpr int sectionHeight = 24;
     static constexpr int rowHeight = 40;

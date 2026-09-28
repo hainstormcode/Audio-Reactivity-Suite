@@ -94,6 +94,4 @@ std::vector<float> spectrum(const AudioVisualFrame& frame, int fftOrder, float s
 // and the highest peak of the last 1.5 s.
 struct ChannelLevels { float peak = -120.0f, hold = -120.0f; };
 ChannelLevels levels(const AudioVisualFrame& frame, bool right);
-// Correlation of left and right over the most recent samples (-1..1; 1 mono).
-float correlation(const AudioVisualFrame& frame, int samples = 4096);
 }

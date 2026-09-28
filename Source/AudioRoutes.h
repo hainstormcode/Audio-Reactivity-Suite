@@ -67,10 +67,9 @@ inline std::vector<AudioRoute> activeAudioRoutes(const std::function<float(const
         if (value(amount) > 0.0f && !bypassed(bypass)) add(name, 1, 1, 1, amount, false);
     };
     show("vm_amount", "byp_meter", "Level meters");
-    show("lu_amount", "byp_loud", "Loudness sun");
+    show("lu_amount", "byp_loud", "Loudness sun / moon");
     show("sk_amount", "byp_loud", "Loudness skyline");
     show("au_amount", "byp_loud", "Aurora");
-    show("sl_amount", "byp_loud", "Stage lights");
     show("sp_amount", "byp_spec", "Spectrum");
     show("st_amount", "byp_stereo", "Stereometer");
     return routes;

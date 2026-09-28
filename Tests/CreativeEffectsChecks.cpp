@@ -1479,7 +1479,7 @@ void checkAudioVisualization()
     const auto plain = render(look);
     for (auto member : { &CreativeEffects::scAmount, &CreativeEffects::wfAmount, &CreativeEffects::luAmount,
                          &CreativeEffects::vmAmount, &CreativeEffects::spAmount,
-                         &CreativeEffects::skAmount, &CreativeEffects::auAmount, &CreativeEffects::slAmount,
+                         &CreativeEffects::skAmount, &CreativeEffects::auAmount,
                          &CreativeEffects::stAmount })
     {
         auto shown = look;
@@ -1514,18 +1514,9 @@ void checkAudioVisualization()
         require(differentPixels(plain, render(meters)) > 100, "every level meter style draws");
     }
 
-    // Meters: a stereo sine at -20 dBFS peak reads -20 dB peak; the same signal is fully correlated, an inverted copy anti-correlated.
+    // Meters: a stereo sine at -20 dBFS peak reads -20 dB peak.
     const auto left = AudioVisual::levels(*frame, false), right = AudioVisual::levels(*frame, true);
     require(std::abs(left.peak + 20.0f) < 0.5f && std::abs(right.hold + 20.0f) < 0.5f, "peak meters read dBFS");
-    require(AudioVisual::correlation(*frame) > 0.99f, "identical channels are fully correlated");
-    {
-        AudioVisualFeed inverted;
-        inverted.prepare(48000.0);
-        std::vector<float> negative(sine.size());
-        for (size_t i = 0; i < sine.size(); ++i) negative[i] = -sine[i];
-        inverted.process(sine.data(), negative.data(), (int)sine.size());
-        require(AudioVisual::correlation(*inverted.snapshot()) < -0.99f, "inverted channels are anti-correlated");
-    }
     // Spectrum: the 1 kHz sine peaks at 1 kHz, at its level, for every FFT size.
     for (const int order : { 10, 11, 12 })
     {
@@ -1539,6 +1530,61 @@ void checkAudioVisualization()
     auto noAudio = look; noAudio.effects.scAmount = 1.0f;
     context.audio = nullptr;
     require(differentPixels(plain, render(noAudio)) == 0, "visualizations need audio and are otherwise invisible");
+    context.audio = frame;
+    {
+        // Loudness art is weighted towards loud audio: a song around -12 LUFS
+        // (at the default -14 target) leaves the skyline room to grow, so
+        // -6 LUFS still looks different (both used to be at full height).
+        const auto feedAt = [&](float peak)
+        {
+            AudioVisualFeed loud;
+            loud.prepare(48000.0);
+            std::vector<float> tone(sine.size());
+            for (size_t i = 0; i < tone.size(); ++i) tone[i] = sine[i] / 0.1f * peak;
+            loud.process(tone.data(), tone.data(), (int)tone.size());
+            return loud.snapshot();
+        };
+        auto city = cleanParams();
+        city.effects.skAmount = 1.0f;
+        city.effects.skWindows = 0.0f;
+        const auto skyline = [&](const std::shared_ptr<const AudioVisualFrame>& audio)
+        {
+            auto withAudio = context;
+            withAudio.audio = audio;
+            juce::Image image(juce::Image::ARGB, 320, 180, true);
+            juce::Graphics g(image);
+            FrameRenderer::render(g, 320, 180, 1.0, "", city, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, withAudio);
+            return image;
+        };
+        require(differentPixels(skyline(feedAt(0.251f)), skyline(feedAt(0.501f))) > 1000,
+                "The skyline still grows past -12 LUFS");
+    }
+    {
+        // Sun turns into moon; the stereometer's labels toggle; the spectrum
+        // at +100% sits on the bottom edge; the RGB split reaches the visualizers.
+        auto sun = look; sun.effects.luAmount = 1.0f;
+        auto moon = sun; moon.effects.luStyle = 1.0f;
+        require(differentPixels(render(sun), render(moon)) > 100, "Style turns the sun into the moon");
+        auto meter = look; meter.effects.stAmount = 1.0f; meter.effects.stSize = 0.5f;
+        auto unlabelled = meter; unlabelled.effects.stLabels = 0.0f;
+        require(differentPixels(render(meter), render(unlabelled)) > 5, "the stereometer's L / R labels toggle");
+        auto big = meter; big.effects.stSize = 1.0f;
+        require(differentPixels(render(meter), render(big)) > 200, "the stereometer grows far larger");
+        auto spec = cleanParams(); spec.effects.spAmount = 1.0f; spec.effects.spY = 1.0f;
+        const auto bottom = render(spec);
+        auto noSpec = spec; noSpec.effects.spAmount = 0.0f;
+        const auto without = render(noSpec);
+        int onBottom = 0;
+        for (int x = 0; x < 320; ++x) onBottom += bottom.getPixelAt(x, 179) != without.getPixelAt(x, 179) ? 1 : 0;
+        require(onBottom > 100, "Spectrum at +100% touches the bottom of the frame");
+        auto split = spec; split.chromatic = 0.8f; split.effects.bypCrt = 0.0f;
+        int fringe = 0;
+        const auto splitImage = render(split);
+        for (int y = 100; y < 180; ++y)
+            for (int x = 0; x < 320; ++x)
+                fringe += splitImage.getPixelAt(x, y) != bottom.getPixelAt(x, y) ? 1 : 0;
+        require(fringe > 100, "the RGB split reaches the visualizers");
+    }
 }
 
 int main(int argc, char* argv[])

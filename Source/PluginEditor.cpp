@@ -1460,13 +1460,11 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).previewCard.withHeight(cardHeaderHeight));
         }
     }
-    {
-        // Hold backslash for before/after on the open Design page.
-        auto* focused = juce::Component::getCurrentlyFocusedComponent();
-        const bool typing = dynamic_cast<juce::TextEditor*>(focused) != nullptr;
-        const bool held = !typing && juce::KeyPress::isKeyCurrentlyDown('\\');
-        if (held != comparingKeyHeld) comparingKeyHeld = held;
-    }
+
+    // Playback starting leaves a temporarily entered snapshot: the snapshot
+    // nearest Blend is entered, as when Blend moves.
+    if (isPlaying && !transportPlaying && processor.getBlendBank()->activeSlot != processor.getHomeSnapshot())
+        processor.enterBlendSlot(processor.getHomeSnapshot());
 
     if (timingModeActive && hasTransportPosition)
     {
@@ -1676,7 +1674,9 @@ void LyricVSTAudioProcessorEditor::wireParameters()
 
 void LyricVSTAudioProcessorEditor::updateLook()
 {
-    auto look = processor.getPreviewLook();
+    // While the DAW plays, the preview always shows the blend (never a
+    // snapshot entered away from Blend on its own).
+    auto look = transportPlaying ? processor.getCurrentLook() : processor.getPreviewLook();
     // Auto quality: any change to the look while stopped is an interaction.
     // Only edits count: Blend moving between snapshots (and entering one)
     // keeps the chosen quality.
@@ -1706,18 +1706,11 @@ void LyricVSTAudioProcessorEditor::updateLook()
             return;
         }
     }
-    // Preview-only views from the look stack: solo an effect, or hold
-    // Before / after (or the backslash key) to hide the open page.
+    // Preview-only view from the look stack: solo an effect.
     auto view = inspector.getPreviewOverride();
-    if (comparingKeyHeld && view.hiddenPage < 0 && inspector.getPageId() != DesignPanel::stackPageId)
-        view.hiddenPage = inspector.getPageId() - 1;
-    if (view.soloPage >= 0 || view.hiddenPage >= 0)
+    if (view.soloPage >= 0)
     {
-        const auto adjust = [&view](LookParams& params)
-        {
-            if (view.soloPage >= 0) LookAdvice::soloPage(params, (LookPage)view.soloPage);
-            if (view.hiddenPage >= 0) LookAdvice::withoutPage(params, (LookPage)view.hiddenPage);
-        };
+        const auto adjust = [&view](LookParams& params) { LookAdvice::soloPage(params, (LookPage)view.soloPage); };
         adjust(look);
         if (look.blendBank != nullptr)
         {
@@ -1984,7 +1977,7 @@ void LyricVSTAudioProcessorEditor::startTour()
           "LOAD shows how heavy the look is, and Auto drafts the preview while you drag.",
           region(1), {} },
         { "4. The look stack",
-          "Design lists every part of a look in the order it is built: Words, Colour, Medium, Artwork, Light, Lens, Scene & "
+          "Design lists every part of a look in the order it is built: Words, Colour, Medium, Visualizers, Light, Lens, Scene & "
           "frame, then Movement. A lit dot means that effect is on; click it to bypass, Alt-click to solo. Search finds any control.",
           region(2), showDesign(DesignPanel::stackPageId) },
         { "Words",

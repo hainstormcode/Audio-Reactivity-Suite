@@ -143,6 +143,8 @@ struct LookFrame
 private:
     void drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric);
     Rgb shadeCrt(float u, float v, int px, int py) const;
+    // A light layer sampled with the RGB split (and prism), as the lyric is.
+    void sampleSplit(const FloatRgb& layer, float u, float v, float& r, float& g, float& b) const;
     MaterialColour materialAt(float mu, float mv, float pu, float pv, MaterialColour crt,
                               MaterialColour& paperBase) const;
     void applyTubeSignal(Rgb& c, float tubeU, float tubeV, const MaterialColour& paperBase) const;
@@ -722,6 +724,32 @@ float LookFrame::lightLeakMask(float lu, float lv) const
 // The CRT surface at a camera-space point, as light coverage (0 background,
 // 1 foreground): shadow, lyric, visualizations, echoes, scanlines, glow,
 // bloom, vines, noise, static, backdrop, tint, light leak and grain.
+void LookFrame::sampleSplit(const FloatRgb& layer, float u, float v, float& r, float& g, float& b) const
+{
+    if (!needChromatic)
+    {
+        layer.sampleBilinear(u, v, r, g, b);
+        return;
+    }
+    layer.sampleBilinearR(u + chromaticOffset + prismX, v + prismY, r);
+    layer.sampleBilinearG(u, v, g);
+    layer.sampleBilinearB(u - chromaticOffset - prismX, v - prismY, b);
+    if (splitSign < 0.999f)
+    {
+        // Coverage maps channel by channel onto the palette, so on a
+        // background lighter than the lyric a red fringe would come out
+        // cyan and a blue one yellow. Mirror the split's colour around
+        // its brightness so the fringes keep the hues they have on dark.
+        float cr, cb;
+        layer.sampleBilinearR(u, v, cr);
+        layer.sampleBilinearB(u, v, cb);
+        const float dr = r - cr, db = b - cb, mean = (dr + db) / 3.0f;
+        r = cr + mean + (dr - mean) * splitSign;
+        g += mean + (0.0f - mean) * splitSign;
+        b = cb + mean + (db - mean) * splitSign;
+    }
+}
+
 Rgb LookFrame::shadeCrt(float u, float v, int px, int py) const
 {
     const auto& effects = params.effects;
@@ -742,37 +770,14 @@ Rgb LookFrame::shadeCrt(float u, float v, int px, int py) const
 
     // The lyric, added on top of the shadow.
     float tr, tg, tb;
-    if (needChromatic)
-    {
-        textRgb.sampleBilinearR(warpedU + chromaticOffset + prismX, warpedV + prismY, tr);
-        textRgb.sampleBilinearG(warpedU, warpedV, tg);
-        textRgb.sampleBilinearB(warpedU - chromaticOffset - prismX, warpedV - prismY, tb);
-        if (splitSign < 0.999f)
-        {
-            // Coverage maps channel by channel onto the palette, so on a
-            // background lighter than the lyric a red fringe would come out
-            // cyan and a blue one yellow. Mirror the split's colour around
-            // its brightness so the fringes keep the hues they have on dark.
-            float cr, cb;
-            textRgb.sampleBilinearR(warpedU, warpedV, cr);
-            textRgb.sampleBilinearB(warpedU, warpedV, cb);
-            const float dr = tr - cr, db = tb - cb, mean = (dr + db) / 3.0f;
-            tr = cr + mean + (dr - mean) * splitSign;
-            tg += mean + (0.0f - mean) * splitSign;
-            tb = cb + mean + (db - mean) * splitSign;
-        }
-    }
-    else
-    {
-        textRgb.sampleBilinear(warpedU, warpedV, tr, tg, tb);
-    }
+    sampleSplit(textRgb, warpedU, warpedV, tr, tg, tb);
     c.r += tr;
     c.g += tg;
     c.b += tb;
     if (vizRgb.w > 0)
     {
         float vr, vg, vb;
-        vizRgb.sampleBilinear(warpedU, warpedV, vr, vg, vb);
+        sampleSplit(vizRgb, warpedU, warpedV, vr, vg, vb);
         float keep = 1.0f;
         if (vizKeepOut.w > 0)
         {
@@ -893,7 +898,7 @@ Rgb LookFrame::shadeCrt(float u, float v, int px, int py) const
     {
         const float fu = (float)px / (float)juce::jmax(1, width - 1), fv = (float)py / (float)juce::jmax(1, height - 1);
         float orr, og, ob;
-        overlayRgb.sampleBilinear(fu, fv, orr, og, ob);
+        sampleSplit(overlayRgb, fu, fv, orr, og, ob);
         float keep = 1.0f;
         if (vizKeepOut.w > 0)
         {

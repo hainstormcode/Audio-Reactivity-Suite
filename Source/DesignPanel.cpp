@@ -286,7 +286,7 @@ DesignPanel::DesignPanel()
     search.onEscapeKey = [this] { search.clear(); rebuildResults(); updateVisibility(); resized(); if (onHeightChanged) onHeightChanged(); };
     addChildComponent(search);
 
-    for (auto* button : { &randomiseButton, &varyButton, &compareButton })
+    for (auto* button : { &randomiseButton, &varyButton })
     {
         button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
         button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
@@ -296,8 +296,6 @@ DesignPanel::DesignPanel()
     randomiseButton.onClick = [this] { randomise(); };
     varyButton.setTooltip("Nudge the look a little: the same idea, slightly different");
     varyButton.onClick = [this] { vary(); };
-    compareButton.setTooltip("Hold to see the look without this page (hold the \\\\ key anywhere for the same)");
-    compareButton.onStateChange = [this] { setComparing(compareButton.isDown()); };
 
     fromImageButton.setTooltip("Take the background and word colours from a picture, such as the cover art; the words are kept readable");
     fromImageButton.onClick = [this] { chooseImagePalette(); };
@@ -689,7 +687,6 @@ void DesignPanel::showPage(int id)
     currentPage = id == stackPageId ? stackPageId : juce::jlimit(1, (int)LookPage::repetition + 1, id);
     if (!onStack())
         backButton->pageName = pageInfo(page()).name;
-    comparing = false;
     updateVisibility();
     setSize(getWidth(), getContentHeight());
     resized();
@@ -714,7 +711,6 @@ void DesignPanel::updateVisibility()
     for (auto& row : stackRows) row->setVisible(onStack() && !searching);
     for (auto& result : results) result->setVisible(searching);
     backButton->setVisible(!onStack());
-    compareButton.setVisible(!onStack() && page() != LookPage::type && page() != LookPage::colour);
     audioRoutes->setVisible(!onStack() && page() == LookPage::audio);
     fromImageButton.setVisible(!onStack() && page() == LookPage::colour);
     lutButton.setVisible(!onStack() && page() == LookPage::grade);
@@ -880,11 +876,6 @@ void DesignPanel::resized()
     layout.stackRow = [](StackRow& row, juce::Rectangle<int> r) { row.setBounds(r); };
     layout.header = [this](juce::Rectangle<int> r)
     {
-        if (compareButton.isVisible())
-        {
-            compareButton.setBounds(r.removeFromRight(98).reduced(0, 5));
-            r.removeFromRight(4);
-        }
         backButton->setBounds(r);
     };
     layout.routes = [this](juce::Rectangle<int> r) { audioRoutes->setBounds(r); };
@@ -919,9 +910,6 @@ void DesignPanel::paint(juce::Graphics& g)
         g.setColour(LyricTheme::muted);
         g.setFont(juce::FontOptions(11.0f));
         g.drawFittedText(juce::String(info.blurb) + ".", r.removeFromTop(16), juce::Justification::centredLeft, 1, 0.9f);
-        g.setColour(LyricTheme::accent.withAlpha(0.85f));
-        g.setFont(juce::FontOptions(10.5f));
-        g.drawFittedText(info.tryThis, r, juce::Justification::topLeft, 2, 0.9f);
     };
     layout.control = [&g, this](ControlRow& row, juce::Rectangle<int> r, const juce::String& section)
     {
@@ -1160,19 +1148,13 @@ void DesignPanel::vary()
     if (onNotice) onNotice("Varied " + juce::String(changedCount) + " controls a little");
 }
 
-// --- Solo and before/after ----------------------------------------------------------------------
+// --- Solo ------------------------------------------------------------------------------------------
 
 PreviewOverride DesignPanel::getPreviewOverride() const
 {
     PreviewOverride result;
     result.soloPage = soloPage;
-    if (comparing && !onStack()) result.hiddenPage = (int)page();
     return result;
-}
-
-void DesignPanel::setComparing(bool held)
-{
-    comparing = held;
 }
 
 // --- Reveal ---------------------------------------------------------------------------------------

@@ -190,7 +190,7 @@ bool active(const CreativeEffects& e, Layer layer)
 {
     const bool tube = e.scAmount > 0.0f || e.wfAmount > 0.0f || e.luAmount > 0.0f;
     const bool overlay = e.vmAmount > 0.0f || e.spAmount > 0.0f || e.stAmount > 0.0f
-                      || e.skAmount > 0.0f || e.auAmount > 0.0f || e.slAmount > 0.0f;
+                      || e.skAmount > 0.0f || e.auAmount > 0.0f;
     return layer == Layer::tube ? tube : layer == Layer::overlay ? overlay : tube || overlay;
 }
 
@@ -213,19 +213,6 @@ ChannelLevels levels(const AudioVisualFrame& frame, bool right)
         if (age <= 1.5f) result.hold = juce::jmax(result.hold, peak);
     }
     return result;
-}
-
-float correlation(const AudioVisualFrame& frame, int samples)
-{
-    const int available = (int)juce::jmin(frame.left.size(), frame.right.size());
-    double lr = 0.0, ll = 0.0, rr = 0.0;
-    for (int i = juce::jmax(0, available - samples); i < available; ++i)
-    {
-        const double l = frame.left[(size_t)i], r = frame.right[(size_t)i];
-        lr += l * r; ll += l * l; rr += r * r;
-    }
-    if (ll < 1.0e-9 || rr < 1.0e-9) return 1.0f; // Silence (or one channel): reads as mono.
-    return (float)juce::jlimit(-1.0, 1.0, lr / std::sqrt(ll * rr));
 }
 
 std::vector<float> spectrum(const AudioVisualFrame& frame, int fftOrder, float smoothing, float tilt, int points)
@@ -496,14 +483,15 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     const auto level = [](float lufs) { return juce::jlimit(0.0f, 1.0f, (lufs + 60.0f) / 60.0f); };
     const float momentary = level(f.momentary), shortTerm = level(f.shortTerm), target = level(e.luTarget);
     const float excess = juce::jmax(0.0f, f.momentary - e.luTarget); // LU above the target
+    // Style turns the sun into the moon: one fades out as the other fades in.
     const float sun = alpha * e.luAmount * (1.0f - e.luStyle);
-    const float horizon = alpha * e.luAmount * e.luStyle;
+    const float moon = alpha * e.luAmount * e.luStyle;
     const auto colour = [&](float a) { return tint(e.luHue, e.luColour, a); };
+    const juce::Point<float> centre { w * 0.5f, h * 0.5f };
+    const float full = juce::jmin(w, h) * 0.45f * (0.4f + e.luSize);
+    const float radius = full * momentary;
     if (sun > 0.001f)
     {
-        const juce::Point<float> centre { w * 0.5f, h * 0.5f };
-        const float full = juce::jmin(w, h) * 0.45f * (0.4f + e.luSize);
-        const float radius = full * momentary;
         juce::ColourGradient glow(colour(sun * 0.55f), centre.x, centre.y, colour(0.0f), centre.x + radius, centre.y, true);
         g.setGradientFill(glow);
         g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
@@ -529,39 +517,66 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
                            centre.x + std::cos(a) * length, centre.y + std::sin(a) * length, 2.0f);
             }
     }
-    if (horizon > 0.001f)
+    if (moon > 0.001f && radius > 1.0f)
     {
-        const float barHeight = h * 0.012f + h * 0.03f * e.luSize;
-        const float y = h - barHeight * 3.2f;
-        g.setColour(colour(horizon * 0.25f));
-        g.fillRect(0.0f, y, w, barHeight);
-        g.setColour(colour(horizon * 0.9f));
-        g.fillRect(0.0f, y, w * momentary, barHeight);
-        g.setColour(colour(horizon * 0.6f));
-        g.fillRect(0.0f, y + barHeight * 1.4f, w * shortTerm, barHeight * 0.45f);
-        g.setColour(colour(horizon));
-        g.fillRect(w * target - 1.5f, y - barHeight * 0.6f, 3.0f, barHeight * 2.4f);
-        if (excess > 0.0f)
+        // A crescent moon: the disc minus a shadow disc offset to the lower
+        // right, with faint earthshine on the rest, a few craters and a halo
+        // that brightens past the target.
+        const float halo = moon * (0.22f + 0.4f * juce::jmin(1.0f, excess / 8.0f));
+        juce::ColourGradient glow(colour(halo), centre.x, centre.y, colour(0.0f), centre.x + radius * 1.9f, centre.y, true);
+        g.setGradientFill(glow);
+        g.fillEllipse(juce::Rectangle<float>(radius * 3.8f, radius * 3.8f).withCentre(centre));
+        g.setColour(colour(moon * 0.12f));
+        g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
+        const juce::Point<float> towards { 0.8f, 0.6f };
+        const float offset = radius * 0.62f;
+        const float half = offset * 0.5f / radius; // cos of the intersection angle
+        const float theta0 = std::acos(juce::jlimit(-1.0f, 1.0f, half));
+        const float base = std::atan2(towards.y, towards.x);
+        const juce::Point<float> shadowCentre = centre + towards * offset;
+        juce::Path crescent;
+        constexpr int steps = 48;
+        for (int k = 0; k <= steps; ++k)
         {
-            g.setColour(colour(horizon * juce::jmin(1.0f, excess / 6.0f)));
-            g.fillRect(w * target, y - barHeight * 0.3f, w * (momentary - target), barHeight * 1.6f);
+            // The lit edge: the far side of the disc.
+            const float a = base + theta0 + (juce::MathConstants<float>::twoPi - 2.0f * theta0) * (float)k / steps;
+            const auto p = centre + juce::Point<float>(std::cos(a), std::sin(a)) * radius;
+            if (k == 0) crescent.startNewSubPath(p); else crescent.lineTo(p);
         }
-    }
-    if (e.luReadout >= 0.5f && e.luAmount > 0.0f)
-    {
-        const auto number = [](float lufs) { return lufs <= -69.9f ? juce::String("-inf") : juce::String(lufs, 1); };
-        g.setColour(colour(alpha * e.luAmount));
-        g.setFont(juce::FontOptions(h * 0.034f, juce::Font::bold));
-        g.drawText("M " + number(f.momentary) + "   S " + number(f.shortTerm) + "   I " + number(f.integrated) + "  LUFS",
-                   juce::Rectangle<float>(w * 0.04f, h * 0.05f, w * 0.92f, h * 0.06f), juce::Justification::topLeft, false);
+        for (int k = 0; k <= steps; ++k)
+        {
+            // The terminator: the shadow disc's edge facing the centre.
+            const float a = base + juce::MathConstants<float>::pi + theta0 - 2.0f * theta0 * (float)k / steps;
+            crescent.lineTo(shadowCentre + juce::Point<float>(std::cos(a), std::sin(a)) * radius);
+        }
+        crescent.closeSubPath();
+        juce::ColourGradient body(colour(moon * 0.95f), centre.x - radius * 0.6f, centre.y - radius * 0.5f,
+                                  colour(moon * 0.55f), centre.x + radius * 0.3f, centre.y + radius * 0.4f, false);
+        g.setGradientFill(body);
+        g.fillPath(crescent);
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.reduceClipRegion(crescent);
+            g.setColour(colour(moon * 0.22f));
+            const float craters[][3] { { -0.55f, -0.2f, 0.16f }, { -0.3f, 0.35f, 0.1f }, { -0.7f, 0.25f, 0.08f }, { -0.2f, -0.6f, 0.07f } };
+            for (const auto& c : craters)
+                g.fillEllipse(juce::Rectangle<float>(radius * c[2] * 2.0f, radius * c[2] * 2.0f)
+                                  .withCentre(centre + juce::Point<float>(c[0], c[1]) * radius));
+        }
+        g.setColour(colour(moon * 0.35f));
+        g.drawEllipse(juce::Rectangle<float>(full * shortTerm * 2.0f, full * shortTerm * 2.0f).withCentre(centre), 1.0f);
     }
 }
 
 
-// 0-1 for a loudness in LUFS: 0 at 30 LU below the target, 1 at the target.
+// 0-1 for a loudness in LUFS, weighted towards loud audio: 0 at 20 LU
+// below the target, rising slowly, and only 1 at 8 LU above it. A song
+// mastered near the target (-12 LUFS at a -14 target) sits around the
+// middle, so its loudest moments still stand out.
 float loudnessLevel(float lufs, float target)
 {
-    return juce::jlimit(0.0f, 1.0f, (lufs - (target - 30.0f)) / 30.0f);
+    const float linear = juce::jlimit(0.0f, 1.0f, (lufs - (target - 20.0f)) / 28.0f);
+    return std::pow(linear, 2.2f);
 }
 
 // The colour for this song so far: quiet to loud by integrated loudness
@@ -696,7 +711,7 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
         if (e.skWindows >= 0.5f)
         {
             const float cell = juce::jmax(2.5f, body.getWidth() * 0.16f);
-            const float share = moment * moment * (0.35f + 0.65f * level) + (lufs > e.luTarget ? 0.2f : 0.0f);
+            const float share = moment * moment * (0.3f + 0.6f * level) + (lufs > e.luTarget + 6.0f ? 0.15f : 0.0f);
             int index = 0;
             for (float y = body.getY() + cell * 1.2f; y < body.getBottom() - cell * 1.5f; y += cell * 1.7f)
                 for (float x = body.getX() + cell * 0.7f; x < body.getRight() - cell; x += cell * 1.6f, ++index)
@@ -763,165 +778,14 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
     }
 }
 
-// Band levels for this moment (0-1): bass, mids and treble, from the last
-// 50 ms of the waveform columns.
-std::array<float, 3> bandLevels(const AudioVisualFrame& f)
-{
-    std::array<double, 3> energy {};
-    const int count = (int)f.columns.size();
-    int used = 0;
-    for (int k = juce::jmax(0, count - 5); k < count; ++k, ++used)
-    {
-        const auto& column = f.columns[(size_t)k];
-        energy[0] += column.low * column.low;
-        energy[1] += column.mid * column.mid;
-        energy[2] += column.high * column.high;
-    }
-    std::array<float, 3> result {};
-    for (int b = 0; b < 3; ++b)
-    {
-        const double rms = used > 0 ? std::sqrt(energy[(size_t)b] / used) : 0.0;
-        const float db = rms > 1.0e-7 ? 20.0f * (float)std::log10(rms) : -140.0f;
-        result[(size_t)b] = juce::jlimit(0.0f, 1.0f, (db + 50.0f) / 40.0f); // -50 dBFS .. -10 dBFS
-    }
-    return result;
-}
-
-void drawStageLights(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
-                     double time)
-{
-    // A lit stage: haze along the edges, fixtures with soft layered glows,
-    // volumetric beams with drifting dust, flares and glints. The bass swells
-    // the floor wash and the halos, the mids drive the beams, the treble
-    // sparkles.
-    const float moment = loudnessLevel(f.momentary, e.luTarget);
-    const auto bands = bandLevels(f);
-    const float bass = bands[0], mids = bands[1], treble = bands[2];
-    const float a = alpha * e.slAmount;
-    if (a <= 0.002f) return;
-    const auto primary = hued(e.slPrimaryHue, 1.0f, 0.85f), secondary = hued(e.slSecondaryHue, 1.0f, 0.85f);
-    const float unit = juce::jmin(w, h);
-    const float reach = unit * (0.08f + 0.3f * e.slReach);
-    const float t = (float)time;
-    const auto glow = [&](juce::Colour colour, juce::Point<float> centre, float radius, float strength)
-    {
-        if (strength <= 0.002f || radius <= 0.5f) return;
-        juce::ColourGradient gradient(colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength)), centre,
-                                      colour.withAlpha(0.0f), centre.translated(radius, 0.0f), true);
-        gradient.addColour(0.35, colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength * 0.45f)));
-        g.setGradientFill(gradient);
-        g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
-    };
-    const auto washEdge = [&](juce::Colour colour, juce::Point<float> from, juce::Point<float> to, juce::Rectangle<float> area,
-                              float strength)
-    {
-        juce::ColourGradient gradient(colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength)), from, colour.withAlpha(0.0f), to, false);
-        gradient.addColour(0.3, colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength * 0.4f)));
-        g.setGradientFill(gradient);
-        g.fillRect(area);
-    };
-    // Haze: the floor breathes with the bass, the rig with the mids, the
-    // wings with the treble.
-    const float floorWash = a * (0.1f + 0.5f * bass * bass);
-    washEdge(primary, { 0.0f, h }, { 0.0f, h - reach * (1.0f + bass) }, { 0.0f, h - reach * 2.0f, w, reach * 2.0f }, floorWash);
-    washEdge(primary.interpolatedWith(secondary, 0.3f), { 0.0f, 0.0f }, { 0.0f, reach * (0.8f + 0.6f * mids) },
-             { 0.0f, 0.0f, w, reach * 1.4f }, a * (0.08f + 0.35f * mids));
-    washEdge(secondary, { 0.0f, 0.0f }, { reach * (0.6f + treble), 0.0f }, { 0.0f, 0.0f, reach * 1.6f, h }, a * (0.06f + 0.35f * treble));
-    washEdge(secondary, { w, 0.0f }, { w - reach * (0.6f + treble), 0.0f }, { w - reach * 1.6f, 0.0f, reach * 1.6f, h },
-             a * (0.06f + 0.35f * treble));
-
-    struct Fixture { juce::Point<float> at; juce::Point<float> aim; juce::Colour colour; float drive; int id; };
-    std::vector<Fixture> fixtures;
-    constexpr int perRow = 7;
-    for (int i = 0; i < perRow; ++i)
-    {
-        const float x = w * ((float)i + 0.5f) / (float)perRow;
-        // Top rig on the mids, floor cans on the bass.
-        fixtures.push_back({ { x, 0.0f }, { 0.0f, 1.0f }, i % 2 == 0 ? primary : secondary, mids, i });
-        fixtures.push_back({ { x, h }, { 0.0f, -1.0f }, i % 2 == 1 ? primary : secondary, bass, 100 + i });
-    }
-    for (int i = 0; i < 3; ++i)
-    {
-        const float y = h * ((float)i + 0.5f) / 3.0f;
-        // Side washes on the treble.
-        fixtures.push_back({ { 0.0f, y }, { 1.0f, 0.0f }, secondary, treble, 200 + i });
-        fixtures.push_back({ { w, y }, { -1.0f, 0.0f }, secondary, treble, 300 + i });
-    }
-    for (const auto& fixture : fixtures)
-    {
-        const float phase = MaterialMath::hash(fixture.id, 3) * 6.28f;
-        const float chase = 0.75f + 0.25f * std::sin(t * (1.5f + 2.5f * mids) + phase);
-        const float intensity = (0.15f + 0.85f * fixture.drive) * (0.5f + 0.5f * moment) * chase;
-        const float strength = a * intensity;
-        if (e.slBeams >= 0.5f && fixture.id < 200)
-        {
-            // Volumetric beam: three soft cones, sweeping with the mids.
-            const float sway = 0.45f * std::sin(t * (0.4f + 1.2f * mids) + phase);
-            const float length = h * (0.2f + 0.35f * fixture.drive) * (0.6f + 0.8f * e.slReach);
-            const juce::Point<float> dir { fixture.aim.x * std::cos(sway) - fixture.aim.y * std::sin(sway),
-                                           fixture.aim.x * std::sin(sway) + fixture.aim.y * std::cos(sway) };
-            const juce::Point<float> side { -dir.y, dir.x };
-            const auto tip = fixture.at + dir * length;
-            for (const auto [spread, opacity] : { std::pair<float, float> { 0.24f, 0.07f }, { 0.14f, 0.1f }, { 0.06f, 0.16f } })
-            {
-                juce::Path beam;
-                beam.startNewSubPath(fixture.at + side * (reach * 0.05f));
-                beam.lineTo(tip + side * (length * spread));
-                beam.lineTo(tip - side * (length * spread));
-                beam.lineTo(fixture.at - side * (reach * 0.05f));
-                beam.closeSubPath();
-                juce::ColourGradient cone(fixture.colour.withAlpha(juce::jlimit(0.0f, 1.0f, strength * opacity * 2.5f)), fixture.at,
-                                          fixture.colour.withAlpha(0.0f), tip, false);
-                g.setGradientFill(cone);
-                g.fillPath(beam);
-            }
-            // Dust drifting through the beam, twinkling with the treble.
-            for (int speck = 0; speck < 10; ++speck)
-            {
-                const float along = std::fmod(MaterialMath::hash(fixture.id * 31 + speck, 7) + t * 0.05f * (1.0f + speck % 3), 1.0f);
-                const float across = (MaterialMath::hash(fixture.id * 31 + speck, 11) - 0.5f) * 2.0f * along * 0.12f;
-                const auto p = fixture.at + dir * (length * along) + side * (length * across);
-                const float twinkle = 0.3f + 0.7f * treble * (0.5f + 0.5f * std::sin(t * 9.0f + speck * 2.1f + phase));
-                g.setColour(juce::Colours::white.interpolatedWith(fixture.colour, 0.4f)
-                                .withAlpha(juce::jlimit(0.0f, 1.0f, strength * twinkle * (1.0f - along) * 0.8f)));
-                const float size = 1.0f + unit * 0.002f;
-                g.fillEllipse(p.x - size * 0.5f, p.y - size * 0.5f, size, size);
-            }
-        }
-        // Layered halo: wide haze, coloured glow, then a white-hot core.
-        const float halo = reach * (0.7f + 0.6f * bass);
-        glow(fixture.colour, fixture.at, halo, strength * 0.35f);
-        glow(fixture.colour, fixture.at, halo * 0.45f, strength * 0.7f);
-        glow(juce::Colours::white.interpolatedWith(fixture.colour, 0.25f), fixture.at, halo * 0.14f, strength);
-        // Flare: a horizontal streak when a fixture is driven hard.
-        if (intensity > 0.55f)
-        {
-            const float flare = (intensity - 0.55f) / 0.45f;
-            juce::ColourGradient streak(fixture.colour.withAlpha(juce::jlimit(0.0f, 1.0f, a * flare * 0.5f)), fixture.at,
-                                        fixture.colour.withAlpha(0.0f), fixture.at.translated(halo * 2.2f, 0.0f), true);
-            g.setGradientFill(streak);
-            g.fillEllipse(juce::Rectangle<float>(halo * 4.4f, juce::jmax(2.0f, halo * 0.08f)).withCentre(fixture.at));
-        }
-        // Treble glints: a four-point star that catches now and then.
-        const float glint = treble * treble * MaterialMath::hash(fixture.id + (int)std::floor(time * 18.0) * 131, 17);
-        if (glint > 0.25f)
-        {
-            const float size = reach * 0.25f * glint;
-            g.setColour(juce::Colours::white.withAlpha(juce::jlimit(0.0f, 1.0f, a * glint)));
-            juce::Path star;
-            star.addStar(fixture.at, 4, size * 0.08f, size, t);
-            g.fillPath(star);
-        }
-    }
-}
-
 void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
 {
     const float a = alpha * e.spAmount;
     const int points = juce::jlimit(96, 400, (int)(w / 3.0f));
     const auto db = spectrum(f, 10 + juce::jlimit(0, 2, (int)std::lround(e.spFft)), e.spSmooth, e.spTilt, points);
     constexpr float range = 78.0f; // dB shown, below 0 dB (a full-scale sine).
-    const float baseline = h * 0.5f + e.spY * h * 0.45f;
+    // Position +100% puts the baseline on the frame's bottom edge (-100% the top).
+    const float baseline = h * 0.5f + e.spY * h * 0.5f;
     const float height = h * 0.8f * e.spHeight;
     juce::Path line, area;
     for (int i = 0; i < points; ++i)
@@ -934,24 +798,8 @@ void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     }
     area.lineTo(w, baseline);
     area.closeSubPath();
-    if (e.spBars >= 0.5f)
-    {
-        // Rainbow bars, masked to the spectrum's shape.
-        juce::Graphics::ScopedSaveState state(g);
-        g.reduceClipRegion(area);
-        constexpr int bars = 64;
-        const float barWidth = w / bars;
-        for (int b = 0; b < bars; ++b)
-        {
-            g.setColour(hued(280.0f * (float)b / (bars - 1), a * 0.85f));
-            g.fillRect((float)b * barWidth + barWidth * 0.12f, baseline - height, barWidth * 0.76f, height);
-        }
-    }
-    else
-    {
-        g.setColour(tint(e.spHue, e.spColour, a * 0.18f));
-        g.fillPath(area);
-    }
+    g.setColour(tint(e.spHue, e.spColour, a * 0.18f));
+    g.fillPath(area);
     g.setColour(tint(e.spHue, e.spColour, a));
     g.strokePath(line, juce::PathStrokeType(1.0f + e.spWidth * h * 0.008f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
@@ -960,7 +808,8 @@ void drawStereometer(juce::Graphics& g, float w, float h, const CreativeEffects&
 {
     const float a = alpha * e.stAmount;
     const juce::Point<float> centre { w * 0.5f + e.stX * w * 0.4f, h * 0.5f + e.stY * h * 0.4f };
-    const float size = juce::jmin(w, h) * (0.12f + 0.35f * e.stSize);
+    // Up to 1.88x the frame's short side (the previous largest, 0.47x, is 25%).
+    const float size = juce::jmin(w, h) * 1.88f * e.stSize;
     const int available = (int)juce::jmin(f.left.size(), f.right.size());
     constexpr int shown = 2048;
     float peak = 0.0f;
@@ -991,11 +840,14 @@ void drawStereometer(juce::Graphics& g, float w, float h, const CreativeEffects&
     const float diagonal = polar ? radius * 0.7071f : radius * 0.5f;
     g.drawLine(origin.x, origin.y, origin.x - diagonal, origin.y - diagonal, 1.0f);
     g.drawLine(origin.x, origin.y, origin.x + diagonal, origin.y - diagonal, 1.0f);
-    g.setFont(juce::FontOptions(juce::jmax(7.0f, size * 0.07f), juce::Font::bold));
-    g.drawText("L", juce::Rectangle<float>(size * 0.1f, size * 0.08f).withCentre({ origin.x - diagonal * 1.12f, origin.y - diagonal * 1.12f }),
-               juce::Justification::centred, false);
-    g.drawText("R", juce::Rectangle<float>(size * 0.1f, size * 0.08f).withCentre({ origin.x + diagonal * 1.12f, origin.y - diagonal * 1.12f }),
-               juce::Justification::centred, false);
+    if (e.stLabels >= 0.5f)
+    {
+        g.setFont(juce::FontOptions(juce::jmax(7.0f, size * 0.07f), juce::Font::bold));
+        g.drawText("L", juce::Rectangle<float>(size * 0.1f, size * 0.08f).withCentre({ origin.x - diagonal * 1.12f, origin.y - diagonal * 1.12f }),
+                   juce::Justification::centred, false);
+        g.drawText("R", juce::Rectangle<float>(size * 0.1f, size * 0.08f).withCentre({ origin.x + diagonal * 1.12f, origin.y - diagonal * 1.12f }),
+                   juce::Justification::centred, false);
+    }
     // Sample dots: mid up, side across.
     const float dot = juce::jmax(1.0f, size * 0.006f);
     g.setColour(tint(e.stHue, e.stColour, a * 0.45f));
@@ -1015,26 +867,6 @@ void drawStereometer(juce::Graphics& g, float w, float h, const CreativeEffects&
             p = { origin.x - juce::jlimit(-1.0f, 1.0f, side) * radius * 0.7f, origin.y - juce::jlimit(-1.0f, 1.0f, mid) * radius * 0.7f };
         g.fillRect(p.x - dot * 0.5f, p.y - dot * 0.5f, dot, dot);
     }
-    if (e.stCorrelation >= 0.5f)
-    {
-        const float value = correlation(f);
-        const float barY = (polar ? origin.y : origin.y + radius) + size * 0.08f;
-        const juce::Rectangle<float> bar(origin.x - radius, barY, radius * 2.0f, juce::jmax(3.0f, size * 0.035f));
-        g.setColour(rgb(1, 1, 1, a * 0.15f));
-        g.fillRect(bar);
-        const float x = bar.getCentreX() + value * radius;
-        const float hue = value < 0.0f ? 0.0f : 60.0f + 60.0f * value;
-        g.setColour(hued(hue, a * 0.9f));
-        g.fillRect(juce::jmin(x, bar.getCentreX()), bar.getY(), std::abs(x - bar.getCentreX()), bar.getHeight());
-        g.setColour(rgb(1, 1, 1, a));
-        g.fillRect(x - 1.0f, bar.getY() - bar.getHeight() * 0.4f, 2.0f, bar.getHeight() * 1.8f);
-        g.setFont(juce::FontOptions(juce::jmax(7.0f, size * 0.06f)));
-        g.setColour(rgb(1, 1, 1, a * 0.6f));
-        const auto labels = bar.translated(0.0f, bar.getHeight() * 1.6f).withHeight(size * 0.08f);
-        g.drawText("-1", labels, juce::Justification::centredLeft, false);
-        g.drawText("0", labels, juce::Justification::centred, false);
-        g.drawText("+1", labels, juce::Justification::centredRight, false);
-    }
 }
 }
 
@@ -1045,7 +877,6 @@ void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,
     const bool tube = layer != Layer::overlay, overlay = layer != Layer::tube;
     if (overlay && e.auAmount > 0.0f) drawAurora(g, w, h, e, frame, alpha, time);
     if (overlay && e.skAmount > 0.0f) drawSkyline(g, w, h, e, frame, alpha, time);
-    if (overlay && e.slAmount > 0.0f) drawStageLights(g, w, h, e, frame, alpha, time);
     if (overlay && e.spAmount > 0.0f) drawSpectrum(g, w, h, e, frame, alpha);
     if (tube && e.wfAmount > 0.0f) drawWaveform(g, w, h, e, frame, alpha);
     if (tube && e.luAmount > 0.0f) drawLoudness(g, w, h, e, frame, alpha);

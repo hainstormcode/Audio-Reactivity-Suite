@@ -167,33 +167,6 @@ inline std::vector<std::pair<juce::String, juce::String>> firstUseTips(const Val
     return tips;
 }
 
-// The value that removes a control's contribution (before/after views).
-inline float neutralValue(const LookControl& control)
-{
-    const juce::String id = control.id;
-    if (id == "glow" || id == "bloom" || id == "shadow_brightness" || id == "sensitivity"
-        || id == "scanlines" || id == "warp" || id == "noise" || id == "chromatic" || id == "film_grain")
-        return 0.0f;
-    return control.defaultValue;
-}
-
-// Before/after: the look without one page (effect pages are bypassed; fixed
-// pages return to neutral values). The Words and Colour pages cannot be
-// removed and are left as they are.
-inline void withoutPage(LookParams& look, LookPage page)
-{
-    const auto& info = pageInfo(page);
-    if (info.bypassId != nullptr)
-    {
-        if (const auto* bypass = findControl(info.bypassId)) bypass->ref(look) = 1.0f;
-        return;
-    }
-    if (page == LookPage::type || page == LookPage::colour) return;
-    for (const auto& control : lookControls)
-        if (control.page == page && !control.hidden)
-            control.ref(look) = neutralValue(control);
-}
-
 // Solo: only this effect page's effect stays on (every other effect is
 // bypassed; the fixed pages stay as they are).
 inline void soloPage(LookParams& look, LookPage page)

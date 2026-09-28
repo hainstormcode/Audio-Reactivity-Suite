@@ -75,23 +75,21 @@ struct CreativeEffects
     float scAmount = 0.0f, scXY = 0.0f, scCircle = 0.0f, scSize = 0.6f, scY = 0.0f, scWidth = 0.3f;
     float scTrails = 0.4f, scGain = 1.0f, scHue = 160.0f, scColour = 0.0f;
     float wfAmount = 0.0f, wfRing = 0.0f, wfHeight = 0.4f, wfY = 0.7f, wfSeconds = 4.0f, wfMirror = 1.0f, wfColour = 0.8f;
-    // Loudness art (LUFS): a sun (style 0) or horizon bars (style 1).
-    float luAmount = 0.0f, luStyle = 0.0f, luSize = 0.6f, luTarget = -14.0f, luReadout = 1.0f, luHue = 40.0f, luColour = 0.6f;
+    // Loudness art (LUFS): a sun (style 0) turning into a crescent moon (style 1).
+    float luAmount = 0.0f, luStyle = 0.0f, luSize = 0.6f, luTarget = -14.0f, luHue = 40.0f, luColour = 0.6f;
     // Loudness skyline (a building per half second of loudness history).
     float skAmount = 0.0f, skHeight = 0.45f, skSeconds = 30.0f, skWindows = 1.0f, skShift = 1.0f, skQuietHue = 220.0f, skLoudHue = 330.0f;
     // Aurora curtain (height: short-term loudness, shimmer: momentary).
     float auAmount = 0.0f, auHeight = 0.5f, auShimmer = 0.4f, auShift = 1.0f, auQuietHue = 150.0f, auLoudHue = 290.0f;
-    // Stage lights around the frame's edges (momentary loudness).
-    float slAmount = 0.0f, slReach = 0.5f, slBeams = 1.0f, slPrimaryHue = 35.0f, slSecondaryHue = 200.0f;
     // Level meters: stereo peak meters at the frame's sides. Style: 0 colour
     // bars, 1 gradient, 2 background (lightens or darkens what is behind).
     float vmAmount = 0.0f, vmStyle = 0.0f, vmWidth = 0.35f, vmLength = 0.7f, vmFloor = -48.0f, vmHold = 1.0f;
     float vmHologram = 1.0f, vmTopHue = 300.0f, vmBottomHue = 190.0f;
     // Spectrum (log frequency). FFT: 0 1024, 1 2048, 2 4096 points.
     float spAmount = 0.0f, spFft = 1.0f, spSmooth = 0.5f, spTilt = 4.5f, spHeight = 0.5f, spY = 0.85f, spWidth = 0.3f;
-    float spBars = 1.0f, spHue = 200.0f, spColour = 0.6f;
+    float spHue = 200.0f, spColour = 0.6f;
     // Stereometer. Mode: 0 polar, 1 Lissajous.
-    float stAmount = 0.0f, stMode = 0.0f, stSize = 0.5f, stX = 0.0f, stY = 0.0f, stCorrelation = 1.0f, stHue = 180.0f, stColour = 0.5f;
+    float stAmount = 0.0f, stMode = 0.0f, stSize = 0.16f, stX = 0.0f, stY = 0.0f, stLabels = 1.0f, stHue = 180.0f, stColour = 0.5f;
     // Beat choreography: four pulse slots bound to any continuous control.
     float beatAmount = 1.0f;
     float beat1Target = 0.0f, beat1Depth = 0.5f, beat1Rate = 3.0f, beat1Triplet = 0.0f;
@@ -144,7 +142,7 @@ inline void applyBypass(Params& p)
     const float viz = keep(e.bypViz);
     e.scAmount *= viz; e.wfAmount *= viz;
     const float loud = keep(e.bypLoud);
-    e.luAmount *= loud; e.skAmount *= loud; e.auAmount *= loud; e.slAmount *= loud;
+    e.luAmount *= loud; e.skAmount *= loud; e.auAmount *= loud;
     e.vmAmount *= keep(e.bypMeter);
     e.spAmount *= keep(e.bypSpec);
     e.stAmount *= keep(e.bypStereo);

@@ -198,7 +198,6 @@ private:
     bool compactDesignPage = false;
 
     void updateLook();
-    bool comparingKeyHeld = false;
     std::shared_ptr<const PresetBlendBank> previewBankSource, previewBank;
     PreviewOverride previewBankView;
     // Gives each tagged section its own snapshot and a Blend lane that

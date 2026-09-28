@@ -59,9 +59,9 @@ std::vector<Effect> effects()
         { "metergrad", "Meters: gradient", [](LookParams& p) { p.effects.vmAmount = 1.0f; p.effects.vmStyle = 1.0f; } },
         { "meterbg", "Meters: background", [](LookParams& p) { p.effects.vmAmount = 1.0f; p.effects.vmStyle = 2.0f; } },
         { "loudness", "Loudness sun", [](LookParams& p) { p.effects.luAmount = 1.0f; } },
+        { "moon", "Loudness moon", [](LookParams& p) { p.effects.luAmount = 1.0f; p.effects.luStyle = 1.0f; } },
         { "skyline", "Loudness skyline", [](LookParams& p) { p.effects.skAmount = 1.0f; p.effects.skSeconds = 10.0f; p.effects.luTarget = -20.0f; } },
         { "aurora", "Aurora", [](LookParams& p) { p.effects.auAmount = 1.0f; } },
-        { "stagelights", "Stage lights", [](LookParams& p) { p.effects.slAmount = 1.0f; } },
         { "spectrum", "Spectrum", [](LookParams& p) { p.effects.spAmount = 1.0f; } },
         { "stereo", "Stereometer", [](LookParams& p) { p.effects.stAmount = 1.0f; p.effects.stX = -0.6f; } },
         { "lightbg", "Light background", [](LookParams& p) { p.effects.backgroundValue = 0.95f; p.effects.backgroundHue = 40.0f;

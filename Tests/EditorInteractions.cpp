@@ -306,6 +306,30 @@ void checkTimelineLanes()
     require(manager.getDrops().size() == 1 && manager.getDrops()[0].kind == 1, "Drops are stored with their kind");
     require(std::abs(blendLaneValueAt(manager.getBlendLane(), pointTime + 10.0) - value) < 1.0e-6f,
             "The lane holds its last value");
+    // Dragging a cue by its middle moves its start and end together.
+    timeline.onEventTimingChanged = [&manager](int index, double time) { manager.updateTiming(index, time); };
+    const auto at = [&](juce::Point<int> position)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent { juce::Desktop::getInstance().getMainMouseSource(), position.toFloat(),
+            juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, now,
+            position.toFloat(), now, 1, false };
+    };
+    const double start = manager.getEvents()[1].startTime, length = manager.getEvents()[1].duration;
+    juce::Point<int> middle { timeline.getXAtTime(start + length * 0.5), -1 };
+    for (int y = 0; y < 150 && middle.y < 0; ++y)
+    {
+        timeline.mouseMove(at({ middle.x, y }));
+        if (timeline.getTooltip().contains("move this cue")) middle.y = y;
+    }
+    require(middle.y >= 0, "A cue offers to move when hovered in its middle");
+    timeline.mouseDown(at(middle));
+    const int shifted = timeline.getXAtTime(start + length * 0.5 + 0.5);
+    timeline.mouseDrag(at({ shifted, middle.y }));
+    timeline.mouseUp(at({ shifted, middle.y }));
+    const auto& moved = manager.getEvents()[1];
+    require(std::abs(moved.startTime - (start + 0.5)) < 0.05 && std::abs(moved.duration - length) < 1.0e-6,
+            "Moving a cue keeps its length: start and end move together");
     timeline.setLookAndFeel(nullptr);
     std::cout << "Passed: section band, Blend lane points and drops\n";
 }
@@ -621,6 +645,19 @@ private:
                     && search->isEmpty(),
                 "Command-Backspace clears the control search");
        #endif
+        // Shift-Left selects leftwards; plain Left then lands on the
+        // selection's left edge (not one step past it), plain Right on its right edge.
+        const juce::KeyPress shiftLeft(juce::KeyPress::leftKey, juce::ModifierKeys::shiftModifier, 0);
+        search->setText("abcdefgh", false);
+        search->setCaretPosition(6);
+        for (int i = 0; i < 3; ++i) search->keyPressed(shiftLeft);
+        require(search->getHighlightedRegion() == juce::Range<int>(3, 6), "Shift-Left selects in the control search");
+        search->keyPressed(juce::KeyPress(juce::KeyPress::leftKey));
+        require(search->getCaretPosition() == 3 && search->getHighlightedRegion().isEmpty(),
+                "Left collapses a selection to its left edge");
+        for (int i = 0; i < 2; ++i) search->keyPressed(shiftLeft);
+        search->keyPressed(juce::KeyPress(juce::KeyPress::rightKey));
+        require(search->getCaretPosition() == 3, "Right collapses a selection to its right edge");
         search->setText("glow", false);
         search->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
         require(search->getText() == "glow", "Escape keeps the control search text");

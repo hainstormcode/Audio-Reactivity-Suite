@@ -61,7 +61,7 @@ int main(int argc, char** argv)
         auto* blend = apvts.getParameter("preset_blend");
         require(blend != nullptr && blend->getParameterIndex() == 0 && blend->isAutomatable(), "Blend must be the first automatable parameter");
         require(blend->getNumSteps() > 10000, "Blend must not quantise intermediate values");
-        require(processor.getBlendBank()->slots.size() == 3, "Expected three default slots");
+        require(processor.getBlendBank()->slots.size() == 2, "Expected two default slots");
         const auto initial = processor.getRawLook();
         for (float position : {0.0f, 0.17f, 0.5f, 0.89f, 1.0f})
         {
@@ -72,6 +72,7 @@ int main(int argc, char** argv)
 
         auto factory = PresetManager::getBuiltInPresets();
         PresetBlendBank bank;
+        bank.slots.resize(3);
         bank.activeSlot = 2; // Slots 0/1 are stored looks; slot 2 is edited by Design.
         for (size_t i = 0; i < bank.slots.size(); ++i)
         {
@@ -135,7 +136,7 @@ int main(int argc, char** argv)
         auto xml = oldState.createXml();
         juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
         restored.setStateInformation(legacy.getData(), (int)legacy.getSize());
-        require(restored.getBlendBank()->activeSlot == 0 && restored.getBlendBank()->slots.size() == 3
+        require(restored.getBlendBank()->activeSlot == 0 && restored.getBlendBank()->slots.size() == 2
                 && restored.getAPVTS().getRawParameterValue("preset_blend")->load() == 0, "Legacy restore retained blend state");
 
         // Endpoint identity, deterministic scrubbing and meaningful midpoint.
@@ -178,6 +179,12 @@ int main(int argc, char** argv)
         require(difference(render(sameLookChannel), a) > 0.1, "CRT static must work even between identical looks");
 
         LyricVSTAudioProcessor uiProcessor;
+        {
+            // These checks walk three snapshots (a new project starts with two).
+            auto bank = *uiProcessor.getBlendBank();
+            bank.slots.emplace_back().look = uiProcessor.getDefaultLook();
+            uiProcessor.setBlendBank(std::move(bank), false);
+        }
         LyricVSTAudioProcessorEditor editor(uiProcessor);
         auto* slider = find<juce::Slider>(editor, "Blend");
         auto* add = find<juce::TextButton>(editor, "Add snapshot");

@@ -29,7 +29,7 @@ struct PresetBlendSlot
 struct PresetBlendBank
 {
     static constexpr int maximumSlots = 32;
-    std::vector<PresetBlendSlot> slots = std::vector<PresetBlendSlot>(3);
+    std::vector<PresetBlendSlot> slots = std::vector<PresetBlendSlot>(2); // A new project starts with two.
     int activeSlot = 0;
 };
 

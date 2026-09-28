@@ -44,6 +44,21 @@ public:
         LyricTextEditor::focusLost(cause);
         setWantsKeyboardFocus(false);
     }
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        // With a selection, Left or Right (without Shift) collapses it to
+        // that edge, as in macOS text fields, instead of moving one step
+        // past the caret end of the selection.
+        const auto mods = key.getModifiers();
+        const bool left = key.isKeyCode(juce::KeyPress::leftKey), right = key.isKeyCode(juce::KeyPress::rightKey);
+        const auto selection = getHighlightedRegion();
+        if ((left || right) && !selection.isEmpty() && !mods.isShiftDown() && !mods.isCommandDown() && !mods.isAltDown())
+        {
+            setCaretPosition(left ? selection.getStart() : selection.getEnd());
+            return true;
+        }
+        return LyricTextEditor::keyPressed(key);
+    }
 };
 
 // Preview-only view options set from the look stack: solo one effect, or

@@ -43,8 +43,6 @@ public:
 
     // Arrangement lanes. Snapshot names give the Blend lane its rows.
     void setSnapshots(const juce::StringArray& names);
-    // The DAW's Blend as heard during playback (drawn when the plugin does
-    // not follow its own lane).
     // Hovering a transition diamond previews it (-1: none); clicking opens its menu.
     std::function<void(int transitionIndex)> onTransitionHover;
     std::function<void(int transitionIndex)> onTransitionClick;

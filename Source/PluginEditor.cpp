@@ -446,7 +446,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         processor.getAPVTS(), "render_scale", previewQualitySlider);
     addAndMakeVisible(autoQualityButton);
     autoQualityButton.setClickingTogglesState(true);
-    autoQualityButton.setToggleState((bool)processor.getAPVTS().state.getProperty("auto_quality", true), juce::dontSendNotification);
+    autoQualityButton.setToggleState((bool)processor.getAPVTS().state.getProperty("auto_quality", false), juce::dontSendNotification);
     autoQualityButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
     autoQualityButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::accent.withAlpha(0.3f));
     autoQualityButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);

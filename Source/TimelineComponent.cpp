@@ -417,9 +417,12 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 
     if (dragMode == DragMode::MoveEvent)
     {
+        // The whole cue moves: its start and its end together.
         const double newTime = juce::jmax(0.0, dragOriginalStart + delta);
         if (onEventTimingChanged)
             onEventTimingChanged(dragEventIndex, newTime);
+        if (dragOriginalDuration > 0.0)
+            events[dragEventIndex].duration = juce::jmax(minEventDuration, dragOriginalDuration);
     }
     else if (dragMode == DragMode::ResizeEnd)
     {
@@ -445,7 +448,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 void TimelineComponent::mouseUp(const juce::MouseEvent& e)
 {
     if (dragChangedTiming
-        && (dragMode == DragMode::ResizeStart || dragMode == DragMode::ResizeEnd))
+        && (dragMode == DragMode::MoveEvent || dragMode == DragMode::ResizeStart || dragMode == DragMode::ResizeEnd))
     {
         lyricManager.syncToState();
         lastStateVersion = lyricManager.stateVersion.load();

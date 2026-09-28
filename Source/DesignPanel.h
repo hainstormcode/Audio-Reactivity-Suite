@@ -92,11 +92,9 @@ public:
     // it with a border that pulses and fades out over five seconds.
     void revealControl(const juce::String& paramId);
 
-    // Randomise the unlocked stages (or one stage), or vary them a little.
+    // Randomise the look (or one stage), or vary it a little.
     void randomise(int stage = -1);
     void vary();
-    bool isStageLocked(LookStage stage) const { return lockedStages.count(stage) > 0; }
-    void setStageLocked(LookStage stage, bool locked);
 
     PreviewOverride getPreviewOverride() const;
     // Before/after: while held, the preview hides the open page's effect.
@@ -112,6 +110,10 @@ public:
     std::function<void()> onHeightChanged;   // Same page, different height.
     std::function<void()> onDifferentPerSection;
     std::function<void(const juce::String&)> onNotice;
+    // Search (the field lives in the toolbar): the look stack lists matching
+    // pages and controls; choosing one clears the search.
+    void setSearchText(const juce::String& text);
+    std::function<void()> onSearchCleared;
     // A colour swatch was clicked: open the picker for it.
     std::function<void(const ColourSpec&)> onPickColour;
     // Colour grade: the project's .cube LUT.
@@ -147,7 +149,6 @@ private:
     std::unique_ptr<juce::FileChooser> imageChooser;
     void applyPalette(const struct PaletteTools::Palette& palette, const juce::String& what);
     void chooseImagePalette();
-    std::set<LookStage> lockedStages;
     int soloPage = -1;
     bool comparing = false;
     juce::Random random;
@@ -177,7 +178,7 @@ private:
     // Walks the visible content top to bottom; drives layout, painting and height.
     struct Layout
     {
-        std::function<void(juce::Rectangle<int>)> header, description, search, buttons, contrast, palette, routes, lut;
+        std::function<void(juce::Rectangle<int>)> header, description, buttons, palette, routes, lut;
         std::function<void(StageHeader&, juce::Rectangle<int>)> stage;
         std::function<void(StackRow&, juce::Rectangle<int>)> stackRow;
         std::function<void(ResultRow&, juce::Rectangle<int>)> result;
@@ -193,7 +194,6 @@ private:
     static constexpr int resultHeight = 34;
     static constexpr int backRowHeight = 34;
     static constexpr int descriptionHeight = 46;
-    static constexpr int contrastHeight = 30;
     static constexpr int paletteHeight = 32;
     static constexpr int sectionHeight = 24;
     static constexpr int rowHeight = 40;

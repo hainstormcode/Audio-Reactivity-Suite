@@ -103,6 +103,7 @@ void LyricPreview::renderThreadEntry()
         int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
         if (previewThreads < 1) previewThreads = 1;
 
+        const double renderStart = juce::Time::getMillisecondCounterHiRes();
         juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
         RenderCost cost;
         {
@@ -115,6 +116,7 @@ void LyricPreview::renderThreadEntry()
                                 scale, previewThreads, true, context);
             RenderCost::sink() = nullptr;
         }
+        busyMs.store(busyMs.load() + juce::Time::getMillisecondCounterHiRes() - renderStart);
 
         {
             juce::CriticalSection::ScopedLockType lock(frameLock);

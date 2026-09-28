@@ -137,36 +137,22 @@ private:
     bool dotHover = false;
 };
 
-// --- A stage heading on the look stack, with randomise and lock -------------------
+// --- A stage heading on the look stack ---------------------------------------------------
 
 class DesignPanel::StageHeader final : public juce::Component
 {
 public:
-    StageHeader(const LookStageInfo& stageInfo, DesignPanel& panel) : info(stageInfo), owner(panel)
+    explicit StageHeader(const LookStageInfo& stageInfo) : info(stageInfo)
     {
-        dice.setTooltip("Randomise this stage");
-        dice.onClick = [this] { owner.randomise((int)info.stage); };
-        lock.setTooltip("Lock this stage: Randomise and Vary leave it alone");
-        lock.setClickingTogglesState(true);
-        lock.onClick = [this] { owner.setStageLocked(info.stage, lock.getToggleState()); };
-        for (auto* button : { &dice, &lock })
-        {
-            button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-            button->setColour(juce::TextButton::buttonOnColourId, LyricTheme::accent.withAlpha(0.35f));
-            button->setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
-            button->setColour(juce::TextButton::textColourOnId, LyricTheme::text);
-            addAndMakeVisible(button);
-        }
         setTitle(juce::String("Stage: ") + info.name);
+        setInterceptsMouseClicks(false, false);
     }
 
     const LookStageInfo& info;
-    juce::TextButton dice { "Dice" }, lock { "Lock" };
 
     void paint(juce::Graphics& g) override
     {
         auto area = getLocalBounds().reduced(4, 2);
-        area.removeFromRight(102);
         g.setColour(LyricTheme::borderSoft);
         g.drawHorizontalLine(1, 4.0f, (float)getWidth() - 4.0f);
         g.setColour(LyricTheme::text);
@@ -177,18 +163,8 @@ public:
         g.setFont(juce::FontOptions(10.0f));
         g.drawFittedText(info.purpose, area, juce::Justification::topLeft, 2, 0.9f);
     }
-
-    void resized() override
-    {
-        auto area = getLocalBounds().reduced(4, 8).removeFromRight(98);
-        lock.setBounds(area.removeFromRight(46).withSizeKeepingCentre(46, 24));
-        area.removeFromRight(4);
-        dice.setBounds(area.removeFromRight(46).withSizeKeepingCentre(46, 24));
-    }
-
-private:
-    DesignPanel& owner;
 };
+
 
 // --- A search result -----------------------------------------------------------------
 
@@ -283,7 +259,7 @@ DesignPanel::DesignPanel()
 
     for (const auto& stage : lookStages)
     {
-        auto header = std::make_unique<StageHeader>(stage, *this);
+        auto header = std::make_unique<StageHeader>(stage);
         addChildComponent(*header);
         stageHeaders.push_back(std::move(header));
     }
@@ -316,9 +292,9 @@ DesignPanel::DesignPanel()
         button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
         addChildComponent(button);
     }
-    randomiseButton.setTooltip("A new random look for every stage that is not locked (Lock sits on each stage)");
+    randomiseButton.setTooltip("A new random look");
     randomiseButton.onClick = [this] { randomise(); };
-    varyButton.setTooltip("Nudge the unlocked stages a little: the same idea, slightly different");
+    varyButton.setTooltip("Nudge the look a little: the same idea, slightly different");
     varyButton.onClick = [this] { vary(); };
     compareButton.setTooltip("Hold to see the look without this page (hold the \\\\ key anywhere for the same)");
     compareButton.onStateChange = [this] { setComparing(compareButton.isDown()); };
@@ -717,7 +693,7 @@ bool DesignPanel::rowVisible(const ControlRow& row) const
 void DesignPanel::updateVisibility()
 {
     const bool searching = onStack() && search.getText().isNotEmpty();
-    search.setVisible(onStack());
+    search.setVisible(false); // The toolbar holds the search field.
     randomiseButton.setVisible(onStack() && !searching);
     varyButton.setVisible(onStack() && !searching);
     for (auto& header : stageHeaders) header->setVisible(onStack() && !searching);
@@ -759,7 +735,7 @@ void DesignPanel::rebuildResults()
         {
             auto result = std::make_unique<ResultRow>(info.name, "Page in " + juce::String(stageInfo(info.stage).name),
                                                       juce::String(pageId(info.page)), true);
-            result->onClick = [this, id = pageId(info.page)] { search.clear(); rebuildResults(); showPage(id); };
+            result->onClick = [this, id = pageId(info.page)] { search.clear(); rebuildResults(); if (onSearchCleared) onSearchCleared(); showPage(id); };
             addAndMakeVisible(*result);
             results.push_back(std::move(result));
         }
@@ -772,7 +748,7 @@ void DesignPanel::rebuildResults()
                             || juce::String(control.section).toLowerCase().contains(query);
         if (!nameMatch && !textMatch) continue;
         auto result = std::make_unique<ResultRow>(control.name, pageInfo(control.page).name, control.id, false);
-        result->onClick = [this, id = juce::String(control.id)] { search.clear(); rebuildResults(); revealControl(id); };
+        result->onClick = [this, id = juce::String(control.id)] { search.clear(); rebuildResults(); if (onSearchCleared) onSearchCleared(); revealControl(id); };
         addAndMakeVisible(*result);
         // Name matches first.
         if (nameMatch)
@@ -801,8 +777,6 @@ int DesignPanel::walk(const Layout& layout) const
     const auto full = [&](int height) { return juce::Rectangle<int>(0, y, width, height); };
     if (onStack())
     {
-        if (layout.search) layout.search(full(searchHeight).reduced(8, 0));
-        y += searchHeight + 6;
         if (search.getText().isNotEmpty())
         {
             for (const auto& result : results)
@@ -812,8 +786,6 @@ int DesignPanel::walk(const Layout& layout) const
             }
             return y + padding;
         }
-        if (layout.buttons) layout.buttons(full(buttonRowHeight).reduced(8, 0));
-        y += buttonRowHeight + 4;
         for (const auto& header : stageHeaders)
         {
             if (layout.stage) layout.stage(*header, full(stageHeight).reduced(4, 0));
@@ -835,6 +807,10 @@ int DesignPanel::walk(const Layout& layout) const
                     y += stackRowHeight;
                 }
         }
+        // Randomise and Vary sit at the end of the stack.
+        y += 10;
+        if (layout.buttons) layout.buttons(full(buttonRowHeight).reduced(8, 0));
+        y += buttonRowHeight;
         return y + padding;
     }
 
@@ -844,8 +820,6 @@ int DesignPanel::walk(const Layout& layout) const
     y += descriptionHeight;
     if (page() == LookPage::colour)
     {
-        if (layout.contrast) layout.contrast(full(contrastHeight).reduced(9, 2));
-        y += contrastHeight;
         if (layout.palette) layout.palette(full(paletteHeight).reduced(9, 3));
         y += paletteHeight;
     }
@@ -881,7 +855,6 @@ void DesignPanel::resized()
 {
     const int labelWidth = juce::jlimit(80, 96, getWidth() / 3);
     Layout layout;
-    layout.search = [this](juce::Rectangle<int> r) { search.setBounds(r); };
     layout.result = [](ResultRow& row, juce::Rectangle<int> r) { row.setBounds(r); };
     layout.buttons = [this](juce::Rectangle<int> r)
     {
@@ -935,24 +908,6 @@ void DesignPanel::paint(juce::Graphics& g)
         g.setColour(LyricTheme::accent.withAlpha(0.85f));
         g.setFont(juce::FontOptions(10.5f));
         g.drawFittedText(info.tryThis, r, juce::Justification::topLeft, 2, 0.9f);
-    };
-    layout.contrast = [this, &g](juce::Rectangle<int> r)
-    {
-        const auto contrast = LookAdvice::contrastOf([this](const juce::String& id) { return valueOf(id); });
-        const bool guard = valueOf("contrast_guard") >= 0.5f;
-        g.setColour(LyricTheme::raised);
-        g.fillRoundedRectangle(r.toFloat(), 5.0f);
-        const bool readable = contrast.shown >= 2.95f;
-        g.setColour(readable ? LyricTheme::accent : LyricTheme::danger);
-        g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre({ (float)r.getX() + 11.0f, (float)r.getCentreY() }));
-        g.setColour(LyricTheme::text);
-        g.setFont(juce::FontOptions(11.0f));
-        juce::String text = "Contrast " + juce::String(contrast.asSet, 1) + ":1";
-        if (guard && contrast.adjusted())
-            text += "  ->  shown at " + juce::String(contrast.shown, 1) + ":1 (kept readable)";
-        else
-            text += contrast.asSet >= 4.5f ? "  (easy to read)" : contrast.asSet >= 3.0f ? "  (readable)" : "  (hard to read)";
-        g.drawText(text, r.withTrimmedLeft(22), juce::Justification::centredLeft, true);
     };
     layout.control = [&g, this](ControlRow& row, juce::Rectangle<int> r, const juce::String& section)
     {
@@ -1120,22 +1075,13 @@ void DesignPanel::showControlMenu(const LookControl& control)
         });
 }
 
-// --- Randomise, vary, lock --------------------------------------------------------------------
-
-void DesignPanel::setStageLocked(LookStage stage, bool locked)
-{
-    if (locked) lockedStages.insert(stage); else lockedStages.erase(stage);
-    for (auto& header : stageHeaders)
-        if (header->info.stage == stage) header->lock.setToggleState(locked, juce::dontSendNotification);
-}
+// --- Randomise, vary --------------------------------------------------------------------
 
 void DesignPanel::randomise(int stage)
 {
     const auto included = [&](const LookControl& control)
     {
-        const auto controlStage = pageInfo(control.page).stage;
-        if (stage >= 0) return (int)controlStage == stage;
-        return lockedStages.count(controlStage) == 0;
+        return stage < 0 || (int)pageInfo(control.page).stage == stage;
     };
     int changedCount = 0;
     std::map<juce::String, float> values;
@@ -1171,12 +1117,11 @@ void DesignPanel::randomise(int stage)
         setControl(id, value);
         ++changedCount;
     }
-    if ((stage < 0 && lockedStages.count(LookStage::words) == 0) || stage == (int)LookStage::words)
+    if (stage < 0 || stage == (int)LookStage::words)
         if (parameters != nullptr && random.nextFloat() < 0.5f) setControl("font_choice", (float)random.nextInt(6));
     if (onNotice)
         onNotice(stage >= 0 ? juce::String("Randomised ") + stageInfo((LookStage)stage).name
-                            : juce::String("Randomised ") + juce::String(changedCount) + " controls"
-                              + (lockedStages.empty() ? juce::String() : " (locked stages kept)"));
+                            : juce::String("Randomised ") + juce::String(changedCount) + " controls");
 }
 
 void DesignPanel::vary()
@@ -1185,7 +1130,6 @@ void DesignPanel::vary()
     for (const auto& control : lookControls)
     {
         if (!LookAdvice::randomisable(control) || control.stepped()) continue;
-        if (lockedStages.count(pageInfo(control.page).stage) > 0) continue;
         const float current = valueOf(control.id);
         // Only what the look already uses: switched-off effects stay off.
         const auto& info = pageInfo(control.page);
@@ -1291,4 +1235,17 @@ void DesignPanel::setLutName(const juce::String& name)
     lutButton.setButtonText(name.isEmpty() ? juce::String("Load .cube LUT...") : "LUT: " + name);
     updateVisibility();
     resized();
+}
+
+void DesignPanel::setSearchText(const juce::String& text)
+{
+    if (text == search.getText()) return;
+    search.setText(text, false);
+    if (!onStack() && text.isNotEmpty()) showPage(stackPageId);
+    rebuildResults();
+    updateVisibility();
+    setSize(getWidth(), getContentHeight());
+    resized();
+    repaint();
+    if (onLayoutChanged) onLayoutChanged();
 }

@@ -35,6 +35,9 @@ public:
     void setRenderScale(float scale) { renderScale.store(scale); textureNeedsUpdate.store(true); }
     float getRenderScale() const { return renderScale.load(); }
     // What the last rendered frame cost, by part of the look.
+    // Total milliseconds the render thread has spent rendering (for the load
+    // meter: busy time per second of real time).
+    double getBusyMs() const { return busyMs.load(); }
     RenderCost getLastCost() const
     {
         const juce::ScopedLock lock(frameLock);
@@ -87,6 +90,7 @@ private:
     bool renderThreadShouldExit = false;
     mutable juce::CriticalSection frameLock;   // guards cachedFrame + cached* fields, lastCost
     RenderCost lastCost;
+    std::atomic<double> busyMs { 0.0 };
     juce::CriticalSection paramLock;   // guards params
     std::atomic<int> previewSizeW{0};  // snapshotted on the message thread
     std::atomic<int> previewSizeH{0};

@@ -49,7 +49,7 @@ juce::StringArray tagsFor(const LookParams& look)
     const bool decode = pageActive(look, LookPage::decode) && look.effects.decAmount > 0.3f;
     const bool prism = pageActive(look, LookPage::prism) && look.effects.prismAmount > 0.15f;
     const bool glitch = ransom || decode || prism || (crt && (look.chromatic > 0.2f || look.noise > 0.12f))
-                     || look.shake > 0.2f;
+;
     const bool organic = (pageActive(look, LookPage::living) && look.effects.livAmount > 0.2f)
                       || (paper && look.effects.inkAmount > 0.5f) || look.lightLeak > 0.2f;
     if (retro) tags.add("Retro CRT");
@@ -62,7 +62,7 @@ juce::StringArray tagsFor(const LookParams& look)
     if (pageActive(look, LookPage::beat))
         for (const char* id : { "beat1_target", "beat2_target", "beat3_target", "beat4_target" })
             pulses = pulses || valueOf(look, id) >= 0.5f;
-    const bool energetic = pulses || look.shake > 0.12f || look.sensitivity > 1.3f || look.glow > 0.9f
+    const bool energetic = pulses || look.sensitivity > 1.3f || look.glow > 0.9f
                         || (pageActive(look, LookPage::repetition) && look.effects.repAmount > 0.5f);
     tags.add(energetic ? "Energetic" : "Calm");
     return tags;
@@ -218,8 +218,8 @@ std::vector<StageLook> factoryStageLooks()
         stageLook("Night drive", S::scene, "Cool blue gradient with a dark vignette.",
                   { { "gradient_amount", 0.7f }, { "gradient_hue", 230.0f }, { "gradient_angle", 120.0f },
                     { "vignette_amount", 0.5f }, { "grade_warmth", -0.2f } }),
-        stageLook("Handheld", S::scene, "A slightly tilted, gently shaking camera.",
-                  { { "shake", 0.15f }, { "camera_rotation", 2.0f }, { "camera_zoom", 1.1f } }),
+        stageLook("Tilted", S::scene, "A slightly tilted, closer camera.",
+                  { { "camera_rotation", 2.0f }, { "camera_zoom", 1.1f } }),
 
         stageLook("Still", S::movement, "Barely reacts to the music; no beat pulses.",
                   { { "sensitivity", 0.3f }, { "beat1_target", 0.0f }, { "beat2_target", 0.0f }, { "beat3_target", 0.0f },
@@ -332,7 +332,7 @@ const std::vector<Recipe>& recipes()
                "little close and never quite still.",
                { { "crt_static", 0.35f }, { "scanlines", 0.3f }, { "warp", 0.2f }, { "echo_amount", 0.25f },
                  { "echo_spread", 0.25f }, { "letterbox_amount", 0.12f }, { "grade_saturation", 0.6f },
-                 { "camera_zoom", 1.15f }, { "shake", 0.1f } });
+                 { "camera_zoom", 1.15f } });
         recipe("Heartbeat",
                "Clean type that breathes with the song: Glow follows the bass, Zoom punches once a bar and drop markers "
                "flash the frame.",

@@ -344,6 +344,32 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     looksButton.onClick = [this] { setGalleryOpen(!showGallery); };
     previewWelcome.onTryDemo = [this] { startNewcomerDemo(); };
 
+    addAndMakeVisible(controlSearch);
+    controlSearch.setTextToShowWhenEmpty("Search controls...", LyricTheme::muted);
+    controlSearch.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+    controlSearch.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
+    controlSearch.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
+    controlSearch.setColour(juce::TextEditor::textColourId, LyricTheme::text);
+    controlSearch.setFont(juce::FontOptions(13.0f));
+    controlSearch.setIndents(10, 0);
+    controlSearch.setJustification(juce::Justification::centredLeft);
+    controlSearch.setTitle("Search controls");
+    controlSearch.setTooltip("Type a control's name (glow, blur, colour...) to find it on any Design page");
+    controlSearch.onTextChange = [this]
+    {
+        // Results show on the look stack in the right rail.
+        if (controlSearch.getText().isNotEmpty())
+        {
+            setGalleryOpen(false);
+            if (showQuickStart) setQuickStartOpen(false);
+            if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) { compactDesignPage = true; resized(); }
+        }
+        inspector.setSearchText(controlSearch.getText().trim());
+    };
+    controlSearch.onEscapeKey = [this] { controlSearch.clear(); inspector.setSearchText({}); grabKeyboardFocus(); };
+    controlSearch.onReturnKey = [this] { controlSearch.moveCaretToEnd(); };
+    inspector.onSearchCleared = [this] { controlSearch.setText({}, false); };
+
     galleryViewport.setViewedComponent(&gallery, false);
     galleryViewport.setScrollBarThickness(6);
     galleryViewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
@@ -439,14 +465,6 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     {
         transitionPreview = index;
         transitionPreviewStartMs = juce::Time::getMillisecondCounterHiRes();
-    };
-    blendBar.onCompare = [this](int first, int second)
-    {
-        comparePair = std::make_pair(first, second);
-        compareStartedMs = juce::Time::getMillisecondCounterHiRes();
-        hoverHelp.showNotice("Comparing snapshot " + juce::String(first + 1) + " (left) with " + juce::String(second + 1)
-                             + " (right). Click anywhere to stop");
-        repaint();
     };
     blendBar.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
     blendBar.onSlotWarning = [this](bool warn)
@@ -921,12 +939,11 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     stageDetail += juce::String(totalSeconds / 60) + ":"
                 + juce::String(totalSeconds % 60).paddedLeft('0', 2);
     const juce::String previewTitle = hoverLook.has_value() ? "Preview  /  trying a look"
-        : comparePair.has_value() ? "Preview  /  " + juce::String(comparePair->first + 1) + " | " + juce::String(comparePair->second + 1)
         : transitionPreview >= 0 ? "Preview  /  transition " + juce::String(transitionPreview + 1) + " > " + juce::String(transitionPreview + 2)
         : juce::String("Preview");
     drawSectionTitle(g, regions.previewCard, previewTitle,
                      regions.previewCard.getWidth() >= 560 ? stageDetail : juce::String{},
-                     regions.previewCard.getWidth() >= 640 ? 498 : 356);
+                     regions.previewCard.getWidth() >= 640 ? 470 : 356);
     if (!regions.compact)
         drawSectionTitle(g, regions.inspectorCard, showGallery ? "Looks" : showQuickStart ? "Quick start" : "Design");
     drawSectionTitle(g, regions.timelineCard, "Timeline",
@@ -1015,6 +1032,7 @@ void LyricVSTAudioProcessorEditor::resized()
         settingsViewport.setVisible(false);
         for (auto* button : { &projectButton, &looksButton, &autoQualityButton })
             button->setVisible(false);
+        controlSearch.setVisible(false);
         costMeter.setVisible(false);
         formatButton.setVisible(false);
         galleryViewport.setVisible(false);
@@ -1043,6 +1061,7 @@ void LyricVSTAudioProcessorEditor::resized()
         settingsViewport.setVisible(false);
         for (auto* button : { &projectButton, &looksButton, &autoQualityButton })
             button->setVisible(false);
+        controlSearch.setVisible(false);
         costMeter.setVisible(false);
         formatButton.setVisible(false);
         galleryViewport.setVisible(false);
@@ -1074,6 +1093,7 @@ void LyricVSTAudioProcessorEditor::resized()
     quickStartViewport.setVisible(!regions.inspectorCard.isEmpty() && railQuickStart);
     for (auto* button : { &projectButton, &looksButton, &autoQualityButton, &formatButton })
         button->setVisible(true);
+    controlSearch.setVisible(true);
     looksButton.setToggleState(showGallery, juce::dontSendNotification);
     statusLabel.setVisible(true);
     clearTimingButton.setVisible(true);
@@ -1095,6 +1115,8 @@ void LyricVSTAudioProcessorEditor::resized()
     projectButton.setBounds(toolbar.removeFromLeft(88));
     toolbar.removeFromLeft(8);
     looksButton.setBounds(toolbar.removeFromLeft(88));
+    toolbar.removeFromLeft(12);
+    controlSearch.setBounds(toolbar.removeFromLeft(juce::jmin(280, juce::jmax(120, toolbar.getWidth()))));
     if (tour != nullptr)
     {
         tour->setBounds(getLocalBounds());
@@ -1126,7 +1148,7 @@ void LyricVSTAudioProcessorEditor::resized()
     previewHeader.removeFromRight(6);
     formatButton.setBounds(previewHeader.removeFromRight(48));
     previewHeader.removeFromRight(8);
-    costMeter.setBounds(previewHeader.removeFromRight(118));
+    costMeter.setBounds(previewHeader.removeFromRight(90));
 
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
     tapButton.setVisible(timingModeActive);
@@ -1199,11 +1221,6 @@ void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
 
 void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 {
-    if (comparePair.has_value() && juce::Time::getMillisecondCounterHiRes() - compareStartedMs > 300.0)
-    {
-        comparePair.reset();
-        repaint();
-    }
     auto* target = event.originalComponent;
     bool clickedControl = false;
     for (auto* component = target; component != nullptr && component != this;
@@ -1320,7 +1337,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             lastQualityTime = 0.0;
         updatePreviewQuality();
         const auto bank = processor.getBlendBank();
-        costMeter.setCost(lyricPreview.getLastCost(), lyricPreview.getRenderScale());
+        costMeter.update(lyricPreview.getBusyMs(), lyricPreview.getLastCost(), lyricPreview.getRenderScale());
         if (const auto lut = processor.getLut()) inspector.setLutName(lut->name);
         else inspector.setLutName({});
         if (showQuickStart)
@@ -1351,7 +1368,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             timeline.traceBlend(currentTime, processor.getAPVTS().getRawParameterValue("preset_blend")->load());
         timeline.setOnsets(processor.getOnsets());
         // The preview header names what is being previewed.
-        const int previewState = (hoverLook.has_value() ? 1 : 0) + (comparePair.has_value() ? 2 : 0)
+        const int previewState = (hoverLook.has_value() ? 1 : 0)
                                + (transitionPreview >= 0 ? 4 + transitionPreview * 8 : 0);
         if (previewState != lastPreviewState)
         {
@@ -1607,28 +1624,6 @@ void LyricVSTAudioProcessorEditor::updateLook()
     if (const auto bank = processor.getBlendBank(); bank != nullptr && bank->slots.size() >= 2)
     {
         const int count = (int)bank->slots.size();
-        const auto slotLook = [&](int index)
-        {
-            auto slot = index == bank->activeSlot ? processor.getRawLook() : bank->slots[(size_t)index].look;
-            slot.customFont = look.customFont;
-            slot.lut = look.lut;
-            return slot;
-        };
-        if (comparePair.has_value() && comparePair->first < count && comparePair->second < count)
-        {
-            // Side by side: a two-snapshot bank held halfway through a swipe.
-            PresetBlendBank pair;
-            pair.slots.resize(2);
-            pair.slots[0].look = slotLook(comparePair->first);
-            pair.slots[1].look = slotLook(comparePair->second);
-            pair.slots[0].transition = PresetTransition::swipe;
-            for (auto& slot : pair.slots) slot.pendingDefault = false;
-            auto compared = pair.slots[0].look;
-            compared.blendBank = std::make_shared<const PresetBlendBank>(std::move(pair));
-            compared.blendPosition = 0.5f;
-            lyricPreview.setParams(compared);
-            return;
-        }
         if (transitionPreview >= 0 && transitionPreview + 1 < count)
         {
             // Loop the transition: from one snapshot to the next and back.
@@ -1787,8 +1782,13 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
         load.addItem(100 + (int)i, entries[i].name + (entries[i].isFactory ? "  (factory)" : ""));
         if (!entries[i].isFactory) remove.addItem(300 + (int)i, entries[i].name);
     }
+    // The template this project was last loaded from or saved as.
+    const auto current = processor.getAPVTS().state.getProperty("template_name").toString();
+    bool currentIsYours = false;
+    for (const auto& entry : entries) currentIsYours = currentIsYours || (!entry.isFactory && entry.name == current);
     menu.addSectionHeader("Templates: every snapshot at once");
-    menu.addSubMenu("New from template", load);
+    menu.addSubMenu("Load template", load);
+    menu.addItem(8, currentIsYours ? "Save template  (" + current + ")" : juce::String("Save template..."));
     menu.addItem(3, "Save as template...");
     menu.addSubMenu("Delete template", remove, remove.getNumItems() > 0);
     menu.addSeparator();
@@ -1802,9 +1802,18 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
     menu.addItem(2, "Take the tour");
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectButton),
-        [safe, entries](int choice)
+        [safe, entries, current, currentIsYours](int choice)
         {
             if (safe == nullptr || choice == 0) return;
+            if (choice == 8)
+            {
+                // Overwrite the current template with the project's snapshots as they are now.
+                if (!currentIsYours) { safe->promptSaveTemplate(); return; }
+                safe->hoverHelp.showNotice(safe->templates.saveTemplate(safe->processor, current)
+                                               ? "Saved your changes to the template \"" + current + "\""
+                                               : "Could not save that template");
+                return;
+            }
             if (choice == 7) safe->setQuickStartOpen(true);
             else if (choice == 1) safe->startNewcomerDemo();
             else if (choice == 2) safe->startTour();
@@ -1818,7 +1827,11 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
                 folder.revealToUser();
             }
             else if (choice >= 100 && choice < 100 + (int)entries.size())
-                safe->hoverHelp.showNotice(safe->templates.loadTemplate(safe->processor, entries[(size_t)(choice - 100)].name));
+            {
+                const auto name = entries[(size_t)(choice - 100)].name;
+                safe->hoverHelp.showNotice(safe->templates.loadTemplate(safe->processor, name));
+                safe->processor.getAPVTS().state.setProperty("template_name", name, nullptr);
+            }
             else if (choice >= 300 && choice < 300 + (int)entries.size())
             {
                 const auto name = entries[(size_t)(choice - 300)].name;
@@ -1847,9 +1860,14 @@ void LyricVSTAudioProcessorEditor::promptSaveTemplate()
         const auto save = [safe, name]
         {
             if (safe == nullptr) return;
-            safe->hoverHelp.showNotice(safe->templates.saveTemplate(safe->processor, name)
-                                           ? "Saved template \"" + juce::File::createLegalFileName(name) + "\""
-                                           : "Could not save that template");
+            const bool saved = safe->templates.saveTemplate(safe->processor, name);
+            if (saved)
+            {
+                const auto stored = safe->templates.findSavedTemplateName(name);
+                safe->processor.getAPVTS().state.setProperty("template_name", stored.isNotEmpty() ? stored : name, nullptr);
+            }
+            safe->hoverHelp.showNotice(saved ? "Saved template \"" + juce::File::createLegalFileName(name) + "\""
+                                             : "Could not save that template");
         };
         const auto existing = safe->templates.findSavedTemplateName(name);
         if (existing.isEmpty()) { save(); return; }
@@ -2094,46 +2112,41 @@ RenderCostMeter::RenderCostMeter()
     setTooltip("Render cost: how heavy this look is to draw. It appears once the preview has drawn a frame.");
 }
 
-void RenderCostMeter::setCost(const RenderCost& newCost, float quality)
+void RenderCostMeter::update(double busyMs, const RenderCost& lastFrame, float quality)
 {
-    if (newCost.looks == 0) return;
-    cost = newCost;
-    known = true;
-    const float ms = (float)cost.totalMs();
-    smoothedMs = smoothedMs <= 0.0f ? ms : smoothedMs + (ms - smoothedMs) * 0.25f;
-    const float load = smoothedMs / budgetMs;
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (lastBusyMs < 0.0) { lastBusyMs = busyMs; lastSampleMs = now; return; }
+    const double elapsed = now - lastSampleMs;
+    if (elapsed < 250.0) return; // Measure over at least a quarter second.
+    const float busy = (float)juce::jlimit(0.0, 1.5, (busyMs - lastBusyMs) / elapsed);
+    lastBusyMs = busyMs;
+    lastSampleMs = now;
+    load = load + (busy - load) * 0.5f;
+    if (lastFrame.looks > 0) { cost = lastFrame; known = true; }
     juce::String parts;
     for (int i = 0; i < RenderCost::partCount; ++i)
         parts << (i > 0 ? ", " : "") << RenderCost::partName(i) << " " << juce::String(cost.ms[(size_t)i], 1) << " ms";
-    const float exportFactor = 1.0f / juce::jmax(0.05f, quality * quality);
-    setTooltip("Render cost: the last preview frame took " + juce::String(ms, 1) + " ms at "
-               + juce::String(juce::roundToInt(quality * 100.0f)) + "% quality (" + parts + "). Heaviest: "
-               + RenderCost::partName(cost.heaviest()) + ". Click to open it on the look stack. "
-               + "An export frame at full quality takes roughly " + juce::String(juce::roundToInt(exportFactor)) + "x as long."
-               + (cost.looks > 1 ? " Two looks are drawn while a transition runs." : ""));
+    setTooltip("Preview load: the preview spends " + juce::String(juce::roundToInt(load * 100.0f))
+               + "% of its time rendering right now (nothing renders while the song is stopped and nothing changes)."
+               + (known ? " Last frame at " + juce::String(juce::roundToInt(quality * 100.0f)) + "% quality: "
+                              + juce::String(cost.totalMs(), 1) + " ms (" + parts + "). Click to open the heaviest part."
+                        : juce::String()));
     if (std::abs(load - paintedLoad) > 0.02f) repaint();
 }
 
 void RenderCostMeter::paint(juce::Graphics& g)
 {
     auto area = getLocalBounds().toFloat().reduced(0.0f, 6.0f);
-    const float load = known ? smoothedMs / budgetMs : 0.0f;
     paintedLoad = load;
     g.setColour(LyricTheme::subtle);
     g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
     g.drawText("LOAD", area.removeFromLeft(32.0f), juce::Justification::centredLeft, false);
-    auto bar = area.removeFromLeft(40.0f).withSizeKeepingCentre(40.0f, 5.0f);
+    auto bar = area.withSizeKeepingCentre(area.getWidth(), 5.0f);
     g.setColour(LyricTheme::border);
     g.fillRoundedRectangle(bar, 2.0f);
-    const auto colour = load < 0.5f ? LyricTheme::success : load < 1.0f ? LyricTheme::warning : LyricTheme::danger;
-    g.setColour(colour.withAlpha(known ? 0.9f : 0.3f));
-    g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * juce::jlimit(0.04f, 1.0f, load)), 2.0f);
-    area.removeFromLeft(6.0f);
-    g.setColour(LyricTheme::muted);
-    g.setFont(juce::FontOptions(10.0f));
-    const juce::String label = !known ? juce::String() : load < 0.5f ? juce::String("Light")
-                             : juce::String(RenderCost::partName(cost.heaviest())).upToFirstOccurrenceOf(" ", false, false);
-    g.drawText(label, area, juce::Justification::centredLeft, true);
+    const auto colour = load < 0.5f ? LyricTheme::success : load < 0.85f ? LyricTheme::warning : LyricTheme::danger;
+    g.setColour(colour.withAlpha(0.9f));
+    g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * juce::jlimit(0.0f, 1.0f, load)), 2.0f);
 }
 
 void RenderCostMeter::mouseUp(const juce::MouseEvent&)

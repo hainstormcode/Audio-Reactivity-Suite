@@ -12,11 +12,11 @@ struct StartupDefault
     float value;
 };
 
-inline constexpr std::array<StartupDefault, 46> startupDefaults {{
+inline constexpr std::array<StartupDefault, 45> startupDefaults {{
     { "glow", 0.02f }, { "bloom", 0.13f }, { "scanlines", 0.6f },
     { "warp", 0.86f }, { "noise", 0.0f }, { "chromatic", 0.07f },
     { "text_size", 178.69f }, { "opacity", 1.0f },
-    { "shake", 0.0f }, { "sensitivity", 1.0f }, { "text_hue", 0.0f },
+    { "sensitivity", 1.0f }, { "text_hue", 0.0f },
     { "text_saturation", 0.0f }, { "text_brightness", 0.25f }, { "tracking", -0.34f },
     { "crt_static", 0.3f }, { "static_brightness", 0.3f }, { "camera_zoom", 1.37f },
     { "camera_rotation", 0.0f }, { "bass_sens", 1.0f }, { "mid_sens", 1.0f },

@@ -406,10 +406,8 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
             "Back link did not return to the look stack");
 
     // Search finds a control on any page and reveals it.
-    auto* search = findComponent<juce::TextEditor>(inspector, [](auto& e) { return e.getTitle() == "Search controls"; });
-    require(search != nullptr && search->isVisible(), "The look stack has a control search");
-    search->setText("bloom", false);
-    search->onTextChange(); // TextEditor posts its change message; run it now.
+    // (The search field lives in the toolbar and forwards its text here.)
+    inspector.setSearchText("bloom");
     auto* result = findComponent<juce::Button>(inspector, [](auto& b) { return b.getTitle() == "Search result: Bloom"; });
     require(result != nullptr && result->isVisible(), "Searching bloom lists the Bloom control");
     if (result != nullptr) result->onClick();
@@ -451,7 +449,7 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
     checkUnit(LookPage::prism, "Echo", 0.4, "40%", "50", 0.5);
     checkUnit(LookPage::watercolor, "Absorb time", 0.8, "0.8 s", "1.25 s", 1.25);
     checkUnit(LookPage::watercolor, "Watercolor blend", 0.4, "40%", "75", 0.75);
-    checkUnit(LookPage::colour, "Value", 0.6, "60%", "25", 0.25);
+    checkUnit(LookPage::colour, "Lightness", 0.6, "60%", "25", 0.25);
     checkUnit(LookPage::cutPaper, "Pose hold", 0.16, "0.16 s", "0.25 s", 0.25);
     checkUnit(LookPage::frame, "Letterbox", 0.12, "12%", "18", 0.18);
 

@@ -42,7 +42,9 @@ class RenderCostMeter final : public juce::Component, public juce::SettableToolt
 {
 public:
     RenderCostMeter();
-    void setCost(const RenderCost& cost, float quality);
+    // `busyMs`: the preview's total render time so far; the meter shows the
+    // share of real time spent rendering (0 while nothing renders).
+    void update(double busyMs, const RenderCost& lastFrame, float quality);
     std::function<void(int part)> onShowPart;
     void paint(juce::Graphics&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -50,9 +52,9 @@ public:
 private:
     RenderCost cost;
     bool known = false;
-    float smoothedMs = 0.0f;
+    float load = 0.0f;       // Smoothed share of time busy (1 = rendering non-stop).
     float paintedLoad = -1.0f;
-    static constexpr float budgetMs = 66.0f; // The preview animates at about 15 frames a second.
+    double lastBusyMs = -1.0, lastSampleMs = 0.0;
 };
 
 // Drawn over the preview: the platform-safe part of the frame, with the
@@ -139,8 +141,6 @@ private:
     std::optional<LookParams> hoverLook; // A gallery card under the pointer.
     int transitionPreview = -1;           // A transition node under the pointer (loops in the preview).
     double transitionPreviewStartMs = 0.0;
-    std::optional<std::pair<int, int>> comparePair; // Two snapshots side by side.
-    double compareStartedMs = 0.0;
     int lastPreviewState = 0;
     std::unique_ptr<juce::Component> presetOverlay;
     void setGalleryOpen(bool open);
@@ -160,6 +160,8 @@ private:
     // Project: templates (all snapshots), preset banks, the demo and tour.
     TemplateManager templates { presetManager };
     juce::TextButton projectButton { "Project" };
+    // Control search, beside Project and Looks: results show on the look stack.
+    ClickToFocusEditor controlSearch;
     std::unique_ptr<NewcomerTour> tour;
     std::unique_ptr<juce::FileChooser> bankChooser;
     void showProjectMenu();

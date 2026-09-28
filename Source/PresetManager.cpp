@@ -139,7 +139,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.name = "Classic CRT";
         p.look.glow = 0.6f; p.look.bloom = 0.4f; p.look.scanlines = 0.3f; p.look.warp = 0.15f;
         p.look.noise = 0.05f; p.look.chromatic = 0.12f;
-        p.look.textSize = 64.0f; p.look.opacity = 1.0f; p.look.shake = 0.05f; p.look.sensitivity = 1.0f;
+        p.look.textSize = 64.0f; p.look.opacity = 1.0f; p.look.sensitivity = 1.0f;
         builtins.push_back(p);
     }
 
@@ -149,7 +149,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.name = "Dreamy Glow";
         p.look.glow = 0.9f; p.look.bloom = 0.8f; p.look.scanlines = 0.0f; p.look.warp = 0.05f;
         p.look.noise = 0.0f; p.look.chromatic = 0.2f;
-        p.look.textSize = 58.0f; p.look.opacity = 0.9f; p.look.shake = 0.0f; p.look.sensitivity = 0.7f;
+        p.look.textSize = 58.0f; p.look.opacity = 0.9f; p.look.sensitivity = 0.7f;
         builtins.push_back(p);
     }
 
@@ -159,7 +159,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.name = "Retro Terminal";
         p.look.glow = 0.4f; p.look.bloom = 0.2f; p.look.scanlines = 0.5f; p.look.warp = 0.0f;
         p.look.noise = 0.1f; p.look.chromatic = 0.0f;
-        p.look.textSize = 50.0f; p.look.opacity = 1.0f; p.look.shake = 0.0f; p.look.sensitivity = 1.2f;
+        p.look.textSize = 50.0f; p.look.opacity = 1.0f; p.look.sensitivity = 1.2f;
         builtins.push_back(p);
     }
 
@@ -169,7 +169,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.name = "Glitch Wave";
         p.look.glow = 0.3f; p.look.bloom = 0.2f; p.look.scanlines = 0.1f; p.look.warp = 0.3f;
         p.look.noise = 0.15f; p.look.chromatic = 0.35f;
-        p.look.textSize = 72.0f; p.look.opacity = 1.0f; p.look.shake = 0.3f; p.look.sensitivity = 1.5f;
+        p.look.textSize = 72.0f; p.look.opacity = 1.0f; p.look.sensitivity = 1.5f;
         builtins.push_back(p);
     }
 
@@ -179,7 +179,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.name = "Soft Minimal";
         p.look.glow = 0.2f; p.look.bloom = 0.1f; p.look.scanlines = 0.0f; p.look.warp = 0.0f;
         p.look.noise = 0.0f; p.look.chromatic = 0.03f;
-        p.look.textSize = 60.0f; p.look.opacity = 0.85f; p.look.shake = 0.0f; p.look.sensitivity = 0.5f;
+        p.look.textSize = 60.0f; p.look.opacity = 0.85f; p.look.sensitivity = 0.5f;
         builtins.push_back(p);
     }
 
@@ -253,7 +253,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.name = "Tuff";
         p.look.glow = 0.02f; p.look.bloom = 0.13f; p.look.scanlines = 0.6f; p.look.warp = 0.86f; p.look.noise = 0.0f;
         p.look.chromatic = 0.07f; p.look.textSize = 178.69f; p.look.opacity = 1.0f;
-        p.look.shake = 0.0f; p.look.sensitivity = 1.0f; p.look.textHue = 0.0f; p.look.textSaturation = 0.0f;
+        p.look.sensitivity = 1.0f; p.look.textHue = 0.0f; p.look.textSaturation = 0.0f;
         p.look.textBrightness = 0.25f; p.look.tracking = -0.34f; p.look.crtStatic = 0.3f; p.look.staticBrightness = 0.3f;
         p.look.cameraZoom = 1.37f; p.look.cameraRotation = 0.0f; 
         p.look.shadowOffsetX = -0.14f; p.look.shadowOffsetY = 6.81f; p.look.shadowBlur = 20.0f;
@@ -268,7 +268,7 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.name = "Minimalist CRT";
         p.look.glow = 0.15f; p.look.bloom = 0.1f; p.look.scanlines = 0.35f; p.look.warp = 0.35f; p.look.noise = 0.0f;
         p.look.chromatic = 0.02f; p.look.textSize = 128.0f; p.look.opacity = 1.0f;
-        p.look.shake = 0.0f; p.look.sensitivity = 0.6f; p.look.textBrightness = 0.55f; p.look.tracking = 1.5f;
+        p.look.sensitivity = 0.6f; p.look.textBrightness = 0.55f; p.look.tracking = 1.5f;
         p.look.crtStatic = 0.08f; p.look.staticBrightness = 0.25f; p.look.cameraZoom = 1.1f;
         p.look.shadowOffsetX = 0.0f; p.look.shadowOffsetY = 3.0f; p.look.shadowBlur = 10.0f; p.look.shadowBrightness = 0.25f;
         p.look.lineSpacing = 1.5f;

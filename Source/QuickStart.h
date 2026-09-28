@@ -44,7 +44,7 @@ public:
         setUp(sizeLabel, sizeSlider, "Size", "text_size");
         setUp(energyLabel, energySlider, "Energy", "macro_energy");
         sizeSlider.setTooltip("How big the words are");
-        energySlider.setTooltip("One knob for how lively the look is: glow, shake, audio response and beat pulses");
+        energySlider.setTooltip("One knob for how lively the look is: glow, audio response and beat pulses");
         colourLabel.setText("Colour", juce::dontSendNotification);
         colourLabel.setFont(juce::FontOptions(11.0f));
         colourLabel.setColour(juce::Label::textColourId, LyricTheme::muted);

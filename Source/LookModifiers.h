@@ -99,7 +99,7 @@ inline void applyRepetition(LookParams& p, const LyricRenderContext& context)
     add(p, "glow", 1.2f * intensifyGlow * intensify);
     add(p, "bloom", 0.4f * intensifyGlow * intensify);
     scale(p, "text_brightness", 1.0f + 0.5f * intensifyGlow * intensify - 0.35f * wear);
-    add(p, "shake", 0.8f * tremor * intensify);
+    p.shake = juce::jlimit(0.0f, 1.0f, p.shake + 0.8f * tremor * intensify); // Tremor (not a look control).
     add(p, "text_hue", repeatHue);
     if (p.effects.echoAmount < echo) { p.effects.echoAmount = echo; p.effects.echoSpread = 0.2f + 0.3f * progress; }
     // Photocopy of a photocopy.
@@ -189,7 +189,6 @@ inline void applyMacros(LookParams& p)
     {
         p.glow = juce::jlimit(0.0f, 3.0f, p.glow * (1.0f + 0.9f * x) + 0.25f * juce::jmax(0.0f, x));
         p.bloom = clamp01(p.bloom * (1.0f + 0.6f * x) + 0.1f * juce::jmax(0.0f, x));
-        p.shake = clamp01(p.shake * (1.0f + x) + 0.3f * juce::jmax(0.0f, x));
         p.sensitivity = juce::jlimit(0.0f, 2.0f, p.sensitivity * (1.0f + 0.6f * x));
         p.textBrightness = juce::jlimit(0.0f, 2.0f, p.textBrightness * (1.0f + 0.25f * x));
         e.beatAmount = juce::jlimit(0.0f, 1.8f, e.beatAmount * (1.0f + 0.8f * x));
@@ -220,7 +219,6 @@ inline void applyMacros(LookParams& p)
         e.cutTumble = toward(e.cutTumble, 0.6f * x);
         e.decSymbols = toward(e.decSymbols, 0.5f * x);
         e.livCurl = toward(e.livCurl, 0.5f * x);
-        p.shake = clamp01(p.shake + 0.15f * juce::jmax(0.0f, x));
     }
 }
 

@@ -62,7 +62,7 @@ struct LookControl
 inline constexpr auto lookControls = std::to_array<LookControl>({
     // --- quick
     { "macro_energy", "Energy", LookPage::quick, "MACROS",
-      "One knob for how lively the look is: glow, shake, audio response and beat pulses. 0 leaves the look as set.",
+      "One knob for how lively the look is: glow, audio response and beat pulses. 0 leaves the look as set.",
       -1.0f, 1.0f, 0.0f, ControlUnit::percent, nullptr, &CreativeEffects::macroEnergy, nullptr, false },
     { "macro_grit", "Grit", LookPage::quick, "",
       "Texture across every medium: noise, static, grain, paper tooth and rough edges.",
@@ -215,19 +215,19 @@ inline constexpr auto lookControls = std::to_array<LookControl>({
       "Lyric colour, shared by every medium. Raise Saturation to see it.",
       0.0f, 360.0f, 0.0f, ControlUnit::degrees, &LookParams::textHue, nullptr, nullptr, false },
     { "text_saturation", "Saturation", LookPage::colour, "",
-      "Lyric colour intensity. Zero gives white, grey or black, depending on Value.",
+      "Lyric colour intensity. Zero gives white, grey or black, depending on Lightness.",
       0.0f, 1.0f, 0.0f, ControlUnit::percent, &LookParams::textSaturation, nullptr, nullptr, false },
-    { "foreground_value", "Value", LookPage::colour, "",
-      "Foreground colour value: 0% is black, 100% is white when Saturation is zero. This sets the colour, not the effect opacity.",
+    { "foreground_value", "Lightness", LookPage::colour, "",
+      "How light the lyric colour is, from black (0%) to the full colour (100%; white when Saturation is zero). This sets the colour, not the opacity.",
       0.0f, 1.0f, 1.0f, ControlUnit::percent, nullptr, &CreativeEffects::foregroundValue, nullptr, false },
     { "background_hue", "Colour", LookPage::colour, "BACKGROUND",
-      "Background hue, shared by CRT, Watercolor and Cut-Paper Stage. Raise Saturation and Value to see colour.",
+      "Background hue, shared by CRT, Watercolor and Cut-Paper Stage. Raise Saturation and Lightness to see colour.",
       0.0f, 360.0f, 0.0f, ControlUnit::degrees, nullptr, &CreativeEffects::backgroundHue, nullptr, false },
     { "background_saturation", "Saturation", LookPage::colour, "",
-      "Background colour intensity. Zero gives neutral black, grey or white, depending on Value.",
+      "Background colour intensity. Zero gives neutral black, grey or white, depending on Lightness.",
       0.0f, 1.0f, 0.0f, ControlUnit::percent, nullptr, &CreativeEffects::backgroundSaturation, nullptr, false },
-    { "background_value", "Value", LookPage::colour, "",
-      "Background colour value: 0% is black; 100% with zero Saturation is white. Material blends never replace this colour.",
+    { "background_value", "Lightness", LookPage::colour, "",
+      "How light the background colour is, from black (0%) to the full colour (100%; white when Saturation is zero). Material blends never replace this colour.",
       0.0f, 1.0f, 0.0f, ControlUnit::percent, nullptr, &CreativeEffects::backgroundValue, nullptr, false },
     { "text_brightness", "Brightness", LookPage::colour, "LYRIC",
       "Brightness of the lyric; 100% is the reference level",
@@ -631,10 +631,6 @@ inline constexpr auto lookControls = std::to_array<LookControl>({
     { "camera_rotation", "Rotation", LookPage::camera, "",
       "Rotate the camera; 0 degrees is level",
       -180.0f, 180.0f, 0.0f, ControlUnit::degrees, &LookParams::cameraRotation, nullptr, nullptr, false },
-    { "shake", "Shake", LookPage::camera, "MOVEMENT",
-      "Bass-driven camera movement",
-      0.0f, 1.0f, 0.0f, ControlUnit::percent, &LookParams::shake, nullptr, nullptr, false },
-    // --- frame
     { "vignette_amount", "Vignette", LookPage::frame, "FRAME",
       "Add soft shading around the edges to draw attention to the lyrics. Zero adds no extra shading.",
       0.0f, 1.0f, 0.0f, ControlUnit::percent, nullptr, &CreativeEffects::vignetteAmount, nullptr, false },
@@ -891,7 +887,7 @@ struct LookStageInfo
 };
 
 inline constexpr LookStageInfo lookStages[] {
-    { LookStage::quick, "Quick", "Four knobs that each move several controls at once." },
+    { LookStage::quick, "Quick", "Three knobs that each move several controls at once." },
     { LookStage::words, "Words", "How the words are laid out and shaped. Everything below draws these letters." },
     { LookStage::colour, "Colour", "The lyric and background colours every medium and effect uses." },
     { LookStage::medium, "Medium", "What the words are made of: light on glass (off), paint or paper." },
@@ -915,7 +911,7 @@ struct LookPageInfo
 };
 
 inline constexpr LookPageInfo lookPages[] {
-    { LookPage::quick, LookStage::quick, "Macros", "Energy, grit, warmth and chaos",
+    { LookPage::quick, LookStage::quick, "Macros", "Energy, grit and chaos",
       "Try: raise Energy on a chorus snapshot and lower it for the verse.", nullptr, "" },
     { LookPage::type, LookStage::words, "Type & layout", "Typeface, size, wrapping and emphasis",
       "Try: a heavier typeface, then raise Size until a line fills two rows.", nullptr, "" },
@@ -952,7 +948,7 @@ inline constexpr LookPageInfo lookPages[] {
       "Try: a small Echo with a wide Spread for a doubled vocal.", "byp_prism", "prism_amount,echo_amount" },
     { LookPage::backdrop, LookStage::scene, "Backdrop & light leak", "Gradient backdrop, light leak and tint",
       "Try: a low Gradient behind light text adds depth without distracting.", nullptr, "" },
-    { LookPage::camera, LookStage::scene, "Camera", "Zoom, rotation and shake",
+    { LookPage::camera, LookStage::scene, "Camera", "Zoom and rotation",
       "Try: a slight Rotation and Zoom for a handheld feel.", nullptr, "" },
     { LookPage::frame, LookStage::scene, "Frame", "Vignette and letterbox",
       "Try: Letterbox for a cinematic widescreen frame.", nullptr, "" },

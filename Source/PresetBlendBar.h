@@ -61,8 +61,6 @@ public:
     std::function<void(bool)> onSlotWarning;
     // Hovering a transition node previews it (-1: none).
     std::function<void(int transitionIndex)> onTransitionHover;
-    // Compare two snapshots side by side in the preview.
-    std::function<void(int first, int second)> onCompare;
     std::function<void(const juce::String&)> onNotice;
 
     void showTransitionMenu(int index)
@@ -267,7 +265,7 @@ private:
                 button->setTooltip("Snapshot " + juce::String((int)i + 1) + ": " + bank->slots[i].name
                     + (entered ? ". Editing: Design changes this snapshot's look. Unless it is nearest Blend, the edit is temporary: moving Blend enters the nearest snapshot."
                                  : ". Click to edit this snapshot; the one you leave keeps its settings.")
-                    + " Right-click to duplicate, vary, copy a stage from another snapshot, compare, or remove it.");
+                    + " Right-click to duplicate, vary, choose a look, or remove it.");
                 button->onClick = [this, i] { processor.enterBlendSlot((int)i); };
                 button->onMenu = [this, i] { slotMenu(i); };
                 strip.addAndMakeVisible(*button);
@@ -380,30 +378,16 @@ private:
     {
         const auto bank = processor.getBlendBank();
         const auto available = presets.getPresets();
-        juce::PopupMenu menu, factory, user, copyStage, compare;
+        juce::PopupMenu menu, factory, user;
         menu.setLookAndFeel(&getLookAndFeel());
         for (size_t i = 0; i < available.size(); ++i)
             (available[i].isFactory ? factory : user).addItem(100 + (int)i, available[i].name);
-        for (size_t other = 0; other < bank->slots.size(); ++other)
-        {
-            if (other == index) continue;
-            juce::PopupMenu stages;
-            for (const auto& info : lookStages)
-                if (LookLibrary::stageCanBeSaved(info.stage))
-                    stages.addItem(1000 + (int)other * 16 + (int)info.stage, info.name);
-            const auto label = juce::String((int)other + 1) + "  " + bank->slots[other].name;
-            copyStage.addSubMenu(label, stages);
-            compare.addItem(500 + (int)other, label);
-        }
         menu.addSectionHeader("Snapshot " + juce::String((int)index + 1));
         menu.addItem(3, "Duplicate", bank->slots.size() < PresetBlendBank::maximumSlots);
         menu.addItem(4, "Vary a little");
-        menu.addSubMenu("Copy a stage from", copyStage, bank->slots.size() > 1);
-        menu.addSubMenu("Compare side by side with", compare, bank->slots.size() > 1);
         menu.addSeparator();
         menu.addSubMenu("Factory looks", factory);
         menu.addSubMenu("Your looks", user, user.getNumItems() > 0);
-        menu.addItem(1, "Reset to default look");
         menu.addSeparator();
         menu.addItem(2, "Remove snapshot...", bank->slots.size() > 1);
         const juce::Component::SafePointer<PresetBlendBar> safe(this);
@@ -414,7 +398,6 @@ private:
                 // (e.g. by Blend entering another snapshot) while the menu was open.
                 if (safe == nullptr || choice == 0) return;
                 if (choice == 2) { safe->confirmRemove(index); return; }
-                if (choice >= 500 && choice < 1000) { if (safe->onCompare) safe->onCompare((int)index, choice - 500); return; }
                 auto& processor = safe->processor;
                 auto edited = *processor.getBlendBank();
                 if (index >= edited.slots.size()) return;
@@ -427,8 +410,7 @@ private:
                 };
                 auto& slot = edited.slots[index];
                 const bool entered = (int)index == edited.activeSlot;
-                if (choice == 1) { slot.name = "Default"; slot.look = processor.getDefaultLook(); }
-                else if (choice == 3)
+                if (choice == 3)
                 {
                     auto copy = slot;
                     copy.look = lookOf(index);
@@ -444,17 +426,6 @@ private:
                 {
                     slot.look = varied(lookOf(index));
                     if (safe->onNotice) safe->onNotice("Varied snapshot " + juce::String((int)index + 1) + " a little");
-                }
-                else if (choice >= 1000)
-                {
-                    const size_t source = (size_t)((choice - 1000) / 16);
-                    const auto stage = (LookStage)((choice - 1000) % 16);
-                    if (source >= edited.slots.size()) return;
-                    auto look = lookOf(index);
-                    LookLibrary::apply(look, LookLibrary::capture(lookOf(source), stage, {}));
-                    slot.look = look;
-                    if (safe->onNotice) safe->onNotice("Copied " + juce::String(stageInfo(stage).name) + " from snapshot "
-                                                        + juce::String((int)source + 1));
                 }
                 else if (choice >= 100 && (size_t)(choice - 100) < available.size())
                 {

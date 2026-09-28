@@ -37,8 +37,10 @@ struct MaterialPalette
         // on brightness) with the background, whatever the two are set to.
         // Saturated colours on black pass; white on pale grey does not. When
         // too close, the foreground moves away (lighter on a dark background,
-        // darker on a light one), keeping its hue.
-        // Relative luminance, in linear light.
+        // darker on a light one), keeping its hue. Where the background is
+        // mid-bright and the readable side flips, the two answers crossfade
+        // over a small band of background brightness instead of snapping.
+        if (e.contrastGuard < 0.5f) return;
         const auto luma = [](const MaterialColour& c)
         {
             const auto linear = [](float v) { return std::pow(juce::jlimit(0.0f, 1.0f, v), 2.2f); };
@@ -46,46 +48,61 @@ struct MaterialPalette
         };
         constexpr float ratio = 3.0f;
         const float lb = luma(background), lf = luma(foreground);
-        const float contrast = (juce::jmax(lb, lf) + 0.05f) / (juce::jmin(lb, lf) + 0.05f);
-        if (e.contrastGuard >= 0.5f && contrast < ratio)
+        const auto passes = [&](const MaterialColour& c)
         {
-            const float up = ratio * (lb + 0.05f) - 0.05f, down = (lb + 0.05f) / ratio - 0.05f;
-            // Prefer the direction the foreground already leans, if it fits.
-            const bool lighter = up <= 1.0f && (lf >= lb || down < 0.0f);
-            const float targetLuma = lighter ? up : juce::jmax(0.0f, down);
-            // First change only the brightness (keeping hue and saturation);
-            // if that cannot reach the contrast, fade toward white or black.
-            const auto withValue = [&](float v)
-            {
-                return materialColour(juce::Colour::fromHSV(foregroundHue / 360.0f, foregroundSaturation,
-                                                            juce::jlimit(0.0f, 1.0f, v), 1.0f));
-            };
-            const auto reaches = [&](const MaterialColour& c)
-            {
-                return lighter ? luma(c) >= targetLuma : luma(c) <= targetLuma;
-            };
+            const float l = luma(c);
+            return (juce::jmax(lb, l) + 0.05f) / (juce::jmin(lb, l) + 0.05f) >= ratio;
+        };
+        const auto withValue = [&](float v)
+        {
+            return materialColour(juce::Colour::fromHSV(foregroundHue / 360.0f, foregroundSaturation,
+                                                        juce::jlimit(0.0f, 1.0f, v), 1.0f));
+        };
+        // The nearest readable colour on one side of the background (white
+        // or black if even those cannot reach the ratio).
+        const auto readable = [&](bool lighter)
+        {
+            if ((lighter ? lf >= lb : lf <= lb) && passes(foreground)) return foreground;
+            const float targetLuma = lighter ? ratio * (lb + 0.05f) - 0.05f : (lb + 0.05f) / ratio - 0.05f;
+            const auto reaches = [&](const MaterialColour& c) { return lighter ? luma(c) >= targetLuma : luma(c) <= targetLuma; };
             if (reaches(withValue(lighter ? 1.0f : 0.0f)))
             {
                 float lo = lighter ? e.foregroundValue : 0.0f, hi = lighter ? 1.0f : e.foregroundValue;
+                if (lo > hi) std::swap(lo, hi);
                 for (int i = 0; i < 24; ++i)
                 {
                     const float mid = (lo + hi) * 0.5f;
                     (reaches(withValue(mid)) == lighter ? hi : lo) = mid;
                 }
-                foreground = withValue(lighter ? hi : lo);
+                return withValue(lighter ? hi : lo);
             }
-            else
+            const MaterialColour start = withValue(lighter ? 1.0f : 0.0f);
+            const MaterialColour end = lighter ? MaterialColour { 1.0f, 1.0f, 1.0f } : MaterialColour { 0.0f, 0.0f, 0.0f };
+            float lo = 0.0f, hi = 1.0f;
+            for (int i = 0; i < 24; ++i)
             {
-                const MaterialColour start = withValue(lighter ? 1.0f : 0.0f);
-                const MaterialColour end = lighter ? MaterialColour { 1.0f, 1.0f, 1.0f } : MaterialColour { 0.0f, 0.0f, 0.0f };
-                float lo = 0.0f, hi = 1.0f;
-                for (int i = 0; i < 24; ++i)
-                {
-                    const float mid = (lo + hi) * 0.5f;
-                    (reaches(mixMaterial(start, end, mid)) ? hi : lo) = mid;
-                }
-                foreground = mixMaterial(start, end, hi);
+                const float mid = (lo + hi) * 0.5f;
+                (reaches(mixMaterial(start, end, mid)) ? hi : lo) = mid;
             }
+            return mixMaterial(start, end, hi);
+        };
+        const auto smoothStep = [](float edge0, float edge1, float x)
+        {
+            const float t = juce::jlimit(0.0f, 1.0f, (x - edge0) / (edge1 - edge0));
+            return t * t * (3.0f - 2.0f * t);
+        };
+        const auto light = readable(true), dark = readable(false);
+        // Light words can stay light until the background passes about 0.3
+        // luminance (where no lighter colour reads); dark words can stay dark
+        // down to about 0.1. Each side fades to the other before its limit.
+        const auto lightPath = mixMaterial(light, dark, smoothStep(0.21f, 0.3f, lb));
+        const auto darkPath = mixMaterial(light, dark, smoothStep(0.1f, 0.19f, lb));
+        // Which side the chosen colour leans to, also without a hard edge.
+        const float leansLight = smoothStep(-0.08f, 0.08f, lf - lb);
+        const auto guarded = mixMaterial(darkPath, lightPath, leansLight);
+        if (std::abs(guarded[0] - foreground[0]) + std::abs(guarded[1] - foreground[1]) + std::abs(guarded[2] - foreground[2]) > 1.0e-5f)
+        {
+            foreground = guarded;
             value = juce::jmax(foreground[0], foreground[1], foreground[2]);
         }
     }

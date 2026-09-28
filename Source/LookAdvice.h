@@ -217,7 +217,7 @@ inline Range randomRange(const LookControl& control)
         { "glow", 0.0f, 1.1f }, { "bloom", 0.0f, 0.5f }, { "text_brightness", 0.6f, 1.2f }, { "opacity", 0.85f, 1.0f },
         { "shadow_offset_x", -8.0f, 8.0f }, { "shadow_offset_y", -2.0f, 10.0f }, { "shadow_blur", 2.0f, 16.0f },
         { "shadow_brightness", 0.0f, 0.5f },
-        { "camera_zoom", 0.95f, 1.35f }, { "camera_rotation", -6.0f, 6.0f }, { "shake", 0.0f, 0.35f },
+        { "camera_zoom", 0.95f, 1.35f }, { "camera_rotation", -6.0f, 6.0f },
         { "sensitivity", 0.5f, 1.4f }, { "bass_sens", 0.6f, 1.4f }, { "mid_sens", 0.6f, 1.4f }, { "treble_sens", 0.6f, 1.4f },
         { "grade_exposure", -0.4f, 0.4f }, { "grade_contrast", 0.85f, 1.3f }, { "grade_saturation", 0.6f, 1.4f },
         { "grade_warmth", -0.4f, 0.4f }, { "letterbox_amount", 0.0f, 0.12f }, { "vignette_amount", 0.0f, 0.8f },

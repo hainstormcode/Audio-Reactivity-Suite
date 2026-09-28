@@ -145,7 +145,6 @@ int main(int argc, char* argv[])
     if (scenario == "blend-compare" || scenario == "blend-transition")
         if (auto* bar = findChild<PresetBlendBar>(editor))
         {
-            if (scenario == "blend-compare" && bar->onCompare) bar->onCompare(0, 2);
             if (scenario == "blend-transition" && bar->onTransitionHover) bar->onTransitionHover(1);
             editor.timerCallback();
         }

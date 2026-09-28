@@ -114,6 +114,10 @@ inline LookParams interpolate(const LookParams& a, const LookParams& b, float t)
         else
             control.ref(result) = interpolate(control.get(from), control.get(to), t, control.circular());
     }
+    // Blending out of Living Letters (towards a look without them, or with
+    // them bypassed): the flowers lose their petals as the vines shrink.
+    if ((from.effects.livAmount > 0.0f) != (to.effects.livAmount > 0.0f))
+        result.effects.livFade = from.effects.livAmount > 0.0f ? 1.0f - t : t;
     result.fontChoice = t < 0.5f ? a.fontChoice : b.fontChoice;
     result.customFont = a.customFont; // Both come from the same project.
     result.lut = a.lut;

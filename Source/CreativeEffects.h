@@ -71,6 +71,9 @@ struct CreativeEffects
     float livAmount = 0.0f, livTime = 2.0f, livTendrils = 0.5f, livReach = 0.5f, livCurl = 0.6f;
     float livBranch = 0.35f, livLeaves = 0.5f, livHue = 120.0f, livColour = 0.7f, livWilt = 0.5f;
     float livFlowers = 0.7f, livFlowerSize = 1.0f, livTremble = 0.5f;
+    // Not a control: 1, or during a Blend towards a look without Living
+    // Letters, how much of the vines' look is left (their petals fall off).
+    float livFade = 1.0f;
     // Audio visualization
     float scAmount = 0.0f, scXY = 0.0f, scCircle = 0.0f, scSize = 0.6f, scY = 0.0f, scWidth = 0.3f;
     float scTrails = 0.4f, scGain = 1.0f, scHue = 160.0f, scColour = 0.0f;

@@ -1438,6 +1438,49 @@ void checkLetterEffects()
     auto big = living; big.effects.livFlowerSize = 3.0f;
     require(differentPixels(frame(bare, 3.0), frame(big, 3.0)) > 2 * differentPixels(frame(bare, 3.0), frame(living, 3.0)),
             "Flower size makes the flowers bigger");
+    // Blending out of Living Letters, the flowers lose their petals one by
+    // one while the vines shrink: fewer petal-coloured pixels at each step,
+    // and none left well before the end.
+    {
+        auto blooming = living; blooming.effects.livFlowers = 1.0f; blooming.effects.livFlowerSize = 3.0f;
+        blooming.effects.livTremble = 0.0f;
+        const auto petals = [&](const juce::Image& image)
+        {
+            int count = 0;
+            for (int y = 0; y < image.getHeight(); ++y)
+                for (int x = 0; x < image.getWidth(); ++x)
+                {
+                    const auto c = image.getPixelAt(x, y);
+                    const float hue = c.getHue();
+                    // Petals are never green (the vines are).
+                    count += c.getSaturation() > 0.35f && c.getBrightness() > 0.35f && (hue < 0.17f || hue > 0.45f) ? 1 : 0;
+                }
+            return count;
+        };
+        std::vector<int> counts;
+        const auto directory = juce::SystemStats::getEnvironmentVariable("LYRIC_PETAL_DUMP", {});
+        for (const float t : { 0.0f, 0.2f, 0.4f, 0.6f, 0.85f })
+        {
+            const auto image = frame(PresetBlend::interpolate(blooming, base, t), 3.0);
+            // Minus the same blend without flowers (the look's RGB split
+            // colours the words' edges too).
+            auto bare = blooming; bare.effects.livFlowers = 0.0f;
+            counts.push_back(juce::jmax(0, petals(image) - petals(frame(PresetBlend::interpolate(bare, base, t), 3.0))));
+            if (directory.isNotEmpty())
+            {
+                juce::File file(directory + "/petals-" + juce::String(t, 2) + ".png");
+                file.deleteFile();
+                juce::FileOutputStream out(file);
+                juce::PNGImageFormat().writeImageToStream(image, out);
+            }
+        }
+        require(counts[0] > 30, "flowers bloom before the blend");
+        for (size_t k = 1; k < counts.size(); ++k)
+            require(counts[k] <= counts[k - 1], "petals only fall during the blend (" + std::to_string(counts[k - 1]) + " -> "
+                                                    + std::to_string(counts[k]) + ")");
+        require(counts[2] < counts[0] && counts[2] > 0, "petals fall one by one, not all at once");
+        require(counts[4] == 0, "no petals are left near the end of the blend");
+    }
     // The vines tremble with the bass.
     auto still = living; still.effects.livTremble = 0.0f;
     require(differentPixels(frame(still, 3.0, 0.0, 0.0f), frame(living, 3.0, 0.0, 0.0f)) == 0,

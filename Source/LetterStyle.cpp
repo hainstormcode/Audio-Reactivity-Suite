@@ -482,27 +482,48 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
         // Local frame: the stem comes in from below, the flower opens upwards (-y).
         const auto toTip = juce::AffineTransform::rotation(heading + pi * 0.5f).translated(base);
         const float spread = 0.55f + 0.45f * open; // Petals fan out as it opens.
-        const auto petal = [&](float degrees, float distance, float width, float length, juce::Colour colour)
+        // Blending out of Living Letters, the petals fall off one by one (in
+        // a random order per flower), tumbling down and fading; the centre
+        // and calyx go last.
+        const float fade = juce::jlimit(0.0f, 1.0f, e.livFade);
+        std::array<float, 9> detach {};
+        if (fade < 1.0f)
         {
+            std::array<int, 9> order {};
+            for (int k = 0; k < 9; ++k) order[(size_t)k] = k;
+            std::sort(order.begin(), order.end(), [&](int x, int y) { return hash(seed, 400 + x) < hash(seed, 400 + y); });
+            for (int rank = 0; rank < 9; ++rank) detach[(size_t)order[(size_t)rank]] = 0.95f - 0.7f * (float)rank / 8.0f;
+        }
+        const auto petal = [&](int index, float degrees, float distance, float width, float length, juce::Colour colour)
+        {
+            const float fall = fade >= 1.0f ? 0.0f : juce::jlimit(0.0f, 1.0f, (detach[(size_t)index] - fade) / 0.18f);
+            if (fall >= 1.0f) return;
             const float a = juce::degreesToRadians(degrees) * spread;
             juce::Path shape;
             shape.addEllipse(-width * r * 0.5f, -length * r * 0.5f, width * r, length * r);
             const juce::Point<float> centre(std::sin(a) * distance * r, -0.2f * r - std::cos(a) * distance * r);
-            g.setColour(colour);
-            g.fillPath(shape, juce::AffineTransform::rotation(a).translated(centre).followedBy(toTip));
+            const float spin = (hash(seed, 420 + index) - 0.5f) * 5.0f * fall;
+            const auto drop = juce::AffineTransform::translation((hash(seed, 440 + index) - 0.5f) * r * 3.0f * fall,
+                                                                 fall * fall * r * 10.0f);
+            g.setColour(colour.withMultipliedAlpha(1.0f - fall));
+            g.fillPath(shape, juce::AffineTransform::rotation(a + spin).translated(centre).followedBy(toTip).followedBy(drop));
         };
+        const float core = fade >= 1.0f ? 1.0f : smooth(0.05f, 0.22f, fade);
+        if (core <= 0.0f) return;
+        const auto coreScale = juce::AffineTransform::scale(core).followedBy(toTip);
         juce::Path calyx;
         calyx.addEllipse(-0.28f * r, -0.3f * r, 0.56f * r, 0.36f * r);
-        g.setColour(leafColour);
-        g.fillPath(calyx, toTip);
+        g.setColour(leafColour.withMultipliedAlpha(core));
+        g.fillPath(calyx, coreScale);
+        int index = 0;
         for (const float degrees : { -64.0f, -32.0f, 0.0f, 32.0f, 64.0f })
-            petal(degrees, 0.5f, 0.58f, 1.0f, back);
+            petal(index++, degrees, 0.5f, 0.58f, 1.0f, back);
         juce::Path centre;
         centre.addEllipse(-0.2f * r, -0.95f * r, 0.4f * r, 0.22f * r);
-        g.setColour(juce::Colour::fromHSV(0.1f, 0.85f, 1.0f, 1.0f).withMultipliedAlpha(alpha));
-        g.fillPath(centre, toTip);
+        g.setColour(juce::Colour::fromHSV(0.1f, 0.85f, 1.0f, 1.0f).withMultipliedAlpha(alpha * core));
+        g.fillPath(centre, coreScale);
         for (const float degrees : { -48.0f, -16.0f, 16.0f, 48.0f })
-            petal(degrees, 0.34f, 0.5f, 0.82f, front);
+            petal(index++, degrees, 0.34f, 0.5f, 0.82f, front);
     };
 
     // One tendril: a curling polyline revealed by growth, with leaves, forks

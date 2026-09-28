@@ -68,16 +68,38 @@ float heldStretch(const CreativeEffects& e, const LyricRenderContext& c, float a
 
 struct Letter { juce::juce_wchar character; float left, width; bool space; int word; };
 
-std::vector<Letter> lettersOf(juce::GlyphArrangement& arrangement)
+// One entry per character of the line. Glyphs are used when they match the
+// characters one to one; ligatures ("fl", "fi") draw two characters as one
+// glyph, so such lines are measured character by character instead (drawing
+// the ligature's first character alone lost the second: "floor" -> "foor").
+std::vector<Letter> lettersOf(juce::GlyphArrangement& arrangement, const juce::Font& font, const juce::String& line)
 {
     std::vector<Letter> letters;
     int word = 0;
-    for (int i = 0; i < arrangement.getNumGlyphs(); ++i)
+    const auto add = [&](juce::juce_wchar character, float left, float width)
     {
-        const auto& glyph = arrangement.getGlyph(i);
-        const bool space = glyph.isWhitespace();
-        if (space && i > 0 && !letters.back().space) ++word;
-        letters.push_back({ glyph.getCharacter(), glyph.getLeft(), glyph.getRight() - glyph.getLeft(), space, word });
+        const bool space = juce::CharacterFunctions::isWhitespace(character);
+        if (space && !letters.empty() && !letters.back().space) ++word;
+        letters.push_back({ character, left, width, space, word });
+    };
+    bool oneToOne = arrangement.getNumGlyphs() == line.length();
+    for (int i = 0; oneToOne && i < arrangement.getNumGlyphs(); ++i)
+        oneToOne = arrangement.getGlyph(i).getCharacter() == line[i];
+    if (oneToOne)
+    {
+        for (int i = 0; i < arrangement.getNumGlyphs(); ++i)
+        {
+            const auto& glyph = arrangement.getGlyph(i);
+            add(glyph.getCharacter(), glyph.getLeft(), glyph.getRight() - glyph.getLeft());
+        }
+        return letters;
+    }
+    float left = 0.0f;
+    for (int i = 0; i < line.length(); ++i)
+    {
+        const float right = juce::GlyphArrangement::getStringWidth(font, line.substring(0, i + 1));
+        add(line[i], left, juce::jmax(0.0f, right - left));
+        left = right;
     }
     return letters;
 }
@@ -165,7 +187,7 @@ float heldExtraWidth(const juce::String& line, const juce::Font& font, const Fra
     if (!holding && frame.context.marks.isEmpty()) return 0.0f;
     juce::GlyphArrangement arrangement;
     arrangement.addLineOfText(font, line, 0.0f, 0.0f);
-    const auto letters = lettersOf(arrangement);
+    const auto letters = lettersOf(arrangement, font, line);
     const auto stretch = stretchOf(letters, font.getHeight(), frame, lastWord);
     float extra = 0.0f;
     for (size_t i = 0; i < letters.size(); ++i)
@@ -187,10 +209,10 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
     const auto& c = frame.context;
     juce::GlyphArrangement arrangement;
     arrangement.addLineOfText(font, line, 0.0f, 0.0f);
-    const int count = arrangement.getNumGlyphs();
+    const auto letters = lettersOf(arrangement, font, line);
+    const int count = (int)letters.size();
     if (count == 0) return;
 
-    const auto letters = lettersOf(arrangement);
     const float fontHeight = font.getHeight();
     const float ascent = font.getAscent();
     const float baseline = box.getY() + (box.getHeight() - fontHeight) * 0.5f + ascent;
@@ -361,32 +383,48 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
         const auto drawHeld = [&](juce::Colour ink)
         {
             const float span = letter.width * held;
-            // Ribbon: the held letter smears across the whole stretch, a
-            // translucent trail between (and joining) its written-out copies.
+            // Ribbon: a translucent streamer flows through the held letter's
+            // written-out copies, the width of the whole stretch. It tapers
+            // at both ends and waves (more with vibrato); the copies stay
+            // readable on top of it.
+            float copyAlpha = 1.0f;
             if (e.melRibbon > 0.0f && held > 1.02f)
             {
-                constexpr int trail = 14;
-                const float from = -span * 0.5f + letter.width * widen * 0.5f;
-                const float to = span * 0.5f - letter.width * widen * 0.5f;
-                // Copies overlap more on a short stretch: keep the trail's
-                // total density about the same instead of piling up solid.
-                const float step = juce::jmax(0.001f, (to - from) / (float)(trail - 1));
-                const float overlap = juce::jmax(1.0f, letter.width * widen / step);
-                for (int k = 0; k < trail; ++k)
+                copyAlpha = 1.0f - 0.3f * e.melRibbon;
+                constexpr int points = 40;
+                const float from = -span * 0.5f, to = span * 0.5f;
+                const float middle = -font.getAscent() * 0.36f; // Around the x-height's middle.
+                const float thickness = fontHeight * 0.2f;
+                juce::Path band;
+                std::array<juce::Point<float>, points> top, bottom;
+                for (int k = 0; k < points; ++k)
                 {
-                    const float t = (float)k / (float)(trail - 1);
+                    const float t = (float)k / (float)(points - 1);
+                    const float taper = std::pow(std::sin(t * pi), 0.6f);
+                    const float wave = std::sin(2.0f * pi * (1.1f * t - 0.8f * elapsed))
+                                     * (0.35f + e.melVibrato) * fontHeight * 0.09f
+                                     + std::sin(2.0f * pi * 5.5f * elapsed - t * 5.0f) * e.melVibrato * fontHeight * 0.03f;
                     const float x = from + (to - from) * t;
-                    const float ripple = std::sin(2.0f * pi * 5.5f * elapsed - t * 5.0f) * e.melVibrato * fontHeight * 0.03f;
-                    const juce::Graphics::ScopedSaveState save(letterG);
-                    letterG.addTransform(juce::AffineTransform::scale(widen * scale, scaleY * scale)
-                                       .translated(x * scale, ripple).rotated(angle)
-                                       .translated(centreX, baseline + lift).followedBy(toImage));
-                    letterG.setFont(letterFont);
-                    letterG.setColour(ink.withMultipliedAlpha(e.melRibbon * (0.5f + 0.5f * std::sin(t * pi)) * 1.1f / overlap));
-                    letterG.drawSingleLineText(juce::String::charToString(character), 0, 0, juce::Justification::horizontallyCentred);
+                    top[(size_t)k] = { x, middle + wave - thickness * 0.5f * taper };
+                    bottom[(size_t)k] = { x, middle + wave + thickness * 0.5f * taper };
                 }
+                band.startNewSubPath(top[0]);
+                for (int k = 1; k < points; ++k) band.lineTo(top[(size_t)k]);
+                for (int k = points - 1; k >= 0; --k) band.lineTo(bottom[(size_t)k]);
+                band.closeSubPath();
+                const auto toLetter = juce::AffineTransform::scale(scale, scaleY * scale).rotated(angle)
+                                          .translated(centreX, baseline + lift).followedBy(toImage);
+                letterG.setColour(ink.withMultipliedAlpha(0.6f * e.melRibbon));
+                letterG.fillPath(band, toLetter);
+                // A brighter core line along the middle of the streamer.
+                juce::Path core;
+                core.startNewSubPath((top[0] + bottom[0]) * 0.5f);
+                for (int k = 1; k < points; ++k) core.lineTo((top[(size_t)k] + bottom[(size_t)k]) * 0.5f);
+                letterG.setColour(ink.withMultipliedAlpha(0.8f * e.melRibbon));
+                letterG.strokePath(core, juce::PathStrokeType(fontHeight * 0.025f, juce::PathStrokeType::curved,
+                                                              juce::PathStrokeType::rounded), toLetter);
             }
-            if (copies <= 1) { drawCharacter(character, ink, held, 0.0f); return; }
+            if (copies <= 1) { drawCharacter(character, ink.withMultipliedAlpha(copyAlpha), held, 0.0f); return; }
             const float step = span / (float)copies;
             for (int k = 0; k < copies; ++k)
             {
@@ -397,7 +435,7 @@ void drawLine(juce::Graphics& g, const juce::String& line, const juce::Font& fon
                                    .translated(x * scale, ripple).rotated(angle)
                                    .translated(centreX, baseline + lift).followedBy(toImage));
                 letterG.setFont(letterFont);
-                letterG.setColour(ink);
+                letterG.setColour(ink.withMultipliedAlpha(copyAlpha));
                 letterG.drawSingleLineText(juce::String::charToString(character), 0, 0, juce::Justification::horizontallyCentred);
             }
         };

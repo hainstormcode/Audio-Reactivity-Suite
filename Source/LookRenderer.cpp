@@ -1051,9 +1051,11 @@ MaterialColour LookFrame::materialAt(float mu, float mv, float pu, float pv, Mat
     return crt;
 }
 
-// The tube's signal over the material colours, in palette terms: the edge
-// of the curved tube, scanlines and noise pull toward the background; static
-// stays off the letters, as it does on the CRT.
+// The tube's signal over the material colours, in palette terms: scanlines
+// and noise pull toward the background; static stays off the letters, as it
+// does on the CRT. Beyond the curved tube the materials simply continue (as
+// the CRT surface does), so there is no tube outline, also not while Blend
+// moves from a paper look to a curved one.
 void LookFrame::applyTubeSignal(Rgb& c, float tubeU, float tubeV, const MaterialColour& paperBase) const
 {
     const auto& pal = *palette;
@@ -1063,8 +1065,6 @@ void LookFrame::applyTubeSignal(Rgb& c, float tubeU, float tubeV, const Material
         c.g += (target[1] - c.g) * amount;
         c.b += (target[2] - c.b) * amount;
     };
-    if (tubeU < 0.0f || tubeU > 1.0f || tubeV < 0.0f || tubeV > 1.0f)
-        towards(pal.background, signal);
     if (needScanlines)
     {
         float scanline = std::sin(tubeV * (float)height * 1.5f) * 0.5f + 0.5f;

@@ -309,19 +309,58 @@ void checkMaterialCompatibility()
             "Watercolor paints under Cut-Paper at 100%");
 }
 
+void checkNoTubeOutlineOnMaterials()
+{
+    // Blend from a watercolor look to a curved CRT look: part way, the paper
+    // is partly faded and the tube partly curved. The paper must curve with
+    // the tube, not show the tube's outline.
+    auto paper = cleanParams();
+    paper.effects.inkAmount = 1.0f;
+    paper.effects.backgroundValue = 0.96f;
+    paper.effects.foregroundValue = 0.3f;
+    paper.effects.backgroundHue = 40.0f;
+    paper.effects.backgroundSaturation = 0.065f;
+    paper.effects.inkPaper = 1.0f;
+    paper.effects.inkStain = 2.0f;
+    auto tube = cleanParams();
+    tube.warp = 0.36f;
+    tube.scanlines = 0.62f;
+    tube.bgScale = 1.54f;
+    tube.effects.backgroundValue = 0.0f;
+    tube.effects.foregroundValue = 1.0f;
+    const auto look = PresetBlend::interpolate(paper, tube, 0.64f);
+    const auto image = render(look);
+    // Beyond the curve (the corner) the paper continues with its texture,
+    // instead of being replaced by flat background (which drew the outline).
+    const int patch = frameHeight / 16;
+    double sum = 0.0, squares = 0.0;
+    for (int y = 0; y < patch; ++y)
+        for (int x = 0; x < patch; ++x)
+        {
+            const auto c = image.getPixelAt(x, y);
+            const double v = (c.getRed() + c.getGreen() + c.getBlue()) / 3.0;
+            sum += v;
+            squares += v * v;
+        }
+    const double mean = sum / (patch * patch);
+    const double spread = std::sqrt(juce::jmax(0.0, squares / (patch * patch) - mean * mean));
+    require(spread > 0.05, "No tube outline on materials while Blend curves the tube: the paper continues past the curve ("
+                              + std::to_string(spread) + ")");
+}
+
 void checkMelismaTiming()
 {
     // The held (last) word only stretches once the singer is estimated to
     // reach it: words arrive evenly, the last one taking the longest share.
     LyricRenderContext cue;
     cue.timed = true; cue.cueIndex = 1; cue.duration = 4.0;
-    const auto frame = [&](const LookParams& p, double elapsed)
+    const auto frame = [&](const LookParams& p, double elapsed, const char* text = "we could hold the night")
     {
         auto context = cue;
         context.elapsed = elapsed; context.timelineTime = 10.0 + elapsed;
         juce::Image image(juce::Image::ARGB, 320, 180, true);
         juce::Graphics g(image);
-        FrameRenderer::render(g, 320, 180, 10.0 + elapsed, "we could hold the night", p,
+        FrameRenderer::render(g, 320, 180, 10.0 + elapsed, text, p,
                                          0.2f, 0.2f, 0.2f, 1.0f, 2, false, context);
         return image;
     };
@@ -331,6 +370,25 @@ void checkMelismaTiming()
     melisma.effects.melAmount = 1.0f; melisma.effects.melOnset = 0.1f; melisma.effects.melVibrato = 0.0f;
     require(differentPixels(frame(plain, 1.2), frame(melisma, 1.2)) == 0,
             "Melisma does not stretch the last word before it is sung");
+    // Letter by letter, ligatures ("fl") keep both of their letters.
+    {
+        // A dropped letter shows as missing ink ("fesh", "foor").
+        const auto ink = [](const juce::Image& image)
+        {
+            double total = 0.0;
+            for (int y = 0; y < image.getHeight(); ++y)
+                for (int x = 0; x < image.getWidth(); ++x)
+                {
+                    const auto c = image.getPixelAt(x, y);
+                    total += juce::jmax(c.getRed(), c.getGreen(), c.getBlue());
+                }
+            return total;
+        };
+        const double written = ink(frame(plain, 1.2, "flesh on the floor"));
+        const double lettered = ink(frame(melisma, 1.2, "flesh on the floor"));
+        require(std::abs(lettered - written) < written * 0.02,
+                "Melisma keeps both letters of a ligature (flesh, floor): ink " + std::to_string(lettered / written));
+    }
     require(differentPixels(frame(plain, 3.6), frame(melisma, 3.6)) > 20,
             "Melisma stretches the last word once it is reached");
     auto ribbon = melisma;
@@ -1431,6 +1489,7 @@ int main(int argc, char* argv[])
     checkBackgroundControls();
     checkMaterialCompatibility();
     checkMelismaTiming();
+    checkNoTubeOutlineOnMaterials();
     checkBypass();
     checkRepetition();
     checkBeatChoreography();

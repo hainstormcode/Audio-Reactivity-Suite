@@ -133,7 +133,8 @@ int main(int argc, char* argv[])
         context.audio = audio;
         return context;
     };
-    // "transition:N:amount": Minimalist CRT to Watercolor through transition N.
+    // "transition:N:amount[:from:to]": Minimalist CRT (or `from`) to Watercolor
+    // (or `to`) through transition N.
     if (only.startsWith("transition:"))
     {
         const auto parts = juce::StringArray::fromTokens(only, ":", "");
@@ -142,8 +143,8 @@ int main(int argc, char* argv[])
         bank.slots.resize(2);
         for (const auto& preset : presets.getPresets())
         {
-            if (preset.name == "Minimalist CRT") bank.slots[0].look = PresetBlend::fromPreset(preset, base.fontChoice);
-            if (preset.name == "Watercolor") bank.slots[1].look = PresetBlend::fromPreset(preset, base.fontChoice);
+            if (preset.name == (parts.size() > 3 ? parts[3] : "Minimalist CRT")) bank.slots[0].look = PresetBlend::fromPreset(preset, base.fontChoice);
+            if (preset.name == (parts.size() > 4 ? parts[4] : "Watercolor")) bank.slots[1].look = PresetBlend::fromPreset(preset, base.fontChoice);
         }
         bank.slots[0].transition = (PresetTransition)parts[1].getIntValue();
         bank.slots[0].transitionAmount = parts.size() > 2 ? parts[2].getFloatValue() : 1.0f;

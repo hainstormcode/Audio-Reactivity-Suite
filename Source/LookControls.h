@@ -112,7 +112,7 @@ inline constexpr auto lookControls = std::to_array<LookControl>({
       "Wobble the held letters like a singer's vibrato; treble makes it shimmer.",
       0.0f, 1.0f, 0.35f, ControlUnit::percent, nullptr, &CreativeEffects::melVibrato, nullptr, false },
     { "mel_ribbon", "Ribbon", LookPage::melisma, "",
-      "Smear the held letter across its whole stretch, a translucent trail joining its copies.",
+      "Smear the held letter into one ribbon across its whole stretch: the written-out copies fade into a pulled-out, rippling trail.",
       0.0f, 1.0f, 0.0f, ControlUnit::percent, nullptr, &CreativeEffects::melRibbon, nullptr, false },
     { "mel_release", "Release", LookPage::melisma, "",
       "Snap the letters back with a little overshoot as the line ends. 0% holds the stretch until the next line.",

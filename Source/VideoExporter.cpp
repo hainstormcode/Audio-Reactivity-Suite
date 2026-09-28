@@ -362,7 +362,9 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
         scratchLeft[(size_t)i] = chunk.stereoSamples[(size_t)i * 2];
         scratchRight[(size_t)i] = chunk.stereoSamples[(size_t)i * 2 + 1];
     }
-    visualFeed.process(scratchLeft.data(), scratchRight.data(), chunk.numSamples);
+    // Audio analysis for visualizers only while one is shown (not bypassed).
+    if (PresetBlend::showsVisualizers(chunk.params))
+        visualFeed.process(scratchLeft.data(), scratchRight.data(), chunk.numSamples);
     const double capturedDuration = (double)capturedAudioFrames / (double)captureSampleRate;
 
     while (!cancelRequested.load()
@@ -726,11 +728,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     context.timelineTime = timelineSeconds;
     context.applyDrops(armedDrops, timelineSeconds);
     {
-        bool visualize = AudioVisual::active(crtParams.effects);
-        if (crtParams.blendBank != nullptr)
-            for (const auto& slot : crtParams.blendBank->slots)
-                visualize = visualize || AudioVisual::active(slot.look.effects);
-        context.audio = visualize ? visualFeed.snapshot() : nullptr;
+        context.audio = PresetBlend::showsVisualizers(crtParams) ? visualFeed.snapshot() : nullptr;
     }
     if (chunk.hasBeat)
     {

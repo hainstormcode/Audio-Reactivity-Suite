@@ -1380,10 +1380,8 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     lyricPreview.setAudioData(bass, mid, treble);
     {
         // Only copy audio for the preview when some look shows a visualization.
-        bool visualize = AudioVisual::active(processor.getRawLook().effects);
-        for (const auto& slot : processor.getBlendBank()->slots)
-            visualize = visualize || AudioVisual::active(slot.look.effects);
-        lyricPreview.setAudioVisual(visualize ? processor.getAudioVisualFrame() : nullptr);
+        lyricPreview.setAudioVisual(PresetBlend::showsVisualizers(processor.getCurrentLook())
+                                        ? processor.getAudioVisualFrame() : nullptr);
     }
     audioMeters.setLevels(analyzer.getBassMeterLevel(), analyzer.getMidMeterLevel(),
                           analyzer.getTrebleMeterLevel());

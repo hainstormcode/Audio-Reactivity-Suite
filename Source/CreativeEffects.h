@@ -124,11 +124,17 @@ struct CreativeEffects
 
 // Applies the bypass switches: each muted effect's strength is scaled toward
 // zero (continuously, so a snapshot blend fades it). Settings stay as set.
+// `fullyOnly` mutes only fully bypassed effects (used again after the
+// per-frame modifiers, so a beat pulse or drop cannot bring one back).
 template <typename Params>
-inline void applyBypass(Params& p)
+inline void applyBypass(Params& p, bool fullyOnly = false)
 {
     auto& e = p.effects;
-    const auto keep = [](float bypass) { return 1.0f - (bypass < 0.0f ? 0.0f : bypass > 1.0f ? 1.0f : bypass); };
+    const auto keep = [fullyOnly](float bypass)
+    {
+        if (fullyOnly) return bypass >= 0.999f ? 0.0f : 1.0f;
+        return 1.0f - (bypass < 0.0f ? 0.0f : bypass > 1.0f ? 1.0f : bypass);
+    };
     const float crt = keep(e.bypCrt);
     p.scanlines *= crt; p.warp *= crt; p.noise *= crt; p.crtStatic *= crt; p.chromatic *= crt; p.filmGrain *= crt;
     e.inkAmount *= keep(e.bypInk);
@@ -147,4 +153,12 @@ inline void applyBypass(Params& p)
     e.vmAmount *= keep(e.bypMeter);
     e.spAmount *= keep(e.bypSpec);
     e.stAmount *= keep(e.bypStereo);
+}
+
+// After applyBypass: the switches are spent (their effect is in the amounts).
+inline void clearBypass(CreativeEffects& e)
+{
+    e.bypCrt = e.bypInk = e.bypCut = e.bypPrism = e.bypRep = e.bypMel = 0.0f;
+    e.bypBeat = e.bypDec = e.bypRan = e.bypLiv = e.bypViz = 0.0f;
+    e.bypMeter = e.bypLoud = e.bypSpec = e.bypStereo = 0.0f;
 }

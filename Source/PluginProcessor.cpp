@@ -478,7 +478,8 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         buffer.clear(i, 0, buffer.getNumSamples());
 
     analyzer.process(buffer);
-    if (buffer.getNumChannels() > 0)
+    // Visualizer analysis only while a snapshot shows one (see timerCallback).
+    if (buffer.getNumChannels() > 0 && visualsShown.load(std::memory_order_relaxed))
         visualFeed.process(buffer.getReadPointer(0),
                            buffer.getNumChannels() > 1 ? buffer.getReadPointer(1) : nullptr,
                            buffer.getNumSamples());

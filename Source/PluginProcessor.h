@@ -147,6 +147,7 @@ private:
     LyricManager lyricManager;
     AudioAnalyzer analyzer;
     AudioVisualFeed visualFeed;
+    std::atomic<bool> visualsShown { true }; // Any snapshot shows a visualizer (message thread writes).
     VideoExporter exporter;
     juce::AudioProcessorValueTreeState parameters;
     std::shared_ptr<const PresetBlendBank> blendBank;
@@ -208,6 +209,7 @@ private:
         applyPendingContentEdit();
         refreshArrangement();
         followBlendHome();
+        visualsShown.store(PresetBlend::showsVisualizers(getCurrentLook()), std::memory_order_relaxed);
     }
 
 

@@ -1610,6 +1610,42 @@ void checkAudioVisualization()
         require(litWindows(orange) > 10, "orange buildings light with the mids");
         require(litWindows(yellow) == 0, "yellow buildings wait for the bass");
         require(differentPixels(render(orange), render(plainWindows)) > 20, "diverse windows take their own colours");
+        // Bypassed visualizers never show as a ghost during a Blend: a
+        // snapshot whose scope is bypassed blends like one with no scope.
+        {
+            auto withScope = cleanParams();
+            withScope.effects.scAmount = 1.0f; withScope.effects.wfAmount = 1.0f;
+            auto bypassed = withScope; bypassed.effects.bypViz = 1.0f;
+            auto off = withScope; off.effects.scAmount = 0.0f; off.effects.wfAmount = 0.0f;
+            auto otherOff = cleanParams(); otherOff.textSize = 140.0f;
+            auto otherBypassed = otherOff;
+            otherBypassed.effects.scAmount = 0.7f; otherBypassed.effects.bypViz = 1.0f;
+            for (const float t : { 0.1f, 0.3f, 0.49f, 0.51f, 0.8f, 0.97f })
+            {
+                require(differentPixels(render(PresetBlend::interpolate(otherOff, bypassed, t)),
+                                        render(PresetBlend::interpolate(otherOff, off, t))) == 0,
+                        "a bypassed visualizer never shows during a blend (" + std::to_string(t) + ")");
+                require(differentPixels(render(PresetBlend::interpolate(otherBypassed, bypassed, t)),
+                                        render(PresetBlend::interpolate(otherOff, off, t))) == 0,
+                        "between two snapshots that bypass it, a visualizer stays hidden (" + std::to_string(t) + ")");
+            }
+            // Leaving a snapshot where it shows, it fades out rather than snapping.
+            const int early = differentPixels(render(PresetBlend::interpolate(withScope, bypassed, 0.2f)), render(off));
+            const int late = differentPixels(render(PresetBlend::interpolate(withScope, bypassed, 0.8f)), render(off));
+            require(early > late && late >= 0, "a visualizer fades out towards a snapshot that bypasses it");
+            require(!PresetBlend::showsVisualizers(bypassed) && PresetBlend::showsVisualizers(withScope),
+                    "bypassed visualizers need no audio analysis");
+        }
+        // A drop hit or beat pulse never revives a bypassed effect.
+        {
+            auto crt = cleanParams(); crt.chromatic = 0.3f; crt.effects.bypCrt = 1.0f; crt.effects.bypPrism = 1.0f;
+            const auto quiet = render(crt);
+            const auto previous = context;
+            context.dropKind = 2; context.sinceDrop = 0.05;
+            auto withDrop = crt; withDrop.effects.dropAmount = 1.0f;
+            require(differentPixels(quiet, render(withDrop)) == 0, "a Glitch drop cannot bring back a bypassed CRT texture");
+            context = previous;
+        }
         // The aurora glows brighter with the music.
         auto aurora = cleanParams(); aurora.effects.auAmount = 1.0f; aurora.effects.auGlow = 0.0f;
         auto glowing = aurora; glowing.effects.auGlow = 1.0f;

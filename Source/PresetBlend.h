@@ -3,6 +3,7 @@
 #include "LyricRenderContext.h"
 #include "PresetManager.h"
 #include "LookControls.h"
+#include "AudioVisual.h"
 #include <cmath>
 
 enum class PresetTransition { blend, swipe, crt, tear };
@@ -85,19 +86,33 @@ inline float interpolate(float a, float b, float t, bool circular = false)
     return std::fmod(a + delta * t + 720.0f, 360.0f);
 }
 
+// True when the look, or any snapshot in its bank, shows a visualizer that
+// is not bypassed: only then is audio analysed and copied for them.
+inline bool showsVisualizers(const LookParams& look);
+
 inline LookParams interpolate(const LookParams& a, const LookParams& b, float t)
 {
     if (t <= 0.0f) return a;
     if (t >= 1.0f) return b;
+    // Bypass switches are on/off, so they would flip at the midpoint while
+    // the amounts blend: an effect bypassed at one end showed as a ghost for
+    // half the blend. Each end's bypasses go into its amounts first (a
+    // bypassed effect counts as off), so it fades in or out smoothly and is
+    // never seen between two snapshots that both bypass it.
+    auto from = a, to = b;
+    applyBypass(from);
+    applyBypass(to);
+    clearBypass(from.effects);
+    clearBypass(to.effects);
     LookParams result;
     for (const auto& control : lookControls)
     {
         // Menus and checkboxes switch at the midpoint; a blend must never pass
         // through unrelated menu items (e.g. other beat targets).
         if (control.stepped())
-            control.ref(result) = t < 0.5f ? control.get(a) : control.get(b);
+            control.ref(result) = t < 0.5f ? control.get(from) : control.get(to);
         else
-            control.ref(result) = interpolate(control.get(a), control.get(b), t, control.circular());
+            control.ref(result) = interpolate(control.get(from), control.get(to), t, control.circular());
     }
     result.fontChoice = t < 0.5f ? a.fontChoice : b.fontChoice;
     result.customFont = a.customFont; // Both come from the same project.
@@ -204,4 +219,13 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
     else bank.activeSlot = juce::jlimit(0, (int)bank.slots.size() - 1, (int)state.getProperty("active", 0));
     return bank;
 }
+}
+
+inline bool PresetBlend::showsVisualizers(const LookParams& look)
+{
+    if (AudioVisual::active(look.effects)) return true;
+    if (look.blendBank != nullptr)
+        for (const auto& slot : look.blendBank->slots)
+            if (AudioVisual::active(slot.look.effects)) return true;
+    return false;
 }

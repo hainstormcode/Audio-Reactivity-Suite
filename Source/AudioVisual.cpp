@@ -188,9 +188,11 @@ namespace AudioVisual
 {
 bool active(const CreativeEffects& e, Layer layer)
 {
-    const bool tube = e.scAmount > 0.0f || e.wfAmount > 0.0f || e.luAmount > 0.0f;
-    const bool overlay = e.vmAmount > 0.0f || e.spAmount > 0.0f || e.stAmount > 0.0f
-                      || e.skAmount > 0.0f || e.auAmount > 0.0f;
+    // Bypassed pages do not count: nothing of theirs is drawn or fed.
+    const auto on = [](float amount, float bypass) { return amount > 0.0f && bypass < 1.0f; };
+    const bool tube = on(e.scAmount, e.bypViz) || on(e.wfAmount, e.bypViz) || on(e.luAmount, e.bypLoud);
+    const bool overlay = on(e.vmAmount, e.bypMeter) || on(e.spAmount, e.bypSpec) || on(e.stAmount, e.bypStereo)
+                      || on(e.skAmount, e.bypLoud) || on(e.auAmount, e.bypLoud);
     return layer == Layer::tube ? tube : layer == Layer::overlay ? overlay : tube || overlay;
 }
 

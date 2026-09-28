@@ -173,6 +173,7 @@ void LookFrame::resolveLook(const LookParams& lookParams, const juce::String& cu
     // control's upper limit.
     text = LyricText::wrapToFrame(cueText, params, width, height);
     LookModifiers::apply(params, context, { bass, mid, treble });
+    applyBypass(params, true); // Beat pulses, repetition and drops never revive a bypassed effect.
     // Effects combine automatically as soon as they are both on: Cut-Paper
     // poses the CRT lyric in step with its paper, so partial blends line up,
     // and the CRT texture reaches the materials in the amounts its own

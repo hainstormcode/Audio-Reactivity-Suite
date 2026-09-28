@@ -79,8 +79,9 @@ struct CreativeEffects
     float luAmount = 0.0f, luStyle = 0.0f, luSize = 0.6f, luTarget = -14.0f, luHue = 40.0f, luColour = 0.6f;
     // Loudness skyline (a building per half second of loudness history).
     float skAmount = 0.0f, skHeight = 0.45f, skSeconds = 30.0f, skWindows = 1.0f, skShift = 1.0f, skQuietHue = 220.0f, skLoudHue = 330.0f;
+    float skDiverse = 0.0f, skYellow = 0.85f; // Window colour diversity: yellow (bass) / orange (mids) buildings.
     // Aurora curtain (height: short-term loudness, shimmer: momentary).
-    float auAmount = 0.0f, auHeight = 0.5f, auShimmer = 0.4f, auShift = 1.0f, auQuietHue = 150.0f, auLoudHue = 290.0f;
+    float auAmount = 0.0f, auHeight = 0.5f, auShimmer = 0.4f, auGlow = 0.5f, auShift = 1.0f, auQuietHue = 150.0f, auLoudHue = 290.0f;
     // Level meters: stereo peak meters at the frame's sides. Style: 0 colour
     // bars, 1 gradient, 2 background (lightens or darkens what is behind).
     float vmAmount = 0.0f, vmStyle = 0.0f, vmWidth = 0.35f, vmLength = 0.7f, vmFloor = -48.0f, vmHold = 1.0f;

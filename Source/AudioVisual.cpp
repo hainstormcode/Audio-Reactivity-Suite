@@ -590,6 +590,32 @@ juce::Colour loudnessColour(float quietHue, float loudHue, bool shift, const Aud
     return hued(quietHue + delta * t, 1.0f);
 }
 
+// Band levels for this moment (0-1): bass, mids and treble, from the last
+// 50 ms of the waveform columns, weighted towards loud audio.
+std::array<float, 3> bandLevels(const AudioVisualFrame& f)
+{
+    std::array<double, 3> energy {};
+    const int count = (int)f.columns.size();
+    int used = 0;
+    for (int k = juce::jmax(0, count - 5); k < count; ++k, ++used)
+    {
+        const auto& column = f.columns[(size_t)k];
+        energy[0] += column.low * column.low;
+        energy[1] += column.mid * column.mid;
+        energy[2] += column.high * column.high;
+    }
+    std::array<float, 3> result {};
+    for (int b = 0; b < 3; ++b)
+    {
+        const double rms = used > 0 ? std::sqrt(energy[(size_t)b] / used) : 0.0;
+        const float db = rms > 1.0e-7 ? 20.0f * (float)std::log10(rms) : -140.0f;
+        // -40 .. -6 dBFS: below -40 counts as silence (the band filters let a
+        // little of the neighbouring bands through).
+        result[(size_t)b] = std::pow(juce::jlimit(0.0f, 1.0f, (db + 40.0f) / 34.0f), 1.6f);
+    }
+    return result;
+}
+
 void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
                  double time)
 {
@@ -600,6 +626,7 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
     const int count = (int)f.history.size();
     if (count < 2) return;
     const float moment = loudnessLevel(f.momentary, e.luTarget);
+    const auto bands = bandLevels(f);
     const int flickerStep = (int)std::floor(time * 12.0);
     constexpr int blocksPerBuilding = 5; // Half a second each.
     const int buildings = juce::jlimit(4, 120, juce::roundToInt(e.skSeconds * 2.0f));
@@ -711,7 +738,13 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
         if (e.skWindows >= 0.5f)
         {
             const float cell = juce::jmax(2.5f, body.getWidth() * 0.16f);
-            const float share = moment * moment * (0.3f + 0.6f * level) + (lufs > e.luTarget + 6.0f ? 0.15f : 0.0f);
+            // Window colour diversity: yellow buildings light with the bass,
+            // orange ones with the mids; otherwise all with the loudness.
+            const bool diverse = e.skDiverse >= 0.5f;
+            const bool yellow = MaterialMath::hash(building, 53) < e.skYellow;
+            const float drive = diverse ? (yellow ? bands[0] : bands[1]) : moment;
+            const float share = diverse ? drive * (0.35f + 0.55f * level) + (drive > 0.85f ? 0.1f : 0.0f)
+                                        : moment * moment * (0.3f + 0.6f * level) + (lufs > e.luTarget + 6.0f ? 0.15f : 0.0f);
             int index = 0;
             for (float y = body.getY() + cell * 1.2f; y < body.getBottom() - cell * 1.5f; y += cell * 1.7f)
                 for (float x = body.getX() + cell * 0.7f; x < body.getRight() - cell; x += cell * 1.6f, ++index)
@@ -719,11 +752,13 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
                     const int window = building * 97 + index;
                     const float tendency = MaterialMath::hash(window, 13);
                     const float flicker = MaterialMath::hash(window + flickerStep * 7919, 29);
-                    const bool lit = moment > 0.05f && tendency * 0.6f + flicker * 0.4f < share;
+                    const bool lit = drive > 0.05f && tendency * 0.6f + flicker * 0.4f < share;
                     if (lit)
                     {
                         const float glow = 0.6f + 0.4f * MaterialMath::hash(window + flickerStep * 104729, 41);
-                        const auto warm = juce::Colour::fromHSV(0.12f + 0.03f * MaterialMath::hash(window, 5), 0.45f, 1.0f,
+                        const float hue = diverse ? (yellow ? 0.15f : 0.075f) + 0.015f * MaterialMath::hash(window, 5)
+                                                  : 0.12f + 0.03f * MaterialMath::hash(window, 5);
+                        const auto warm = juce::Colour::fromHSV(hue, diverse ? (yellow ? 0.6f : 0.8f) : 0.45f, 1.0f,
                                                                 juce::jlimit(0.0f, 1.0f, a * glow));
                         g.setColour(warm.withMultipliedAlpha(0.25f));
                         g.fillRect(x - 1.0f, y - 1.0f, cell * 0.8f + 2.0f, cell + 2.0f);
@@ -750,6 +785,11 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
     const float reach = h * 0.75f * e.auHeight * (0.15f + 0.85f * level);
     const float speed = 0.3f + 2.2f * e.auShimmer * (0.4f + moment);
     const float t = (float)time;
+    // Reactive glow: the curtains brighten with each hit (bass and mids of
+    // the last 50 ms, plus the moment's loudness).
+    const auto bands = bandLevels(f);
+    const float pulse = juce::jlimit(0.0f, 1.0f, 0.6f * juce::jmax(bands[0], bands[1]) + 0.4f * moment);
+    const float boost = 1.0f + 1.8f * e.auGlow * pulse;
     constexpr int curtains = 3;
     // Thin overlapping rays: bright near their lower edge, fading upward.
     const float strip = juce::jmax(1.0f, w / 700.0f);
@@ -769,12 +809,22 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
             const float bottom = h * (0.06f + 0.05f * (float)c) + reach * (0.55f + 0.45f * fold) * (0.9f + 0.1f * ripple);
             const float length = reach * (0.7f + 0.3f * rays);
             const float top = bottom - length;
-            const float brightness = a * rays * (0.14f + 0.2f * ripple * e.auShimmer + 0.12f * moment) * (1.0f - 0.2f * (float)c);
+            const float brightness = a * rays * (0.14f + 0.2f * ripple * e.auShimmer + 0.12f * moment) * (1.0f - 0.2f * (float)c) * boost;
             juce::ColourGradient curtain(tone.withAlpha(0.0f), x, top, tone.withAlpha(0.0f), x, bottom, false);
             curtain.addColour(0.85, tone.withAlpha(juce::jlimit(0.0f, 1.0f, brightness)));
             g.setGradientFill(curtain);
             g.fillRect(x, top, strip, length);
         }
+    }
+    if (e.auGlow > 0.0f && pulse > 0.01f)
+    {
+        // A soft glow along the curtains' lower edge, swelling with the music.
+        const float edge = h * 0.1f + reach * 0.75f;
+        const float glowAlpha = juce::jlimit(0.0f, 1.0f, a * 0.28f * e.auGlow * pulse);
+        juce::ColourGradient band(colour.withAlpha(0.0f), 0.0f, edge - reach * 0.6f, colour.withAlpha(0.0f), 0.0f, edge + reach * 0.25f, false);
+        band.addColour(0.7, colour.withAlpha(glowAlpha));
+        g.setGradientFill(band);
+        g.fillRect(0.0f, edge - reach * 0.6f, w, reach * 0.85f);
     }
 }
 

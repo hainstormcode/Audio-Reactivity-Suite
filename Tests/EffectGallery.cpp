@@ -61,6 +61,7 @@ std::vector<Effect> effects()
         { "loudness", "Loudness sun", [](LookParams& p) { p.effects.luAmount = 1.0f; } },
         { "moon", "Loudness moon", [](LookParams& p) { p.effects.luAmount = 1.0f; p.effects.luStyle = 1.0f; } },
         { "skyline", "Loudness skyline", [](LookParams& p) { p.effects.skAmount = 1.0f; p.effects.skSeconds = 10.0f; p.effects.luTarget = -20.0f; } },
+        { "skycolours", "Skyline window colours", [](LookParams& p) { p.effects.skAmount = 1.0f; p.effects.skSeconds = 10.0f; p.effects.luTarget = -20.0f; p.effects.skDiverse = 1.0f; } },
         { "aurora", "Aurora", [](LookParams& p) { p.effects.auAmount = 1.0f; } },
         { "spectrum", "Spectrum", [](LookParams& p) { p.effects.spAmount = 1.0f; } },
         { "stereo", "Stereometer", [](LookParams& p) { p.effects.stAmount = 1.0f; p.effects.stX = -0.6f; } },

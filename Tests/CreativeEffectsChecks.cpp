@@ -1584,6 +1584,36 @@ void checkAudioVisualization()
             for (int x = 0; x < 320; ++x)
                 fringe += splitImage.getPixelAt(x, y) != bottom.getPixelAt(x, y) ? 1 : 0;
         require(fringe > 100, "the RGB split reaches the visualizers");
+
+        // Window colour diversity: a 1 kHz tone is all mids, so only orange
+        // (mid) buildings light; all-yellow (bass) buildings stay dark.
+        auto city = cleanParams();
+        city.effects.skAmount = 1.0f; city.effects.skSeconds = 10.0f; city.effects.luTarget = -26.0f;
+        city.effects.skDiverse = 1.0f;
+        auto yellow = city; yellow.effects.skYellow = 1.0f;
+        auto orange = city; orange.effects.skYellow = 0.0f;
+        city.textSaturation = 0.0f; // Grey words: only lit windows are coloured and bright.
+        yellow.textSaturation = orange.textSaturation = 0.0f;
+        auto plainWindows = city; plainWindows.effects.skDiverse = 0.0f;
+        const auto litWindows = [&](const LookParams& p)
+        {
+            const auto image = render(p);
+            int lit = 0;
+            for (int y = 0; y < 180; ++y)
+                for (int x = 0; x < 320; ++x)
+                {
+                    const auto c = image.getPixelAt(x, y);
+                    lit += c.getSaturation() > 0.3f && c.getBrightness() > 0.45f ? 1 : 0;
+                }
+            return lit;
+        };
+        require(litWindows(orange) > 10, "orange buildings light with the mids");
+        require(litWindows(yellow) == 0, "yellow buildings wait for the bass");
+        require(differentPixels(render(orange), render(plainWindows)) > 20, "diverse windows take their own colours");
+        // The aurora glows brighter with the music.
+        auto aurora = cleanParams(); aurora.effects.auAmount = 1.0f; aurora.effects.auGlow = 0.0f;
+        auto glowing = aurora; glowing.effects.auGlow = 1.0f;
+        require(differentPixels(render(aurora), render(glowing)) > 500, "Reactive glow brightens the aurora");
     }
 }
 

@@ -2,6 +2,8 @@
 #include "LyricText.h"
 #include "MaterialMath.h"
 #include <memory>
+#include <mutex>
+#include <queue>
 
 struct MaterialGlyphField
 {
@@ -17,6 +19,13 @@ struct MaterialGlyphField
     // original coverage is kept as a shade (see shadeAt).
     bool solid = false;
     std::vector<float> shade;
+    // Watercolor's seep (see seep() below).
+    struct Seep
+    {
+        std::vector<float> fill;
+        std::vector<int> label;
+        std::vector<juce::Point<float>> seeds; // Per letter, in field UV.
+    };
 
     bool matches(const juce::String& value, const LookParams& p, int w,
                  const juce::String& key, int margin = 48) const
@@ -66,6 +75,95 @@ struct MaterialGlyphField
     }
 
 private:
+    mutable std::once_flag seepBuilt;
+    mutable Seep seepData;
+
+    void buildSeep() const
+    {
+        const int w = cropWidth, h = cropHeight;
+        const size_t n = (size_t)w * h;
+        auto& data = seepData;
+        data.fill.assign(n, 1.4f);
+        data.label.assign(n, -1);
+        if (distance.size() != n) return;
+        const auto inside = [&](size_t i) { return distance[i] <= 0.0f; };
+        // Letters: 4-connected pieces of ink. Each seeds at a random but
+        // stable deep point: the lowest hash among its well-inside pixels.
+        std::vector<int> piece(n, -1);
+        std::vector<size_t> stack, seedIndex;
+        for (size_t start = 0; start < n; ++start)
+        {
+            if (!inside(start) || piece[start] >= 0) continue;
+            const int id = (int)seedIndex.size();
+            size_t best = start, bestDeep = n;
+            float bestHash = 2.0f, bestDeepHash = 2.0f;
+            piece[start] = id;
+            stack.assign(1, start);
+            while (!stack.empty())
+            {
+                const size_t i = stack.back();
+                stack.pop_back();
+                const int x = (int)(i % (size_t)w), y = (int)(i / (size_t)w);
+                const float key = MaterialMath::hash((x + cropX) / 3, (y + cropY) / 3);
+                if (key < bestHash) { bestHash = key; best = i; }
+                if (distance[i] < -1.5f && key < bestDeepHash) { bestDeepHash = key; bestDeep = i; }
+                const int nx[] { x - 1, x + 1, x, x }, ny[] { y, y, y - 1, y + 1 };
+                for (int k = 0; k < 4; ++k)
+                {
+                    if (nx[k] < 0 || ny[k] < 0 || nx[k] >= w || ny[k] >= h) continue;
+                    const size_t j = (size_t)ny[k] * w + nx[k];
+                    if (inside(j) && piece[j] < 0) { piece[j] = id; stack.push_back(j); }
+                }
+            }
+            seedIndex.push_back(bestDeep < n ? bestDeep : best);
+        }
+        // Travel from each seed: through its own letter at full speed, then
+        // out into the paper (a narrow ring) at under half the speed.
+        std::vector<float> travel(n, 1.0e9f);
+        using Entry = std::pair<float, size_t>;
+        std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+        for (size_t k = 0; k < seedIndex.size(); ++k)
+        {
+            travel[seedIndex[k]] = 0.0f;
+            data.label[seedIndex[k]] = (int)k;
+            queue.push({ 0.0f, seedIndex[k] });
+            const auto i = seedIndex[k];
+            data.seeds.push_back({ ((float)(i % (size_t)w) + cropX + 0.5f) / (float)width,
+                                   ((float)(i / (size_t)w) + cropY + 0.5f) / (float)height });
+        }
+        constexpr float ring = 28.0f;
+        while (!queue.empty())
+        {
+            const auto [d, i] = queue.top();
+            queue.pop();
+            if (d > travel[i]) continue;
+            const int x = (int)(i % (size_t)w), y = (int)(i / (size_t)w), label = data.label[i];
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                {
+                    if ((dx == 0 && dy == 0) || x + dx < 0 || y + dy < 0 || x + dx >= w || y + dy >= h) continue;
+                    const size_t j = (size_t)(y + dy) * w + (x + dx);
+                    if (distance[j] > ring) continue;
+                    // Ink never jumps into another letter through the paper.
+                    if (inside(j) && piece[j] != label) continue;
+                    const float step = (dx != 0 && dy != 0 ? 1.4142f : 1.0f) * (inside(j) ? 1.0f : 2.4f);
+                    if (d + step < travel[j])
+                    {
+                        travel[j] = d + step;
+                        data.label[j] = label;
+                        queue.push({ d + step, j });
+                    }
+                }
+        }
+        std::vector<float> farthest(seedIndex.size(), 1.0f);
+        for (size_t i = 0; i < n; ++i)
+            if (inside(i) && data.label[i] >= 0)
+                farthest[(size_t)data.label[i]] = std::max(farthest[(size_t)data.label[i]], travel[i]);
+        for (size_t i = 0; i < n; ++i)
+            if (data.label[i] >= 0)
+                data.fill[i] = std::min(1.4f, travel[i] / farthest[(size_t)data.label[i]]);
+    }
+
     void build(const juce::Image& image)
     {
         int minX = width, maxX = -1, minY = height, maxY = -1;
@@ -121,6 +219,36 @@ private:
     }
 
 public:
+    // Watercolor's seep: ink enters every letter at a random point inside it
+    // and spreads through the letter, then more slowly into the paper around.
+    // `fill` is how far it has to travel to a pixel, as a share of its
+    // letter's farthest inside point (0 at the seed, 1 at the far edge, above
+    // 1 in the paper around; 1.4 beyond reach). `label` is the letter
+    // (connected piece of ink; an i's dot is its own). Built on first use.
+    const Seep& seep() const
+    {
+        std::call_once(seepBuilt, [this] { buildSeep(); });
+        return seepData;
+    }
+    float seepAt(float u, float v) const
+    {
+        const auto& data = seep();
+        const float x = u * width - cropX - 0.5f, y = v * height - cropY - 0.5f;
+        if (x < 0.0f || y < 0.0f || x >= cropWidth - 1 || y >= cropHeight - 1) return 1.4f;
+        const int x0 = (int)x, y0 = (int)y;
+        const float fx = x - x0, fy = y - y0;
+        const auto at = [&](int xx, int yy) { return data.fill[(size_t)yy * cropWidth + xx]; };
+        return (at(x0, y0) * (1.0f - fx) + at(x0 + 1, y0) * fx) * (1.0f - fy)
+             + (at(x0, y0 + 1) * (1.0f - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+    }
+    int seepLabel(float u, float v) const
+    {
+        const auto& data = seep();
+        const int x = (int)(u * width) - cropX, y = (int)(v * height) - cropY;
+        if (x < 0 || y < 0 || x >= cropWidth || y >= cropHeight) return -1;
+        return data.label[(size_t)y * cropWidth + x];
+    }
+
     float sample(float u, float v) const
     {
         if (u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f) return 10000.0f;

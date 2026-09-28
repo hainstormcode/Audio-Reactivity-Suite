@@ -4,6 +4,7 @@
 #include "../Source/LyricPreview.h"
 #include "../Source/LyricText.h"
 #include "../Source/PresetBlend.h"
+#include "../Source/MaterialGlyphField.h"
 #include "../Source/LookModifiers.h"
 #include "../Source/LookAdvice.h"
 #include "../Source/RenderCost.h"
@@ -869,6 +870,32 @@ void checkWatercolor(const juce::String& galleryDirectory)
     require(differentPixels(blank, dry) > 100, "a timed cue starts without the new word");
     require(differentPixels(blank, renderInk(p, {}, 640, 360, 1, 0, 0, 0, "")) == 0,
             "cue start contains only paper, not a ghost of the unrevealed text");
+    {
+        // Ink seeps into every letter from its own point, not in one sweep:
+        // half way through the soak, the line's last letters already have ink.
+        auto partway = cue;
+        partway.elapsed = p.effects.inkAbsorb * 0.55;
+        const auto seeping = renderInk(p, partway), settled = renderInk(p);
+        int lastLetters = 0, inkAtEnd = 0;
+        for (int y = 0; y < 360; ++y)
+            for (int x = 400; x < 640; ++x)
+            {
+                const bool inked = settled.getPixelAt(x, y).getBrightness() < 0.6f;
+                inkAtEnd += inked ? 1 : 0;
+                lastLetters += inked && seeping.getPixelAt(x, y).getBrightness() < 0.6f ? 1 : 0;
+            }
+        require(inkAtEnd > 100 && lastLetters > inkAtEnd / 20 && lastLetters < inkAtEnd,
+                "Watercolor seeps into the last letters before the line has finished soaking in ("
+                    + std::to_string(lastLetters) + " of " + std::to_string(inkAtEnd) + ")");
+        // One seed per piece of ink, inside it; ink reaches the far edge last.
+        auto fieldLook = p;
+        const MaterialGlyphField field("lo", fieldLook, 1244, {}, 48);
+        const auto& seep = field.seep();
+        require(seep.seeds.size() == 2, "one seep point per letter");
+        for (const auto& seed : seep.seeds)
+            require(field.sample(seed.x, seed.y) < 0.0f && field.seepAt(seed.x, seed.y) < 0.05f,
+                    "seep points lie inside their letters and start there");
+    }
     cue.elapsed = 0.3;
     const auto arrival = renderInk(p, cue);
     require(differentPixels(arrival, blank) > 100 && differentPixels(arrival, dry) > 100,

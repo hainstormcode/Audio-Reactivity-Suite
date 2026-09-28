@@ -47,4 +47,8 @@ private:
     // Prism & echo as misregistered pigment and faint repeated washes (UV).
     float prismX = 0.0f, prismY = 0.0f, echoOffset = 0.0f;
     bool timed = false;
+    // Seeping: each letter fills from its own random point (see
+    // MaterialGlyphField::seep), starting a little after the one before.
+    bool seeping = false;
+    std::vector<float> letterDelay; // Per letter, as a share of the absorb time.
 };

@@ -72,6 +72,24 @@ WatercolorFrame::WatercolorFrame(const juce::String& text, const LookParams& par
     echoOffset = effects.echoSpread * 0.12f;
     trebleRoughness = juce::jlimit(0.0f, 1.0f, treble * params.trebleSens * params.sensitivity)
                     * effects.inkAudio;
+    // While the ink is still arriving or soaking, each letter starts at its
+    // seed: in the ink direction across the line, with a little randomness.
+    seeping = timed && elapsed < absorb * 2.6f;
+    if (seeping)
+    {
+        const auto& seeds = current->seep().seeds;
+        const float halfX = (current->right - current->left) * 0.5f * aspect;
+        const float halfY = (current->bottom - current->top) * 0.5f;
+        const float range = juce::jmax(0.001f, std::abs(directionX) * halfX + std::abs(directionY) * halfY);
+        letterDelay.resize(seeds.size());
+        for (size_t k = 0; k < seeds.size(); ++k)
+        {
+            const float along = ((seeds[k].x - (current->left + current->right) * 0.5f) * aspect * directionX
+                               + (seeds[k].y - (current->top + current->bottom) * 0.5f) * directionY) / (2.0f * range) + 0.5f;
+            letterDelay[k] = juce::jlimit(0.0f, 0.45f, juce::jlimit(0.0f, 1.0f, along) * 0.3f
+                                                      + MaterialMath::hash((int)k * 7 + 3, (int)seed) * 0.12f);
+        }
+    }
 }
 
 std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, float paperV,
@@ -113,9 +131,30 @@ std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, flo
     const float projection = ((u - (current->left + current->right) * 0.5f) * aspect * directionX
                             + (v - (current->top + current->bottom) * 0.5f) * directionY)
                             / (2.0f * projectionRange) + 0.5f;
-    const float front = progress * 1.5f - 0.25f;
-    const float reveal = progress >= 1.0f ? 1.0f : progress <= 0.0f ? 0.0f
-        : smooth(-0.14f, 0.14f, front - projection + (flow - 0.5f) * 0.12f);
+    // Seeping: ink enters each letter at its own point and runs through it
+    // along the paper's fibres (an uneven, fibrous front), then out into the
+    // paper. `arrival` is when it reaches here, as a share of the absorb time.
+    float fill = 1.0f, delay = 0.0f;
+    if (seeping)
+    {
+        fill = current->seepAt(u, v);
+        const int label = current->seepLabel(u, v);
+        delay = label >= 0 && label < (int)letterDelay.size() ? letterDelay[(size_t)label] : 0.45f;
+    }
+    const float letterTime = timed ? juce::jlimit(0.0f, 1.0f, (progress - delay) / (1.0f - delay)) : 1.0f;
+    // Capillary flow: quick at first, slowing as the letter fills.
+    const float spread = std::sqrt(letterTime);
+    const float feather = (fibre - 0.5f) * 0.18f + (flow - 0.5f) * 0.1f
+                        + (noise(gx * 0.28f + seed, gy * 0.28f + 5.0f) - 0.5f) * 0.12f;
+    const float seepFront = spread * 1.7f - fill + feather;
+    // Water runs a little ahead of the pigment: a pale wet edge, then colour.
+    const float reveal = progress >= 1.0f ? 1.0f : progress <= 0.0f ? 0.0f : smooth(-0.08f, 0.1f, seepFront);
+    const float water = progress >= 1.0f ? 1.0f : progress <= 0.0f ? 0.0f : smooth(-0.08f, 0.1f, seepFront + 0.2f);
+    // Pigment crowds just behind the moving edge (a darker rim), then evens out.
+    const float rim = (seepFront - 0.08f) / 0.1f;
+    const float wetRim = progress >= 1.0f ? 0.0f : std::exp(-rim * rim) * (1.0f - letterTime * 0.8f) * water;
+    const float arrival = delay + (1.0f - delay) * juce::jmin(fill, 1.4f) / 1.7f;
+    juce::ignoreUnused(projection);
     // Vines are the last, finer strokes, with a small wet halo.
     const auto finish = [&]
     {
@@ -156,8 +195,7 @@ std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, flo
     const float fine = noise(gx * 0.37f + seed, gy * 0.37f);
     // Capillary spread grows after the pigment lands, rather than shrinking
     // back into a crisp letter as it dries. The expanding wash gets thinner.
-    const float soaked = timed ? smooth(0.0f, absorb * 1.8f,
-                                         elapsed - projection * absorb * 0.65f) : 1.0f;
+    const float soaked = timed ? smooth(0.0f, absorb * 1.8f, elapsed - arrival * absorb) : 1.0f;
     const float wet = 1.0f - soaked;
     const float roughness = effects.inkBleed * typeScale;
     const float distance = rawDistance + ((flow - 0.5f) * 3.8f
@@ -182,12 +220,11 @@ std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, flo
     const float tide = (washDistance - radius * (0.55f + pools * 0.18f)) / (radius * 0.22f);
     const float tideLine = std::exp(-tide * tide) * soaked * effects.inkBleed;
     const float pooledEdge = 1.0f - smooth(0.0f, 1.8f * typeScale, std::abs(distance));
-    deposit(accent, reveal * effects.inkSeparation
+    deposit(accent, water * effects.inkSeparation
                     * (wash * effects.inkBleed * (0.12f + pools * 0.12f)
                        + halo * 0.14f + tideLine * 0.055f));
-    deposit(pigment, reveal * (wash * effects.inkBleed * (0.075f + pools * 0.06f)
-                            + halo * (0.16f + wet * 0.07f)
-                            + core * (0.68f + pools * 0.12f)
-                            + pooledEdge * effects.inkBleed * 0.12f) * absorption);
+    deposit(pigment, (water * (wash * effects.inkBleed * (0.075f + pools * 0.06f) + halo * (0.16f + wet * 0.07f))
+                      + reveal * (core * (0.68f + pools * 0.12f) + pooledEdge * effects.inkBleed * 0.12f)
+                      + wetRim * core * 0.22f) * absorption);
     return finish();
 }

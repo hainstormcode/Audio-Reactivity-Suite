@@ -74,6 +74,13 @@ node's transition (`Transitions`). `LookRenderer` runs a `LookFrame` through:
 3. `buildLightLayers`: glow, bloom, the vines' own glow.
 4. `buildMaterials`: `WatercolorFrame`, `CutPaperStageFrame` and the
    artwork they lay in their own medium.
+   Watercolor seeps: `MaterialGlyphField::seep()` (built once per field,
+   on first use) seeds every piece of ink at a random, stable deep point and
+   measures travel from it through the letter (Dijkstra; 2.4x slower into a
+   28 px ring of paper). Letters start staggered along the ink direction
+   plus a little randomness; the front spreads like capillary flow (sqrt of
+   time), feathered by paper fibres, with water running ahead of the
+   pigment and a darker rim just behind the moving edge.
 5. `prepareShading`: per-frame constants.
 6. `shade`: per pixel, `shadeCrt` (coverage) -> palette -> `materialAt` ->
    `applyTubeSignal` -> `applySceneToMaterials` -> `finish` (vignette, grade).

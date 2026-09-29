@@ -421,7 +421,7 @@ inline constexpr auto allLookControls = std::to_array<LookControl>({
       "Size of the sun or moon.",
       0.0f, 1.0f, 0.6f, ControlUnit::percent, nullptr, &CreativeEffects::luSize, nullptr, false },
     { "lu_glow", "Glow", LookPage::loudness, "",
-      "The soft light of the sun or moon: 0% gives a crisp sun and a moon without its halo; 100% spreads the light wide and bright.",
+      "The soft light of the sun or moon: 0% leaves a small bright core in the sun and no halo around the moon; 100% spreads the light wide and bright.",
       0.0f, 1.0f, 0.5f, ControlUnit::percent, nullptr, &CreativeEffects::luGlow, nullptr, false },
     { "lu_hue", "Colour", LookPage::loudness, "",
       "Colour of the loudness art (Colour mix sets how much of it shows).",

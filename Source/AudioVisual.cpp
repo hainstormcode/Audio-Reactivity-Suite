@@ -536,15 +536,16 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     const juce::Point<float> centre { w * 0.5f, h * 0.5f };
     const float full = juce::jmin(w, h) * 0.45f * (0.4f + e.luSize);
     const float radius = full * momentary;
+    // Glow: 1 at 50% (the classic look), 2 at 100%; below 50% it falls
+    // off quadratically, so low settings are far smaller.
+    const float glowScale = e.luGlow <= 0.5f ? juce::square(2.0f * e.luGlow) : 2.0f * e.luGlow;
     if (sun > 0.001f)
     {
-        // Glow: 50% is the classic soft sun; below, its light gathers into a
-        // crisp disc; above, it spreads wider and brighter.
-        const float soft = juce::jmin(1.0f, 2.0f * e.luGlow);
-        const float spread = juce::jmax(0.0f, 2.0f * e.luGlow - 1.0f);
-        const float glowReach = radius * (1.0f + 0.4f * spread);
-        juce::ColourGradient glow(colour(sun * 0.55f * (1.0f + spread)), centre.x, centre.y,
-                                  colour(sun * 0.4f * (1.0f - soft)), centre.x + glowReach, centre.y, true);
+        // The sun's light: a small bright core at 0%, filling the disc at
+        // 50%, spreading past it, brighter, up to 100%.
+        const float glowReach = radius * (glowScale <= 1.0f ? 0.15f + 0.85f * glowScale : 1.0f + 0.4f * (glowScale - 1.0f));
+        juce::ColourGradient glow(colour(sun * 0.55f * juce::jmax(1.0f, glowScale)), centre.x, centre.y,
+                                  colour(0.0f), centre.x + glowReach, centre.y, true);
         g.setGradientFill(glow);
         g.fillEllipse(juce::Rectangle<float>(glowReach * 2.0f, glowReach * 2.0f).withCentre(centre));
         g.setColour(colour(sun * 0.5f));
@@ -574,8 +575,8 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
         // A crescent moon: the disc minus a shadow disc offset to the lower
         // right, with faint earthshine on the rest, a few craters and a halo
         // that brightens past the target.
-        const float halo = moon * (0.22f + 0.4f * juce::jmin(1.0f, excess / 8.0f)) * 2.0f * e.luGlow;
-        const float haloReach = radius * (1.0f + 1.8f * e.luGlow);
+        const float halo = moon * (0.22f + 0.4f * juce::jmin(1.0f, excess / 8.0f)) * glowScale;
+        const float haloReach = radius * (1.0f + 0.9f * glowScale);
         if (halo > 0.001f)
         {
             juce::ColourGradient glow(colour(halo), centre.x, centre.y, colour(0.0f), centre.x + haloReach, centre.y, true);

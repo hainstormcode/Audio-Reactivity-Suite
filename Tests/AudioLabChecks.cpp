@@ -196,6 +196,23 @@ int main()
             glowing.effects.luGlow = 1.0f;
             require(differentPixels(render(bare, audio), render(glowing, audio)) > 300, "Glow changes the sun and the moon");
         }
+        {
+            // At 0% the sun keeps only a small core of its light (and its rings).
+            auto sun = nothing;
+            sun.effects.luAmount = 1.0f;
+            auto core = sun;
+            core.effects.luGlow = 0.0f;
+            const auto brightPixels = [&](const juce::Image& image)
+            {
+                int count = 0;
+                for (int y = 0; y < image.getHeight(); ++y)
+                    for (int x = 0; x < image.getWidth(); ++x)
+                        count += image.getPixelAt(x, y).getBrightness() > blank.getPixelAt(x, y).getBrightness() + 0.15f ? 1 : 0;
+                return count;
+            };
+            const int lit = brightPixels(render(sun, audio)), small = brightPixels(render(core, audio));
+            require(small * 3 < lit, "at 0% Glow the sun is a small core (" + juce::String(small) + " of " + juce::String(lit) + " pixels)");
+        }
 
         // The editor: no script, timeline, timing or welcome; the preview and Design.
         {

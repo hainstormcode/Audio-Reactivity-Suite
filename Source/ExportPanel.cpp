@@ -118,7 +118,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     configureFieldLabel(fpsLabel, "Frame rate");
     configureFieldLabel(bitrateLabel, "Video bitrate");
     configureFieldLabel(formatLabel, "Format");
-    configureFieldLabel(cpuLabel, "Render CPU");
+    configureFieldLabel(cpuLabel, "Render Effort");
     configureFieldLabel(outputLabel, "Destination");
     configureFieldLabel(customResLabel, "Width  /  Height");
     customResLabel.setFont(juce::FontOptions(10.5f));
@@ -202,7 +202,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     bitrateSlider.setTooltip("Higher bitrate keeps more image detail and creates larger files. 20 Mbps is a useful starting point for Full HD.");
     bitrateSlider.setTextValueSuffix(" Mbps");
     configureSlider(cpuSlider, 10.0, 100.0, 10.0, 100.0);
-    cpuSlider.setTitle("Render CPU percentage");
+    cpuSlider.setTitle("Render Effort percentage");
     cpuSlider.setTextValueSuffix(" %");
     cpuSlider.setTooltip("Higher values finish the DAW bounce sooner, while using more CPU.");
 
@@ -699,9 +699,14 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
                      || progress.state == VideoExporter::State::finalizing;
     setControlsEnabled(!active);
 
-    if (active)
+    // No cancel button while the export runs (rendering or finishing); an
+    // export that is only armed can still be disarmed.
+    const bool running = progress.state == VideoExporter::State::capturing
+                      || progress.state == VideoExporter::State::finalizing;
+    armButton.setVisible(!running);
+    if (progress.state == VideoExporter::State::armed)
     {
-        armButton.setButtonText("Cancel export");
+        armButton.setButtonText("Disarm export");
         armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::danger);
         armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
     }
@@ -711,7 +716,7 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
         armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
         armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
     }
-    else
+    else if (!running)
     {
         armButton.setButtonText("Arm export");
         armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);

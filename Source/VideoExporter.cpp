@@ -771,7 +771,7 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
                                         const juce::String& outputPath,
                                         double durationSeconds)
 {
-    // An ffmpeg shipped next to the plug-in binary (the Windows build does),
+    // The ffmpeg shipped with the plug-in or app (both builds bundle one),
     // then the usual install locations, then whatever the PATH finds.
    #if JUCE_WINDOWS
     const juce::String executableName = "ffmpeg.exe";
@@ -780,7 +780,9 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
    #endif
     juce::String ffmpegPath = executableName;
     const auto pluginFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+    // Beside the binary (Windows), or in the bundle's Contents/Helpers (Mac).
     const juce::StringArray candidates = { pluginFolder.getChildFile(executableName).getFullPathName(),
+                                           pluginFolder.getSiblingFile("Helpers").getChildFile(executableName).getFullPathName(),
                                            "/opt/homebrew/bin/ffmpeg",
                                            "/usr/local/bin/ffmpeg",
                                            "/usr/bin/ffmpeg" };

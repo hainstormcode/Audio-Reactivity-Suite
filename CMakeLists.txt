@@ -135,6 +135,47 @@ if(MSVC)
     list(APPEND FFMPEG_LIBS bcrypt ws2_32 secur32 ole32 user32 strmiids mfplat mfuuid)
     set(FFMPEG_ALL_INCLUDE_DIRS ${FFMPEG_INCLUDE_DIRS})
     set(FFMPEG_ALL_LIBRARY_DIRS ${FFMPEG_LIBRARY_DIRS})
+elseif(LYRICVST_FFMPEG_PREFIX)
+    # A static FFmpeg built by build-mac.sh (universal, no Homebrew): linked
+    # into every binary, with its own pkg-config files giving the exact
+    # libraries and frameworks it needs.
+    find_program(PKG_CONFIG_EXECUTABLE pkg-config REQUIRED)
+    set(ffmpeg_modules libavformat libavcodec libswscale libswresample libavutil)
+    execute_process(
+        COMMAND ${CMAKE_COMMAND} -E env "PKG_CONFIG_LIBDIR=${LYRICVST_FFMPEG_PREFIX}/lib/pkgconfig"
+                "PKG_CONFIG_PATH=${LYRICVST_FFMPEG_PREFIX}/lib/pkgconfig"
+                ${PKG_CONFIG_EXECUTABLE} --static --libs ${ffmpeg_modules}
+        OUTPUT_VARIABLE ffmpeg_link_flags OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    separate_arguments(ffmpeg_link_items UNIX_COMMAND "${ffmpeg_link_flags}")
+    set(FFMPEG_LIBS "")
+    set(expect_framework FALSE)
+    foreach(item ${ffmpeg_link_items})
+        if(expect_framework)
+            list(APPEND FFMPEG_LIBS "-framework ${item}") # One item, so CMake keeps the pair together.
+            set(expect_framework FALSE)
+        elseif(item STREQUAL "-framework")
+            set(expect_framework TRUE)
+        elseif(item MATCHES "^-l(.+)$")
+            set(library_name ${CMAKE_MATCH_1})
+            if(EXISTS "${LYRICVST_FFMPEG_PREFIX}/lib/lib${library_name}.a")
+                list(APPEND FFMPEG_LIBS "${LYRICVST_FFMPEG_PREFIX}/lib/lib${library_name}.a")
+            else()
+                list(APPEND FFMPEG_LIBS "${item}") # A system library (-lm, -lz...).
+            endif()
+        elseif(NOT item MATCHES "^-L")
+            list(APPEND FFMPEG_LIBS "${item}")
+        endif()
+    endforeach()
+    set(AVCODEC_INCLUDE_DIRS "${LYRICVST_FFMPEG_PREFIX}/include")
+    set(AVFORMAT_INCLUDE_DIRS "${LYRICVST_FFMPEG_PREFIX}/include")
+    set(SWSCALE_INCLUDE_DIRS "${LYRICVST_FFMPEG_PREFIX}/include")
+    set(AVUTIL_INCLUDE_DIRS "${LYRICVST_FFMPEG_PREFIX}/include")
+    set(FFMPEG_ALL_INCLUDE_DIRS "${LYRICVST_FFMPEG_PREFIX}/include")
+    set(FFMPEG_ALL_LIBRARY_DIRS "")
+    if(NOT LYRICVST_FFMPEG_EXE)
+        set(LYRICVST_FFMPEG_EXE "${LYRICVST_FFMPEG_PREFIX}/bin/ffmpeg")
+    endif()
+    message(STATUS "lyricVST: static FFmpeg from ${LYRICVST_FFMPEG_PREFIX}")
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(AVCODEC REQUIRED libavcodec)
@@ -168,11 +209,18 @@ function(lyricvst_setup_plugin target)
             target_link_libraries(${format_target} PRIVATE ${FFMPEG_LIBS})
         endif()
     endforeach()
-    # ffmpeg.exe beside the plug-in binary and beside the app.
-    foreach(format_target ${target}_VST3 ${target}_Standalone)
-        if(WIN32 AND LYRICVST_FFMPEG_EXE AND TARGET ${format_target})
-            add_custom_command(TARGET ${format_target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:${format_target}>/ffmpeg.exe")
+    # The ffmpeg tool travels with each binary: ffmpeg.exe beside the plug-in
+    # and the app on Windows; on the Mac in each bundle's Contents/Helpers.
+    foreach(format_target ${target}_VST3 ${target}_Standalone ${target}_AU)
+        if(LYRICVST_FFMPEG_EXE AND TARGET ${format_target})
+            if(WIN32)
+                add_custom_command(TARGET ${format_target} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:${format_target}>/ffmpeg.exe")
+            elseif(APPLE)
+                add_custom_command(TARGET ${format_target} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${format_target}>/Helpers"
+                    COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_BUNDLE_CONTENT_DIR:${format_target}>/Helpers/ffmpeg")
+            endif()
         endif()
     endforeach()
     target_compile_definitions(${target} PUBLIC

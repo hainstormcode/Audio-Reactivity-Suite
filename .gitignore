@@ -6,3 +6,4 @@ LyricVST_artefacts/
 *.vst3/
 build-windows/
 dist/
+build-mac/

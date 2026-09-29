@@ -314,6 +314,26 @@ int main()
                     "songs and projects can be dropped on the window");
             editor.filesDropped({ song2.getFullPathName() }, 10, 10);
             require(engine->getAudioFile() == song2 && std::abs(engine->getAudioLength() - 2.0) < 0.01, "a dropped song replaces the audio");
+            {
+                // Zoomed in and scrolled along, the waveform still fills the
+                // audio track from its left edge (it used to shift right by the
+                // scroll and leave the left empty).
+                timeline->fitToEvents();
+                timeline->zoomBy(4.0, 0.0);
+                auto* scrollBar = find<juce::ScrollBar>(*timeline);
+                require(scrollBar != nullptr, "the timeline scrolls");
+                timeline->scrollBarMoved(scrollBar, 0.6);
+                require(timeline->getTimeAtX(40) > 0.5, "the view is scrolled along the song");
+                juce::Image lane(juce::Image::ARGB, timeline->getWidth(), timeline->getHeight(), true);
+                juce::Graphics lg(lane);
+                timeline->paintEntireComponent(lg, true);
+                const int top = timeline->getHeight() - 14 - 40, bottom = timeline->getHeight() - 16;
+                int wave = 0;
+                for (int y = top; y < bottom; ++y)
+                    for (int x = 130; x < 230; ++x)
+                        wave += lane.getPixelAt(x, y).getBrightness() > 0.55f && lane.getPixelAt(x, y).getSaturation() > 0.3f ? 1 : 0;
+                require(wave > 200, "the waveform fills the left of a scrolled audio track (" + juce::String(wave) + " px)");
+            }
             play->onClick();
             require(engine->isPlaying(), "Play plays");
             play->onClick();

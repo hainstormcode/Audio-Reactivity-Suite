@@ -1408,8 +1408,13 @@ void TimelineComponent::paintAudioLane(juce::Graphics& g) const
     const double shownEnd = juce::jmin(visibleEnd, length);
     if (shownEnd > visibleStart)
     {
-        const int x0 = getXAtTime(juce::jmax(0.0, visibleStart));
-        const int x1 = getXAtTime(shownEnd);
+        // On screen, as the ruler and cues place time (getXAtTime ignores the scroll).
+        const auto screenX = [this](double time)
+        {
+            return getTrackArea().getX() + juce::roundToInt((time - viewOffset) * pixelsPerSecond);
+        };
+        const int x0 = screenX(juce::jmax(0.0, visibleStart));
+        const int x1 = screenX(shownEnd);
         const juce::Rectangle<int> wave(x0, area.getY() + 3, juce::jmax(1, x1 - x0), area.getHeight() - 6);
         auto& thumbnail = appHost->getThumbnail();
         g.saveState();

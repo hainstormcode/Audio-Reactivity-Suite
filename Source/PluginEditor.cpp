@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 #include "FrameRenderer.h"
 #include "LyricTextEditor.h"
+#include "AppProject.h"
 
 namespace
 {
@@ -1910,6 +1911,19 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
         load.addItem(100 + (int)i, entries[i].name + (entries[i].isFactory ? "  (factory)" : ""));
         if (!entries[i].isFactory) remove.addItem(300 + (int)i, entries[i].name);
     }
+    // Saved projects are templates too (their looks; in the app, their song and playhead).
+    juce::Array<juce::File> projects;
+    if (const auto* host = processor.getAppHost())
+        for (const auto& file : host->getRecentProjects())
+            if (file.existsAsFile() && projects.size() < 12) projects.add(file);
+    load.addSeparator();
+    if (!projects.isEmpty())
+    {
+        load.addSectionHeader("Your projects");
+        for (int i = 0; i < projects.size(); ++i)
+            load.addItem(500 + i, projects[i].getFileNameWithoutExtension());
+    }
+    load.addItem(9, "From a project file...");
     // The template this project was last loaded from or saved as.
     const auto current = processor.getAPVTS().state.getProperty("template_name").toString();
     bool currentIsYours = false;
@@ -1928,9 +1942,15 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
     if (Edition::lyrics) menu.addItem(1, "Newcomer Demo");
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectButton),
-        [safe, entries, current, currentIsYours](int choice)
+        [safe, entries, projects, current, currentIsYours](int choice)
         {
             if (safe == nullptr || choice == 0) return;
+            if (choice == 9) { safe->chooseProjectAsTemplate(); return; }
+            if (choice >= 500 && choice < 500 + projects.size())
+            {
+                safe->loadProjectAsTemplate(projects[choice - 500]);
+                return;
+            }
             if (choice == 8)
             {
                 // Overwrite the current template with the project's snapshots as they are now.
@@ -1965,11 +1985,42 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
         });
 }
 
+void LyricVSTAudioProcessorEditor::loadProjectAsTemplate(const juce::File& project)
+{
+    juce::String error;
+    const auto tree = AppProject::readAsTemplate(project, error);
+    if (!tree.isValid())
+    {
+        hoverHelp.showNotice(error);
+        return;
+    }
+    hoverHelp.showNotice(templates.applyTemplate(processor, tree));
+    // Not one of your templates: Save template asks for a name.
+    processor.getAPVTS().state.removeProperty("template_name", nullptr);
+}
+
+void LyricVSTAudioProcessorEditor::chooseProjectAsTemplate()
+{
+    auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    if (const auto* host = processor.getAppHost(); host != nullptr && !host->getRecentProjects().isEmpty())
+        start = host->getRecentProjects().getFirst().getParentDirectory();
+    bankChooser = std::make_unique<juce::FileChooser>("Load a project as a template", start, AppProject::fileWildcard());
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    bankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe](const juce::FileChooser& chooser)
+        {
+            const auto file = chooser.getResult();
+            if (safe != nullptr && file.existsAsFile()) safe->loadProjectAsTemplate(file);
+        });
+}
+
 void LyricVSTAudioProcessorEditor::promptSaveTemplate()
 {
+    const bool withSong = processor.getAppHost() != nullptr && processor.getAppHost()->hasAudio();
     auto* window = new juce::AlertWindow("Save template",
-        "Saves every snapshot, their transitions, Blend and the custom font. Lyrics are not included. "
-        "Snapshots that match a saved preset are stored as a link to it.",
+        juce::String("Saves every snapshot, their transitions, Blend and the custom font")
+            + (withSong ? ", and the song with the playhead position" : "") + ". Lyrics are not included. "
+            "Snapshots that match a saved preset are stored as a link to it.",
         juce::MessageBoxIconType::NoIcon, this);
     window->setLookAndFeel(&lookAndFeel);
     window->addTextEditor("name", "My template", "Template name");

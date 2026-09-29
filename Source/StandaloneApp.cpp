@@ -300,6 +300,13 @@ private:
         session->undo->onChange = [this] { sessionChanged.store(true); };
         session->engine->onSessionChanged = [this] { sessionChanged.store(true); };
         session->engine->onOpenProject = [this](const juce::File& file) { openProjectAfterAsking(file); };
+        // Saved projects load as templates (Project > Load template).
+        session->engine->recentProjects = [this]
+        {
+            juce::Array<juce::File> files;
+            for (int i = 0; i < recentFiles.getNumFiles(); ++i) files.add(recentFiles.getFile(i));
+            return files;
+        };
         deviceManager.addAudioCallback(session->engine.get());
 
         std::unique_ptr<juce::AudioProcessorEditor> editor(session->processor->createEditorIfNeeded());

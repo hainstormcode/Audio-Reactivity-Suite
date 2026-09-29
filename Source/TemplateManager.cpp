@@ -29,6 +29,19 @@ juce::ValueTree slotState(const juce::String& name, const LookParams& look, Pres
     return PresetBlend::toState(single).getChild(0).createCopy();
 }
 
+// A template's song, tempo and playhead, in the app. Returns what went wrong, if anything.
+juce::String applySession(AppHost& host, const juce::ValueTree& session)
+{
+    const auto path = session.getProperty("audio").toString();
+    if (!juce::File::isAbsolutePath(path)) return {};
+    const juce::File song(path);
+    if (!song.existsAsFile()) return "its song was not found (" + song.getFileName() + ")";
+    if (host.getAudioFile() != song && !host.loadAudioFile(song)) return "its song could not be loaded";
+    host.setTempo((double)session.getProperty("tempo", 0.0));
+    host.setPlayPosition((double)session.getProperty("position", 0.0));
+    return {};
+}
+
 juce::String uniqueName(const juce::String& wanted, const std::function<bool(const juce::String&)>& taken)
 {
     if (!taken(wanted)) return wanted;
@@ -112,6 +125,15 @@ juce::ValueTree TemplateManager::capture(const LyricVSTAudioProcessor& processor
     tree.setProperty("blend", processor.getAPVTS().getRawParameterValue("preset_blend")->load(), nullptr);
     tree.setProperty("custom_font_path", processor.getAPVTS().state.getProperty("custom_font_path"), nullptr);
     tree.appendChild(blendState, nullptr);
+    // In the app: the song (its file, as AppEngine saves it) and where the playhead is.
+    if (const auto* host = processor.getAppHost(); host != nullptr && host->hasAudio())
+    {
+        juce::ValueTree session("Session");
+        session.setProperty("audio", host->getAudioFile().getFullPathName(), nullptr);
+        session.setProperty("tempo", host->getTempo(), nullptr);
+        session.setProperty("position", host->getPlayPosition(), nullptr);
+        tree.appendChild(session, nullptr);
+    }
     return tree;
 }
 
@@ -186,11 +208,20 @@ juce::String TemplateManager::applyTemplate(LyricVSTAudioProcessor& processor, c
     for (auto& slot : bank.slots) slot.pendingDefault = slot.legacyLive = false;
     processor.applyTemplateBank(std::move(bank), (float)tree.getProperty("blend", 0.0f));
     const auto fontPath = tree.getProperty("custom_font_path").toString();
-    if (fontPath.isNotEmpty() && juce::File(fontPath).existsAsFile())
+    if (juce::File::isAbsolutePath(fontPath) && juce::File(fontPath).existsAsFile())
         processor.setCustomFontPath(fontPath);
+    const auto session = tree.getChildWithName("Session");
+    juce::String songProblem;
+    if (auto* host = processor.getAppHost(); host != nullptr && session.isValid())
+        songProblem = applySession(*host, session);
     const auto name = tree.getProperty("name").toString();
-    if (missing.isEmpty()) return "Loaded template \"" + name + "\"";
-    return "Loaded \"" + name + "\"; missing preset" + (missing.size() > 1 ? "s: " : ": ") + missing.joinIntoString(", ");
+    juce::StringArray problems;
+    if (!missing.isEmpty())
+        problems.add("missing preset" + juce::String(missing.size() > 1 ? "s: " : ": ") + missing.joinIntoString(", "));
+    if (songProblem.isNotEmpty()) problems.add(songProblem);
+    if (problems.isEmpty())
+        return "Loaded template \"" + name + "\"" + (processor.getAppHost() != nullptr && session.isValid() ? " with its song" : "");
+    return "Loaded \"" + name + "\"; " + problems.joinIntoString("; ");
 }
 
 juce::String TemplateManager::loadTemplate(LyricVSTAudioProcessor& processor, const juce::String& name)

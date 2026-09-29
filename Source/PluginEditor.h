@@ -156,6 +156,9 @@ private:
     std::unique_ptr<juce::FileChooser> bankChooser;
     void showProjectMenu();
     void promptSaveTemplate();
+    // A saved app project as a template: its looks, and in the app its song and playhead.
+    void loadProjectAsTemplate(const juce::File& project);
+    void chooseProjectAsTemplate();
     void exportPresetBank();
     void importPresetBank();
     void startNewcomerDemo();

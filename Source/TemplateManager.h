@@ -8,7 +8,10 @@ class LyricVSTAudioProcessor;
 // Templates store a whole look setup: every snapshot (with its transition),
 // the entered snapshot, Blend and the custom font. Lyrics are not included.
 // A snapshot that exactly matches an existing preset is stored as a reference
-// to it by name instead of repeating its values.
+// to it by name instead of repeating its values. Made in the app, a template
+// also keeps the song (a reference to its file, with its tempo) and the
+// playhead position, which the app loads with it (a DAW keeps its own song).
+// The app's saved projects load as templates too (AppProject::readAsTemplate).
 //
 // Preset banks (.lyricbank) bundle all your presets and templates into one
 // file for sharing: a "LYRICVSTBANK" header followed by compressed XML.

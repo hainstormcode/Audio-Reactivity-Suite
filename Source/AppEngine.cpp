@@ -353,24 +353,28 @@ juce::ValueTree AppEngine::getSessionState(const juce::File& projectFile) const
     return state;
 }
 
-juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::File& projectFile)
+juce::File AppEngine::findSong(const juce::ValueTree& state, const juce::File& projectFile)
 {
-    tempo.store(juce::jmax(0.0, (double)state.getProperty("tempo", 0.0)));
     const juce::String absolute = state.getProperty("audio").toString();
     const juce::String relative = state.getProperty("audioRelative").toString();
-    if (absolute.isEmpty() && relative.isEmpty())
-    {
-        removeAudio();
-        return {};
-    }
-    // Beside the project first (a moved or copied folder), then where it was.
     juce::File song;
     if (relative.isNotEmpty() && projectFile != juce::File())
         song = projectFile.getParentDirectory().getChildFile(relative);
     if (!song.existsAsFile() && juce::File::isAbsolutePath(absolute))
         song = juce::File(absolute);
-    if (!song.existsAsFile())
-        return juce::File::isAbsolutePath(absolute) ? juce::File(absolute) : song;
+    return song;
+}
+
+juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::File& projectFile)
+{
+    tempo.store(juce::jmax(0.0, (double)state.getProperty("tempo", 0.0)));
+    if (state.getProperty("audio").toString().isEmpty() && state.getProperty("audioRelative").toString().isEmpty())
+    {
+        removeAudio();
+        return {};
+    }
+    const auto song = findSong(state, projectFile);
+    if (!song.existsAsFile()) return song;
     if (!loadAudioFile(song)) return {};
     setPlayPosition((double)state.getProperty("position", 0.0));
     return {};

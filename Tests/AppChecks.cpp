@@ -363,12 +363,90 @@ int main()
             }
         }
 
+        // Templates made in the app keep the song, its tempo and the playhead;
+        // a saved project loads as a template too (looks, song, playhead; not its script).
+        {
+            PresetManager presets;
+            TemplateManager templates(presets);
+            engine->setTempo(96.0);
+            engine->setPlayPosition(1.25);
+            processor->setLayerValue("glow", 0.61f); // As the look stack edits it.
+            require(templates.saveTemplate(*processor, "With song"), "a template saves in the app");
+            const auto session = templates.findTemplate("With song").getChildWithName("Session");
+            require(session.getProperty("audio").toString() == song2.getFullPathName()
+                        && std::abs((double)session.getProperty("position") - 1.25) < 1.0e-6
+                        && std::abs((double)session.getProperty("tempo") - 96.0) < 1.0e-9,
+                    "the template keeps the song, its tempo and the playhead");
+            {
+                auto other = std::make_unique<LyricVSTAudioProcessor>();
+                AppEngine otherEngine(*other);
+                const auto message = templates.loadTemplate(*other, "With song");
+                require(otherEngine.getAudioFile() == song2 && std::abs(otherEngine.getPlayPosition() - 1.25) < 1.0e-6
+                            && std::abs(otherEngine.getTempo() - 96.0) < 1.0e-9 && message.contains("with its song"),
+                        "loading it in the app brings the song back, at the playhead: " + message);
+                require(std::abs(other->getLayerValue("glow") - 0.61f) < 1.0e-4, "with the template's look");
+            }
+            {
+                // In a DAW the look loads and the DAW keeps its own song.
+                auto plugin = std::make_unique<LyricVSTAudioProcessor>();
+                const auto message = templates.loadTemplate(*plugin, "With song");
+                require(plugin->getAppHost() == nullptr && !message.contains("with its song")
+                            && std::abs(plugin->getLayerValue("glow") - 0.61f) < 1.0e-4,
+                        "in a DAW the template's look loads: " + message);
+                require(!templates.capture(*plugin, "No song").getChildWithName("Session").isValid(),
+                        "templates made in a DAW have no song");
+            }
+
+            // The project saved when the app closes loads as a template.
+            engine->setPlayPosition(0.75);
+            const auto project = songFolder.getChildFile("Saved on quit" + AppProject::fileExtension());
+            require(AppProject::save(project, *processor, *engine).wasOk(), "the project saves");
+            processor->setLayerValue("glow", 0.2f);
+            juce::String error;
+            const auto asTemplate = AppProject::readAsTemplate(project, error);
+            require(asTemplate.isValid() && asTemplate.getProperty("name").toString() == "Saved on quit",
+                    "a saved project reads as a template: " + error);
+            {
+                auto fresh = std::make_unique<LyricVSTAudioProcessor>();
+                AppEngine freshEngine(*fresh);
+                const auto message = TemplateManager(presets).applyTemplate(*fresh, asTemplate);
+                require(std::abs(fresh->getLayerValue("glow") - 0.61f) < 1.0e-4,
+                        "the project's look loads as a template: " + message);
+                require(freshEngine.getAudioFile() == song2 && std::abs(freshEngine.getPlayPosition() - 0.75) < 1.0e-6
+                            && std::abs(freshEngine.getTempo() - 96.0) < 1.0e-9,
+                        "with the project's song, tempo and playhead");
+                require(fresh->getLyricManager().getNumEvents() == 0, "but not its script");
+            }
+            {
+                // A song that has gone is reported; the look still loads.
+                const auto gone = writeSong(songFolder.getChildFile("Gone.wav"), 1.0);
+                require(engine->loadAudioFile(gone), "another song loads");
+                const auto goneProject = songFolder.getChildFile("Gone" + AppProject::fileExtension());
+                require(AppProject::save(goneProject, *processor, *engine).wasOk(), "a project with that song saves");
+                require(engine->loadAudioFile(song2), "the song loads again");
+                require(gone.deleteFile(), "the song goes");
+                auto fresh = std::make_unique<LyricVSTAudioProcessor>();
+                AppEngine freshEngine(*fresh);
+                const auto message = templates.applyTemplate(*fresh, AppProject::readAsTemplate(goneProject, error));
+                require(message.contains("not found") && !freshEngine.hasAudio()
+                            && std::abs(fresh->getLayerValue("glow") - 0.2f) < 1.0e-4,
+                        "a missing song is reported and the look still loads: " + message);
+            }
+            // The app lists its recent projects under Project > Load template.
+            engine->recentProjects = [project] { return juce::Array<juce::File> { project }; };
+            require(engine->getRecentProjects().contains(project), "the app's recent projects are offered as templates");
+            const auto notAProject = scratch.getChildFile("junk" + AppProject::fileExtension());
+            notAProject.replaceWithText("junk");
+            require(!AppProject::readAsTemplate(notAProject, error).isValid() && error.isNotEmpty(),
+                    "anything but a project is refused, with a reason");
+        }
+
         engine->release();
         engine.reset();
         require(processor->getAppHost() == nullptr, "the engine lets go of the plug-in");
         processor.reset();
         scratch.deleteRecursively();
-        std::cout << Edition::productName << " app: audio track, playback, export (CPU and GPU), projects, undo and editor passed\n";
+        std::cout << Edition::productName << " app: audio track, playback, export (CPU and GPU), projects, templates, undo and editor passed\n";
         return 0;
     }
     catch (const std::exception& error)

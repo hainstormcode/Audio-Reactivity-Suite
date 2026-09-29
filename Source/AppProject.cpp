@@ -6,6 +6,35 @@ namespace AppProject
 namespace
 {
 const juce::Identifier rootTag { "HainstormProject" };
+
+// The project's XML and its plug-in state, or why it cannot be read.
+std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::MemoryBlock& state, juce::String& error)
+{
+    auto root = juce::XmlDocument::parse(file);
+    if (root == nullptr || !root->hasTagName(rootTag.toString()))
+    {
+        error = file.getFileName() + " is not a " + Edition::productName + " project.";
+        return {};
+    }
+    const auto product = root->getStringAttribute("product");
+    if (product != Edition::productName)
+    {
+        error = file.getFileName() + " is a " + product + " project. Open it in " + product + ".";
+        return {};
+    }
+    if (root->getIntAttribute("version") > formatVersion)
+    {
+        error = file.getFileName() + " was saved by a newer version of " + Edition::productName + ". Update the app to open it.";
+        return {};
+    }
+    if (const auto* stateXml = root->getChildByName("PluginState"); stateXml == nullptr
+        || !state.fromBase64Encoding(stateXml->getAllSubText().trim()))
+    {
+        error = file.getFileName() + " is damaged: its project data could not be read.";
+        return {};
+    }
+    return root;
+}
 }
 
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine& engine)
@@ -39,25 +68,62 @@ juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, con
 juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, AppEngine& engine, juce::File& missingAudio)
 {
     missingAudio = juce::File();
-    const auto root = juce::XmlDocument::parse(file);
-    if (root == nullptr || !root->hasTagName(rootTag.toString()))
-        return juce::Result::fail(file.getFileName() + " is not a " + Edition::productName + " project.");
-    const auto product = root->getStringAttribute("product");
-    if (product != Edition::productName)
-        return juce::Result::fail(file.getFileName() + " is a " + product + " project. Open it in " + product + ".");
-    if (root->getIntAttribute("version") > formatVersion)
-        return juce::Result::fail(file.getFileName() + " was saved by a newer version of " + Edition::productName
-                                  + ". Update the app to open it.");
-
     juce::MemoryBlock state;
-    if (const auto* stateXml = root->getChildByName("PluginState"); stateXml == nullptr
-        || !state.fromBase64Encoding(stateXml->getAllSubText().trim()))
-        return juce::Result::fail(file.getFileName() + " is damaged: its project data could not be read.");
+    juce::String error;
+    const auto root = readProject(file, state, error);
+    if (root == nullptr) return juce::Result::fail(error);
     processor.setStateInformation(state.getData(), (int)state.getSize());
     processor.applyPendingContentEdit();
 
     if (const auto* session = root->getChildByName("Session"))
         missingAudio = engine.setSessionState(juce::ValueTree::fromXml(*session), file);
     return juce::Result::ok();
+}
+
+juce::ValueTree readAsTemplate(const juce::File& file, juce::String& error)
+{
+    juce::MemoryBlock state;
+    const auto root = readProject(file, state, error);
+    if (root == nullptr) return {};
+    // The plug-in's state (PluginProcessor::getStateInformation): the snapshot
+    // bank, with the look being edited in the entered snapshot, and the
+    // parameters (Blend) with the custom font.
+    const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
+    const auto* bank = wrapper != nullptr ? wrapper->getChildByName("PresetBlend") : nullptr;
+    if (bank == nullptr)
+    {
+        error = file.getFileName() + " has no snapshots to load as a template.";
+        return {};
+    }
+    juce::ValueTree tree("LyricVSTTemplate");
+    tree.setProperty("name", file.getFileNameWithoutExtension(), nullptr);
+    tree.setProperty("version", 1, nullptr);
+    if (const auto* parameters = wrapper->getChildByName("PARAMETERS"))
+    {
+        tree.setProperty("custom_font_path", parameters->getStringAttribute("custom_font_path"), nullptr);
+        for (const auto* parameter : parameters->getChildWithTagNameIterator("PARAM"))
+            if (parameter->getStringAttribute("id") == "preset_blend")
+                tree.setProperty("blend", parameter->getDoubleAttribute("value"), nullptr);
+    }
+    auto snapshots = juce::ValueTree::fromXml(*bank);
+    snapshots.removeProperty("layer", nullptr);
+    tree.appendChild(snapshots, nullptr);
+
+    // The song as the project finds it (beside the project first), its tempo
+    // and the playhead.
+    if (const auto* sessionXml = root->getChildByName("Session"))
+    {
+        const auto saved = juce::ValueTree::fromXml(*sessionXml);
+        const auto song = AppEngine::findSong(saved, file);
+        if (song != juce::File())
+        {
+            juce::ValueTree session("Session");
+            session.setProperty("audio", song.getFullPathName(), nullptr);
+            session.setProperty("tempo", saved.getProperty("tempo", 0.0), nullptr);
+            session.setProperty("position", saved.getProperty("position", 0.0), nullptr);
+            tree.appendChild(session, nullptr);
+        }
+    }
+    return tree;
 }
 }

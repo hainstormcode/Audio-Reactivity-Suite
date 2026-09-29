@@ -1,0 +1,78 @@
+# Installers
+
+One installer per product and platform, built from what `build-mac.sh` and
+`build-windows.ps1` put in `dist/`:
+
+| | Mac (.pkg) | Windows (setup .exe) |
+|---|---|---|
+| **lyricVST** | app, VST3, Audio Unit | app, VST3 |
+| **audioLAB** | app, VST3, Audio Unit | app, VST3 |
+
+Everything is ticked by default; the buyer can leave any part out (Mac:
+Customize; Windows: the components page). The installers land in
+`dist/installers/`. Signing them is covered in [SIGNING.md](../SIGNING.md).
+
+## Mac
+
+```sh
+./build-mac.sh                              # dist/mac: the apps and plug-ins
+installer/mac/build-installers.sh           # unsigned (testing on this Mac)
+installer/mac/build-installers.sh --notarize  # signed + notarized (to ship)
+```
+
+Gives `dist/installers/lyricVST-<version>-mac.pkg` and
+`audioLAB-<version>-mac.pkg`. Each installs, for every user of the Mac:
+
+- `/Applications/<product>.app`
+- `/Library/Audio/Plug-Ins/VST3/<product>.vst3`
+- `/Library/Audio/Plug-Ins/Components/<product>.component` (Audio Unit; the
+  installer restarts the Audio Unit registry so DAWs see it at once)
+
+Needs macOS 11 or later, on Apple Silicon or Intel (the builds are universal).
+The installer always installs into those folders, even if a copy of the app
+exists elsewhere (it is built with `BundleIsRelocatable` off).
+
+When testing an installer on your development Mac, remove the copies
+`./build-mac.sh --install` put in `~/Library/Audio/Plug-Ins` and
+`~/Applications` first, or your DAW sees two of each.
+
+**Uninstalling on the Mac** (the .pkg format has no uninstaller): delete the
+three items above. Your presets, templates, projects and licence stay in
+`~/Library/Hainstorm` and `~/Library/Application Support/Hainstorm`.
+
+## Windows
+
+Needs [Inno Setup 6.3 or later](https://jrsoftware.org/isinfo.php)
+(`winget install JRSoftware.InnoSetup`).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
+powershell -ExecutionPolicy Bypass -File .\installer\windows\build-installers.ps1          # unsigned
+powershell -ExecutionPolicy Bypass -File .\installer\windows\build-installers.ps1 -Sign    # signed (to ship)
+```
+
+Gives `dist\installers\lyricVST-<version>-windows-setup.exe` and
+`audioLAB-<version>-windows-setup.exe` (64-bit Windows 10 or later). Each
+installs:
+
+- the app: `C:\Program Files\Hainstorm\<product>\<product>.exe` with its
+  `ffmpeg.exe`, a Start menu entry (a desktop shortcut if ticked), and
+  double-click opening for `.lyricvst` / `.audiolab` projects;
+- the VST3: `C:\Program Files\Common Files\VST3\<product>.vst3`, where every
+  DAW looks.
+
+It is uninstalled from Settings > Apps like any program; uninstalling leaves
+presets, templates, projects, settings and the licence in `%APPDATA%\Hainstorm`.
+Installing a newer version over an older one updates it in place (same
+components, same folder). Each product's `AppId` in `installer.iss` must never
+change: it is how Windows recognises the installed version.
+
+## Optional extras
+
+- **Licence agreement:** put the text in `installer/EULA.txt`; both installers
+  then show it and ask the buyer to accept it.
+- **Installer icon (Windows):** `installer/windows/lyricVST.ico` /
+  `audioLAB.ico`.
+- **Third-party notices:** FFmpeg (and x264 in the GPL builds) and JUCE have
+  licence terms that belong in the About box and the installer; see HANDOFF.md,
+  "Before the apps ship".

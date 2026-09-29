@@ -31,6 +31,7 @@ public:
     void removeAudio() override;
     bool isProjectFile(const juce::String& path) const override;
     void openProject(const juce::File& file) override { if (onOpenProject) onOpenProject(file); }
+    juce::Array<juce::File> getRecentProjects() const override { return recentProjects ? recentProjects() : juce::Array<juce::File> {}; }
     bool isPlaying() const override;
     void setPlaying(bool playing) override;
     double getPlayPosition() const override;
@@ -51,9 +52,14 @@ public:
     juce::ValueTree getSessionState(const juce::File& projectFile) const;
     // Restores the song and tempo; returns the song file when it is missing.
     juce::File setSessionState(const juce::ValueTree& state, const juce::File& projectFile);
+    // A saved session's song: beside the project first (a moved or copied
+    // folder), then where it was. When it is missing, where it was (or none).
+    static juce::File findSong(const juce::ValueTree& state, const juce::File& projectFile);
 
     // The app opens a project dropped on the window.
     std::function<void(const juce::File&)> onOpenProject;
+    // The app's recent projects (getRecentProjects).
+    std::function<juce::Array<juce::File>()> recentProjects;
     // The project changed (the song or the tempo).
     std::function<void()> onSessionChanged;
     // Problems to show the user (an unreadable file); an alert when unset.

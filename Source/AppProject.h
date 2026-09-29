@@ -18,4 +18,9 @@ juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, con
 // Loads into a fresh processor and engine. `missingAudio` names the song when
 // it cannot be found (so the app can ask where it went).
 juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, AppEngine& engine, juce::File& missingAudio);
+// A project as a template (TemplateManager::applyTemplate): its snapshots,
+// Blend, custom font, and its song with the tempo and playhead position; not
+// its script. Invalid (with `error` saying why) for anything but a project of
+// this product.
+juce::ValueTree readAsTemplate(const juce::File& file, juce::String& error);
 }

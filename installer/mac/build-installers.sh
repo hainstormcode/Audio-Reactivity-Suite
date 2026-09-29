@@ -85,7 +85,8 @@ make_component() # root identifier output.pkg [scripts folder]
     # an old copy on another disk) instead of installing it in /Applications.
     local index=0
     while /usr/libexec/PlistBuddy -c "Print :$index" "$plist" > /dev/null 2>&1; do
-        /usr/libexec/PlistBuddy -c "Set :$index:BundleIsRelocatable false" "$plist"
+        /usr/libexec/PlistBuddy -c "Delete :$index:BundleIsRelocatable" "$plist" > /dev/null 2>&1 || true
+        /usr/libexec/PlistBuddy -c "Add :$index:BundleIsRelocatable bool false" "$plist"
         index=$((index + 1))
     done
     pkgbuild --root "$root" --component-plist "$plist" --identifier "$identifier" --version "$VERSION" \

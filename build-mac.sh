@@ -73,7 +73,7 @@ if [ ! -x "$NASM" ]; then
 fi
 
 VARIANT=$([ "$LGPL" = 1 ] && echo lgpl || echo gpl)
-FFMPEG_ROOT="$WORK/ffmpeg-$FFMPEG_VERSION-$VARIANT"
+FFMPEG_ROOT="$WORK/ffmpeg-$FFMPEG_VERSION-$VARIANT-2" # -2: arm64 x264 assembly with the minimum macOS
 UNIVERSAL="$FFMPEG_ROOT/universal"
 HOST_ARCH=$(uname -m)
 
@@ -88,12 +88,17 @@ build_ffmpeg_for() # arch
 
     if [ "$LGPL" = 0 ]; then
         echo "Building x264 ($arch)"
+        # Arm assembly is built by clang: it gets the minimum macOS too, or the
+        # linker warns that its objects were "built for newer macOS".
+        local asm_flags=()
+        if [ "$arch" = arm64 ]; then asm_flags=(--extra-asflags="-mmacosx-version-min=$MIN_MACOS"); fi
         mkdir -p "$WORK/x264-$arch"
         tar xjf "$SRC/x264-$X264_COMMIT.tar.bz2" -C "$WORK/x264-$arch" --strip-components 1
         (cd "$WORK/x264-$arch" \
             && AS="$([ "$arch" = x86_64 ] && echo "$NASM" || echo clang)" \
                ./configure --prefix="$prefix" --host="$host" --enable-static --enable-pic --disable-cli \
-                           --disable-opencl --extra-cflags="$flags" --extra-ldflags="$flags" > /dev/null \
+                           --disable-opencl --extra-cflags="$flags" --extra-ldflags="$flags" \
+                           ${asm_flags[@]+"${asm_flags[@]}"} > /dev/null \
             && make -j"$JOBS" > /dev/null && make install-lib-static > /dev/null)
     fi
 

@@ -235,10 +235,20 @@ public:
         return result;
     }
 
+    // Where new projects are saved: "lyricVST Saves" / "audioLAB Saves" on the
+    // Desktop, made on the first save.
+    static juce::File savesFolder()
+    {
+        return juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+            .getChildFile(juce::String(Edition::productName) + " Saves");
+    }
+
+    // Where Open starts: the folder of the last project opened or saved.
     juce::File lastProjectFolder()
     {
         const juce::File folder(settings().getValue("lastProjectFolder"));
-        return folder.isDirectory() ? folder : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        if (folder.isDirectory()) return folder;
+        return savesFolder().isDirectory() ? savesFolder() : juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
     }
 
     void rememberProjectFolder(const juce::File& file)
@@ -262,6 +272,16 @@ private:
         juce::Result loadDocument(const juce::File& file) override { return app.loadProjectFile(file); }
         juce::Result saveDocument(const juce::File& file) override { return app.saveProjectFile(file); }
         juce::File getLastDocumentOpened() override { return app.lastProjectFolder(); }
+        // A new project's first save goes to the Saves folder on the Desktop
+        // (Save As of a saved project starts beside it).
+        juce::File getSuggestedSaveAsFile(const juce::File& defaultFile) override
+        {
+            if (getFile() != juce::File()) return FileBasedDocument::getSuggestedSaveAsFile(defaultFile);
+            const auto folder = savesFolder();
+            folder.createDirectory();
+            return folder.getChildFile(defaultFile.getFileName()).withFileExtension(AppProject::fileExtension())
+                .getNonexistentSibling(true);
+        }
         void setLastDocumentOpened(const juce::File& file) override { app.rememberProjectFolder(file); }
 
     private:

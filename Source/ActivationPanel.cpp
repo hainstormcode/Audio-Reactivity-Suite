@@ -4,7 +4,7 @@
 ActivationPanel::ActivationPanel()
 {
     setTitle(juce::String("Activate ") + Edition::productName);
-    setWantsKeyboardFocus(false);
+    setWantsKeyboardFocus(true);
 
     addAndMakeVisible(title);
     title.setText(juce::String("Activate ") + Edition::productName, juce::dontSendNotification);
@@ -13,7 +13,8 @@ ActivationPanel::ActivationPanel()
     title.setJustificationType(juce::Justification::centred);
 
     addAndMakeVisible(detail);
-    detail.setText(juce::String("Enter the activation code from your purchase. ") + Edition::productName
+    detail.setText(juce::String("Enter the activation code from your purchase to export without the watermark, "
+                                "with every setting. ") + Edition::productName
                        + " checks it online this one time; after that it works offline, for good.",
                    juce::dontSendNotification);
     detail.setFont(juce::FontOptions(13.0f));
@@ -31,6 +32,7 @@ ActivationPanel::ActivationPanel()
     codeEditor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
     codeEditor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
     codeEditor.onReturnKey = [this] { activate(codeEditor.getText()); };
+    codeEditor.onEscapeKey = [this] { if (onClose) onClose(); };
     codeEditor.onTextChange = [this] { status.setText({}, juce::dontSendNotification); };
 
     addAndMakeVisible(activateButton);
@@ -47,6 +49,12 @@ ActivationPanel::ActivationPanel()
     fileButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
     fileButton.setTooltip("Activate with a licence file: one saved from another computer, or sent by support");
     fileButton.onClick = [this] { chooseLicenceFile(); };
+
+    addAndMakeVisible(closeButton);
+    closeButton.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    closeButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
+    closeButton.setTooltip("Keep using the demo (exports with the watermark)");
+    closeButton.onClick = [this] { if (onClose) onClose(); };
 
     if (const auto shop = Licence::purchaseUrl(); shop.isNotEmpty())
     {
@@ -66,8 +74,7 @@ ActivationPanel::~ActivationPanel()
 
 void ActivationPanel::paint(juce::Graphics& g)
 {
-    // Opaque: nothing of the editor shows until it is activated.
-    g.fillAll(LyricTheme::canvas);
+    g.fillAll(LyricTheme::canvas.withAlpha(0.92f));
     const auto area = card.toFloat();
     g.setGradientFill(juce::ColourGradient(LyricTheme::accent.withAlpha(0.08f), area.getCentreX(), area.getY(),
                                            LyricTheme::panel, area.getCentreX(), area.getBottom(), false));
@@ -87,12 +94,13 @@ void ActivationPanel::paint(juce::Graphics& g)
 
 void ActivationPanel::resized()
 {
-    card = getLocalBounds().withSizeKeepingCentre(juce::jmin(480, getWidth() - 32), juce::jmin(340, getHeight() - 32));
+    card = getLocalBounds().withSizeKeepingCentre(juce::jmin(480, getWidth() - 32), juce::jmin(356, getHeight() - 32));
+    closeButton.setBounds(card.getRight() - 96, card.getY() + 10, 86, 26);
     auto area = card.reduced(28, 24);
     area.removeFromTop(44); // The wordmark.
     title.setBounds(area.removeFromTop(30));
     area.removeFromTop(6);
-    detail.setBounds(area.removeFromTop(40));
+    detail.setBounds(area.removeFromTop(56));
     area.removeFromTop(14);
     codeEditor.setBounds(area.removeFromTop(40));
     area.removeFromTop(10);
@@ -126,6 +134,13 @@ void ActivationPanel::filesDropped(const juce::StringArray& files, int, int)
     dragOver = false;
     repaint();
     useLicenceText(juce::File(files[0]).loadFileAsString());
+}
+
+bool ActivationPanel::keyPressed(const juce::KeyPress& key)
+{
+    if (key != juce::KeyPress::escapeKey) return false;
+    if (onClose) onClose();
+    return true;
 }
 
 void ActivationPanel::activate(const juce::String& typedCode)

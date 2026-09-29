@@ -29,7 +29,8 @@ enum CommandIds
     redoCommand,
     playPause,
     goToStart,
-    showAbout
+    showAbout,
+    activateApp
 };
 
 constexpr int recentFilesBaseId = 0x4000;
@@ -360,7 +361,8 @@ private:
             document.changed();
         // Menu items follow the song, playback and exports.
         const int menuState = session == nullptr ? 0
-            : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0);
+            : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0)
+                | (Licence::isUnlocked() ? 16 : 0); // Help > Activate goes once activated.
         if (menuState != lastMenuState)
         {
             lastMenuState = menuState;
@@ -508,6 +510,7 @@ private:
         }
         else if (index == 3)
         {
+            if (!Licence::isUnlocked()) menu.addCommandItem(&commandManager, activateApp);
             menu.addCommandItem(&commandManager, showAbout);
         }
         return menu;
@@ -523,7 +526,7 @@ private:
     {
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, exportVideo,
-                            audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout });
+                            audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout, activateApp });
     }
 
     void getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info) override
@@ -601,6 +604,11 @@ private:
             case showAbout:
                 info.setInfo(juce::String("About ") + Edition::productName, "Version and credits", "Help", 0);
                 break;
+            case activateApp:
+                info.setInfo(juce::String("Activate ") + Edition::productName + "...",
+                             "Remove the export watermark and unlock every export setting", "Help", 0);
+                info.setActive(!Licence::isUnlocked() && !isExporting());
+                break;
             default:
                 juce::JUCEApplication::getCommandInfo(id, info);
                 break;
@@ -636,6 +644,7 @@ private:
                 return true;
             case goToStart: if (session != nullptr) session->engine->setPlayPosition(0.0); return true;
             case showAbout: showAboutBox(); return true;
+            case activateApp: if (auto* editor = currentEditor()) editor->showActivation(); return true;
             default: return juce::JUCEApplication::perform(info);
         }
     }

@@ -607,13 +607,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     designTabButton.onClick = [this] { compactDesignPage = true; resized(); repaint(); };
 
     wireParameters();
-    if (!Licence::isUnlocked())
-    {
-        activationPanel = std::make_unique<ActivationPanel>();
-        activationPanel->setAlwaysOnTop(true); // Above overlays that come to the front later.
-        addAndMakeVisible(*activationPanel);
-        updatePreviewVisibility();
-    }
+    exportPanel.onActivate = [this] { showActivation(); };
     resized();
     timeline.fitToEvents();
     timeline.selectEvent(lyricEditor.getSelectedRow());
@@ -1482,12 +1476,36 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
     }
 }
 
+void LyricVSTAudioProcessorEditor::showActivation()
+{
+    if (activationPanel != nullptr || Licence::isUnlocked()) return;
+    activationPanel = std::make_unique<ActivationPanel>();
+    activationPanel->setAlwaysOnTop(true); // Above overlays that come to the front later.
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    activationPanel->onClose = [safe]
+    {
+        // After the click that asked for it has finished with the panel's button.
+        juce::MessageManager::callAsync([safe]
+        {
+            if (safe == nullptr) return;
+            safe->activationPanel.reset();
+            safe->updatePreviewVisibility();
+            safe->resized();
+        });
+    };
+    addAndMakeVisible(*activationPanel);
+    updatePreviewVisibility();
+    resized();
+    activationPanel->grabKeyboardFocus();
+}
+
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
     if (activationPanel != nullptr)
     {
-        // Nothing runs until a licence is installed: here, or in another
-        // window or app of this product (the processor keeps host undo going).
+        // Paused while activating (the processor keeps host undo going); it
+        // closes itself once a licence is installed, here or in another
+        // window or app of this product.
         if (!Licence::isUnlocked()) return;
         activationPanel.reset();
         updatePreviewVisibility();

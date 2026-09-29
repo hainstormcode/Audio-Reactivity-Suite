@@ -179,6 +179,7 @@ set(LYRICVST_SOURCES
     Source/AppProject.h
     Source/Licence.cpp
     Source/Licence.h
+    Source/DemoExport.h
     Source/ActivationPanel.cpp
     Source/ActivationPanel.h
     Source/StandaloneApp.cpp

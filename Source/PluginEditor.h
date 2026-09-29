@@ -86,7 +86,9 @@ public:
 
     // The app: shows the export page (File > Export Video).
     void openExportPanel();
-    // Not activated yet: the activation panel covers the editor.
+    // A demo copy (DemoExport.h): the activation screen over the editor, until
+    // activated or closed. Export > Activate and the app's Help menu open it.
+    void showActivation();
     bool isAwaitingActivation() const { return activationPanel != nullptr; }
     // The app: drop a song anywhere on the window (or a project to open it).
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
@@ -98,7 +100,7 @@ private:
     LyricVSTAudioProcessor& processor;
     LyricLookAndFeel lookAndFeel;
     HoverHelp hoverHelp;
-    // Over everything until this copy is activated (Licence.h).
+    // Over everything while activating (Licence.h).
     std::unique_ptr<ActivationPanel> activationPanel;
 
     // Top panel: CRT preview + lyrics input

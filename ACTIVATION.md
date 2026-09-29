@@ -19,12 +19,17 @@ and the operations (support tasks). The code:
 
 1. They buy lyricVST on your website and receive an **activation code**, like
    `LYRC-7K2QD-X4M9P-A0RTB-ZW3HN` (audioLAB codes start with `ALAB`).
-2. The first time they open lyricVST (the app, or the plug-in in any DAW), an
-   **Activate lyricVST** screen covers the editor. They paste the code and click
+2. Until then lyricVST is a **demo**: everything works, but exported videos
+   carry a diagonal "lyricVST by hainstorm" watermark across the whole frame
+   and use the default export settings (Full HD in the project's frame shape,
+   30 fps, 20 Mbps, MP4). The export page shows this and has an **Activate...**
+   button (the app also has Help > Activate lyricVST...).
+3. On the **Activate lyricVST** screen they paste the code and click
    **Activate**. That sends one HTTPS request.
-3. Done. lyricVST opens, says "lyricVST is activated for Jane Doe. Thank you!",
-   and never asks again on that computer: VST3, AU and app alike, online or
-   offline, this year or in twenty years.
+4. Done. lyricVST says "lyricVST is activated for Jane Doe. Thank you!", exports
+   without the watermark with every setting, and never asks again on that
+   computer: VST3, AU and app alike, online or offline, this year or in twenty
+   years.
 
 Other cases:
 - **A second computer:** they type the same code there (each code allows a
@@ -81,9 +86,12 @@ Other cases:
   same place in the all-users folder (`/Library/Hainstorm/...`,
   `C:\ProgramData\Hainstorm\...`) works for every user of the computer (useful
   for studios and schools).
-- **What stays usable before activation:** audio passes through the plug-in
-  untouched (a DAW session never breaks), but the editor shows only the
-  activation screen, so nothing can be designed or exported.
+- **The demo** (`Source/DemoExport.h`): before activation everything works,
+  but `DemoExport::limit` (applied in `LyricVSTAudioProcessor::armDawExport`,
+  where every export starts, in a DAW and in the app) replaces the export
+  settings with the defaults and adds the watermark, which the exporter draws
+  over every frame. The export page shows the defaults greyed out; the
+  destination and Render Effort stay free. Activating lifts both at once.
 
 ### Choices, and why
 
@@ -312,7 +320,7 @@ activation (for support), not the IP address.
   private copy of the user folders, so the plug-in there does not see the
   licence the app saved: the buyer activates once more inside that host
   (another activation of the same code), or loads the licence file there.
-- The activation screen replaces the editor until activation, so there is no
-  demo mode. Adding one later (for example, exports with a watermark until
-  activated) only needs `Licence::isUnlocked()` checks where exports start
-  instead of the covering screen.
+- Builds without a public key in `config.json` (and test builds) are never
+  demos: there would be nothing to activate them with. To see the demo before
+  your server exists, run `keygen` and put any `https://` address in
+  `activationUrl`, then build.

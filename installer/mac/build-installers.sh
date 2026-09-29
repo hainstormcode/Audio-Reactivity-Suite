@@ -171,7 +171,8 @@ HTML
 <h2>$product is installed</h2>
 <p>Open <b>$product</b> from Applications, or add it to a track in your DAW
 (if it is not in the plug-in list yet, rescan plug-ins or restart the DAW).</p>
-<p>The first time, $product asks for the activation code from your purchase.</p>
+<p>Until you activate it with the code from your purchase, videos export with a watermark
+(Help &gt; Activate in the app, or Activate... on the export page).</p>
 </body></html>
 HTML
     license_line=""

@@ -119,4 +119,4 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#Product}.exe\SupportedTypes"
 Filename: "{app}\{#Product}.exe"; Description: "{cm:LaunchProgram,{#Product}}"; Components: app; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Messages]
-FinishedLabel=Setup has installed [name] on your computer.%n%nThe VST3 plug-in is in Common Files\VST3: if your DAW does not list it yet, rescan plug-ins or restart the DAW.%n%nThe first time, [name] asks for the activation code from your purchase.
+FinishedLabel=Setup has installed [name] on your computer.%n%nThe VST3 plug-in is in Common Files\VST3: if your DAW does not list it yet, rescan plug-ins or restart the DAW.%n%nUntil you activate it with the code from your purchase (Activate... on the export page), videos export with a watermark.

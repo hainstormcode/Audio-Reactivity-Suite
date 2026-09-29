@@ -51,6 +51,8 @@ public:
     bool isExportActive() const;
 
     std::function<void()> onBack;
+    // Demo (not activated): the Activate button asks the editor for the activation screen.
+    std::function<void()> onActivate;
 
     // Sizes follow the project's frame format.
     void setFrameFormat(FrameFormat format);
@@ -123,6 +125,10 @@ private:
     bool app() const { return processorPtr != nullptr && processorPtr->getAppHost() != nullptr; }
     juce::TextButton showInFinderButton{"Show in Finder"};
     juce::TextButton playButton{"Play video"};
+    // Demo: the settings stay at their defaults and exports carry a watermark (DemoExport.h).
+    juce::TextButton activateButton{"Activate..."};
+    bool demo = false;
+    void updateDemo();
     FrameFormat frameFormat = FrameFormat::landscape;
     std::vector<ChecklistItem> checklist;
 

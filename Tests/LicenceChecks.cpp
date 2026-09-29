@@ -1,6 +1,6 @@
-// Checks for activation (Source/Licence.*, ActivationPanel): licence files
-// signed with a test key, keeping and finding the licence, and the editor
-// staying covered until a licence is installed. With
+// Checks for activation (Source/Licence.*, ActivationPanel, DemoExport.h):
+// licence files signed with a test key, keeping and finding the licence, and
+// the demo (watermarked exports at the default settings) until activated. With
 //   --server <url> --code <code> --other-product-code <code> --key <hex>
 // (activation/server/e2e.mjs passes them) it also activates online against a
 // real activation server, as a buyer would.
@@ -8,6 +8,7 @@
 #include "../Source/PluginEditor.h"
 #include "../Source/Licence.h"
 #include "../Source/ActivationPanel.h"
+#include "../Source/DemoExport.h"
 #include <monocypher-ed25519.h>
 #include <iostream>
 #include <stdexcept>
@@ -54,11 +55,11 @@ juce::String payloadFor(const juce::String& product, int version = 1)
 }
 
 template <typename Type>
-Type* find(juce::Component& root)
+Type* find(juce::Component& root, std::function<bool(Type&)> matches = {})
 {
-    if (auto* found = dynamic_cast<Type*>(&root)) return found;
+    if (auto* found = dynamic_cast<Type*>(&root); found != nullptr && (!matches || matches(*found))) return found;
     for (auto* child : root.getChildren())
-        if (auto* found = find<Type>(*child)) return found;
+        if (auto* found = find<Type>(*child, matches)) return found;
     return nullptr;
 }
 
@@ -114,16 +115,71 @@ int main(int argc, char* argv[])
         require(Licence::install(TestKey(3).licence(payloadFor(product))).failed() && !Licence::licenceFile().exists(),
                 "an invalid licence is not kept");
 
-        // The editor stays covered until a licence is installed.
+        // A demo copy: the whole editor works; exports carry the watermark
+        // at the default settings, whatever the export page asked for.
+        require(DemoExport::isDemo(), "not activated: a demo");
+        {
+            VideoExporter::ExportSettings asked;
+            asked.width = 3840;
+            asked.height = 2160;
+            asked.fps = 60;
+            asked.bitrate = 80000000;
+            asked.hardwareEncoding = true;
+            asked.outputPath = scratch.getChildFile("video.mov").getFullPathName();
+            const auto used = DemoExport::limit(asked);
+            require(used.width == 1920 && used.height == 1080 && used.fps == 30 && used.bitrate == 20000000
+                        && !used.hardwareEncoding && used.outputPath.endsWith(".mp4")
+                        && used.watermark == juce::String(Edition::productName) + " by hainstorm",
+                    "a demo export uses the default settings and the watermark");
+            asked.width = 2160;
+            asked.height = 3840;
+            require(DemoExport::limit(asked).width == 1080 && DemoExport::limit(asked).height == 1920, "portrait stays portrait (1080 x 1920)");
+            asked.width = 2160;
+            asked.height = 2700;
+            require(DemoExport::limit(asked).width == 1080 && DemoExport::limit(asked).height == 1350, "4:5 stays 4:5 (1080 x 1350)");
+
+            // The watermark covers the whole frame, not one corner.
+            juce::Image frame(juce::Image::ARGB, 640, 360, true);
+            {
+                juce::Graphics g(frame);
+                g.fillAll(juce::Colours::black);
+                DemoExport::drawWatermark(g, 640, 360, DemoExport::watermarkText());
+            }
+            for (const auto& quarter : { juce::Rectangle<int>(0, 0, 320, 180), juce::Rectangle<int>(320, 0, 320, 180),
+                                         juce::Rectangle<int>(0, 180, 320, 180), juce::Rectangle<int>(320, 180, 320, 180) })
+            {
+                int marked = 0;
+                for (int y = quarter.getY(); y < quarter.getBottom(); ++y)
+                    for (int x = quarter.getX(); x < quarter.getRight(); ++x)
+                        marked += frame.getPixelAt(x, y).getBrightness() > 0.15f ? 1 : 0;
+                require(marked > 400, "the watermark reaches every part of the frame (" + juce::String(marked) + " px)");
+            }
+            if (const auto dump = juce::SystemStats::getEnvironmentVariable("LICENCE_DUMP", {}); dump.isNotEmpty())
+            {
+                juce::File file(dump + "/" + Edition::productName + "-watermark.png");
+                file.deleteFile();
+                juce::FileOutputStream out(file);
+                juce::PNGImageFormat().writeImageToStream(frame, out);
+            }
+        }
         {
             LyricVSTAudioProcessor processor;
             LyricVSTAudioProcessorEditor editor(processor);
             editor.setSize(1280, 820);
+            require(!editor.isAwaitingActivation() && find<ActivationPanel>(editor) == nullptr, "a demo opens straight into the editor");
+            editor.openExportPanel();
+            auto* exportPage = find<ExportPanel>(editor);
+            auto* resolution = find<juce::ComboBox>(editor, [](juce::ComboBox& box) { return box.getTitle() == "Video resolution"; });
+            auto* activate = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Activate..."; });
+            require(exportPage != nullptr && resolution != nullptr && !resolution->isEnabled() && resolution->getSelectedId() == 2
+                        && exportPage->getSettings().width == 1920 && exportPage->getSettings().fps == 30,
+                    "the export page keeps the default settings");
+            require(activate != nullptr && activate->isVisible(), "and offers activation");
+            activate->onClick();
             auto* panel = find<ActivationPanel>(editor);
             require(editor.isAwaitingActivation() && panel != nullptr && panel->isVisible()
-                        && panel->getBounds() == editor.getLocalBounds(), "the activation panel covers the editor");
+                        && panel->getBounds() == editor.getLocalBounds(), "Activate... opens the activation screen over the editor");
             require(editor.getChildren().getLast() == panel, "nothing is drawn over it");
-            require(find<LyricPreview>(editor) != nullptr && !find<LyricPreview>(editor)->isVisible(), "the preview does not run");
             panel->activate("not a code");
             require(!panel->isActivating() && panel->getStatus().contains("does not look like"), "a mistyped code is caught at once");
             if (const auto dump = juce::SystemStats::getEnvironmentVariable("LICENCE_DUMP", {}); dump.isNotEmpty())
@@ -140,19 +196,31 @@ int main(int argc, char* argv[])
             panel->useLicenceText(TestKey(3).licence(payloadFor(product)));
             require(panel->getStatus().contains("not valid") && Licence::installed() == std::nullopt, "a bad licence file is refused");
             editor.timerCallback();
-            require(editor.isAwaitingActivation(), "still covered");
+            require(editor.isAwaitingActivation(), "still a demo");
             panel->useLicenceText(good);
             require(panel->getStatus().contains("Activated") && Licence::licenceFile().existsAsFile(), "a good licence file activates");
             editor.timerCallback();
-            require(!editor.isAwaitingActivation() && find<ActivationPanel>(editor) == nullptr, "the editor opens once activated");
+            require(!editor.isAwaitingActivation() && find<ActivationPanel>(editor) == nullptr, "the activation screen closes");
         }
         {
-            // Forever after: read from disk, no server, no expiry.
+            // Forever after: read from disk, no server, no expiry; full exports.
             Licence::setLicenceDirectoryForTesting(scratch.getChildFile("licence"));
             require(Licence::isUnlocked() && Licence::installed()->licensee == "Jane Doe", "the kept licence is found again");
+            VideoExporter::ExportSettings asked;
+            asked.width = 3840;
+            asked.height = 2160;
+            asked.fps = 60;
+            const auto used = DemoExport::limit(asked);
+            require(!DemoExport::isDemo() && used.width == 3840 && used.fps == 60 && used.watermark.isEmpty(),
+                    "activated: exports as asked, without the watermark");
             LyricVSTAudioProcessor processor;
             LyricVSTAudioProcessorEditor editor(processor);
-            require(!editor.isAwaitingActivation(), "an activated copy opens straight away");
+            editor.setSize(1280, 820);
+            editor.openExportPanel();
+            auto* resolution = find<juce::ComboBox>(editor, [](juce::ComboBox& box) { return box.getTitle() == "Video resolution"; });
+            auto* activate = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Activate..."; });
+            require(resolution != nullptr && resolution->isEnabled() && (activate == nullptr || !activate->isVisible()),
+                    "activated: every export setting is free");
         }
 
         // Online, against a real activation server (activation/server/e2e.mjs).
@@ -171,6 +239,7 @@ int main(int argc, char* argv[])
 
             LyricVSTAudioProcessor processor;
             LyricVSTAudioProcessorEditor editor(processor);
+            editor.showActivation();
             auto* panel = find<ActivationPanel>(editor);
             require(panel != nullptr, "the activation panel is shown");
             panel->activate(argument(arguments, "--code").toLowerCase());

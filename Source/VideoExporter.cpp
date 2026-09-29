@@ -1,4 +1,5 @@
 #include "VideoExporter.h"
+#include "DemoExport.h"
 #include "FrameRenderer.h"
 #include "PresetBlend.h"
 #include <cmath>
@@ -903,6 +904,16 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
         FrameRenderer::render(graphics, width, height, timelineSeconds,
                                          text, crtParams, bass, mid, treble,
                                          1.0f, maxThreads, true, context);
+        if (armedSettings.watermark.isNotEmpty())
+        {
+            if (watermarkImage.getWidth() != width || watermarkImage.getHeight() != height)
+            {
+                watermarkImage = juce::Image(juce::Image::ARGB, width, height, true);
+                juce::Graphics overlay(watermarkImage);
+                DemoExport::drawWatermark(overlay, width, height, armedSettings.watermark);
+            }
+            graphics.drawImageAt(watermarkImage, 0, 0);
+        }
     }
 
     juce::Image::BitmapData bitmap(frameImage, juce::Image::BitmapData::readOnly);

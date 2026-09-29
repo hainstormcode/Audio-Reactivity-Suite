@@ -3,10 +3,10 @@
 #include "LyricLookAndFeel.h"
 #include "Licence.h"
 
-// Covers the editor until this copy is activated (Licence::isUnlocked): the
+// Activating a demo copy (Licence.h, DemoExport.h), over the editor: the
 // activation code from the purchase, checked online this one time, or a
 // licence file (chosen, or dropped on the panel). The editor removes the
-// panel once a licence is installed.
+// panel once a licence is installed, or when it is closed ("Not now").
 class ActivationPanel final : public juce::Component,
                               public juce::FileDragAndDropTarget,
                               private juce::Timer
@@ -14,6 +14,8 @@ class ActivationPanel final : public juce::Component,
 public:
     ActivationPanel();
     ~ActivationPanel() override;
+    // "Not now" or Escape: the editor removes the panel.
+    std::function<void()> onClose;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -21,6 +23,7 @@ public:
     void fileDragEnter(const juce::StringArray&, int, int) override;
     void fileDragExit(const juce::StringArray&) override;
     void filesDropped(const juce::StringArray& files, int, int) override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
     // What the buttons do (also for tests).
     void activate(const juce::String& typedCode);
@@ -33,7 +36,7 @@ public:
 private:
     juce::Label title, detail, status;
     juce::TextEditor codeEditor;
-    juce::TextButton activateButton { "Activate" }, fileButton { "Use a licence file..." };
+    juce::TextButton activateButton { "Activate" }, fileButton { "Use a licence file..." }, closeButton { "Not now" };
     juce::HyperlinkButton buyLink;
     std::unique_ptr<Licence::Activation> activation;
     std::unique_ptr<juce::FileChooser> chooser;

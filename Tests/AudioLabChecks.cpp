@@ -140,21 +140,28 @@ int main()
         // Its own library and factory looks; no lyricVST demo template.
         require(PresetManager::getLibraryDirectory() == scratch, "tests use a scratch library");
         PresetManager presets;
-        require(presets.getPresets().size() >= 10 && presets.getPresets().front().name == "Spectrum Line",
+        require(presets.getPresets().size() >= 10 && presets.getPresets().front().name == "Neon Scope",
                 "audioLAB ships its own factory looks");
+        for (const auto& preset : presets.getPresets())
+            require(preset.name != "Spectrum Line", "Spectrum Line is gone");
         TemplateManager templates(presets);
         for (const auto& entry : templates.getTemplates())
             require(entry.name != TemplateManager::newcomerDemoName, "no Newcomer Demo template in audioLAB");
 
-        // A fresh instance and every factory look show a visualizer.
+        // A fresh instance starts without a visualizer (the spectrum is at 0%,
+        // full height when turned up); every factory look shows one.
         const auto audio = toneFrame();
         auto nothing = processor.getRawLook();
         for (const auto& control : lookControls)
             if (juce::String(control.id).endsWith("_amount") && control.page >= LookPage::audioViz && control.page <= LookPage::stereometer)
                 control.ref(nothing) = 0.0f;
         const auto blank = render(nothing, audio);
-        require(PresetBlend::showsVisualizers(processor.getCurrentLook()), "a fresh audioLAB shows a visualizer");
-        require(differentPixels(render(processor.getRawLook(), audio), blank) > 300, "the startup look draws its spectrum");
+        require(!PresetBlend::showsVisualizers(processor.getCurrentLook()), "a fresh audioLAB shows no visualizer");
+        require(differentPixels(render(processor.getRawLook(), audio), blank) == 0, "the startup look draws no visualizer");
+        require(processor.getRawLook().effects.spHeight == 1.0f, "the spectrum reaches full height by default");
+        for (const auto& preset : presets.getPresets())
+            if (preset.name == "Night City")
+                require(preset.look.effects.skHeight == 0.8f, "Night City's skyline reaches 80%");
         // AUDIOLAB_DUMP=<folder> writes each factory look's still (with the
         // Looks library's demo audio) for review.
         const auto dump = juce::SystemStats::getEnvironmentVariable("AUDIOLAB_DUMP", {});
@@ -176,6 +183,18 @@ int main()
             }
             require(PresetBlend::showsVisualizers(look), "factory look shows a visualizer: " + preset.name);
             require(differentPixels(render(look, audio), render(nothing, audio)) > 300, "factory look draws: " + preset.name);
+        }
+
+        // Glow sets the light around the sun and the moon.
+        for (const float style : { 0.0f, 1.0f })
+        {
+            auto bare = nothing;
+            bare.effects.luAmount = 1.0f;
+            bare.effects.luStyle = style;
+            bare.effects.luGlow = 0.0f;
+            auto glowing = bare;
+            glowing.effects.luGlow = 1.0f;
+            require(differentPixels(render(bare, audio), render(glowing, audio)) > 300, "Glow changes the sun and the moon");
         }
 
         // The editor: no script, timeline, timing or welcome; the preview and Design.

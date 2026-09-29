@@ -138,8 +138,6 @@ std::vector<VisualPreset> audioLabBuiltInPresets()
 {
     struct Look { const char* name; std::vector<std::pair<const char*, float>> values; };
     const std::vector<Look> looks {
-        { "Spectrum Line", { { "sp_amount", 1.0f }, { "sp_colour", 0.85f }, { "sp_hue", 195.0f }, { "sp_width", 0.35f },
-                             { "glow", 0.3f } } },
         { "Neon Scope", { { "sc_amount", 1.0f }, { "sc_circle", 1.0f }, { "sc_colour", 0.9f }, { "sc_hue", 300.0f },
                           { "sc_trails", 0.6f }, { "glow", 0.6f }, { "bloom", 0.4f }, { "background_hue", 270.0f },
                           { "background_saturation", 0.6f }, { "background_value", 0.06f } } },
@@ -161,13 +159,13 @@ std::vector<VisualPreset> audioLabBuiltInPresets()
                         { "background_saturation", 0.7f }, { "background_value", 0.06f }, { "glow", 0.3f } } },
         { "Night City", { { "sk_amount", 1.0f }, { "sk_diverse", 1.0f }, { "sk_seconds", 20.0f }, { "au_amount", 0.45f },
                           { "background_hue", 230.0f }, { "background_saturation", 0.6f }, { "background_value", 0.05f },
-                          { "glow", 0.2f } } },
+                          { "sk_height", 0.8f }, { "glow", 0.2f } } },
         { "Aurora", { { "au_amount", 1.0f }, { "au_glow", 1.0f }, { "au_shimmer", 0.6f }, { "au_height", 0.85f },
                       { "background_hue", 205.0f }, { "background_saturation", 0.8f }, { "background_value", 0.07f },
                       { "glow", 0.45f }, { "bloom", 0.4f } } },
         { "Stereo Field", { { "st_amount", 1.0f }, { "st_mode", 1.0f }, { "st_size", 0.45f }, { "st_colour", 0.8f },
                             { "st_hue", 170.0f }, { "glow", 0.45f } } },
-        { "Retro Terminal", { { "sc_amount", 1.0f }, { "sp_amount", 0.7f }, { "sp_colour", 0.0f }, { "text_hue", 125.0f },
+        { "Retro Terminal", { { "sc_amount", 1.0f }, { "sp_amount", 0.7f }, { "sp_height", 0.5f }, { "sp_colour", 0.0f }, { "text_hue", 125.0f },
                               { "text_saturation", 0.8f }, { "scanlines", 0.6f }, { "warp", 0.55f }, { "noise", 0.1f },
                               { "crt_static", 0.12f }, { "chromatic", 0.18f }, { "glow", 0.5f }, { "bloom", 0.25f } } },
     };
@@ -179,7 +177,6 @@ std::vector<VisualPreset> audioLabBuiltInPresets()
         // A clean base: no CRT texture, full brightness, a soft vignette.
         for (const auto& control : lookControls)
             control.ref(p.look) = startupDefaultValue(control.id, control.defaultValue);
-        p.look.effects.spAmount = 0.0f;
         for (const auto& [id, value] : look.values)
             if (const auto* control = findControl(id)) control->ref(p.look) = value;
         builtins.push_back(p);

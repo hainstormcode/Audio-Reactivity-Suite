@@ -444,6 +444,7 @@ void DesignPanel::addControl(const LookControl* control)
     {
         row->slider = std::make_unique<NonScrollSlider>();
         row->slider->setTitle(control->name);
+        row->slider->setComponentID(control->id); // names repeat across pages; ids don't
         row->slider->setDescription(control->tooltip);
         row->slider->setTooltip(control->tooltip);
         row->slider->setSliderStyle(juce::Slider::LinearHorizontal);

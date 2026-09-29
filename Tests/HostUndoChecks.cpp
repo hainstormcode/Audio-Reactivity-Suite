@@ -378,7 +378,7 @@ void checkGuiCommitsAndParameters()
     auto* glow = processor.getAPVTS().getParameter("glow");
     EditLog parameterEdits;
     glow->addListener(&parameterEdits);
-    auto* slider = find<juce::Slider>(editor, [](auto& component) { return component.getTitle() == "Glow"; });
+    auto* slider = find<juce::Slider>(editor, [](auto& component) { return component.getComponentID() == "glow"; });
     require(slider != nullptr, "Glow slider was not found");
     const float before = glow->getValue();
     const juce::Point<float> position(12.0f, slider->getHeight() * 0.5f);

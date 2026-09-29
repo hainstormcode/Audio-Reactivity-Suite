@@ -14,6 +14,12 @@ template <typename T> T* find(juce::Component& root, const juce::String& title)
     for (auto* child : root.getChildren()) if (auto* value = find<T>(*child, title)) return value;
     return nullptr;
 }
+template <typename T> T* findId(juce::Component& root, const juce::String& id)
+{
+    if (auto* value = dynamic_cast<T*>(&root); value != nullptr && value->getComponentID() == id) return value;
+    for (auto* child : root.getChildren()) if (auto* value = findId<T>(*child, id)) return value;
+    return nullptr;
+}
 struct Listener : juce::AudioProcessorParameter::Listener
 {
     int begins = 0, ends = 0, changes = 0;
@@ -259,7 +265,7 @@ int main(int argc, char** argv)
                 && uiProcessor.getBlendBank()->slots[0].name == "Custom look", "Returning home did not restore its look");
         require(hostEdits.count == 0, "Blend moving between snapshots must not write parameters, gestures or undo steps");
         // Design shows the entered snapshot's values (from the layer), silently.
-        auto* glowSlider = find<juce::Slider>(editor, "Glow");
+        auto* glowSlider = findId<juce::Slider>(editor, "glow");
         require(glowSlider != nullptr, "Glow slider not found");
         uiProcessor.enterBlendSlot(2);
         editor.timerCallback();

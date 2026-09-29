@@ -1,0 +1,120 @@
+#pragma once
+
+#include "AppHost.h"
+#include <atomic>
+#include <thread>
+
+class LyricVSTAudioProcessor;
+
+// The app's audio engine, standing in for a DAW. It plays the project's
+// audio file through the plug-in (its transport position is the plug-in's
+// play head, so the preview, timeline and timing taps follow it), and
+// renders exports by feeding the whole file through the plug-in offline on a
+// worker thread: the exporter sees exactly what a DAW's offline bounce gives.
+class AppEngine final : public AppHost,
+                        public juce::AudioIODeviceCallback,
+                        private juce::ChangeListener
+{
+public:
+    explicit AppEngine(LyricVSTAudioProcessor& processor);
+    ~AppEngine() override;
+
+    // AppHost
+    bool hasAudio() const override { return audioLength.load() > 0.0; }
+    juce::File getAudioFile() const override { return audioFile; }
+    double getAudioLength() const override { return audioLength.load(); }
+    juce::AudioThumbnail& getThumbnail() override { return thumbnail; }
+    int getAudioVersion() const override { return audioVersion.load(); }
+    bool canLoadAudioFile(const juce::String& path) const override;
+    bool loadAudioFile(const juce::File& file) override;
+    void chooseAudioFile() override;
+    void removeAudio() override;
+    bool isProjectFile(const juce::String& path) const override;
+    void openProject(const juce::File& file) override { if (onOpenProject) onOpenProject(file); }
+    bool isPlaying() const override;
+    void setPlaying(bool playing) override;
+    double getPlayPosition() const override;
+    void setPlayPosition(double seconds) override;
+    double getTempo() const override { return tempo.load(); }
+    void setTempo(double bpm) override;
+    bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) override;
+    bool isRenderingExport() const override { return exporting.load(); }
+
+    // Stops a running export and waits for its worker (quitting, closing).
+    void cancelExport();
+    // Waits for the export worker to finish (tests).
+    void waitForExport();
+
+    // The project's audio file and tempo, saved with the project. Paths are
+    // kept absolute and relative to the project, so a moved folder still
+    // finds its song.
+    juce::ValueTree getSessionState(const juce::File& projectFile) const;
+    // Restores the song and tempo; returns the song file when it is missing.
+    juce::File setSessionState(const juce::ValueTree& state, const juce::File& projectFile);
+
+    // The app opens a project dropped on the window.
+    std::function<void(const juce::File&)> onOpenProject;
+    // The project changed (the song or the tempo).
+    std::function<void()> onSessionChanged;
+    // Problems to show the user (an unreadable file); an alert when unset.
+    std::function<void(const juce::String& title, const juce::String& message)> onError;
+
+    // AudioIODeviceCallback
+    void audioDeviceIOCallbackWithContext(const float* const* inputs, int numInputs, float* const* outputs,
+                                          int numOutputs, int numSamples,
+                                          const juce::AudioIODeviceCallbackContext& context) override;
+    void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
+    void audioDeviceStopped() override;
+
+    // The same without an audio device (tests).
+    void prepare(double sampleRate, int blockSize);
+    void release();
+    void renderBlock(float* const* outputs, int numOutputs, int numSamples);
+
+    juce::AudioFormatManager& getFormats() { return formats; }
+    static constexpr int exportBlockSize = 1024;
+
+private:
+    // The plug-in's play head: the transport's time (or the export's).
+    struct PlayHead final : juce::AudioPlayHead
+    {
+        explicit PlayHead(AppEngine& e) : engine(e) {}
+        juce::Optional<PositionInfo> getPosition() const override;
+        AppEngine& engine;
+    };
+
+    LyricVSTAudioProcessor& processor;
+    PlayHead playHead { *this };
+    juce::AudioFormatManager formats;
+    juce::AudioThumbnailCache thumbnailCache { 4 };
+    juce::AudioThumbnail thumbnail;
+    juce::TimeSliceThread readAheadThread { "Audio read-ahead" };
+    std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
+    juce::AudioTransportSource transport;
+    juce::File audioFile;
+    std::atomic<double> audioLength { 0.0 };
+    std::atomic<int> audioVersion { 0 };
+    std::atomic<double> tempo { 0.0 };
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    // What the play head reports, written by whichever thread drives the
+    // plug-in (the audio device, or the export worker).
+    std::atomic<double> playheadSeconds { 0.0 };
+    std::atomic<bool> playheadPlaying { false };
+
+    juce::AudioBuffer<float> buffer;
+    juce::MidiBuffer midi;
+    std::atomic<bool> prepared { false };
+    double deviceRate = 0.0;
+    int deviceBlock = 512;
+
+    std::atomic<bool> exporting { false }, stopExport { false };
+    std::thread exportThread;
+    void runExport(std::unique_ptr<juce::AudioFormatReader> reader);
+    void prepareProcessor(double sampleRate, int blockSize);
+
+    void showError(const juce::String& title, const juce::String& message);
+    void changeListenerCallback(juce::ChangeBroadcaster* source) override;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AppEngine)
+};

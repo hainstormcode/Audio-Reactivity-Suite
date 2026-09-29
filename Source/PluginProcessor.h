@@ -6,6 +6,7 @@
 #include "VideoExporter.h"
 #include "PresetBlend.h"
 #include "AudioVisual.h"
+#include "AppHost.h"
 #include <array>
 #include <map>
 
@@ -55,6 +56,11 @@ public:
     void requestExportCancel() { exporter.requestCancel(); }
     VideoExporter::ExportProgress getExportProgress() const { return exporter.getProgress(); }
     VideoExporter& getExporter() { return exporter; }
+
+    // Running as the lyricVST / audioLAB app: the app's audio track,
+    // transport and export (nullptr inside a DAW).
+    void setAppHost(AppHost* host) { appHost = host; }
+    AppHost* getAppHost() const { return appHost; }
 
     LookParams getCurrentLook() const;
     // The Blend position in use: the Blend parameter, or the script's Blend
@@ -149,6 +155,7 @@ private:
     AudioVisualFeed visualFeed;
     std::atomic<bool> visualsShown { true }; // Any snapshot shows a visualizer (message thread writes).
     VideoExporter exporter;
+    AppHost* appHost = nullptr;
     juce::AudioProcessorValueTreeState parameters;
     std::shared_ptr<const PresetBlendBank> blendBank;
     std::shared_ptr<const CustomFontState> customFont;

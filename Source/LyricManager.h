@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "AppMode.h"
 #include <atomic>
 #include <vector>
 #include <string>
@@ -198,7 +199,8 @@ public:
     const std::vector<DropMarker>& getDrops() const { return drops; }
     void setDrops(std::vector<DropMarker> markers);
     const std::vector<BlendKey>& getBlendLane() const { return blendLane; }
-    bool isFollowingBlendLane() const { return followBlendLane; }
+    // The app has no DAW automation: its Blend always follows the lane.
+    bool isFollowingBlendLane() const { return followBlendLane || AppMode::isStandalone(); }
     void setBlendLane(std::vector<BlendKey> keys, bool follow);
     
     void clear();

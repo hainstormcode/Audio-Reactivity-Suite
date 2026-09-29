@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LyricManager.h"
+#include "AppHost.h"
 
 class TimelineComponent : public juce::Component,
                           public juce::SettableTooltipClient,
@@ -49,6 +50,14 @@ public:
     std::function<void()> onSnapshotPerSection;
     std::function<void(const juce::String&)> onNotice;
 
+    // The app: an audio track under the lanes shows the song's waveform
+    // (drop a file on it, or click it to choose one), and clicking the ruler
+    // or the audio track moves the playhead.
+    void setAppHost(AppHost* host);
+    void setAudioDropHighlight(bool highlighted);
+    // audioLAB has no cues: the Blend lane takes the whole track.
+    void setShowsCues(bool shows);
+
 private:
     LyricManager& lyricManager;
 
@@ -75,6 +84,17 @@ private:
     double dragOriginalDuration = 0.0;
     bool dragChangedTiming = false;
     int dragKeyIndex = -1, dragDropIndex = -1;
+
+    AppHost* appHost = nullptr;
+    bool showsCues = true;
+    bool audioDropHighlight = false;
+    bool scrubbing = false;
+    int lastAudioVersion = -1;
+    double lastAudioLength = -1.0;
+    juce::Rectangle<int> getAudioLaneArea() const;
+    void paintAudioLane(juce::Graphics& g) const;
+    void showAudioMenu(juce::Point<int> position);
+    void seekTo(int x);
 
     juce::StringArray snapshotNames;
     int hoveredTransition = -1;

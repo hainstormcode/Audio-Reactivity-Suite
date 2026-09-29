@@ -20,7 +20,8 @@ public:
     {
         setPercentageDisplay(false);
         setTitle("Export stage progress");
-        setTooltip("Shows export stages. The DAW does not report the total bounce length; rendered time and frames show the work completed.");
+        setTooltip(AppMode::pick("Shows export stages. The DAW does not report the total bounce length; rendered time and frames show the work completed.",
+                                 "Shows how much of the song has been rendered."));
     }
 
     void paint(juce::Graphics& g) override
@@ -106,12 +107,20 @@ private:
     juce::Slider cpuSlider;
     juce::Label cpuLabel;
 
+    // GPU encoding (Windows builds: NVIDIA NVENC, AMD AMF), shown when the
+    // build has GPU encoders; available when this machine has one.
+    juce::ToggleButton hardwareToggle { "Hardware acceleration" };
+    juce::Label hardwareStatus;
+    bool hardwareKnown = false;
+    void updateHardwareStatus();
+
     juce::Label outputLabel;
     LyricTextEditor outputPath;
     juce::TextButton browseButton{"Choose File"};
 
     juce::TextButton backButton{"Back to editor"};
     juce::TextButton armButton{"Arm for DAW Export"};
+    bool app() const { return processorPtr != nullptr && processorPtr->getAppHost() != nullptr; }
     juce::TextButton showInFinderButton{"Show in Finder"};
     juce::TextButton playButton{"Play video"};
     FrameFormat frameFormat = FrameFormat::landscape;

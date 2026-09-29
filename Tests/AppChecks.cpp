@@ -1,0 +1,359 @@
+// Checks for the lyricVST / audioLAB app (the Standalone target): the song's
+// audio track, playback through the plug-in, the whole-song export (also on
+// a GPU encoder), project files, undo, and the editor's app features.
+// Built for both editions (LyricVSTAppChecks, AudioLabAppChecks).
+#include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
+#include "../Source/AppEngine.h"
+#include "../Source/AppProject.h"
+#include "../Source/AppUndo.h"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+extern "C" {
+#include <libavformat/avformat.h>
+}
+
+namespace
+{
+void require(bool condition, const juce::String& description)
+{
+    if (!condition) throw std::runtime_error(description.toStdString());
+}
+
+template <typename Type>
+Type* find(juce::Component& root, std::function<bool(Type&)> matches = {})
+{
+    if (auto* found = dynamic_cast<Type*>(&root); found != nullptr && (!matches || matches(*found))) return found;
+    for (auto* child : root.getChildren())
+        if (auto* found = find<Type>(*child, matches)) return found;
+    return nullptr;
+}
+
+// A stereo song: a chord with a beat, `seconds` long.
+juce::File writeSong(const juce::File& file, double seconds, double sampleRate = 44100.0)
+{
+    file.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(new juce::FileOutputStream(file), sampleRate, 2, 16, {}, 0));
+    require(writer != nullptr, "could not write the test song");
+    const int length = (int)(seconds * sampleRate);
+    juce::AudioBuffer<float> audio(2, length);
+    for (int i = 0; i < length; ++i)
+    {
+        const double t = i / sampleRate;
+        const float beat = std::fmod(t, 0.5) < 0.08 ? 0.5f : 0.0f;
+        const float tone = 0.2f * (float)(std::sin(juce::MathConstants<double>::twoPi * 110.0 * t)
+                                          + std::sin(juce::MathConstants<double>::twoPi * 440.0 * t));
+        audio.setSample(0, i, tone + beat * (float)std::sin(juce::MathConstants<double>::twoPi * 60.0 * t));
+        audio.setSample(1, i, tone * 0.8f + beat * (float)std::sin(juce::MathConstants<double>::twoPi * 60.0 * t));
+    }
+    writer->writeFromAudioSampleBuffer(audio, 0, length);
+    return file;
+}
+
+struct VideoInfo { double seconds = 0.0; bool video = false, audio = false; int width = 0, height = 0; };
+
+VideoInfo probe(const juce::File& file)
+{
+    VideoInfo info;
+    AVFormatContext* context = nullptr;
+    if (avformat_open_input(&context, file.getFullPathName().toRawUTF8(), nullptr, nullptr) < 0) return info;
+    if (avformat_find_stream_info(context, nullptr) >= 0)
+    {
+        info.seconds = context->duration > 0 ? (double)context->duration / AV_TIME_BASE : 0.0;
+        for (unsigned i = 0; i < context->nb_streams; ++i)
+        {
+            const auto* parameters = context->streams[i]->codecpar;
+            if (parameters->codec_type == AVMEDIA_TYPE_VIDEO) { info.video = true; info.width = parameters->width; info.height = parameters->height; }
+            if (parameters->codec_type == AVMEDIA_TYPE_AUDIO) info.audio = true;
+        }
+    }
+    avformat_close_input(&context);
+    return info;
+}
+
+// Renders and waits for the export to finish.
+VideoExporter::ExportProgress exportSong(LyricVSTAudioProcessor& processor, AppEngine& engine, const juce::File& output,
+                                         bool hardware)
+{
+    VideoExporter::ExportSettings settings;
+    settings.width = 320;
+    settings.height = 180;
+    settings.fps = 24;
+    settings.bitrate = 2000000;
+    settings.renderThreads = 2;
+    settings.outputPath = output.getFullPathName();
+    settings.hardwareEncoding = hardware;
+    juce::String error;
+    require(engine.startExport(settings, processor.getCurrentLook(), error), "the app starts an export: " + error);
+    require(engine.isRenderingExport(), "the engine reports the export");
+    bool sawProgress = false;
+    VideoExporter::ExportProgress lastRendering;
+    while (engine.isRenderingExport())
+    {
+        const auto progress = processor.getExportProgress();
+        if (progress.state == VideoExporter::State::capturing && progress.progress > 0.05f)
+        {
+            sawProgress = true;
+            lastRendering = progress;
+        }
+        juce::Thread::sleep(10);
+    }
+    engine.waitForExport();
+    auto progress = processor.getExportProgress();
+    require(progress.state == VideoExporter::State::complete, "the export completes: " + progress.errorText + progress.statusText);
+    require(sawProgress, "the app's export shows real progress while rendering");
+    progress.encoder = lastRendering.encoder;
+    return progress;
+}
+}
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    AppMode::setStandalone(true);
+    // A GPU encoder this Mac has, standing in for NVENC / AMF (Windows).
+    VideoExporter::setHardwareEncoderCandidatesForTesting({ "h264_videotoolbox" });
+    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(juce::String("app-checks-") + Edition::productName);
+    scratch.deleteRecursively();
+    scratch.createDirectory();
+    PresetManager::setLibraryDirectoryForTesting(scratch.getChildFile("library"));
+    try
+    {
+        juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
+        auto processor = std::make_unique<LyricVSTAudioProcessor>();
+        auto engine = std::make_unique<AppEngine>(*processor);
+        juce::StringArray errors;
+        engine->onError = [&](const juce::String& title, const juce::String&) { errors.add(title); };
+        require(processor->getAppHost() == engine.get() && processor->getPlayHead() != nullptr, "the engine hosts the plug-in");
+        require(processor->getLyricManager().isFollowingBlendLane(), "the app's Blend follows the lane (no DAW automation)");
+
+        // The audio track.
+        const auto songFolder = scratch.getChildFile("Song folder");
+        songFolder.createDirectory();
+        const auto song = writeSong(songFolder.getChildFile("My Song.wav"), 3.0);
+        require(engine->canLoadAudioFile(song.getFullPathName()), "WAV songs load");
+        require(!engine->canLoadAudioFile(scratch.getChildFile("notes.txt").getFullPathName()), "text files are not songs");
+        const auto notAudio = scratch.getChildFile("fake.wav");
+        notAudio.replaceWithText("not audio");
+        require(!engine->loadAudioFile(notAudio) && errors.size() == 1 && !engine->hasAudio(), "a broken file is refused, with an explanation");
+        int changes = 0;
+        engine->onSessionChanged = [&] { ++changes; };
+        const int version = engine->getAudioVersion();
+        require(engine->loadAudioFile(song), "the song loads");
+        require(engine->hasAudio() && std::abs(engine->getAudioLength() - 3.0) < 0.01 && engine->getAudioVersion() != version
+                    && changes == 1, "the audio track knows the song and its length");
+        require(engine->isProjectFile("/x/y" + AppProject::fileExtension()) && !engine->isProjectFile("/x/y.wav"), "project files are recognised");
+
+        // Playback: the song plays through the plug-in, which follows its time.
+        engine->prepare(48000.0, 512);
+        std::vector<float> left(512), right(512);
+        float* outputs[] = { left.data(), right.data() };
+        engine->renderBlock(outputs, 2, 512);
+        require(!engine->isPlaying() && juce::FloatVectorOperations::findMaximum(left.data(), 512) == 0.0f, "stopped: silence");
+        engine->setPlaying(true);
+        float loudest = 0.0f;
+        for (int block = 0; block < 60; ++block)
+        {
+            engine->renderBlock(outputs, 2, 512);
+            loudest = juce::jmax(loudest, juce::FloatVectorOperations::findMaximum(left.data(), 512));
+        }
+        require(engine->isPlaying() && loudest > 0.1f, "playing: the song is heard");
+        const auto position = processor->getPlayHead()->getPosition();
+        require(position.hasValue() && position->getIsPlaying() && *position->getTimeInSeconds() > 0.4
+                    && *position->getTimeInSeconds() < 0.8, "the plug-in's play head follows the song");
+        engine->setPlaying(false);
+        engine->setPlayPosition(2.0);
+        require(std::abs(*processor->getPlayHead()->getPosition()->getTimeInSeconds() - 2.0) < 1.0e-6, "seeking moves the play head");
+        engine->setPlayPosition(99.0);
+        require(std::abs(engine->getPlayPosition() - 3.0) < 1.0e-6, "the play head stays inside the song");
+        engine->setPlayPosition(0.0);
+        require(!processor->getPlayHead()->getPosition()->getBpm().hasValue(), "no tempo until one is set");
+        engine->setTempo(128.0);
+        engine->setPlayPosition(1.5);
+        require(std::abs(*processor->getPlayHead()->getPosition()->getPpqPosition() - 3.2) < 1.0e-6, "the tempo gives the beat position");
+
+        // Export: the whole song, without a DAW, on the CPU and on the GPU.
+        const auto cpuVideo = scratch.getChildFile("cpu.mp4");
+        const auto cpu = exportSong(*processor, *engine, cpuVideo, false);
+        auto info = probe(cpuVideo);
+        require(info.video && info.audio && info.width == 320 && std::abs(info.seconds - 3.0) < 0.15,
+                "the exported video has the whole song, with its audio (" + juce::String(info.seconds) + " s)");
+        require(cpu.encoder.isEmpty() || cpu.encoder.contains("CPU"), "without hardware acceleration the CPU encodes: " + cpu.encoder);
+        require(!engine->isRenderingExport() && !processor->isNonRealtime(), "after the export, playback resumes normally");
+        engine->renderBlock(outputs, 2, 512);
+        const auto gpuVideo = scratch.getChildFile("gpu.mp4");
+        const auto gpu = exportSong(*processor, *engine, gpuVideo, true);
+        info = probe(gpuVideo);
+        require(info.video && info.audio && std::abs(info.seconds - 3.0) < 0.15, "the GPU export has the whole song too");
+        require(VideoExporter::findHardwareEncoder() == "h264_videotoolbox" && gpu.encoder.contains("GPU"),
+                "hardware acceleration encodes on the GPU: " + gpu.encoder);
+        juce::String refused;
+        engine->removeAudio();
+        require(!engine->startExport({}, processor->getCurrentLook(), refused) && refused.contains("song"), "no song: no export");
+        require(engine->loadAudioFile(song), "the song loads again");
+
+        // Undo, as a DAW would: one step per gesture, content edits included.
+        {
+            AppUndo undo(*processor);
+            int undoChanges = 0;
+            undo.onChange = [&] { ++undoChanges; };
+            auto* glow = processor->getAPVTS().getParameter("glow");
+            const float before = glow->getValue();
+            glow->beginChangeGesture();
+            glow->setValueNotifyingHost(0.2f);
+            glow->setValueNotifyingHost(0.3f);
+            glow->endChangeGesture();
+            undo.flush();
+            require(undo.canUndo() && undoChanges == 1, "a slider drag is one undo step, and the project is edited");
+            // A look applied at once (many parameters) is one step too.
+            auto* bloom = processor->getAPVTS().getParameter("bloom");
+            auto* scanlines = processor->getAPVTS().getParameter("scanlines");
+            const float bloomBefore = bloom->getValue(), scanlinesBefore = scanlines->getValue();
+            bloom->setValueNotifyingHost(0.9f);
+            scanlines->setValueNotifyingHost(0.1f);
+            undo.flush();
+            require(undo.undo() && std::abs(bloom->getValue() - bloomBefore) < 1.0e-6
+                        && std::abs(scanlines->getValue() - scanlinesBefore) < 1.0e-6
+                        && std::abs(glow->getValue() - 0.3f) < 1.0e-6, "undo takes back a whole look at once");
+            require(undo.undo() && std::abs(glow->getValue() - before) < 1.0e-6, "undo takes back the drag");
+            require(undo.redo() && std::abs(glow->getValue() - 0.3f) < 1.0e-6, "redo puts it back");
+            if constexpr (Edition::lyrics)
+            {
+                auto& manager = processor->getLyricManager();
+                {
+                    LyricManager::ScopedEdit edit(manager); // As the Script editor commits.
+                    manager.setLyrics("first second");
+                }
+                processor->applyPendingContentEdit();
+                undo.flush();
+                require(manager.getNumEvents() == 2, "the script is edited");
+                require(undo.undo(), "the script edit is undoable");
+                processor->applyPendingContentEdit();
+                require(manager.getNumEvents() == 0, "undo restores the script");
+                require(undo.redo(), "and redoable");
+                processor->applyPendingContentEdit();
+                require(manager.getNumEvents() == 2, "redo brings the lines back");
+            }
+            // Playing the song is not an edit.
+            undo.flush();
+            const int editsBefore = undoChanges;
+            engine->setPlayPosition(0.0);
+            engine->setPlaying(true);
+            for (int block = 0; block < 40; ++block)
+            {
+                engine->renderBlock(outputs, 2, 512);
+                juce::Thread::sleep(2);
+            }
+            engine->setPlaying(false);
+            undo.flush();
+            require(undoChanges == editsBefore, "playing the song does not mark the project edited");
+        }
+
+        // Projects: saved beside the song, reopened, moved, and misplaced.
+        processor->getAPVTS().getParameter("glow")->setValueNotifyingHost(0.42f);
+        const auto projectFile = songFolder.getChildFile("Project" + AppProject::fileExtension());
+        require(AppProject::save(projectFile, *processor, *engine).wasOk() && projectFile.existsAsFile(), "the project saves");
+        {
+            auto reopened = std::make_unique<LyricVSTAudioProcessor>();
+            AppEngine reopenedEngine(*reopened);
+            juce::File missing;
+            require(AppProject::load(projectFile, *reopened, reopenedEngine, missing).wasOk() && missing == juce::File(),
+                    "the project opens");
+            require(std::abs(reopened->getAPVTS().getParameter("glow")->getValue() - 0.42f) < 1.0e-4, "its look comes back");
+            require(reopenedEngine.getAudioFile() == song && std::abs(reopenedEngine.getTempo() - 128.0) < 1.0e-9,
+                    "its song and tempo come back");
+            if constexpr (Edition::lyrics)
+                require(reopened->getLyricManager().getNumEvents() == 2, "its script comes back");
+        }
+        {
+            // A moved folder still finds its song (the path relative to the project).
+            const auto moved = scratch.getChildFile("Moved folder");
+            require(songFolder.moveFileTo(moved), "move the project folder");
+            auto reopened = std::make_unique<LyricVSTAudioProcessor>();
+            AppEngine reopenedEngine(*reopened);
+            juce::File missing;
+            require(AppProject::load(moved.getChildFile(projectFile.getFileName()), *reopened, reopenedEngine, missing).wasOk()
+                        && reopenedEngine.getAudioFile() == moved.getChildFile("My Song.wav"), "a moved project finds its song");
+            moved.getChildFile("My Song.wav").deleteFile();
+            auto again = std::make_unique<LyricVSTAudioProcessor>();
+            AppEngine againEngine(*again);
+            require(AppProject::load(moved.getChildFile(projectFile.getFileName()), *again, againEngine, missing).wasOk()
+                        && missing.getFileName() == "My Song.wav" && !againEngine.hasAudio(),
+                    "a missing song is reported so the app can ask for it");
+        }
+        {
+            const auto other = scratch.getChildFile("Other" + AppProject::fileExtension());
+            other.replaceWithText(juce::String("<HainstormProject product=\"") + (Edition::lyrics ? "audioLAB" : "lyricVST")
+                                  + "\" version=\"1\"/>");
+            juce::File missing;
+            auto fresh = std::make_unique<LyricVSTAudioProcessor>();
+            AppEngine freshEngine(*fresh);
+            require(AppProject::load(other, *fresh, freshEngine, missing).failed(), "the other product's projects are refused");
+            other.replaceWithText("junk");
+            require(AppProject::load(other, *fresh, freshEngine, missing).failed(), "junk is refused");
+        }
+
+        // The editor in the app: the audio track, the transport, the export.
+        songFolder.createDirectory();
+        const auto song2 = writeSong(songFolder.getChildFile("Second.wav"), 2.0);
+        {
+            LyricVSTAudioProcessorEditor editor(*processor);
+            editor.setSize(1400, 900);
+            editor.setVisible(true);
+            editor.resized();
+            auto* timeline = find<TimelineComponent>(editor);
+            require(timeline != nullptr && timeline->isVisible() && timeline->getHeight() > 120,
+                    "the app shows the timeline (also audioLAB, for Blend and the song)");
+            auto* play = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Play" || b.getButtonText() == "Add song"; });
+            require(play != nullptr && play->isVisible(), "the transport's Play button is shown");
+            require(editor.isInterestedInFileDrag({ song2.getFullPathName() }) && editor.isInterestedInFileDrag({ projectFile.getFullPathName() })
+                        && !editor.isInterestedInFileDrag({ scratch.getChildFile("notes.txt").getFullPathName() }),
+                    "songs and projects can be dropped on the window");
+            editor.filesDropped({ song2.getFullPathName() }, 10, 10);
+            require(engine->getAudioFile() == song2 && std::abs(engine->getAudioLength() - 2.0) < 0.01, "a dropped song replaces the audio");
+            play->onClick();
+            require(engine->isPlaying(), "Play plays");
+            play->onClick();
+            require(!engine->isPlaying(), "and pauses");
+            editor.openExportPanel();
+            auto* exportPage = find<ExportPanel>(editor);
+            require(exportPage != nullptr && exportPage->isVisible()
+                        && find<juce::TextButton>(*exportPage, [](juce::TextButton& b)
+                                                  { return b.getButtonText() == "Export" || b.getButtonText() == "Export another"; }) != nullptr
+                        && find<juce::TextButton>(*exportPage, [](juce::TextButton& b) { return b.getButtonText().contains("Arm"); }) == nullptr,
+                    "the app's export page renders straight away (no arming for a DAW)");
+            // Paint everything once (the audio lane's waveform included).
+            juce::Image snapshot(juce::Image::ARGB, 1400, 900, true);
+            juce::Graphics g(snapshot);
+            timeline->paintEntireComponent(g, true);
+            if (auto dump = juce::SystemStats::getEnvironmentVariable("APP_DUMP", {}); dump.isNotEmpty())
+            {
+                auto back = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Back to editor"; });
+                if (back != nullptr) back->onClick();
+                juce::Image window(juce::Image::RGB, 1400, 900, true);
+                juce::Graphics wg(window);
+                editor.paintEntireComponent(wg, true);
+                juce::File file(dump + "/" + Edition::productName + "-app.png");
+                file.deleteFile();
+                juce::FileOutputStream out(file);
+                juce::PNGImageFormat().writeImageToStream(window, out);
+            }
+        }
+
+        engine->release();
+        engine.reset();
+        require(processor->getAppHost() == nullptr, "the engine lets go of the plug-in");
+        processor.reset();
+        scratch.deleteRecursively();
+        std::cout << Edition::productName << " app: audio track, playback, export (CPU and GPU), projects, undo and editor passed\n";
+        return 0;
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

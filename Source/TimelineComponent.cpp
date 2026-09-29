@@ -188,16 +188,17 @@ void TimelineComponent::paint(juce::Graphics& g)
     paintSections(g);
     paintBlendLane(g);
     paintDrops(g);
+    paintAudioLane(g);
 
     const int playheadX = trackArea.getX()
                         + juce::roundToInt((playheadTime - viewOffset) * pixelsPerSecond);
     if (playheadX >= trackArea.getX() && playheadX <= trackArea.getRight())
     {
+        const int playheadBottom = juce::jmax(trackArea.getBottom(), getAudioLaneArea().getBottom());
         g.setColour(LyricTheme::danger.withAlpha(0.16f));
-        g.fillRect(playheadX - 2, trackArea.getY(), 5, trackArea.getHeight());
+        g.fillRect(playheadX - 2, trackArea.getY(), 5, playheadBottom - trackArea.getY());
         g.setColour(LyricTheme::danger);
-        g.drawVerticalLine(playheadX, (float)rulerArea.getBottom(),
-                           (float)trackArea.getBottom());
+        g.drawVerticalLine(playheadX, (float)rulerArea.getBottom(), (float)playheadBottom);
 
         juce::Path marker;
         marker.addTriangle((float)playheadX - 5.0f, (float)rulerArea.getBottom(),
@@ -219,7 +220,17 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (event.startTime >= 0.0)
             ++timedCount;
 
-    if (timedCount == 0)
+    if (!showsCues)
+    {
+        if (!showsBlendLane())
+        {
+            g.setColour(LyricTheme::muted);
+            g.setFont(juce::FontOptions(11.5f));
+            g.drawText("Add a second snapshot in the bar above to draw Blend here, over the song",
+                       trackArea.reduced(16, 3), juce::Justification::centred, true);
+        }
+    }
+    else if (timedCount == 0)
     {
         // A script with no timings otherwise looks like a broken, empty track.
         g.setColour(LyricTheme::panel);
@@ -227,7 +238,8 @@ void TimelineComponent::paint(juce::Graphics& g)
         g.setColour(LyricTheme::text.withAlpha(0.88f));
         g.setFont(juce::FontOptions(11.5f));
         g.drawText(events.empty() ? "Add lyrics in Script to begin your timeline"
-                                  : "Start timing  /  Play your DAW  /  Tap Down Arrow for each line",
+                                  : AppMode::pick("Start timing  /  Play your DAW  /  Tap Down Arrow for each line",
+                                                  "Start timing  /  Press Space to play  /  Tap Down Arrow for each line"),
                    laneArea.reduced(16, 3),
                    juce::Justification::centred, true);
     }
@@ -267,7 +279,19 @@ void TimelineComponent::timerCallback()
         needsRepaint = true;
     }
 
-    const bool autoFollowAllowed = dragMode == DragMode::None
+    if (appHost != nullptr && appHost->getAudioVersion() != lastAudioVersion)
+    {
+        lastAudioVersion = appHost->getAudioVersion();
+        updateTimelineExtent();
+        if (const double length = appHost->getAudioLength(); length != lastAudioLength)
+        {
+            lastAudioLength = length; // A new song: show all of it.
+            if (length > 0.0) fitToEvents();
+        }
+        needsRepaint = true;
+    }
+
+    const bool autoFollowAllowed = dragMode == DragMode::None && !scrubbing
                                && juce::Time::getMillisecondCounterHiRes() >= autoFollowResumeMs;
     if (playheadMovedSinceLastTick && autoFollowAllowed)
     {
@@ -296,7 +320,8 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
     const auto position = e.getPosition();
     if (e.mods.isPopupMenu())
     {
-        if (getRulerArea().contains(position) || dropAt(position) >= 0) showRulerMenu(position);
+        if (appHost != nullptr && getAudioLaneArea().contains(position)) showAudioMenu(position);
+        else if (getRulerArea().contains(position) || dropAt(position) >= 0) showRulerMenu(position);
         else if (getBlendLaneArea().contains(position)) showLaneMenu(position);
         else if (const int cue = getEventAtPosition(position); cue >= 0)
         {
@@ -305,6 +330,18 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             if (onEventMenu) onEventMenu(cue);
             repaint();
         }
+        return;
+    }
+    if (appHost != nullptr && getAudioLaneArea().contains(position))
+    {
+        if (!appHost->hasAudio()) appHost->chooseAudioFile();
+        else { scrubbing = true; seekTo(position.x); }
+        return;
+    }
+    if (appHost != nullptr && getRulerArea().contains(position) && dropAt(position) < 0)
+    {
+        scrubbing = true;
+        seekTo(position.x);
         return;
     }
     if (const int drop = dropAt(position); drop >= 0)
@@ -378,6 +415,11 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
 
 void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 {
+    if (scrubbing)
+    {
+        seekTo(e.getPosition().x);
+        return;
+    }
     if (dragMode == DragMode::MoveKey && dragKeyIndex >= 0)
     {
         auto keys = lyricManager.getBlendLane();
@@ -451,6 +493,11 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
 
 void TimelineComponent::mouseUp(const juce::MouseEvent& e)
 {
+    if (scrubbing)
+    {
+        scrubbing = false;
+        return;
+    }
     if (dragChangedTiming
         && (dragMode == DragMode::MoveEvent || dragMode == DragMode::ResizeStart || dragMode == DragMode::ResizeEnd))
     {
@@ -683,7 +730,19 @@ juce::Rectangle<int> TimelineComponent::getTrackArea() const
     auto area = getLocalBounds();
     area.removeFromTop(juce::jmin(rulerHeight, area.getHeight()));
     area.removeFromBottom(juce::jmin(scrollBarHeight, area.getHeight()));
+    if (const auto audio = getAudioLaneArea(); !audio.isEmpty())
+        area.setBottom(audio.getY() - 2);
     return area;
+}
+
+juce::Rectangle<int> TimelineComponent::getAudioLaneArea() const
+{
+    if (appHost == nullptr) return {};
+    auto area = getLocalBounds();
+    area.removeFromTop(juce::jmin(rulerHeight, area.getHeight()));
+    area.removeFromBottom(juce::jmin(scrollBarHeight, area.getHeight()));
+    const int height = juce::jlimit(30, 56, (int)std::lround(area.getHeight() * 0.3));
+    return area.removeFromBottom(height).reduced(4, 2);
 }
 
 bool TimelineComponent::hasSections() const
@@ -695,7 +754,7 @@ bool TimelineComponent::hasSections() const
 
 bool TimelineComponent::showsBlendLane() const
 {
-    return snapshotNames.size() >= 2 && getTrackArea().getHeight() >= 70;
+    return snapshotNames.size() >= 2 && getTrackArea().getHeight() >= (showsCues ? 70 : 24);
 }
 
 juce::Rectangle<int> TimelineComponent::getSectionBand() const
@@ -709,6 +768,7 @@ juce::Rectangle<int> TimelineComponent::getBlendLaneArea() const
 {
     auto trackArea = getTrackArea();
     if (trackArea.isEmpty() || !showsBlendLane()) return {};
+    if (!showsCues) return trackArea.reduced(4, 3);
     const int top = hasSections() ? 18 : 3;
     const int height = juce::jlimit(24, 42, (int)std::lround((trackArea.getHeight() - top) * 0.4));
     return { trackArea.getX() + 4, trackArea.getBottom() - height - 3, juce::jmax(0, trackArea.getWidth() - 8), height };
@@ -717,7 +777,7 @@ juce::Rectangle<int> TimelineComponent::getBlendLaneArea() const
 juce::Rectangle<int> TimelineComponent::getLaneArea() const
 {
     auto trackArea = getTrackArea();
-    if (trackArea.isEmpty())
+    if (trackArea.isEmpty() || !showsCues)
         return {};
 
     // Cues sit between the section band and the Blend lane.
@@ -911,7 +971,7 @@ void TimelineComponent::suspendAutoFollow()
 
 double TimelineComponent::getProjectEndTime() const
 {
-    double endTime = 0.0;
+    double endTime = appHost != nullptr ? appHost->getAudioLength() : 0.0;
     for (const auto& event : lyricManager.getEvents())
     {
         if (event.startTime < 0.0)
@@ -1214,8 +1274,9 @@ void TimelineComponent::showLaneMenu(juce::Point<int> position)
     const int key = keyAt(position);
     const bool following = lyricManager.isFollowingBlendLane();
     if (key >= 0) menu.addItem(1, "Delete this point");
-    menu.addItem(2, "Follow this lane instead of DAW automation", true, following);
-    menu.addItem(3, "Make a snapshot for each section", true);
+    if (!AppMode::isStandalone()) // The app has no DAW: Blend always follows the lane.
+        menu.addItem(2, "Follow this lane instead of DAW automation", true, following);
+    if (showsCues) menu.addItem(3, "Make a snapshot for each section", true);
     menu.addItem(4, "Clear the lane", !lyricManager.getBlendLane().empty());
     juce::Component::SafePointer<TimelineComponent> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, key, following](int choice)
@@ -1275,5 +1336,125 @@ void TimelineComponent::showRulerMenu(juce::Point<int> position)
         else return;
         safe->lyricManager.setDrops(drops);
         safe->repaint();
+    });
+}
+
+// --- The app's audio track -----------------------------------------------------
+
+void TimelineComponent::setAppHost(AppHost* host)
+{
+    appHost = host;
+    lastAudioVersion = -1;
+    setTitle(host != nullptr ? "Timeline and audio track" : "Lyric timing timeline");
+    updateTimelineExtent();
+    resized();
+    repaint();
+}
+
+void TimelineComponent::setShowsCues(bool shows)
+{
+    if (showsCues == shows) return;
+    showsCues = shows;
+    if (!shows)
+        setTooltip("Blend over the song: click to add a key, drag keys to move them. Click the ruler or the audio track to move the playhead.");
+    repaint();
+}
+
+void TimelineComponent::setAudioDropHighlight(bool highlighted)
+{
+    if (audioDropHighlight == highlighted) return;
+    audioDropHighlight = highlighted;
+    repaint(getAudioLaneArea().expanded(3));
+}
+
+void TimelineComponent::seekTo(int x)
+{
+    if (appHost == nullptr) return;
+    const double length = appHost->getAudioLength();
+    const double time = juce::jlimit(0.0, length > 0.0 ? length : getProjectEndTime(), getTimeAtX(x));
+    appHost->setPlayPosition(time);
+    setPlayheadPosition(time);
+    repaint();
+}
+
+void TimelineComponent::paintAudioLane(juce::Graphics& g) const
+{
+    const auto area = getAudioLaneArea();
+    if (area.isEmpty() || appHost == nullptr) return;
+    const auto lane = area.toFloat();
+    g.setColour(LyricTheme::panel.withAlpha(0.8f));
+    g.fillRoundedRectangle(lane, 6.0f);
+
+    if (!appHost->hasAudio())
+    {
+        // Empty: an inviting drop zone.
+        juce::Path outline;
+        outline.addRoundedRectangle(lane.reduced(1.0f), 6.0f);
+        juce::Path dashed;
+        const float dashes[] = { 5.0f, 4.0f };
+        juce::PathStrokeType(1.2f).createDashedStroke(dashed, outline, dashes, 2);
+        g.setColour((audioDropHighlight ? LyricTheme::accent : LyricTheme::border).withAlpha(audioDropHighlight ? 1.0f : 0.9f));
+        g.fillPath(dashed);
+        g.setColour(audioDropHighlight ? LyricTheme::accent : LyricTheme::muted);
+        g.setFont(juce::FontOptions(11.5f));
+        g.drawText(audioDropHighlight ? "Drop to use this song" : "AUDIO  /  Drop a song here, or click to choose one",
+                   area.reduced(12, 0), juce::Justification::centred, true);
+        return;
+    }
+
+    // The waveform of the visible part of the song.
+    const double visibleStart = viewOffset, visibleEnd = viewOffset + getVisibleDuration();
+    const double length = appHost->getAudioLength();
+    const double shownEnd = juce::jmin(visibleEnd, length);
+    if (shownEnd > visibleStart)
+    {
+        const int x0 = getXAtTime(juce::jmax(0.0, visibleStart));
+        const int x1 = getXAtTime(shownEnd);
+        const juce::Rectangle<int> wave(x0, area.getY() + 3, juce::jmax(1, x1 - x0), area.getHeight() - 6);
+        auto& thumbnail = appHost->getThumbnail();
+        g.saveState();
+        g.reduceClipRegion(area.reduced(1));
+        g.setColour(LyricTheme::accentBlue.withAlpha(0.14f));
+        g.fillRect(wave);
+        g.setColour(LyricTheme::accentBlue.withAlpha(0.85f));
+        if (thumbnail.getNumChannels() > 0)
+            thumbnail.drawChannels(g, wave, juce::jmax(0.0, visibleStart), shownEnd, 1.0f);
+        g.restoreState();
+    }
+    g.setColour((audioDropHighlight ? LyricTheme::accent : LyricTheme::border).withAlpha(audioDropHighlight ? 1.0f : 0.62f));
+    g.drawRoundedRectangle(lane.reduced(0.5f), 6.0f, audioDropHighlight ? 1.6f : 1.0f);
+
+    // The song's name, on a small tab at the lane's start.
+    const auto name = appHost->getAudioFile().getFileName();
+    const juce::Font font(juce::FontOptions(10.5f, juce::Font::bold));
+    const int width = juce::jmin(area.getWidth() - 12, juce::GlyphArrangement::getStringWidthInt(font, name) + 14);
+    const auto tab = juce::Rectangle<int>(area.getX() + 6, area.getY() + 4, width, 16);
+    g.setColour(LyricTheme::canvas.withAlpha(0.82f));
+    g.fillRoundedRectangle(tab.toFloat(), 4.0f);
+    g.setColour(LyricTheme::text);
+    g.setFont(font);
+    g.drawText(name, tab.reduced(7, 0), juce::Justification::centredLeft, true);
+}
+
+void TimelineComponent::showAudioMenu(juce::Point<int> position)
+{
+    juce::ignoreUnused(position);
+    if (appHost == nullptr) return;
+    juce::PopupMenu menu;
+    menu.addItem(1, appHost->hasAudio() ? "Replace audio..." : "Choose audio...");
+    menu.addItem(2, "Remove audio", appHost->hasAudio());
+   #if JUCE_MAC
+    menu.addItem(3, "Show in Finder", appHost->hasAudio());
+   #else
+    menu.addItem(3, "Show in Explorer", appHost->hasAudio());
+   #endif
+    juce::Component::SafePointer<TimelineComponent> safeThis(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [safeThis](int result)
+    {
+        if (safeThis == nullptr || safeThis->appHost == nullptr) return;
+        auto* host = safeThis->appHost;
+        if (result == 1) host->chooseAudioFile();
+        else if (result == 2) host->removeAudio();
+        else if (result == 3) host->getAudioFile().revealToUser();
     });
 }

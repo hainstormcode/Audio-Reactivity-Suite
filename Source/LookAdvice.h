@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LookControls.h"
+#include "AppMode.h"
 #include "MaterialPalette.h"
 #include <functional>
 #include <vector>
@@ -161,7 +162,9 @@ inline std::vector<std::pair<juce::String, juce::String>> firstUseTips(const Val
          || on(LookPage::spectrum) || on(LookPage::stereometer)) && (ink || paper))
         tips.push_back({ "viz-material", "Visualizations are drawn in the medium: painted on Watercolor, cut as card on paper" });
     if (on(LookPage::beat))
-        tips.push_back({ "beat-tempo", "Beat pulses follow your DAW's tempo while it plays (120 BPM when it has none)" });
+        tips.push_back({ "beat-tempo", AppMode::isStandalone()
+                                           ? "Beat pulses follow the tempo set beside the timeline's Play button (120 BPM when it is empty)"
+                                           : "Beat pulses follow your DAW's tempo while it plays (120 BPM when it has none)" });
     if (value("contrast_guard") >= 0.5f && contrastOf(value).adjusted())
         tips.push_back({ "guard", "Keep readable adjusted the lyric colour so it reads: turn it off on the Colour page to use it as set" });
     return tips;

@@ -67,6 +67,7 @@ public:
 };
 
 class LyricVSTAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                     public juce::FileDragAndDropTarget,
                                      private juce::Timer,
                                      private juce::AudioProcessorValueTreeState::Listener
 {
@@ -81,6 +82,14 @@ public:
     void timerCallback() override;
 
     void parameterChanged(const juce::String& parameterID, float newValue) override;
+
+    // The app: shows the export page (File > Export Video).
+    void openExportPanel();
+    // The app: drop a song anywhere on the window (or a project to open it).
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
 
 private:
     LyricVSTAudioProcessor& processor;
@@ -193,6 +202,13 @@ private:
 
     bool transportPlaying = false;
     double transportTime = 0.0;
+    // The app's transport, in the timeline's header: play, the time, the tempo.
+    juce::TextButton transportPlayButton { "Play" };
+    juce::Label transportTimeLabel, tempoLabel;
+    LyricTextEditor tempoEditor;
+    void setTransportVisible(bool visible);
+    void updateTransportDisplay();
+    void applyTempo();
     juce::TextButton scriptTabButton{"Script"};
     juce::TextButton designTabButton{"Design"};
     bool compactDesignPage = false;

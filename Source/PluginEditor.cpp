@@ -34,6 +34,12 @@ EditorRegions makeEditorRegions(juce::Rectangle<int> bounds, bool showDesign = f
         bounds.removeFromTop(blendBarHeight);
         regions.footer = bounds.removeFromBottom(footerHeight);
         auto body = bounds.reduced(outerMargin, 11);
+        if (AppMode::isStandalone())
+        {
+            // The app: a timeline under the preview, with the Blend lane and the song.
+            regions.timelineCard = body.removeFromBottom(juce::jlimit(150, 220, (int)std::lround(body.getHeight() * 0.27)));
+            body.removeFromBottom(panelGap);
+        }
         regions.inspectorCard = body.removeFromRight(juce::jlimit(270, 340, (int)std::lround(body.getWidth() * 0.27)));
         body.removeFromRight(panelGap);
         regions.previewCard = body;
@@ -46,7 +52,9 @@ EditorRegions makeEditorRegions(juce::Rectangle<int> bounds, bool showDesign = f
 
     auto body = bounds.reduced(outerMargin, 11);
     // Room for the section band, cues and the Blend lane.
-    const int timelineHeight = juce::jlimit(150, 236, (int)std::lround(body.getHeight() * 0.29));
+    // The app adds the song's audio track under the lanes.
+    const int timelineHeight = AppMode::isStandalone() ? juce::jlimit(190, 290, (int)std::lround(body.getHeight() * 0.34))
+                                                       : juce::jlimit(150, 236, (int)std::lround(body.getHeight() * 0.29));
     regions.timelineCard = body.removeFromBottom(timelineHeight);
     body.removeFromBottom(panelGap);
 
@@ -395,7 +403,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         { "Add your lyrics", "Paste the whole song into Script: each line becomes a cue, and repeated lines are tagged as the chorus.",
           "Add lyrics", [this] { return !processor.getLyricManager().getEvents().empty(); },
           [this] { if (previewWelcome.onAddLyrics) previewWelcome.onAddLyrics(); } },
-        { "Tap the timing", "Play your DAW and press Down Arrow as each line starts.",
+        { "Tap the timing", AppMode::pick("Play your DAW and press Down Arrow as each line starts.",
+                                          "Add the song, press Space to play and press Down Arrow as each line starts."),
           "Arm timing", [this]
           {
               const auto& events = processor.getLyricManager().getEvents();
@@ -414,7 +423,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
               return processor.getLyricManager().isFollowingBlendLane() && !processor.getLyricManager().getBlendLane().empty();
           },
           [this] { makeSnapshotPerSection(); } },
-        { "Preview and export", "Play the song through once to check it, then export: the video renders while your DAW bounces.",
+        { "Preview and export", AppMode::pick("Play the song through once to check it, then export: the video renders while your DAW bounces.",
+                                              "Play the song through once to check it, then export the video."),
           "Export video", [this] { return processor.getExportProgress().state == VideoExporter::State::complete; },
           [this] { if (exportButton.onClick) exportButton.onClick(); } },
     });
@@ -502,7 +512,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addAndMakeVisible(clearTimingButton);
     clearTimingButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
     clearTimingButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-    clearTimingButton.setTooltip("Remove the timing of every line (the lyrics stay). Host undo puts it back.");
+    clearTimingButton.setTooltip(AppMode::pick("Remove the timing of every line (the lyrics stay). Host undo puts it back.",
+                                               "Remove the timing of every line (the lyrics stay). Undo puts it back."));
     clearTimingButton.onClick = [this] { confirmClearTiming(); };
 
     addAndMakeVisible(timingModeButton);
@@ -518,7 +529,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         if (timingModeActive)
         {
             grabKeyboardFocus();
-            statusLabel.setText("Timing armed  /  Play the DAW and tap Down Arrow for each line",
+            statusLabel.setText(AppMode::pick("Timing armed  /  Play the DAW and tap Down Arrow for each line",
+                                              "Timing armed  /  Press Space to play and tap Down Arrow for each line"),
                                 juce::dontSendNotification);
         }
     };
@@ -536,6 +548,51 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     timelineZoomOutButton.onClick = [this] { timeline.zoomBy(0.8); };
     timelineFitButton.onClick = [this] { timeline.fitToEvents(); };
     timelineZoomInButton.onClick = [this] { timeline.zoomBy(1.25); };
+
+    // The app's transport: play the song, where it is, and its tempo.
+    if (auto* host = processor.getAppHost())
+    {
+        timeline.setAppHost(host);
+        timeline.setShowsCues(Edition::lyrics);
+        timelineFitButton.setTooltip("Fit the whole song in the timeline");
+        addAndMakeVisible(transportPlayButton);
+        transportPlayButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
+        transportPlayButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+        transportPlayButton.setTooltip("Play or pause the song (Space). Click the ruler or the audio track to move the playhead.");
+        transportPlayButton.onClick = [this]
+        {
+            if (auto* app = processor.getAppHost())
+            {
+                if (!app->hasAudio()) app->chooseAudioFile();
+                else app->setPlaying(!app->isPlaying());
+            }
+            updateTransportDisplay();
+        };
+        addAndMakeVisible(transportTimeLabel);
+        transportTimeLabel.setColour(juce::Label::textColourId, LyricTheme::text);
+        transportTimeLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        transportTimeLabel.setTitle("Playhead time");
+        addAndMakeVisible(tempoLabel);
+        tempoLabel.setText("BPM", juce::dontSendNotification);
+        tempoLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
+        tempoLabel.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        tempoLabel.setJustificationType(juce::Justification::centredRight);
+        addAndMakeVisible(tempoEditor);
+        tempoEditor.setTitle("Tempo in beats per minute");
+        tempoEditor.setTooltip("The song's tempo, for beat effects. Empty: beat effects assume 120 BPM.");
+        tempoEditor.setInputRestrictions(6, "0123456789.");
+        tempoEditor.setTextToShowWhenEmpty("none", LyricTheme::subtle);
+        tempoEditor.setJustification(juce::Justification::centred);
+        tempoEditor.setFont(juce::FontOptions(12.0f));
+        tempoEditor.setColour(juce::TextEditor::textColourId, LyricTheme::text);
+        tempoEditor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+        tempoEditor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
+        tempoEditor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
+        tempoEditor.setText(host->getTempo() > 0.0 ? juce::String(host->getTempo(), 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
+        tempoEditor.onReturnKey = [this] { applyTempo(); grabKeyboardFocus(); };
+        tempoEditor.onFocusLost = [this] { applyTempo(); };
+        updateTransportDisplay();
+    }
 
     for (auto* tab : { &scriptTabButton, &designTabButton })
     {
@@ -1123,8 +1180,11 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     if (!regions.compact)
         drawSectionTitle(g, regions.inspectorCard, showQuickStart ? "Quick start" : "Design");
     if (!regions.timelineCard.isEmpty())
+    {
+        const bool roomForDetail = Edition::lyrics && (!AppMode::isStandalone() || regions.timelineCard.getWidth() >= 940);
         drawSectionTitle(g, regions.timelineCard, "Timeline",
-                         juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 358);
+                         roomForDetail ? juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED" : juce::String(), 358);
+    }
     // Quiet status strip
     g.setColour(LyricTheme::panel);
     g.fillRect(regions.footer);
@@ -1180,6 +1240,7 @@ void LyricVSTAudioProcessorEditor::resized()
         timelineZoomOutButton.setVisible(false);
         timelineFitButton.setVisible(false);
         timelineZoomInButton.setVisible(false);
+        setTransportVisible(false);
         return;
     }
 
@@ -1208,6 +1269,7 @@ void LyricVSTAudioProcessorEditor::resized()
         timelineFitButton.setVisible(false);
         timelineZoomInButton.setVisible(false);
         safeArea.setVisible(false);
+        setTransportVisible(false);
         exportPanel.setVisible(true);
         exportPanel.setBounds(bounds);
         return;
@@ -1234,11 +1296,17 @@ void LyricVSTAudioProcessorEditor::resized()
     timelineZoomOutButton.setVisible(true);
     timelineFitButton.setVisible(true);
     timelineZoomInButton.setVisible(true);
+    setTransportVisible(processor.getAppHost() != nullptr);
     if constexpr (Edition::audioLab)
-        for (auto* lyricOnly : std::initializer_list<juce::Component*> { &lyricEditor, &timeline, &statusLabel, &clearTimingButton,
-                                                                         &timingModeButton, &timelineZoomOutButton,
-                                                                         &timelineFitButton, &timelineZoomInButton })
+    {
+        for (auto* lyricOnly : std::initializer_list<juce::Component*> { &lyricEditor, &statusLabel, &clearTimingButton, &timingModeButton })
             lyricOnly->setVisible(false);
+        // The app keeps a timeline for the Blend lane and the song.
+        if (!AppMode::isStandalone())
+            for (auto* timelineOnly : std::initializer_list<juce::Component*> { &timeline, &timelineZoomOutButton,
+                                                                                &timelineFitButton, &timelineZoomInButton })
+                timelineOnly->setVisible(false);
+    }
 
     auto toolbar = regions.toolbar.reduced(14, 13);
     toolbar.removeFromLeft(205);
@@ -1283,10 +1351,26 @@ void LyricVSTAudioProcessorEditor::resized()
     costMeter.setBounds(previewHeader.removeFromRight(90));
 
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
-    clearTimingButton.setBounds(timelineHeader.removeFromRight(100));
-    timelineHeader.removeFromRight(7);
-    timingModeButton.setBounds(timelineHeader.removeFromRight(104));
-    timelineHeader.removeFromRight(12);
+    if (processor.getAppHost() != nullptr)
+    {
+        // Transport controls follow the card's title.
+        auto transport = timelineHeader;
+        transport.removeFromLeft(142);
+        transportPlayButton.setBounds(transport.removeFromLeft(64));
+        transport.removeFromLeft(10);
+        transportTimeLabel.setBounds(transport.removeFromLeft(124));
+        transport.removeFromLeft(4);
+        tempoLabel.setBounds(transport.removeFromLeft(34));
+        transport.removeFromLeft(5);
+        tempoEditor.setBounds(transport.removeFromLeft(54));
+    }
+    if constexpr (Edition::lyrics)
+    {
+        clearTimingButton.setBounds(timelineHeader.removeFromRight(100));
+        timelineHeader.removeFromRight(7);
+        timingModeButton.setBounds(timelineHeader.removeFromRight(104));
+        timelineHeader.removeFromRight(12);
+    }
     timelineZoomInButton.setBounds(timelineHeader.removeFromRight(30));
     timelineHeader.removeFromRight(4);
     timelineFitButton.setBounds(timelineHeader.removeFromRight(42));
@@ -1391,6 +1475,7 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
     processor.applyPendingContentEdit();
+    updateTransportDisplay();
     if (const int layerVersion = processor.getLayerVersion(); layerVersion != lastLayerVersion)
     {
         // A snapshot was entered silently: show its values without telling the host.
@@ -1662,7 +1747,8 @@ void LyricVSTAudioProcessorEditor::timerCallback()
                 if (!timingShortcutHasFocus)
                     message += "  /  Select the timeline or a line number to continue timing";
                 else if (!isPlaying)
-                    message += "  /  Play the DAW, then tap Down Arrow for each line";
+                    message += AppMode::pick("  /  Play the DAW, then tap Down Arrow for each line",
+                                             "  /  Press Space to play, then tap Down Arrow for each line");
                 else
                     message += "  /  Down Arrow records  /  Next: \""
                              + events[next].text.substring(0, 48) + "\"";
@@ -2003,8 +2089,10 @@ void LyricVSTAudioProcessorEditor::startTour()
           "mark where a section starts, emphasise or hold a word, or split a line that goes by too fast.",
           region(0), showScript },
         { "2. Time it to the song",
-          "Click Start timing, play your DAW and press Down Arrow as each line is sung. Clear timing starts over. "
-          "Right-click the ruler to add a drop.",
+          AppMode::pick("Click Start timing, play your DAW and press Down Arrow as each line is sung. Clear timing starts over. "
+                        "Right-click the ruler to add a drop.",
+                        "Drop the song on the audio track, click Start timing, press Space to play and press Down Arrow as each "
+                        "line is sung. Clear timing starts over. Right-click the ruler to add a drop."),
           region(3), {} },
         { "3. Watch it live",
           "The preview shows what you will export. The frame menu switches to 9:16, 1:1 or 4:5 with platform safe areas; "
@@ -2024,15 +2112,19 @@ void LyricVSTAudioProcessorEditor::startTour()
           region(2), showDesign(DesignPanel::pageId(LookPage::colour)) },
         { "5. Looks",
           "Looks opens the library: scroll through the looks, each with a preview, and apply one to the snapshot you are "
-          "editing. Save your own looks there too; your DAW's undo takes an applied look back.",
+          + AppMode::pick("editing. Save your own looks there too; your DAW's undo takes an applied look back.",
+                          "editing. Save your own looks there too; Undo takes an applied look back."),
           [this] { return looksButton.getBounds().expanded(4); }, {} },
         { "6. Snapshots and Blend",
           "Each box is a snapshot: a complete look. Right-click one to duplicate, vary or remove it; Cmd- or Shift-click to "
-          "change several at once. Blend moves between them, from DAW automation or from the Blend lane on the timeline.",
+          + AppMode::pick("change several at once. Blend moves between them, from DAW automation or from the Blend lane on the timeline.",
+                          "change several at once. Blend moves between them, following the Blend lane on the timeline."),
           [this] { return blendBar.getBounds(); }, {} },
         { "7. Export",
-          "Export video checks the project before you bounce (timing, readability, frame, render time), then renders the "
-          "video alongside your DAW's offline bounce, frame-perfect.",
+          AppMode::pick("Export video checks the project before you bounce (timing, readability, frame, render time), then renders the "
+                        "video alongside your DAW's offline bounce, frame-perfect.",
+                        "Export video checks the project (timing, readability, frame, render time), then renders the video "
+                        "of the whole song, frame-perfect."),
           [this] { return exportButton.getBounds(); }, {} },
         { "Now make it yours",
           "Next, the quick start on the right walks through a whole video in six steps, each with a button that does it for "
@@ -2358,9 +2450,17 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
     const auto bank = processor.getBlendBank();
     if (bank->slots.size() >= 2)
         items.push_back({ processor.getLyricManager().isFollowingBlendLane()
-                              ? "Blend follows the lane drawn on lyricVST's timeline"
-                              : "Blend follows your DAW's automation: write it before bouncing", Level::info });
-    items.push_back({ "Then bounce the song offline in your DAW: the video renders during the bounce", Level::info });
+                              ? juce::String("Blend follows the lane drawn on the timeline")
+                              : juce::String("Blend follows your DAW's automation: write it before bouncing"), Level::info });
+    if (auto* app = processor.getAppHost())
+    {
+        if (app->hasAudio())
+            items.push_back({ "The video covers the whole song: " + app->getAudioFile().getFileName(), Level::ok });
+        else
+            items.push_back({ "Add the song first: drop an audio file on the timeline's audio track", Level::warning });
+    }
+    else
+        items.push_back({ "Then bounce the song offline in your DAW: the video renders during the bounce", Level::info });
     exportPanel.setChecklist(std::move(items));
 }
 
@@ -2448,4 +2548,86 @@ void LyricVSTAudioProcessorEditor::chooseLut()
                                                          + ": set its strength on the Colour grade page"
                                                        : "Could not load that LUT: " + error);
         });
+}
+
+// --- The app ---------------------------------------------------------------------
+
+void LyricVSTAudioProcessorEditor::openExportPanel()
+{
+    if (!showExportPanel && exportButton.onClick) exportButton.onClick();
+}
+
+void LyricVSTAudioProcessorEditor::setTransportVisible(bool visible)
+{
+    const bool app = visible && processor.getAppHost() != nullptr;
+    for (auto* control : std::initializer_list<juce::Component*> { &transportPlayButton, &transportTimeLabel, &tempoLabel, &tempoEditor })
+        control->setVisible(app);
+}
+
+void LyricVSTAudioProcessorEditor::updateTransportDisplay()
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr) return;
+    const bool playing = app->isPlaying();
+    const auto label = !app->hasAudio() ? "Add song" : playing ? "Pause" : "Play";
+    if (transportPlayButton.getButtonText() != label) transportPlayButton.setButtonText(label);
+    transportPlayButton.setEnabled(!app->isRenderingExport());
+    const auto clock = [](double seconds, bool tenths)
+    {
+        seconds = juce::jmax(0.0, seconds);
+        const int whole = (int)seconds;
+        auto text = juce::String(whole / 60) + ":" + juce::String(whole % 60).paddedLeft('0', 2);
+        if (tenths) text << "." << (int)((seconds - whole) * 10.0);
+        return text;
+    };
+    const auto time = app->hasAudio() ? clock(app->getPlayPosition(), true) + "  /  " + clock(app->getAudioLength(), false)
+                                      : juce::String("No song yet");
+    if (transportTimeLabel.getText() != time) transportTimeLabel.setText(time, juce::dontSendNotification);
+}
+
+void LyricVSTAudioProcessorEditor::applyTempo()
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr) return;
+    const double bpm = tempoEditor.getText().trim().getDoubleValue();
+    app->setTempo(bpm);
+    const double applied = app->getTempo();
+    tempoEditor.setText(applied > 0.0 ? juce::String(applied, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
+}
+
+bool LyricVSTAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    if (auto* app = processor.getAppHost())
+        for (const auto& file : files)
+            if (app->canLoadAudioFile(file) || app->isProjectFile(file)) return true;
+    return false;
+}
+
+void LyricVSTAudioProcessorEditor::fileDragEnter(const juce::StringArray& files, int, int)
+{
+    if (auto* app = processor.getAppHost())
+        for (const auto& file : files)
+            if (app->canLoadAudioFile(file)) { timeline.setAudioDropHighlight(true); return; }
+}
+
+void LyricVSTAudioProcessorEditor::fileDragExit(const juce::StringArray&)
+{
+    timeline.setAudioDropHighlight(false);
+}
+
+void LyricVSTAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
+{
+    timeline.setAudioDropHighlight(false);
+    auto* app = processor.getAppHost();
+    if (app == nullptr) return;
+    for (const auto& file : files)
+    {
+        if (app->isProjectFile(file)) { app->openProject(juce::File(file)); return; }
+        if (app->canLoadAudioFile(file))
+        {
+            if (app->loadAudioFile(juce::File(file)))
+                hoverHelp.showNotice("Using " + juce::File(file).getFileName() + ": press Space to play");
+            return;
+        }
+    }
 }

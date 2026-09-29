@@ -18,8 +18,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(juce)
 
-# AU is Mac only.
-set(LYRICVST_FORMATS VST3)
+# AU is Mac only. Standalone is the app: the plug-in running on its own,
+# playing the project's song and exporting without a DAW (Source/StandaloneApp.cpp).
+set(LYRICVST_FORMATS VST3 Standalone)
 if(APPLE)
     list(APPEND LYRICVST_FORMATS AU)
 endif()
@@ -41,6 +42,8 @@ juce_add_plugin(LyricVST
     PLUGIN_NAME "lyricVST"
     DESCRIPTION "lyricVST"
     PRODUCT_NAME "lyricVST"
+    # The app's project files open in it (Finder / Explorer double-click).
+    DOCUMENT_EXTENSIONS lyricvst
 )
 
 set(LYRICVST_SOURCES
@@ -108,6 +111,14 @@ set(LYRICVST_SOURCES
     Source/ColourLut.h
     Source/AudioRoutes.h
     Source/HoverHelp.h
+    Source/AppMode.h
+    Source/AppHost.h
+    Source/AppEngine.cpp
+    Source/AppEngine.h
+    Source/AppUndo.h
+    Source/AppProject.cpp
+    Source/AppProject.h
+    Source/StandaloneApp.cpp
 )
 
 # FFmpeg
@@ -157,14 +168,23 @@ function(lyricvst_setup_plugin target)
             target_link_libraries(${format_target} PRIVATE ${FFMPEG_LIBS})
         endif()
     endforeach()
-    if(WIN32 AND LYRICVST_FFMPEG_EXE AND TARGET ${target}_VST3)
-        add_custom_command(TARGET ${target}_VST3 POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:${target}_VST3>/ffmpeg.exe")
-    endif()
+    # ffmpeg.exe beside the plug-in binary and beside the app.
+    foreach(format_target ${target}_VST3 ${target}_Standalone)
+        if(WIN32 AND LYRICVST_FFMPEG_EXE AND TARGET ${format_target})
+            add_custom_command(TARGET ${format_target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:${format_target}>/ffmpeg.exe")
+        endif()
+    endforeach()
     target_compile_definitions(${target} PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
+        # The app's own window, menus and transport (Source/StandaloneApp.cpp).
+        JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
+        # Songs in MP3 everywhere, and M4A / AAC / WMA through Windows Media
+        # Foundation (the Mac reads those through Core Audio).
+        JUCE_USE_MP3AUDIOFORMAT=1
+        JUCE_USE_WINDOWS_MEDIA_FORMAT=1
     )
     target_link_libraries(${target} PRIVATE
         juce::juce_audio_utils
@@ -196,6 +216,7 @@ if(LYRICVST_BUILD_AUDIOLAB)
         PLUGIN_NAME "audioLAB"
         DESCRIPTION "audioLAB"
         PRODUCT_NAME "audioLAB"
+        DOCUMENT_EXTENSIONS audiolab
     )
     lyricvst_setup_plugin(AudioLab)
     target_compile_definitions(AudioLab PUBLIC LYRICVST_AUDIOLAB=1)
@@ -282,6 +303,19 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
     target_compile_features(LyricVSTCompatMatrix PRIVATE cxx_std_20)
 
+    # The app (Standalone): audio track, playback, export, projects, undo.
+    set(LYRICVST_APP_CHECKS LyricVST)
+    if(LYRICVST_BUILD_AUDIOLAB)
+        list(APPEND LYRICVST_APP_CHECKS AudioLab)
+    endif()
+    foreach(edition ${LYRICVST_APP_CHECKS})
+        add_executable(${edition}AppChecks Tests/AppChecks.cpp)
+        target_include_directories(${edition}AppChecks PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS})
+        target_link_libraries(${edition}AppChecks PRIVATE ${edition}
+            juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+        target_compile_features(${edition}AppChecks PRIVATE cxx_std_20)
+    endforeach()
+
     if(LYRICVST_BUILD_AUDIOLAB)
         # audioLAB: its own checks and screenshot tool, linked to its shared code.
         foreach(tool AudioLabChecks AudioLabEditorSnapshot)
@@ -305,6 +339,10 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
     target_compile_features(LyricVSTPresetBlendChecks PRIVATE cxx_std_20)
     add_test(NAME LyricVSTPresetBlendChecks COMMAND LyricVSTPresetBlendChecks)
+    foreach(edition ${LYRICVST_APP_CHECKS})
+        add_test(NAME ${edition}AppChecks COMMAND ${edition}AppChecks)
+        set_tests_properties(${edition}AppChecks PROPERTIES TIMEOUT 120)
+    endforeach()
     if(LYRICVST_BUILD_AUDIOLAB)
         add_test(NAME AudioLabChecks COMMAND AudioLabChecks)
         set_tests_properties(AudioLabChecks PROPERTIES TIMEOUT 60)

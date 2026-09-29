@@ -29,6 +29,13 @@ public:
         int bitrate = 20000000;
         int renderThreads = 0; // 0 = use all available cores
         juce::String outputPath;
+        // Encode on the GPU (NVIDIA NVENC, AMD AMF) when the machine has a
+        // supported encoder; otherwise, or if it fails to start, x264 on the CPU.
+        bool hardwareEncoding = false;
+        // Rendered by the lyricVST / audioLAB app from its audio file instead
+        // of a DAW bounce: the song's length is known, so progress is real.
+        bool fromApp = false;
+        double expectedSeconds = 0.0;
     };
 
     enum class State
@@ -52,6 +59,7 @@ public:
         juce::String outputPath;
         double renderedSeconds = 0.0;
         int64_t renderedFrames = 0;
+        juce::String encoder; // The H.264 encoder in use, e.g. "NVIDIA NVENC (GPU)".
     };
 
     VideoExporter();
@@ -76,8 +84,22 @@ public:
                            double ppqStart = std::numeric_limits<double>::quiet_NaN(),
                            double bpm = 0.0);
 
+    // The app's render has sent its last block: finish now instead of
+    // waiting to see whether a DAW bounce continues.
+    void finishInput();
     void cancelExport();
     void requestCancel();
+
+    // GPU H.264 encoders this build can try, in order of preference (NVIDIA
+    // NVENC, then AMD AMF, on Windows; none elsewhere).
+    static juce::StringArray hardwareEncoderCandidates();
+    // The first candidate this machine can open ("" if none). The first call
+    // starts a background probe; hardwareProbeFinished says when it is known.
+    static juce::String findHardwareEncoder();
+    static bool hardwareProbeFinished();
+    static juce::String describeEncoder(const juce::String& codecName);
+    // Tests: probe these encoders instead (call before any probe).
+    static void setHardwareEncoderCandidatesForTesting(const juce::StringArray& names);
     bool isActive() const { return active.load(); }
     bool isExporting() const { return active.load(); }
     ExportProgress getProgress() const;
@@ -151,6 +173,8 @@ private:
                           const juce::File& tempWav);
 
     bool openEncoder(const ExportSettings& settings);
+    bool openEncoderWith(const AVCodec* codec, const ExportSettings& settings);
+    juce::String encoderInUse;
     bool writeHeader();
     bool encodeAndWriteFrame(const uint8_t* pixels, int width, int height);
     void closeEncoder();

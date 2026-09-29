@@ -94,13 +94,15 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
                    juce::Justification::centred);
     titleLabel.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
     configureLabel(subtitleLabel,
-                   "Render video from the same offline pass as your DAW bounce.",
+                   AppMode::pick("Render video from the same offline pass as your DAW bounce.",
+                                 "Render the video of the whole song."),
                    12.5f, LyricTheme::muted, juce::Justification::centred);
 
-    configureLabel(stateLabel, "Ready to arm", 12.0f, LyricTheme::accent);
+    configureLabel(stateLabel, AppMode::pick("Ready to arm", "Ready"), 12.0f, LyricTheme::accent);
     stateLabel.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
     configureLabel(stateDetailLabel,
-                   "Choose settings, arm export, then bounce your song in the DAW.",
+                   AppMode::pick("Choose settings, arm export, then bounce your song in the DAW.",
+                                 "Choose settings, then export."),
                    12.0f, LyricTheme::muted);
     stateDetailLabel.setMinimumHorizontalScale(0.74f);
     configureLabel(settingsSummary, {}, 11.0f, LyricTheme::muted,
@@ -180,7 +182,9 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     configureEditor(outputPath);
     outputPath.setTitle("Video destination");
     outputPath.setTextToShowWhenEmpty("Choose where to save the finished video", LyricTheme::subtle);
-    outputPath.setTooltip(juce::String(Edition::productName) + " writes the finished video to this location after the DAW bounce.");
+    outputPath.setTooltip(juce::String(Edition::productName)
+                          + AppMode::pick(" writes the finished video to this location after the DAW bounce.",
+                                          " writes the finished video to this location."));
 
     auto configureSlider = [this](juce::Slider& slider, double minimum,
                                   double maximum, double interval, double initial)
@@ -204,7 +208,26 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     configureSlider(cpuSlider, 10.0, 100.0, 10.0, 100.0);
     cpuSlider.setTitle("Render Effort percentage");
     cpuSlider.setTextValueSuffix(" %");
-    cpuSlider.setTooltip("Higher values finish the DAW bounce sooner, while using more CPU.");
+    cpuSlider.setTooltip(AppMode::pick("Higher values finish the DAW bounce sooner, while using more CPU.",
+                                       "Higher values finish the export sooner, while using more CPU."));
+
+    addChildComponent(hardwareToggle);
+    hardwareToggle.setColour(juce::ToggleButton::textColourId, LyricTheme::text);
+    hardwareToggle.setColour(juce::ToggleButton::tickColourId, LyricTheme::accent);
+    hardwareToggle.setColour(juce::ToggleButton::tickDisabledColourId, LyricTheme::subtle);
+    hardwareToggle.setTooltip("Encode the video on the graphics card (NVIDIA NVENC or AMD AMF): much faster, and it leaves "
+                              "the CPU free to render. Without a supported card, or if it fails to start, the CPU encodes.");
+    hardwareToggle.setEnabled(false);
+    addChildComponent(hardwareStatus);
+    hardwareStatus.setColour(juce::Label::textColourId, LyricTheme::muted);
+    hardwareStatus.setFont(juce::FontOptions(11.0f));
+    hardwareStatus.setText("Looking for a GPU video encoder...", juce::dontSendNotification);
+    if (!VideoExporter::hardwareEncoderCandidates().isEmpty())
+    {
+        hardwareToggle.setVisible(true);
+        hardwareStatus.setVisible(true);
+        VideoExporter::hardwareProbeFinished(); // Starts the probe in the background.
+    }
 
     addAndMakeVisible(browseButton);
     browseButton.setButtonText("Choose file");
@@ -248,6 +271,9 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         if (output.existsAsFile()) output.startAsProcess();
     };
 
+   #if ! JUCE_MAC
+    showInFinderButton.setButtonText("Show in Explorer");
+   #endif
     addAndMakeVisible(showInFinderButton);
     showInFinderButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
     showInFinderButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
@@ -353,7 +379,7 @@ void ExportPanel::paint(juce::Graphics& g)
         auto title = area.removeFromTop(layout.compact ? 43 : 48);
         g.setColour(LyricTheme::text);
         g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-        g.drawText("Before you bounce", title, juce::Justification::centredLeft, false);
+        g.drawText(app() ? "Before you export" : "Before you bounce", title, juce::Justification::centredLeft, false);
         g.setColour(LyricTheme::borderSoft);
         g.drawHorizontalLine(title.getBottom(), (float)title.getX(), (float)title.getRight());
         area.removeFromTop(10);
@@ -389,10 +415,10 @@ void ExportPanel::paint(juce::Graphics& g)
     const float firstX = (float)stepsArea.getX() + 50.0f;
     const float lastX = (float)stepsArea.getRight() - 50.0f;
     const float spacing = (lastX - firstX) * 0.5f;
-    const juce::String titles[] = { "Arm", "Bounce", "Deliver" };
+    const juce::String titles[] = { app() ? "Settings" : "Arm", app() ? "Render" : "Bounce", "Deliver" };
     const juce::String details[] = {
         "Lock video settings",
-        "Run an offline DAW bounce",
+        app() ? "Render the whole song" : "Run an offline DAW bounce",
         "Audio and video are joined"
     };
 
@@ -573,6 +599,14 @@ void ExportPanel::resized()
 
     }
 
+    if (hardwareToggle.isVisible())
+    {
+        settings.removeFromTop(layout.compact ? 6 : 10);
+        auto row = settings.removeFromTop(28);
+        hardwareToggle.setBounds(row.removeFromLeft(210));
+        row.removeFromLeft(8);
+        hardwareStatus.setBounds(row);
+    }
     qualityHint.setBounds(settings.removeFromTop(juce::jmin(42, settings.getHeight())).reduced(2, 2));
     updateHint();
 
@@ -614,7 +648,21 @@ void ExportPanel::armExport()
     completedOutputPath.clear();
     showInFinderButton.setVisible(false);
 
-    if (!processorPtr->armDawExport(settings, crtParams))
+    if (auto* host = processorPtr->getAppHost())
+    {
+        // The app renders the whole song straight away.
+        juce::String error;
+        if (!host->startExport(settings, crtParams, error))
+        {
+            displayedState = VideoExporter::State::error;
+            stateLabel.setText("Cannot export yet", juce::dontSendNotification);
+            stateLabel.setColour(juce::Label::textColourId, LyricTheme::danger);
+            stateDetailLabel.setText(error, juce::dontSendNotification);
+            repaint();
+            return;
+        }
+    }
+    else if (!processorPtr->armDawExport(settings, crtParams))
     {
         displayedState = VideoExporter::State::error;
         stateLabel.setText("Could not arm", juce::dontSendNotification);
@@ -689,6 +737,20 @@ void ExportPanel::timerCallback()
 {
     if (processorPtr != nullptr)
         updateStateDisplay(processorPtr->getExportProgress());
+    if (!hardwareKnown && hardwareToggle.isVisible() && VideoExporter::hardwareProbeFinished())
+        updateHardwareStatus();
+}
+
+void ExportPanel::updateHardwareStatus()
+{
+    hardwareKnown = true;
+    const auto encoder = VideoExporter::findHardwareEncoder();
+    const bool available = encoder.isNotEmpty();
+    hardwareToggle.setEnabled(available && !isExportActive());
+    hardwareToggle.setToggleState(available, juce::dontSendNotification);
+    hardwareStatus.setText(available ? "Encodes with " + VideoExporter::describeEncoder(encoder)
+                                     : juce::String("No NVIDIA or AMD video encoder found: the CPU encodes"),
+                           juce::dontSendNotification);
 }
 
 void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progress)
@@ -718,7 +780,7 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
     }
     else if (!running)
     {
-        armButton.setButtonText("Arm export");
+        armButton.setButtonText(app() ? "Export" : "Arm export");
         armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
         armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
     }
@@ -727,8 +789,11 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
     // completion instead of a fabricated render percentage or moving marquee.
     switch (progress.state)
     {
-        case VideoExporter::State::armed:      progressValue = 1.0 / 3.0; break;
-        case VideoExporter::State::capturing:  progressValue = 1.0 / 3.0; break;
+        case VideoExporter::State::armed:      progressValue = app() ? 0.0 : 1.0 / 3.0; break;
+        case VideoExporter::State::capturing:
+            // The app knows the song's length: real progress while rendering.
+            progressValue = app() ? juce::jlimit(0.0, 0.92, (double)progress.progress) : 1.0 / 3.0;
+            break;
         case VideoExporter::State::finalizing:
             progressValue = 2.0 / 3.0 + juce::jlimit(0.0, 1.0,
                 ((double)progress.progress - 0.92) / 0.08) / 3.0;
@@ -742,19 +807,20 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
                           stateColourFor(progress.state));
     progressBar.repaint();
 
-    juce::String stateText = "Ready to arm";
-    juce::String detail = "Choose settings, arm export, then bounce your song in the DAW.";
+    juce::String stateText = app() ? "Ready" : "Ready to arm";
+    juce::String detail = app() ? "Choose settings, then export." : "Choose settings, arm export, then bounce your song in the DAW.";
     stateDetailLabel.setTooltip({});
     switch (progress.state)
     {
         case VideoExporter::State::armed:
-            stateText = "Waiting for DAW";
-            detail = "Armed. Start an offline bounce in your DAW.";
+            stateText = app() ? "Starting" : "Waiting for DAW";
+            detail = app() ? "Starting the render..." : "Armed. Start an offline bounce in your DAW.";
             break;
         case VideoExporter::State::capturing:
-            stateText = "DAW bounce active";
+            stateText = app() ? "Rendering" : "DAW bounce active";
             detail = progress.statusText.isNotEmpty()
                        ? progress.statusText : "Rendering video from the bounced audio...";
+            if (progress.encoder.isNotEmpty()) detail << "  |  " << progress.encoder;
             break;
         case VideoExporter::State::finalizing:
             stateText = "Finishing video";
@@ -813,6 +879,7 @@ void ExportPanel::setControlsEnabled(bool enabled)
     cpuSlider.setEnabled(enabled);
     outputPath.setEnabled(enabled);
     browseButton.setEnabled(enabled);
+    hardwareToggle.setEnabled(enabled && hardwareKnown && VideoExporter::findHardwareEncoder().isNotEmpty());
 }
 
 VideoExporter::ExportSettings ExportPanel::collectSettings() const
@@ -840,6 +907,7 @@ VideoExporter::ExportSettings ExportPanel::collectSettings() const
     settings.width += settings.width & 1;
     settings.height += settings.height & 1;
     settings.outputPath = getOutputPath();
+    settings.hardwareEncoding = hardwareToggle.isVisible() && hardwareToggle.getToggleState();
 
     int cores = (int)std::thread::hardware_concurrency();
     if (cores < 1)
@@ -916,6 +984,6 @@ void ExportPanel::updateHint()
     for (const auto& item : checklist)
         if (item.level == ChecklistItem::Level::warning) warnings.add(item.text);
     qualityHint.setDefaultText(makeExportLayout(getLocalBounds()).checklist.isEmpty() && !warnings.isEmpty()
-                                   ? "Before you bounce: " + warnings.joinIntoString(". ")
+                                   ? (app() ? "Before you export: " : "Before you bounce: ") + warnings.joinIntoString(". ")
                                    : "Higher resolution and frame rate take longer to render. Preview quality does not affect export.");
 }

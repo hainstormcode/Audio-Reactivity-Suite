@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 #include <algorithm>
+#include <future>
+#include <optional>
 #include <limits>
 
 extern "C" {
@@ -62,8 +64,12 @@ bool VideoExporter::armExport(const ExportSettings& settings,
         currentOutputPath = settings.outputPath;
     }
 
+    {
+        std::lock_guard<std::mutex> lock(statusMutex);
+        encoderInUse.clear();
+    }
     active.store(true);
-    setStatus(State::armed, "Armed - start an offline export or bounce in your DAW");
+    setStatus(State::armed, settings.fromApp ? "Starting the render" : "Armed - start an offline export or bounce in your DAW");
     exportThread = std::thread([this] { exportThreadEntry(); });
     return true;
 }
@@ -127,7 +133,7 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
     // Only the first captured block changes the state and status text.
     auto expected = State::armed;
     if (currentState == State::armed && state.compare_exchange_strong(expected, State::capturing))
-        setStatus(State::capturing, "DAW bounce detected - rendering video from live audio");
+        setStatus(State::capturing, armedSettings.fromApp ? "Rendering video" : "DAW bounce detected - rendering video from live audio");
 
     std::unique_lock<std::mutex> lock(queueMutex);
     queueSpaceAvailable.wait(lock, [this]
@@ -141,6 +147,12 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
     audioQueue.push_back(std::move(chunk));
     lock.unlock();
     queueReady.notify_one();
+}
+
+void VideoExporter::finishInput()
+{
+    inputEnded.store(true);
+    queueReady.notify_all();
 }
 
 void VideoExporter::requestCancel()
@@ -172,6 +184,7 @@ VideoExporter::ExportProgress VideoExporter::getProgress() const
     result.statusText = statusMessage;
     result.errorText = errorMessage;
     result.outputPath = currentOutputPath;
+    result.encoder = encoderInUse.isNotEmpty() ? describeEncoder(encoderInUse) : juce::String();
     return result;
 }
 
@@ -268,7 +281,8 @@ void VideoExporter::exportThreadEntry()
 
     if (started && succeeded)
     {
-        setStatus(State::finalizing, "Finishing video and attaching the bounced audio...");
+        setStatus(State::finalizing, armedSettings.fromApp ? "Finishing video and attaching the audio..."
+                                                           : "Finishing video and attaching the bounced audio...");
         progressValue.store(0.92f);
 
         wavStream->flush();
@@ -337,7 +351,7 @@ bool VideoExporter::beginLiveExport(const AudioChunk& firstChunk,
     }
 
     writeWavHeader(*wavStream, firstChunk.sampleRate, 2, 0);
-    setStatus(State::capturing, "DAW bounce detected - rendering video from live audio");
+    setStatus(State::capturing, armedSettings.fromApp ? "Rendering video" : "DAW bounce detected - rendering video from live audio");
     return true;
 }
 
@@ -389,12 +403,21 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
         renderedSeconds.store(localTime);
     }
 
-    const int totalSeconds = (int)renderedSeconds.load();
-    const auto timeText = juce::String(totalSeconds / 60) + ":"
-                        + juce::String(totalSeconds % 60).paddedLeft('0', 2);
-    setStatus(State::capturing,
-              "Rendering with DAW - " + timeText + "  |  "
-              + juce::String(renderedFrameCount.load()) + " frames");
+    const auto clock = [](double seconds)
+    {
+        const int whole = (int)seconds;
+        return juce::String(whole / 60) + ":" + juce::String(whole % 60).paddedLeft('0', 2);
+    };
+    if (armedSettings.fromApp && armedSettings.expectedSeconds > 0.0)
+    {
+        // The song's length is known: real progress up to the finishing stage.
+        progressValue.store((float)juce::jlimit(0.0, 0.92, 0.92 * capturedDuration / armedSettings.expectedSeconds));
+        setStatus(State::capturing, "Rendering " + clock(renderedSeconds.load()) + " of " + clock(armedSettings.expectedSeconds)
+                                    + "  |  " + juce::String(renderedFrameCount.load()) + " frames");
+    }
+    else
+        setStatus(State::capturing, "Rendering with DAW - " + clock(renderedSeconds.load()) + "  |  "
+                                    + juce::String(renderedFrameCount.load()) + " frames");
     return !cancelRequested.load();
 }
 
@@ -417,18 +440,138 @@ bool VideoExporter::finishLiveExport(int64_t capturedAudioFrames,
     if (!bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
                              armedSettings.outputPath, duration))
     {
-        fail("Video rendered, but FFmpeg could not attach the bounced audio");
+        fail(armedSettings.fromApp ? "Video rendered, but FFmpeg could not attach the audio"
+                                   : "Video rendered, but FFmpeg could not attach the bounced audio");
         return false;
     }
 
     return true;
 }
 
+namespace
+{
+std::mutex& hardwareCandidatesMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::optional<juce::StringArray>& hardwareCandidatesOverride()
+{
+    static std::optional<juce::StringArray> names;
+    return names;
+}
+
+// Options for each encoder: the CPU encoder favours speed; the GPU encoders
+// use their balanced quality presets at the chosen bitrate.
+void configureEncoder(AVCodecContext* context, const juce::String& name)
+{
+    if (name == "libx264")
+    {
+        av_opt_set(context->priv_data, "preset", "fast", 0);
+        av_opt_set(context->priv_data, "tune", "zerolatency", 0);
+    }
+    else if (name == "h264_nvenc")
+    {
+        av_opt_set(context->priv_data, "preset", "p4", 0);
+        av_opt_set(context->priv_data, "tune", "hq", 0);
+        av_opt_set(context->priv_data, "rc", "vbr", 0);
+    }
+    else if (name == "h264_amf")
+    {
+        av_opt_set(context->priv_data, "usage", "transcoding", 0);
+        av_opt_set(context->priv_data, "quality", "balanced", 0);
+    }
+}
+
+// Whether this machine can open the encoder (a GPU encoder fails without its
+// hardware or driver).
+bool encoderOpens(const juce::String& name)
+{
+    const AVCodec* codec = avcodec_find_encoder_by_name(name.toRawUTF8());
+    if (codec == nullptr) return false;
+    AVCodecContext* context = avcodec_alloc_context3(codec);
+    if (context == nullptr) return false;
+    context->width = 640;
+    context->height = 360;
+    context->pix_fmt = AV_PIX_FMT_YUV420P;
+    context->time_base = { 1, 30 };
+    context->framerate = { 30, 1 };
+    context->bit_rate = 2000000;
+    configureEncoder(context, name);
+    const bool opened = avcodec_open2(context, codec, nullptr) >= 0;
+    avcodec_free_context(&context);
+    return opened;
+}
+
+std::shared_future<juce::String>& hardwareProbe()
+{
+    static std::shared_future<juce::String> probe = std::async(std::launch::async, []
+    {
+        for (const auto& name : VideoExporter::hardwareEncoderCandidates())
+            if (encoderOpens(name)) return name;
+        return juce::String();
+    }).share();
+    return probe;
+}
+}
+
+juce::StringArray VideoExporter::hardwareEncoderCandidates()
+{
+    {
+        const std::lock_guard<std::mutex> lock(hardwareCandidatesMutex());
+        if (hardwareCandidatesOverride()) return *hardwareCandidatesOverride();
+    }
+   #if JUCE_WINDOWS
+    return { "h264_nvenc", "h264_amf" };
+   #else
+    return {};
+   #endif
+}
+
+void VideoExporter::setHardwareEncoderCandidatesForTesting(const juce::StringArray& names)
+{
+    const std::lock_guard<std::mutex> lock(hardwareCandidatesMutex());
+    hardwareCandidatesOverride() = names;
+}
+
+juce::String VideoExporter::findHardwareEncoder()
+{
+    return hardwareProbe().get();
+}
+
+bool VideoExporter::hardwareProbeFinished()
+{
+    return hardwareProbe().wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+juce::String VideoExporter::describeEncoder(const juce::String& codecName)
+{
+    if (codecName == "h264_nvenc") return "NVIDIA NVENC (GPU)";
+    if (codecName == "h264_amf") return "AMD AMF (GPU)";
+    if (codecName == "h264_videotoolbox") return "Apple VideoToolbox (GPU)";
+    if (codecName == "libx264") return "x264 (CPU)";
+    return codecName;
+}
+
 bool VideoExporter::openEncoder(const ExportSettings& settings)
+{
+    // The GPU encoder when asked for and present; x264 when it is not, or
+    // when it fails to start (a busy GPU, an unsupported size).
+    if (settings.hardwareEncoding)
+        if (const auto name = findHardwareEncoder(); name.isNotEmpty())
+        {
+            if (openEncoderWith(avcodec_find_encoder_by_name(name.toRawUTF8()), settings))
+                return true;
+            closeEncoder();
+        }
+    return openEncoderWith(avcodec_find_encoder(AV_CODEC_ID_H264), settings);
+}
+
+bool VideoExporter::openEncoderWith(const AVCodec* codec, const ExportSettings& settings)
 {
     encoderFrameCount = 0;
     headerWritten = false;
-    const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_H264);
     if (codec == nullptr)
         return false;
 
@@ -458,8 +601,7 @@ bool VideoExporter::openEncoder(const ExportSettings& settings)
     codecContext->thread_count = 0;
     codecContext->thread_type = FF_THREAD_SLICE;
 
-    av_opt_set(codecContext->priv_data, "preset", "fast", 0);
-    av_opt_set(codecContext->priv_data, "tune", "zerolatency", 0);
+    configureEncoder(codecContext, codec->name);
 
     if (formatContext->oformat->flags & AVFMT_GLOBALHEADER)
         codecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
@@ -487,7 +629,11 @@ bool VideoExporter::openEncoder(const ExportSettings& settings)
         return false;
 
     packet = av_packet_alloc();
-    return packet != nullptr;
+    if (packet == nullptr)
+        return false;
+    const std::lock_guard<std::mutex> lock(statusMutex);
+    encoderInUse = codec->name;
+    return true;
 }
 
 bool VideoExporter::writeHeader()

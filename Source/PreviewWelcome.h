@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LyricLookAndFeel.h"
+#include "AppMode.h"
 
 // A quiet first-use surface, kept separate from the actual video renderer.
 // These instructions never appear in an exported frame.
@@ -10,7 +11,8 @@ public:
     PreviewWelcome()
     {
         setTitle("Create your first lyric video");
-        setDescription("Add lyrics, record their timing to your DAW, then export the video.");
+        setDescription(AppMode::pick("Add lyrics, record their timing to your DAW, then export the video.",
+                                     "Add lyrics and the song, tap their timing, then export the video."));
         addAndMakeVisible(heading);
         heading.setText("Make every word move.", juce::dontSendNotification);
         heading.setFont(juce::FontOptions(24.0f, juce::Font::bold));

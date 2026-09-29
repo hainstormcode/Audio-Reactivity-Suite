@@ -2,9 +2,19 @@
 #include "LyricLookAndFeel.h"
 #include "LookModifiers.h"
 #include "AudioRoutes.h"
+#include "AppMode.h"
 
 namespace
 {
+// Tooltips that mention the DAW have an app version.
+juce::String controlTooltip(const LookControl& control)
+{
+    if (AppMode::isStandalone() && juce::String(control.id) == "beat_amount")
+        return "Master strength of every pulse below. Pulses follow the tempo set beside the timeline's Play button "
+               "(120 BPM when it is empty).";
+    return control.tooltip;
+}
+
 const juce::Colour labelColour = LyricTheme::text.withAlpha(0.82f);
 
 }
@@ -386,13 +396,13 @@ void DesignPanel::addControl(const LookControl* control)
     row->control = control;
     row->label = std::make_unique<juce::Label>();
     row->label->setText(control->name, juce::dontSendNotification);
-    row->label->setTooltip(control->tooltip);
+    row->label->setTooltip(controlTooltip(*control));
     const juce::String id = control->id;
     if (isColourControl(*control))
     {
         row->swatch = std::make_unique<ColourSwatchButton>();
         row->swatch->setTitle(control->name);
-        row->swatch->setTooltip(juce::String(control->tooltip) + " Click to choose the colour.");
+        row->swatch->setTooltip(juce::String(controlTooltip(*control)) + " Click to choose the colour.");
         const auto spec = colourSpecFor(*control);
         row->swatch->colourNow = [this, spec] { return colourOf(spec, [this](const juce::String& part) { return valueOf(part); }); };
         row->swatch->onClick = [this, spec] { if (onPickColour) onPickColour(spec); };
@@ -403,7 +413,7 @@ void DesignPanel::addControl(const LookControl* control)
         row->toggle = std::make_unique<juce::ToggleButton>(control->name);
         row->toggle->setTitle(control->name);
         row->toggle->setButtonText("On");
-        row->toggle->setTooltip(control->tooltip);
+        row->toggle->setTooltip(controlTooltip(*control));
         row->toggle->setColour(juce::ToggleButton::textColourId, LyricTheme::muted);
         row->toggle->setColour(juce::ToggleButton::tickColourId, LyricTheme::accent);
         row->toggle->setColour(juce::ToggleButton::tickDisabledColourId, LyricTheme::subtle);
@@ -416,7 +426,7 @@ void DesignPanel::addControl(const LookControl* control)
     {
         row->combo = std::make_unique<juce::ComboBox>();
         row->combo->setTitle(control->name);
-        row->combo->setTooltip(control->tooltip);
+        row->combo->setTooltip(controlTooltip(*control));
         if (juce::String(control->choices) == "@targets")
         {
             // Modulation targets, grouped by page (item ID = target index + 1).
@@ -445,8 +455,8 @@ void DesignPanel::addControl(const LookControl* control)
         row->slider = std::make_unique<NonScrollSlider>();
         row->slider->setTitle(control->name);
         row->slider->setComponentID(control->id); // names repeat across pages; ids don't
-        row->slider->setDescription(control->tooltip);
-        row->slider->setTooltip(control->tooltip);
+        row->slider->setDescription(controlTooltip(*control));
+        row->slider->setTooltip(controlTooltip(*control));
         row->slider->setSliderStyle(juce::Slider::LinearHorizontal);
         row->slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 57, 23);
         row->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);

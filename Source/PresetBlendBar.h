@@ -23,7 +23,9 @@ public:
         slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
         slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
-        slider.setTooltip("Automate Blend in your DAW to travel through the snapshots from left to right. The small circles below mark each snapshot: click one to set Blend exactly there. Snapshot nodes choose how each pair transitions. Click a snapshot to edit it in Design.");
+        slider.setTooltip(AppMode::pick("Automate Blend in your DAW to travel through the snapshots from left to right. ",
+                                        "Blend travels through the snapshots from left to right; draw it over the song in the timeline's Blend lane. ")
+                          + "The small circles below mark each snapshot: click one to set Blend exactly there. Snapshot nodes choose how each pair transitions. Click a snapshot to edit it in Design.");
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             processor.getAPVTS(), "preset_blend", slider);
         addAndMakeVisible(marks);

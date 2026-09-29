@@ -1,4 +1,5 @@
-# Builds the lyricVST and audioLAB VST3s for 64-bit Windows.
+# Builds lyricVST and audioLAB for 64-bit Windows: the VST3 plug-ins and the
+# apps (the plug-in running on its own: play a song, time it, export, no DAW).
 #
 # Needs, once:
 #   - Visual Studio 2022 or its free Build Tools, with the "Desktop development
@@ -11,10 +12,16 @@
 # (run PowerShell as administrator for that).
 # audioLAB is the audio visualizer edition, built from the same code.
 #
-# The first run fetches vcpkg and builds FFmpeg with x264 (static, about
-# 20-40 minutes); later runs reuse it. The plug-ins end up in
-#   dist\windows\lyricVST.vst3 and dist\windows\audioLAB.vst3
-# with ffmpeg.exe inside each bundle (it attaches the bounced audio on export).
+# The first run fetches vcpkg and builds FFmpeg with x264 and the NVIDIA
+# (NVENC) and AMD (AMF) GPU encoders (static, about 20-40 minutes); later runs
+# reuse it. The GPU encoders load the graphics driver at run time, so the same
+# build runs on any PC: without a supported card, exports use the CPU.
+#
+# Everything ends up in dist\windows, laid out the way an installer ships it:
+#   dist\windows\VST3\lyricVST.vst3, dist\windows\VST3\audioLAB.vst3
+#   dist\windows\lyricVST\lyricVST.exe, dist\windows\audioLAB\audioLAB.exe
+# each with ffmpeg.exe beside the binary (it attaches the audio on export).
+# The apps run from their folders; nothing needs installing to try them.
 
 param([switch]$Install)
 $ErrorActionPreference = "Stop"
@@ -44,10 +51,20 @@ if (-not (Test-Path "$vcpkg\vcpkg.exe")) {
     if (-not (Test-Path $vcpkg)) { git clone --depth 1 https://github.com/microsoft/vcpkg.git $vcpkg }
     & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
 }
-& "$vcpkg\vcpkg.exe" install "ffmpeg[core,avcodec,avformat,avfilter,swscale,swresample,x264,gpl,ffmpeg]:$triplet"
-if ($LASTEXITCODE -ne 0) { throw "vcpkg could not build FFmpeg" }
+# GPU encoders when this vcpkg can build them; each fallback drops one.
+$ffmpegFeatures = "core,avcodec,avformat,avfilter,swscale,swresample,x264,gpl,ffmpeg"
+$gpuFeatures = $null
+foreach ($extra in @(",nvcodec,amf", ",nvcodec", "")) {
+    & "$vcpkg\vcpkg.exe" install "ffmpeg[$ffmpegFeatures$extra]:$triplet" --recurse
+    if ($LASTEXITCODE -eq 0) { $gpuFeatures = $extra; break }
+    Write-Warning "FFmpeg did not build with '$extra'; trying with fewer GPU encoders."
+}
+if ($null -eq $gpuFeatures) { throw "vcpkg could not build FFmpeg" }
 $ffmpegExe = "$vcpkg\installed\$triplet\tools\ffmpeg\ffmpeg.exe"
 if (-not (Test-Path $ffmpegExe)) { throw "ffmpeg.exe was not built ($ffmpegExe)" }
+$gpuEncoders = (& $ffmpegExe -hide_banner -encoders 2>$null | Select-String -Pattern "h264_nvenc|h264_amf" | ForEach-Object { ($_.Line.Trim() -split "\s+")[1] }) -join ", "
+if ($gpuEncoders) { Write-Host "GPU encoders in this build: $gpuEncoders" }
+else { Write-Warning "This FFmpeg has no GPU encoders: exports will always use the CPU." }
 
 # Configure and build (static MSVC runtime, matching the static FFmpeg).
 $build = "$PSScriptRoot\build-windows\plugin"
@@ -58,18 +75,27 @@ cmake -S . -B $build -G "Visual Studio 17 2022" -A x64 `
     -DLYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF `
     "-DLYRICVST_FFMPEG_EXE=$ffmpegExe"
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
-cmake --build $build --config Release --target LyricVST_VST3 AudioLab_VST3 --parallel
+cmake --build $build --config Release --target LyricVST_VST3 AudioLab_VST3 LyricVST_Standalone AudioLab_Standalone --parallel
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 
-# Collect the bundles.
+# Collect the plug-ins and the apps.
 $dist = "$PSScriptRoot\dist\windows"
-New-Item -ItemType Directory -Force $dist | Out-Null
+New-Item -ItemType Directory -Force "$dist\VST3" | Out-Null
 foreach ($product in "LyricVST", "AudioLab") {
     $bundle = Get-ChildItem "$build\$($product)_artefacts\Release\VST3" -Filter "*.vst3" -Directory | Select-Object -First 1
     if (-not $bundle) { throw "The $product VST3 bundle was not produced" }
-    Remove-Item "$dist\$($bundle.Name)" -Recurse -Force -ErrorAction SilentlyContinue
-    Copy-Item $bundle.FullName $dist -Recurse
-    Write-Host "Built: $dist\$($bundle.Name)"
+    Remove-Item "$dist\VST3\$($bundle.Name)" -Recurse -Force -ErrorAction SilentlyContinue
+    Copy-Item $bundle.FullName "$dist\VST3" -Recurse
+    Write-Host "Built: $dist\VST3\$($bundle.Name)"
+
+    $app = Get-ChildItem "$build\$($product)_artefacts\Release\Standalone" -Filter "*.exe" -File | Select-Object -First 1
+    if (-not $app) { throw "The $product app was not produced" }
+    $appFolder = "$dist\$($app.BaseName)"
+    Remove-Item $appFolder -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $appFolder | Out-Null
+    Copy-Item $app.FullName $appFolder
+    Copy-Item $ffmpegExe "$appFolder\ffmpeg.exe"
+    Write-Host "Built: $appFolder\$($app.Name)"
 
     if ($Install) {
         $target = "$env:CommonProgramFiles\VST3"

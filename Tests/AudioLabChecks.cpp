@@ -185,28 +185,28 @@ int main()
             require(differentPixels(render(look, audio), render(nothing, audio)) > 300, "factory look draws: " + preset.name);
         }
 
-        // Glow sets the light around the sun and the moon.
+        // Edge glow sets the light around the sun and the moon.
         for (const float style : { 0.0f, 1.0f })
         {
             auto bare = nothing;
             bare.effects.luAmount = 1.0f;
             bare.effects.luStyle = style;
-            bare.effects.luGlow = 0.0f;
+            bare.effects.luEdge = 0.0f;
             auto glowing = bare;
-            glowing.effects.luGlow = 1.0f;
-            require(differentPixels(render(bare, audio), render(glowing, audio)) > 300, "Glow changes the sun and the moon");
+            glowing.effects.luEdge = 1.0f;
+            require(differentPixels(render(bare, audio), render(glowing, audio)) > 300, "Edge glow changes the sun and the moon");
         }
         {
-            // The sun's Glow brightens its ring and the light around it; the
+            // The sun's Edge glow brightens its ring and the light around it; the
             // light at the centre keeps its size and brightness.
             auto faint = nothing;
             faint.effects.luAmount = 1.0f;
-            faint.effects.luGlow = 0.0f;
+            faint.effects.luEdge = 0.0f;
             auto glowing = faint;
-            glowing.effects.luGlow = 1.0f;
+            glowing.effects.luEdge = 1.0f;
             const auto dim = render(faint, audio), bright = render(glowing, audio);
             const auto brightness = [](const juce::Image& image, int x, int y) { return image.getPixelAt(x, y).getBrightness(); };
-            require(std::abs(brightness(dim, 160, 90) - brightness(bright, 160, 90)) < 0.02f, "Glow leaves the sun's centre alone");
+            require(std::abs(brightness(dim, 160, 90) - brightness(bright, 160, 90)) < 0.02f, "Edge glow leaves the sun's centre alone");
             float ringLight = 0.0f, centreLight = 0.0f;
             for (int y = 0; y < 180; ++y)
                 for (int x = 0; x < 320; ++x)
@@ -214,7 +214,21 @@ int main()
                     const float change = brightness(bright, x, y) - brightness(dim, x, y);
                     (std::hypot(x - 160.0f, y - 90.0f) < 20.0f ? centreLight : ringLight) += change;
                 }
-            require(ringLight > 100.0f && std::abs(centreLight) < 5.0f, "Glow brightens the sun's ring and the light around it");
+            require(ringLight > 100.0f && std::abs(centreLight) < 5.0f, "Edge glow brightens the sun's ring and the light around it");
+            // Glow sets how brightly the middle shines, from off to twice the light.
+            auto off = faint, shining = faint;
+            off.effects.luGlow = 0.0f;
+            shining.effects.luGlow = 1.0f;
+            const auto middle = [&](const juce::Image& image)
+            {
+                float sum = 0.0f;
+                for (int y = 60; y < 120; ++y)
+                    for (int x = 130; x < 190; ++x) sum += brightness(image, x, y);
+                return sum / 3600.0f;
+            };
+            const float usual = middle(dim);
+            require(middle(render(off, audio)) < usual - 0.1f && middle(render(shining, audio)) > usual + 0.1f,
+                    "Glow sets how brightly the sun's centre shines");
         }
 
         // The editor: no script, timeline, timing or welcome; the preview and Design.

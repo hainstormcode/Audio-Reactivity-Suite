@@ -79,7 +79,7 @@ struct CreativeEffects
     float scTrails = 0.4f, scGain = 1.0f, scHue = 160.0f, scColour = 0.0f;
     float wfAmount = 0.0f, wfRing = 0.0f, wfHeight = 0.4f, wfY = 0.7f, wfSeconds = 4.0f, wfMirror = 1.0f, wfColour = 0.8f;
     // Loudness art (LUFS): a sun (style 0) turning into a crescent moon (style 1).
-    float luAmount = 0.0f, luStyle = 0.0f, luSize = 0.6f, luGlow = 0.5f, luTarget = -14.0f, luHue = 40.0f, luColour = 0.6f;
+    float luAmount = 0.0f, luStyle = 0.0f, luSize = 0.6f, luEdge = 0.5f, luGlow = 0.5f, luTarget = -14.0f, luHue = 40.0f, luColour = 0.6f;
     // Loudness skyline (a building per half second of loudness history).
     float skAmount = 0.0f, skHeight = 0.45f, skSeconds = 30.0f, skWindows = 1.0f, skShift = 1.0f, skQuietHue = 220.0f, skLoudHue = 330.0f;
     float skDiverse = 0.0f, skYellow = 0.85f; // Window colour diversity: yellow (bass) / orange (mids) buildings.

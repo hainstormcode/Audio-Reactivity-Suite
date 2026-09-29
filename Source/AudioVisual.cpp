@@ -538,17 +538,22 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     const float radius = full * momentary;
     if (sun > 0.001f)
     {
-        // The sun's light fills the disc (momentary loudness).
-        juce::ColourGradient light(colour(sun * 0.55f), centre.x, centre.y, colour(0.0f), centre.x + radius, centre.y, true);
-        g.setGradientFill(light);
-        g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
-        // The ring (short-term loudness, so it holds its size): Glow sets its
+        // The sun's light fills the disc (momentary loudness); Glow sets
+        // how brightly it shines (50% is the usual light).
+        if (e.luGlow > 0.001f)
+        {
+            juce::ColourGradient light(colour(sun * 1.1f * e.luGlow), centre.x, centre.y,
+                                       colour(0.0f), centre.x + radius, centre.y, true);
+            g.setGradientFill(light);
+            g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
+        }
+        // The ring (short-term loudness, so it holds its size): Edge glow sets its
         // brightness and the soft light around it, from a faint line at 0%.
         const float ring = full * shortTerm;
-        if (e.luGlow > 0.001f && ring > 1.0f)
+        if (e.luEdge > 0.001f && ring > 1.0f)
         {
-            const float spread = ring * (0.04f + 0.16f * e.luGlow), outer = ring + spread;
-            const float peak = sun * 0.65f * juce::square(e.luGlow);
+            const float spread = ring * (0.04f + 0.16f * e.luEdge), outer = ring + spread;
+            const float peak = sun * 0.65f * juce::square(e.luEdge);
             juce::ColourGradient halo(colour(0.0f), centre.x, centre.y, colour(0.0f), centre.x + outer, centre.y, true);
             halo.addColour((ring - spread) / outer, colour(0.0f));
             halo.addColour((ring - spread * 0.5f) / outer, colour(peak * 0.3f));
@@ -557,7 +562,7 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
             g.setGradientFill(halo);
             g.fillEllipse(juce::Rectangle<float>(outer * 2.0f, outer * 2.0f).withCentre(centre));
         }
-        g.setColour(colour(sun * (0.2f + 0.6f * e.luGlow)));
+        g.setColour(colour(sun * (0.2f + 0.6f * e.luEdge)));
         g.drawEllipse(juce::Rectangle<float>(ring * 2.0f, ring * 2.0f).withCentre(centre), 1.5f);
         // The target ring, dashed; past it, rays flare out.
         const float targetRadius = full * target;
@@ -565,7 +570,7 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
         {
             const float a0 = (float)d / 48.0f * juce::MathConstants<float>::twoPi;
             const float a1 = (float)(d + 1) / 48.0f * juce::MathConstants<float>::twoPi;
-            g.setColour(colour(sun * (0.14f + 0.42f * e.luGlow)));
+            g.setColour(colour(sun * (0.14f + 0.42f * e.luEdge)));
             g.drawLine(centre.x + std::cos(a0) * targetRadius, centre.y + std::sin(a0) * targetRadius,
                        centre.x + std::cos(a1) * targetRadius, centre.y + std::sin(a1) * targetRadius, 1.0f);
         }
@@ -584,9 +589,9 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
         // A crescent moon: the disc minus a shadow disc offset to the lower
         // right, with faint earthshine on the rest, a few craters and a halo
         // that brightens past the target.
-        // Glow: 1 at 50% (the classic halo), 2 at 100%; below 50% it falls
+        // Edge glow: 1 at 50% (the classic halo), 2 at 100%; below 50% it falls
         // off quadratically, so low settings hug the disc.
-        const float glowScale = e.luGlow <= 0.5f ? juce::square(2.0f * e.luGlow) : 2.0f * e.luGlow;
+        const float glowScale = e.luEdge <= 0.5f ? juce::square(2.0f * e.luEdge) : 2.0f * e.luEdge;
         const float halo = moon * (0.22f + 0.4f * juce::jmin(1.0f, excess / 8.0f)) * glowScale;
         const float haloReach = radius * (1.0f + 0.9f * glowScale);
         if (halo > 0.001f)

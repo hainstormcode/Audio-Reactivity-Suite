@@ -1950,6 +1950,15 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
     const auto current = processor.getAPVTS().state.getProperty("template_name").toString();
     bool currentIsYours = false;
     for (const auto& entry : entries) currentIsYours = currentIsYours || (!entry.isFactory && entry.name == current);
+    if (processor.getAppHost() != nullptr)
+    {
+        // The app: open a recent project itself (script, looks, song), newest first.
+        juce::PopupMenu recent;
+        for (int i = 0; i < projects.size(); ++i)
+            recent.addItem(700 + i, projects[i].getFileNameWithoutExtension());
+        menu.addSubMenu("Load recent saves", recent, !projects.isEmpty());
+        menu.addSeparator();
+    }
     menu.addSectionHeader("Templates: every snapshot at once");
     menu.addSubMenu("Load template", load);
     menu.addItem(8, currentIsYours ? "Save template  (" + current + ")" : juce::String("Save template..."));
@@ -1968,6 +1977,12 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
         {
             if (safe == nullptr || choice == 0) return;
             if (choice == 9) { safe->chooseProjectAsTemplate(); return; }
+            if (choice >= 700 && choice < 700 + projects.size())
+            {
+                // Asks to save changes first; the new project gets a new editor.
+                if (auto* host = safe->processor.getAppHost()) host->openProject(projects[choice - 700]);
+                return;
+            }
             if (choice >= 500 && choice < 500 + projects.size())
             {
                 safe->loadProjectAsTemplate(projects[choice - 500]);

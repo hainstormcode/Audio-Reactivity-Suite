@@ -24,7 +24,8 @@ public:
     // A project file dropped on the window opens it.
     virtual bool isProjectFile(const juce::String& path) const = 0;
     virtual void openProject(const juce::File& file) = 0;
-    // The app's recently saved or opened projects (Project > Load template lists them).
+    // The app's recently opened or saved projects, newest first (Project > Load recent saves
+    // opens them; Load template uses their looks).
     virtual juce::Array<juce::File> getRecentProjects() const { return {}; }
 
     // The transport.

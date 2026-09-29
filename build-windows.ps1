@@ -1,4 +1,4 @@
-# Builds the lyricVST VST3 for 64-bit Windows.
+# Builds the lyricVST and audioLAB VST3s for 64-bit Windows.
 #
 # Needs, once:
 #   - Visual Studio 2022 or its free Build Tools, with the "Desktop development
@@ -9,11 +9,12 @@
 #   powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
 # Add -Install to also copy the plug-in into C:\Program Files\Common Files\VST3
 # (run PowerShell as administrator for that).
+# audioLAB is the audio visualizer edition, built from the same code.
 #
 # The first run fetches vcpkg and builds FFmpeg with x264 (static, about
-# 20-40 minutes); later runs reuse it. The plug-in ends up in
-#   dist\windows\lyricVST.vst3
-# with ffmpeg.exe inside the bundle (it attaches the bounced audio on export).
+# 20-40 minutes); later runs reuse it. The plug-ins end up in
+#   dist\windows\lyricVST.vst3 and dist\windows\audioLAB.vst3
+# with ffmpeg.exe inside each bundle (it attaches the bounced audio on export).
 
 param([switch]$Install)
 $ErrorActionPreference = "Stop"
@@ -57,22 +58,24 @@ cmake -S . -B $build -G "Visual Studio 17 2022" -A x64 `
     -DLYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF `
     "-DLYRICVST_FFMPEG_EXE=$ffmpegExe"
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
-cmake --build $build --config Release --target LyricVST_VST3 --parallel
+cmake --build $build --config Release --target LyricVST_VST3 AudioLab_VST3 --parallel
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 
-# Collect the bundle.
-$bundle = Get-ChildItem "$build\LyricVST_artefacts\Release\VST3" -Filter "*.vst3" -Directory | Select-Object -First 1
-if (-not $bundle) { throw "The VST3 bundle was not produced" }
+# Collect the bundles.
 $dist = "$PSScriptRoot\dist\windows"
 New-Item -ItemType Directory -Force $dist | Out-Null
-Remove-Item "$dist\$($bundle.Name)" -Recurse -Force -ErrorAction SilentlyContinue
-Copy-Item $bundle.FullName $dist -Recurse
-Write-Host "Built: $dist\$($bundle.Name)"
+foreach ($product in "LyricVST", "AudioLab") {
+    $bundle = Get-ChildItem "$build\$($product)_artefacts\Release\VST3" -Filter "*.vst3" -Directory | Select-Object -First 1
+    if (-not $bundle) { throw "The $product VST3 bundle was not produced" }
+    Remove-Item "$dist\$($bundle.Name)" -Recurse -Force -ErrorAction SilentlyContinue
+    Copy-Item $bundle.FullName $dist -Recurse
+    Write-Host "Built: $dist\$($bundle.Name)"
 
-if ($Install) {
-    $target = "$env:CommonProgramFiles\VST3"
-    New-Item -ItemType Directory -Force $target | Out-Null
-    Remove-Item "$target\$($bundle.Name)" -Recurse -Force -ErrorAction SilentlyContinue
-    Copy-Item $bundle.FullName $target -Recurse
-    Write-Host "Installed: $target\$($bundle.Name)"
+    if ($Install) {
+        $target = "$env:CommonProgramFiles\VST3"
+        New-Item -ItemType Directory -Force $target | Out-Null
+        Remove-Item "$target\$($bundle.Name)" -Recurse -Force -ErrorAction SilentlyContinue
+        Copy-Item $bundle.FullName $target -Recurse
+        Write-Host "Installed: $target\$($bundle.Name)"
+    }
 }

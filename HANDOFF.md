@@ -3,6 +3,13 @@
 ## Project Overview
 A JUCE-based VST3/AU plugin that displays lyric text on a CRT-styled preview with audio-reactive visuals, allows recording timing via down arrow during playback, and renders a matching video during the DAW's own offline audio bounce. Built with C++20, JUCE 8.0.6, and FFmpeg on macOS.
 
+### Two products: lyricVST and audioLAB
+**audioLAB** is the cheaper audio visualizer edition, built from this same code by a second plugin target (`AudioLab`, CMake option `LYRICVST_BUILD_AUDIOLAB`, default ON) with `LYRICVST_AUDIOLAB=1`. It has its own identity (`com.hainstorm.audioLAB`, plugin code `AUDL`, name `audioLAB`), its own library folder (`~/Library/Hainstorm/audioLAB`: presets, templates) and its own factory looks (`audioLabBuiltInPresets` in PresetManager.cpp) and startup look (`audioLabStartupDefaults`: a glowing spectrum).
+- **The switch:** `Source/Edition.h` (`Edition::audioLab`, `Edition::lyrics`, `productName`, `libraryFolder`). `LookControls.h` keeps every control in `allLookControls`/`allLookPages`/`allLookStages`; `lookControls`, `lookPages` and `lookStages` are compile-time filtered copies for the edition (identical for lyricVST), so parameters, Design, presets, snapshots, search, randomise and beat targets follow. audioLAB drops the Quick macros, Type, Melisma, Decode, Ransom, Living Letters, Watercolor, Cut-Paper and Repetition pages plus Keep readable, text shadow, Echo and Drop hits, and rewords controls that mention the lyric (`EditionDetail::audioLabWording`, page and stage wording). A dropped control's section heading passes to the next kept one.
+- **Editor:** no script rail, timeline, timing buttons, status line, welcome, quick start, tour or Newcomer Demo; `makeEditorRegions` gives the preview and Design side by side. The preview and the exporter never draw text in audioLAB. The export checklist checks that a visualizer is on instead of the lyric checks. There is no typeface parameter (readers of `font_choice` must allow for its absence).
+- **Tests:** `AudioLabChecks` (ctest; no lyric parameters, pages or wording, own library and looks, editor without lyric UI, rendering; `AUDIOLAB_DUMP=<dir>` writes each factory look's still) and `AudioLabEditorSnapshot` (EditorSnapshot built against audioLAB).
+- The Looks library's stills render with `AudioVisual::demoFrame()` (a fixed moment of music), so visualizers show there in both products.
+
 ---
 
 ## Project Structure

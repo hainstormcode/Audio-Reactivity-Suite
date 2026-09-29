@@ -1,5 +1,6 @@
 #include "LyricPreview.h"
 #include "FrameRenderer.h"
+#include "Edition.h"
 
 LyricPreview::LyricPreview()
 {
@@ -162,8 +163,9 @@ void LyricPreview::resized()
     textureNeedsUpdate = true;
 }
 
-void LyricPreview::setLyricText(const juce::String& text)
+void LyricPreview::setLyricText(const juce::String& shown)
 {
+    const juce::String text = Edition::lyrics ? shown : juce::String(); // audioLAB never draws words.
     {
         juce::CriticalSection::ScopedLockType lock(textLock);
         if (text == currentLyricText)

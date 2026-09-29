@@ -47,7 +47,9 @@ juce::File TemplateManager::getTemplateDirectory()
 
 std::vector<TemplateManager::Entry> TemplateManager::getTemplates() const
 {
-    std::vector<Entry> result { { newcomerDemoName, true } };
+    // The Newcomer Demo is lyricVST's (lyric looks and demo lyrics).
+    std::vector<Entry> result;
+    if (Edition::lyrics) result.push_back({ newcomerDemoName, true });
     juce::StringArray names;
     for (const auto& file : getTemplateDirectory().findChildFiles(juce::File::findFiles, false,
                                                                   juce::String("*") + fileExtension))
@@ -141,7 +143,7 @@ bool TemplateManager::deleteTemplate(const juce::String& name)
 
 juce::ValueTree TemplateManager::findTemplate(const juce::String& name) const
 {
-    if (name == newcomerDemoName) return newcomerDemo();
+    if (Edition::lyrics && name == newcomerDemoName) return newcomerDemo();
     const auto file = getTemplateDirectory().getChildFile(name + fileExtension);
     if (auto xml = juce::XmlDocument::parse(file); xml != nullptr && xml->hasTagName("LyricVSTTemplate"))
         return juce::ValueTree::fromXml(*xml);

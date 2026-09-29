@@ -81,6 +81,10 @@ namespace AudioVisual
 enum class Layer { all, tube, overlay };
 // True when any visualization is visible in this look (in that layer).
 bool active(const CreativeEffects& e, Layer layer = Layer::all);
+// A fixed frame of music (kick, chord and hats, about -14 LUFS, a little
+// stereo width) for stills such as the Looks library's previews, so
+// visualizers show there without the DAW playing. Built once.
+std::shared_ptr<const AudioVisualFrame> demoFrame();
 // Draws the visualizations into the lyric light layer (behind the text).
 // `time` animates the hologram shimmer (seconds, deterministic).
 void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,

@@ -297,7 +297,8 @@ DesignPanel::DesignPanel()
     varyButton.setTooltip("Nudge the look a little: the same idea, slightly different");
     varyButton.onClick = [this] { vary(); };
 
-    fromImageButton.setTooltip("Take the background and word colours from a picture, such as the cover art; the words are kept readable");
+    fromImageButton.setTooltip(Edition::lyrics ? "Take the background and word colours from a picture, such as the cover art; the words are kept readable"
+                                               : "Take the background and foreground colours from a picture, such as the cover art");
     fromImageButton.onClick = [this] { chooseImagePalette(); };
     lutButton.setTooltip("Load a .cube colour lookup table (3D or 1D). It applies after the grade, at LUT strength, to every look in this project.");
     lutButton.onClick = [this] { if (onLoadLut) onLoadLut(); };

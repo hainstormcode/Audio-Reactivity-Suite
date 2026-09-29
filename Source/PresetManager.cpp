@@ -1,6 +1,7 @@
 #include "PresetManager.h"
 #include "PresetBlend.h"
 #include "LookControls.h"
+#include "StartupDefaults.h"
 #include <map>
 
 PresetManager::PresetManager()
@@ -129,8 +130,67 @@ VisualPreset PresetManager::createDefaultPreset(const juce::String& name)
     return p;
 }
 
+namespace
+{
+// audioLAB's factory looks: each shows off a visualizer (or a pair) on a
+// clean base, set by control ID.
+std::vector<VisualPreset> audioLabBuiltInPresets()
+{
+    struct Look { const char* name; std::vector<std::pair<const char*, float>> values; };
+    const std::vector<Look> looks {
+        { "Spectrum Line", { { "sp_amount", 1.0f }, { "sp_colour", 0.85f }, { "sp_hue", 195.0f }, { "sp_width", 0.35f },
+                             { "glow", 0.3f } } },
+        { "Neon Scope", { { "sc_amount", 1.0f }, { "sc_circle", 1.0f }, { "sc_colour", 0.9f }, { "sc_hue", 300.0f },
+                          { "sc_trails", 0.6f }, { "glow", 0.6f }, { "bloom", 0.4f }, { "background_hue", 270.0f },
+                          { "background_saturation", 0.6f }, { "background_value", 0.06f } } },
+        { "Phosphor XY", { { "sc_amount", 1.0f }, { "sc_xy", 1.0f }, { "sc_colour", 1.0f }, { "sc_hue", 135.0f },
+                           { "sc_trails", 0.7f }, { "glow", 0.5f }, { "scanlines", 0.45f }, { "warp", 0.3f },
+                           { "noise", 0.04f } } },
+        { "Waveform Ring", { { "wf_amount", 1.0f }, { "wf_ring", 1.0f }, { "wf_colour", 1.0f }, { "wf_height", 0.5f },
+                             { "glow", 0.35f }, { "bloom", 0.2f } } },
+        { "Broadcast Meters", { { "vm_amount", 1.0f }, { "vm_style", 0.0f }, { "vm_width", 0.45f }, { "sp_amount", 0.8f },
+                                { "sp_colour", 0.5f }, { "sp_height", 0.35f }, { "glow", 0.15f } } },
+        { "Hologram", { { "vm_amount", 1.0f }, { "vm_style", 2.0f }, { "vm_hologram", 1.0f }, { "st_amount", 0.8f },
+                        { "st_size", 0.3f }, { "st_colour", 0.8f }, { "st_hue", 190.0f }, { "prism_amount", 0.15f },
+                        { "scanlines", 0.25f } } },
+        { "Loudness Sun", { { "lu_amount", 1.0f }, { "lu_colour", 0.85f }, { "lu_hue", 32.0f }, { "lu_size", 0.7f },
+                            { "background_hue", 18.0f }, { "background_saturation", 0.6f }, { "background_value", 0.07f },
+                            { "light_leak", 0.25f }, { "light_leak_hue", 30.0f }, { "glow", 0.4f } } },
+        { "Moonrise", { { "lu_amount", 1.0f }, { "lu_style", 1.0f }, { "lu_colour", 0.5f }, { "lu_hue", 210.0f },
+                        { "au_amount", 0.7f }, { "au_glow", 0.6f }, { "background_hue", 225.0f },
+                        { "background_saturation", 0.7f }, { "background_value", 0.06f }, { "glow", 0.3f } } },
+        { "Night City", { { "sk_amount", 1.0f }, { "sk_diverse", 1.0f }, { "sk_seconds", 20.0f }, { "au_amount", 0.45f },
+                          { "background_hue", 230.0f }, { "background_saturation", 0.6f }, { "background_value", 0.05f },
+                          { "glow", 0.2f } } },
+        { "Aurora", { { "au_amount", 1.0f }, { "au_glow", 1.0f }, { "au_shimmer", 0.6f }, { "au_height", 0.85f },
+                      { "background_hue", 205.0f }, { "background_saturation", 0.8f }, { "background_value", 0.07f },
+                      { "glow", 0.45f }, { "bloom", 0.4f } } },
+        { "Stereo Field", { { "st_amount", 1.0f }, { "st_mode", 1.0f }, { "st_size", 0.45f }, { "st_colour", 0.8f },
+                            { "st_hue", 170.0f }, { "glow", 0.45f } } },
+        { "Retro Terminal", { { "sc_amount", 1.0f }, { "sp_amount", 0.7f }, { "sp_colour", 0.0f }, { "text_hue", 125.0f },
+                              { "text_saturation", 0.8f }, { "scanlines", 0.6f }, { "warp", 0.55f }, { "noise", 0.1f },
+                              { "crt_static", 0.12f }, { "chromatic", 0.18f }, { "glow", 0.5f }, { "bloom", 0.25f } } },
+    };
+    std::vector<VisualPreset> builtins;
+    for (const auto& look : looks)
+    {
+        VisualPreset p;
+        p.name = look.name;
+        // A clean base: no CRT texture, full brightness, a soft vignette.
+        for (const auto& control : lookControls)
+            control.ref(p.look) = startupDefaultValue(control.id, control.defaultValue);
+        p.look.effects.spAmount = 0.0f;
+        for (const auto& [id, value] : look.values)
+            if (const auto* control = findControl(id)) control->ref(p.look) = value;
+        builtins.push_back(p);
+    }
+    return builtins;
+}
+}
+
 std::vector<VisualPreset> PresetManager::getBuiltInPresets()
 {
+    if constexpr (Edition::audioLab) return audioLabBuiltInPresets();
     std::vector<VisualPreset> builtins;
 
     // Classic CRT
@@ -316,7 +376,7 @@ juce::File PresetManager::getLibraryDirectory()
 {
     if (libraryOverride != juce::File()) return libraryOverride;
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("Hainstorm").getChildFile("LyricVST");
+        .getChildFile("Hainstorm").getChildFile(Edition::libraryFolder);
 }
 
 juce::File PresetManager::getPresetDirectory()

@@ -33,7 +33,7 @@ inline ColourSpec colourSpecFor(const LookControl& control)
     spec.name = juce::String(pageInfo(control.page).name) + "  /  " + control.name;
     spec.hueId = control.id;
     const auto& id = spec.hueId;
-    if (id == "text_hue") { spec.saturationId = "text_saturation"; spec.valueId = "foreground_value"; spec.name = "Lyric colour"; }
+    if (id == "text_hue") { spec.saturationId = "text_saturation"; spec.valueId = "foreground_value"; spec.name = Edition::lyrics ? "Lyric colour" : "Foreground colour"; }
     else if (id == "background_hue") { spec.saturationId = "background_saturation"; spec.valueId = "background_value"; spec.name = "Background colour"; }
     else if (id == "liv_hue") spec.mixId = "liv_colour";
     else if (id == "sc_hue") spec.mixId = "sc_colour";

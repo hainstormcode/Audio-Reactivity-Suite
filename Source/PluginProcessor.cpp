@@ -691,7 +691,8 @@ LookParams LyricVSTAudioProcessor::readHostLook() const
     LookParams result;
     for (const auto& [control, value] : rawControls)
         control->ref(result) = value->load();
-    result.fontChoice = (int)std::lround(rawFontChoice->load());
+    // audioLAB has no typeface parameter (no text).
+    result.fontChoice = rawFontChoice != nullptr ? (int)std::lround(rawFontChoice->load()) : 0;
     result.customFont = getCustomFont();
     result.lut = getLut();
     return result;

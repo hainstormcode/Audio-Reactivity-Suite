@@ -138,7 +138,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         resolutionBox.addItem(size.label, resolutionBox.getNumItems() + 1);
     resolutionBox.addItem("Custom", 5);
     resolutionBox.setSelectedId(2, juce::dontSendNotification);
-    resolutionBox.setTooltip("Choose the exported video size. Full HD is a useful starting point for most lyric videos.");
+    resolutionBox.setTooltip(juce::String("Choose the exported video size. Full HD is a useful starting point for most ") + (Edition::lyrics ? "lyric videos." : "videos."));
 
     configureCombo(fpsBox);
     fpsBox.setTitle("Video frame rate");
@@ -180,7 +180,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     configureEditor(outputPath);
     outputPath.setTitle("Video destination");
     outputPath.setTextToShowWhenEmpty("Choose where to save the finished video", LyricTheme::subtle);
-    outputPath.setTooltip("lyricVST writes the finished video to this location after the DAW bounce.");
+    outputPath.setTooltip(juce::String(Edition::productName) + " writes the finished video to this location after the DAW bounce.");
 
     auto configureSlider = [this](juce::Slider& slider, double minimum,
                                   double maximum, double interval, double initial)
@@ -871,7 +871,7 @@ juce::String ExportPanel::createTimestampedOutputPath(const juce::String& extens
     const auto now = juce::Time::getCurrentTime();
     const auto milliseconds = juce::String(now.toMilliseconds() % 1000).paddedLeft('0', 3);
     const auto timestamp = now.formatted("%Y-%m-%d_%H-%M-%S") + "_" + milliseconds;
-    auto output = desktop.getChildFile("lyricVST_" + timestamp + extension);
+    auto output = desktop.getChildFile(juce::String(Edition::productName) + "_" + timestamp + extension);
     if (output.exists())
         output = output.getNonexistentSibling(true);
     return output.getFullPathName();

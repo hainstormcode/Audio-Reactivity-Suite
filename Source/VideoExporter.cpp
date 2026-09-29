@@ -718,8 +718,8 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
 {
     const int activeIndex = activeEventAt(timelineSeconds);
 
-    juce::String text;
-    if (activeIndex >= 0 && activeIndex < (int)events.size())
+    juce::String text; // audioLAB never draws words.
+    if (Edition::lyrics && activeIndex >= 0 && activeIndex < (int)events.size())
         text = events[(size_t)activeIndex].text;
 
     // Previous/next cue details depend only on the active cue.

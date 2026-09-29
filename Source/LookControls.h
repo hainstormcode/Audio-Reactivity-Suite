@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LookParams.h"
+#include "Edition.h"
 #include <array>
 #include <cmath>
 
@@ -59,7 +60,9 @@ struct LookControl
     bool circular() const { return unit == ControlUnit::degrees && maximum - minimum >= 359.0f; }
 };
 
-inline constexpr auto lookControls = std::to_array<LookControl>({
+// Every control of lyricVST. `lookControls` (below) is the edition's own list:
+// all of these for lyricVST, the visualizer-related ones for audioLAB.
+inline constexpr auto allLookControls = std::to_array<LookControl>({
     // --- quick
     { "macro_energy", "Energy", LookPage::quick, "MACROS",
       "One knob for how lively the look is: glow, audio response and beat pulses. 0 leaves the look as set.",
@@ -522,7 +525,7 @@ inline constexpr auto lookControls = std::to_array<LookControl>({
       "Position up the frame: -100% top, +100% bottom.",
       -1.0f, 1.0f, 0.0f, ControlUnit::percent, nullptr, &CreativeEffects::stY, nullptr, false },
     { "st_labels", "L / R labels", LookPage::stereometer, "",
-      "Show the L and R letters at the left and right channel guides.",
+      "Show the L and R labels at the left and right channel guides.",
       0.0f, 1.0f, 1.0f, ControlUnit::toggle, nullptr, &CreativeEffects::stLabels, nullptr, false },
     { "st_hue", "Colour", LookPage::stereometer, "",
       "Colour of the dots (Colour mix sets how much of it shows).",
@@ -835,6 +838,111 @@ inline constexpr auto lookControls = std::to_array<LookControl>({
       0.0f, 1.0f, 0.6f, ControlUnit::percent, nullptr, &CreativeEffects::repWear, nullptr, false },
 });
 
+// --- The edition's controls ------------------------------------------------------
+
+namespace EditionDetail
+{
+constexpr bool same(const char* a, const char* b)
+{
+    for (; *a != 0 || *b != 0; ++a, ++b)
+        if (*a != *b) return false;
+    return true;
+}
+
+// audioLAB keeps the visualizers and the look around them; everything about
+// words (and the timeline's drops) goes.
+constexpr bool pageInAudioLab(LookPage page)
+{
+    switch (page)
+    {
+        case LookPage::quick: case LookPage::type: case LookPage::melisma: case LookPage::decode:
+        case LookPage::ransom: case LookPage::living: case LookPage::watercolor: case LookPage::cutPaper:
+        case LookPage::repetition:
+            return false;
+        default:
+            return true;
+    }
+}
+
+constexpr const char* audioLabDropped[] {
+    "contrast_guard", "shadow_brightness", "shadow_offset_x", "shadow_offset_y", "shadow_blur",
+    "echo_amount", "echo_spread", "drop_amount"
+};
+
+// audioLAB's own wording where lyricVST talks about the lyric. nullptr keeps
+// the original.
+struct Wording { const char* id; const char* name; const char* section; const char* tooltip; };
+constexpr Wording audioLabWording[] {
+    { "text_hue", nullptr, nullptr, "Foreground colour: the visualizers' base colour (their colour at 0% Colour mix). Raise Saturation to see it." },
+    { "text_saturation", nullptr, nullptr, "Foreground colour intensity. Zero gives white, grey or black, depending on Lightness." },
+    { "foreground_value", nullptr, nullptr, "How light the foreground colour is, from black (0%) to the full colour (100%; white when Saturation is zero). This sets the colour, not the opacity." },
+    { "text_brightness", nullptr, "LIGHT", "Brightness of the visualizers' light; 100% is the reference level" },
+    { "opacity", nullptr, nullptr, "Overall opacity of the visualizers' light" },
+    { "sc_colour", nullptr, nullptr, "0%: the trace uses the foreground colour. 100%: fully in the colour above." },
+    { "wf_ring", nullptr, nullptr, "Morph from a band across the frame to a ring around the centre." },
+    { "wf_colour", nullptr, nullptr, "0%: foreground colour only. 100%: full frequency colours." },
+    { "lu_amount", nullptr, nullptr, "Visualise loudness (LUFS, ITU-R BS.1770) as a sun or a moon in the middle of the frame." },
+    { "lu_colour", nullptr, nullptr, "0%: foreground colour. 100%: fully in the colour above." },
+    { "sp_colour", nullptr, nullptr, "0%: foreground colour. 100%: fully in the colour above." },
+    { "st_colour", nullptr, nullptr, "0%: foreground colour. 100%: fully in the colour above." },
+    { "glow", nullptr, nullptr, "Soft light around the visualizers. Values above 100% intensify it." },
+    { "gradient_amount", nullptr, nullptr, "Add a coloured gradient behind the visualizers. Zero leaves the existing background unchanged." },
+    { "bg_rotation", nullptr, nullptr, "Rotates the light leak around the frame centre" },
+    { "bg_scale", nullptr, nullptr, "Magnifies the light leak; 1x is the original scale" },
+    { "bg_blur", nullptr, nullptr, "Softens the backdrop: spreads the light leak" },
+    { "vignette_amount", nullptr, nullptr, "Add soft shading around the edges to draw attention to the centre. Zero adds no extra shading." },
+};
+
+constexpr bool inEdition(const LookControl& control)
+{
+    if (!Edition::audioLab) return true;
+    if (!pageInAudioLab(control.page)) return false;
+    for (const auto* id : audioLabDropped)
+        if (same(id, control.id)) return false;
+    return true;
+}
+
+consteval std::size_t editionCount()
+{
+    std::size_t count = 0;
+    for (const auto& control : allLookControls)
+        if (inEdition(control)) ++count;
+    return count;
+}
+
+consteval auto editionControls()
+{
+    std::array<LookControl, editionCount()> result {};
+    std::size_t next = 0;
+    const char* pendingSection = nullptr; // A dropped control's heading passes to the next kept one.
+    LookPage pendingPage {};
+    for (const auto& control : allLookControls)
+    {
+        if (!inEdition(control))
+        {
+            if (control.section[0] != 0) { pendingSection = control.section; pendingPage = control.page; }
+            continue;
+        }
+        auto kept = control;
+        if (pendingSection != nullptr && pendingPage == control.page && kept.section[0] == 0) kept.section = pendingSection;
+        pendingSection = nullptr;
+        if (Edition::audioLab)
+            for (const auto& wording : audioLabWording)
+                if (same(wording.id, control.id))
+                {
+                    if (wording.name != nullptr) kept.name = wording.name;
+                    if (wording.section != nullptr) kept.section = wording.section;
+                    if (wording.tooltip != nullptr) kept.tooltip = wording.tooltip;
+                }
+        result[next++] = kept;
+    }
+    return result;
+}
+}
+
+// The controls of this edition, in stack order.
+inline constexpr auto lookControls = EditionDetail::editionControls();
+
 inline const LookControl* findControl(const juce::String& id)
 {
     for (const auto& control : lookControls)
@@ -880,7 +988,7 @@ struct LookStageInfo
     const char* purpose;
 };
 
-inline constexpr LookStageInfo lookStages[] {
+inline constexpr LookStageInfo allLookStages[] {
     { LookStage::quick, "Quick", "Three knobs that each move several controls at once." },
     { LookStage::words, "Words", "How the words are laid out and shaped. Everything below draws these letters." },
     { LookStage::colour, "Colour", "The lyric and background colours every medium and effect uses." },
@@ -903,7 +1011,7 @@ struct LookPageInfo
     const char* activeIds; // Comma-separated: any above zero lights the dot.
 };
 
-inline constexpr LookPageInfo lookPages[] {
+inline constexpr LookPageInfo allLookPages[] {
     { LookPage::quick, LookStage::quick, "Macros", "Energy, grit and chaos", nullptr, "" },
     { LookPage::type, LookStage::words, "Type & layout", "Typeface, size, wrapping and emphasis", nullptr, "" },
     { LookPage::melisma, LookStage::words, "Melisma", "Held notes stretch the sung word", "byp_mel", "mel_amount" },
@@ -931,6 +1039,91 @@ inline constexpr LookPageInfo lookPages[] {
       "beat1_target,beat2_target,beat3_target,beat4_target" },
     { LookPage::repetition, LookStage::movement, "Repetition", "Repeated lines evolve each time they return", "byp_rep", "rep_amount" },
 };
+
+// --- The edition's pages and stages --------------------------------------------
+
+namespace EditionDetail
+{
+constexpr bool pageInEdition(LookPage page) { return !Edition::audioLab || pageInAudioLab(page); }
+
+struct PageWording { LookPage page; const char* name; const char* blurb; };
+constexpr PageWording audioLabPages[] {
+    { LookPage::colour, nullptr, "Foreground and background colours" },
+    { LookPage::light, "Glow & bloom", "Light around the visualizers" },
+    { LookPage::prism, "Prism", "Colour split" },
+};
+
+consteval std::size_t editionPageCount()
+{
+    std::size_t count = 0;
+    for (const auto& info : allLookPages)
+        if (pageInEdition(info.page)) ++count;
+    return count;
+}
+
+consteval auto editionPages()
+{
+    std::array<LookPageInfo, editionPageCount()> result {};
+    std::size_t next = 0;
+    for (const auto& info : allLookPages)
+    {
+        if (!pageInEdition(info.page)) continue;
+        auto kept = info;
+        if (Edition::audioLab)
+            for (const auto& wording : audioLabPages)
+                if (wording.page == info.page)
+                {
+                    if (wording.name != nullptr) kept.name = wording.name;
+                    if (wording.blurb != nullptr) kept.blurb = wording.blurb;
+                }
+        result[next++] = kept;
+    }
+    return result;
+}
+
+constexpr bool stageInEdition(LookStage stage)
+{
+    for (const auto& info : allLookPages)
+        if (info.stage == stage && pageInEdition(info.page)) return true;
+    return false;
+}
+
+consteval std::size_t editionStageCount()
+{
+    std::size_t count = 0;
+    for (const auto& info : allLookStages)
+        if (stageInEdition(info.stage)) ++count;
+    return count;
+}
+
+struct StageWording { LookStage stage; const char* purpose; };
+constexpr StageWording audioLabStages[] {
+    { LookStage::colour, "The foreground and background colours every visualizer uses." },
+    { LookStage::artwork, "Pictures of the music." },
+    { LookStage::light, "Glow and bloom around the visualizers." },
+    { LookStage::movement, "What moves with the music. Acts on the controls above." },
+};
+
+consteval auto editionStages()
+{
+    std::array<LookStageInfo, editionStageCount()> result {};
+    std::size_t next = 0;
+    for (const auto& info : allLookStages)
+    {
+        if (!stageInEdition(info.stage)) continue;
+        auto kept = info;
+        if (Edition::audioLab)
+            for (const auto& wording : audioLabStages)
+                if (wording.stage == info.stage) kept.purpose = wording.purpose;
+        result[next++] = kept;
+    }
+    return result;
+}
+}
+
+// The pages and stages of this edition, in stack order.
+inline constexpr auto lookPages = EditionDetail::editionPages();
+inline constexpr auto lookStages = EditionDetail::editionStages();
 
 inline const LookPageInfo& pageInfo(LookPage page)
 {

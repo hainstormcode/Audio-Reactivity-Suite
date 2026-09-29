@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(LYRICVST_COPY_PLUGIN_AFTER_BUILD "Copy the built plugin into the user's plug-in folders" ON)
 option(LYRICVST_BUILD_TESTS "Build LyricVST integration smoke tests" OFF)
+option(LYRICVST_BUILD_AUDIOLAB "Also build audioLAB, the audio visualizer edition" ON)
 
 # JUCE Setup
 include(FetchContent)
@@ -42,7 +43,7 @@ juce_add_plugin(LyricVST
     PRODUCT_NAME "lyricVST"
 )
 
-target_sources(LyricVST PRIVATE
+set(LYRICVST_SOURCES
     Source/PluginProcessor.cpp
     Source/PluginProcessor.h
     Source/PluginEditor.cpp
@@ -121,8 +122,8 @@ if(MSVC)
         list(APPEND FFMPEG_LIBS ${X264_LIB})
     endif()
     list(APPEND FFMPEG_LIBS bcrypt ws2_32 secur32 ole32 user32 strmiids mfplat mfuuid)
-    target_include_directories(LyricVST PRIVATE ${FFMPEG_INCLUDE_DIRS})
-    target_link_directories(LyricVST PRIVATE ${FFMPEG_LIBRARY_DIRS})
+    set(FFMPEG_ALL_INCLUDE_DIRS ${FFMPEG_INCLUDE_DIRS})
+    set(FFMPEG_ALL_LIBRARY_DIRS ${FFMPEG_LIBRARY_DIRS})
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(AVCODEC REQUIRED libavcodec)
@@ -130,19 +131,8 @@ else()
     pkg_check_modules(SWSCALE REQUIRED libswscale)
     pkg_check_modules(AVUTIL REQUIRED libavutil)
 
-    target_include_directories(LyricVST PRIVATE
-        ${AVCODEC_INCLUDE_DIRS}
-        ${AVFORMAT_INCLUDE_DIRS}
-        ${SWSCALE_INCLUDE_DIRS}
-        ${AVUTIL_INCLUDE_DIRS}
-    )
-
-    target_link_directories(LyricVST PRIVATE
-        ${AVCODEC_LIBRARY_DIRS}
-        ${AVFORMAT_LIBRARY_DIRS}
-        ${SWSCALE_LIBRARY_DIRS}
-        ${AVUTIL_LIBRARY_DIRS}
-    )
+    set(FFMPEG_ALL_INCLUDE_DIRS ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS} ${SWSCALE_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS})
+    set(FFMPEG_ALL_LIBRARY_DIRS ${AVCODEC_LIBRARY_DIRS} ${AVFORMAT_LIBRARY_DIRS} ${SWSCALE_LIBRARY_DIRS} ${AVUTIL_LIBRARY_DIRS})
 
     # Resolve full library paths for reliable linking
     find_library(AVCODEC_LIB avcodec HINTS ${AVCODEC_LIBRARY_DIRS})
@@ -153,43 +143,63 @@ else()
     set(FFMPEG_LIBS ${AVFORMAT_LIB} ${AVCODEC_LIB} ${SWSCALE_LIB} ${AVUTIL_LIB})
 endif()
 
-target_link_libraries(LyricVST PRIVATE ${FFMPEG_LIBS})
-
-# Ensure FFmpeg is available in all plugin format targets
-foreach(format_target LyricVST_AU LyricVST_VST3 LyricVST_Standalone)
-    if(TARGET ${format_target})
-        target_include_directories(${format_target} PRIVATE
-            ${AVCODEC_INCLUDE_DIRS}
-            ${AVFORMAT_INCLUDE_DIRS}
-            ${SWSCALE_INCLUDE_DIRS}
-            ${AVUTIL_INCLUDE_DIRS}
-        )
-        target_link_libraries(${format_target} PRIVATE ${FFMPEG_LIBS})
+# One plug-in's shared code: sources, FFmpeg, JUCE modules, and on Windows
+# the ffmpeg.exe that attaches the bounced audio, shipped inside the bundle
+# next to the plug-in binary (LYRICVST_FFMPEG_EXE).
+function(lyricvst_setup_plugin target)
+    target_sources(${target} PRIVATE ${LYRICVST_SOURCES})
+    target_include_directories(${target} PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS})
+    target_link_directories(${target} PRIVATE ${FFMPEG_ALL_LIBRARY_DIRS})
+    target_link_libraries(${target} PRIVATE ${FFMPEG_LIBS})
+    foreach(format_target ${target}_AU ${target}_VST3 ${target}_Standalone)
+        if(TARGET ${format_target})
+            target_include_directories(${format_target} PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS})
+            target_link_libraries(${format_target} PRIVATE ${FFMPEG_LIBS})
+        endif()
+    endforeach()
+    if(WIN32 AND LYRICVST_FFMPEG_EXE AND TARGET ${target}_VST3)
+        add_custom_command(TARGET ${target}_VST3 POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:${target}_VST3>/ffmpeg.exe")
     endif()
-endforeach()
+    target_compile_definitions(${target} PUBLIC
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+    )
+    target_link_libraries(${target} PRIVATE
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+        juce::juce_dsp
+        juce::juce_opengl
+    )
+    juce_generate_juce_header(${target})
+endfunction()
 
-# Windows: the bounced audio is attached by ffmpeg.exe, shipped inside the
-# plug-in bundle next to the plug-in binary (LYRICVST_FFMPEG_EXE).
-if(WIN32 AND LYRICVST_FFMPEG_EXE AND TARGET LyricVST_VST3)
-    add_custom_command(TARGET LyricVST_VST3 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:LyricVST_VST3>/ffmpeg.exe")
+lyricvst_setup_plugin(LyricVST)
+
+# audioLAB: the audio visualizer edition, built from the same code without the
+# lyric features (Source/Edition.h). A separate product with its own identity.
+if(LYRICVST_BUILD_AUDIOLAB)
+    juce_add_plugin(AudioLab
+        COMPANY_NAME "Hainstorm"
+        BUNDLE_ID "com.hainstorm.audioLAB"
+        IS_SYNTH FALSE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT FALSE
+        IS_MIDI_EFFECT FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        COPY_PLUGIN_AFTER_BUILD ${LYRICVST_COPY_PLUGIN_AFTER_BUILD}
+        PLUGIN_MANUFACTURER_CODE "HAIN"
+        PLUGIN_CODE "AUDL"
+        FORMATS ${LYRICVST_FORMATS}
+        PLUGIN_NAME "audioLAB"
+        DESCRIPTION "audioLAB"
+        PRODUCT_NAME "audioLAB"
+    )
+    lyricvst_setup_plugin(AudioLab)
+    target_compile_definitions(AudioLab PUBLIC LYRICVST_AUDIOLAB=1)
 endif()
-
-target_compile_definitions(LyricVST PUBLIC
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0
-)
-
-target_link_libraries(LyricVST PRIVATE
-    juce::juce_audio_utils
-    juce::juce_audio_processors
-    juce::juce_gui_extra
-    juce::juce_dsp
-    juce::juce_opengl
-)
-
-juce_generate_juce_header(LyricVST)
 
 if(LYRICVST_BUILD_TESTS)
     add_executable(LyricVSTAudioAnalyzerChecks
@@ -272,6 +282,21 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
     target_compile_features(LyricVSTCompatMatrix PRIVATE cxx_std_20)
 
+    if(LYRICVST_BUILD_AUDIOLAB)
+        # audioLAB: its own checks and screenshot tool, linked to its shared code.
+        foreach(tool AudioLabChecks AudioLabEditorSnapshot)
+            if(tool STREQUAL "AudioLabChecks")
+                add_executable(${tool} Tests/AudioLabChecks.cpp)
+            else()
+                add_executable(${tool} Tests/EditorSnapshot.cpp)
+            endif()
+            target_include_directories(${tool} PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS})
+            target_link_libraries(${tool} PRIVATE AudioLab
+                juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+            target_compile_features(${tool} PRIVATE cxx_std_20)
+        endforeach()
+    endif()
+
     enable_testing()
     add_executable(LyricVSTPresetBlendChecks Tests/PresetBlendChecks.cpp)
     target_include_directories(LyricVSTPresetBlendChecks PRIVATE
@@ -280,6 +305,10 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
     target_compile_features(LyricVSTPresetBlendChecks PRIVATE cxx_std_20)
     add_test(NAME LyricVSTPresetBlendChecks COMMAND LyricVSTPresetBlendChecks)
+    if(LYRICVST_BUILD_AUDIOLAB)
+        add_test(NAME AudioLabChecks COMMAND AudioLabChecks)
+        set_tests_properties(AudioLabChecks PROPERTIES TIMEOUT 60)
+    endif()
     set_tests_properties(LyricVSTPresetBlendChecks PROPERTIES TIMEOUT 40)
 
     add_executable(LyricVSTTemplateChecks Tests/TemplateChecks.cpp)

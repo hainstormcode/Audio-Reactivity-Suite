@@ -186,6 +186,32 @@ std::shared_ptr<const AudioVisualFrame> AudioVisualFeed::snapshot() const
 
 namespace AudioVisual
 {
+std::shared_ptr<const AudioVisualFrame> demoFrame()
+{
+    static const auto frame = []
+    {
+        constexpr double rate = 48000.0;
+        AudioVisualFeed feed;
+        feed.prepare(rate);
+        std::vector<float> left((size_t)(rate * 4.0)), right(left.size());
+        juce::Random random(7);
+        const double twoPi = juce::MathConstants<double>::twoPi;
+        for (size_t i = 0; i < left.size(); ++i)
+        {
+            const double t = (double)i / rate;
+            const double beat = std::fmod(t, 0.5);                       // 120 BPM
+            const double kick = std::exp(-beat * 18.0) * std::sin(twoPi * (55.0 + 90.0 * std::exp(-beat * 30.0)) * beat);
+            const double chord = (std::sin(twoPi * 220.0 * t) + std::sin(twoPi * 277.2 * t) + std::sin(twoPi * 329.6 * t)) / 3.0;
+            const double hat = std::fmod(t + 0.25, 0.5) < 0.03 ? random.nextFloat() * 2.0 - 1.0 : 0.0;
+            left[i] = (float)(0.55 * kick + 0.22 * chord + 0.12 * hat);
+            right[i] = (float)(0.55 * kick + 0.18 * chord * std::cos(twoPi * 0.3 * t) - 0.1 * hat);
+        }
+        feed.process(left.data(), right.data(), (int)left.size());
+        return feed.snapshot();
+    }();
+    return frame;
+}
+
 bool active(const CreativeEffects& e, Layer layer)
 {
     // Bypassed pages do not count: nothing of theirs is drawn or fed.

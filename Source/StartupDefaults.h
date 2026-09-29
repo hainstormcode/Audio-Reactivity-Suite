@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Edition.h"
 #include <array>
 #include <string_view>
 
@@ -32,8 +33,24 @@ inline constexpr std::array<StartupDefault, 45> startupDefaults {{
     { "gradient_angle", 237.8277435302734f }, { "vignette_amount", 1.0f }, { "letterbox_amount", 0.0f }
 }};
 
+// audioLAB starts with a clean, glowing spectrum along the bottom at full
+// brightness (lyricVST's defaults dim the light for words and show no
+// visualizer). Controls not listed keep their own defaults.
+inline constexpr std::array<StartupDefault, 12> audioLabStartupDefaults {{
+    { "glow", 0.25f }, { "bloom", 0.15f }, { "scanlines", 0.0f }, { "warp", 0.0f },
+    { "noise", 0.0f }, { "chromatic", 0.0f }, { "crt_static", 0.0f }, { "text_brightness", 1.0f },
+    { "vignette_amount", 0.35f }, { "sp_amount", 1.0f }, { "sp_colour", 0.8f }, { "sp_width", 0.35f }
+}};
+
 inline float startupDefaultValue(std::string_view id, float fallback)
 {
+    if constexpr (Edition::audioLab)
+    {
+        for (const auto& parameter : audioLabStartupDefaults)
+            if (parameter.id == id)
+                return parameter.value;
+        return fallback;
+    }
     for (const auto& parameter : startupDefaults)
         if (parameter.id == id)
             return parameter.value;

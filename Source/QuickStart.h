@@ -38,7 +38,8 @@ public:
             slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
             slider.setTitle(name);
             addAndMakeVisible(slider);
-            attachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(parameters, id, slider));
+            if (parameters.getParameter(id) != nullptr) // (audioLAB has no Size or Energy)
+                attachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(parameters, id, slider));
             slider.onDragEnd = [this] { tweaked = true; refresh(); };
             slider.onValueChange = [this, id, &slider] { if (onEdit) onEdit(id, (float)slider.getValue()); };
         };

@@ -209,6 +209,7 @@ private:
     void openLooksLibrary(bool saveMode);
     void setTimingArmed(bool armed);
     void updatePreviewVisibility();
+    static juce::String previewPlaceholder();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessorEditor)
 };

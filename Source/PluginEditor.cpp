@@ -26,6 +26,19 @@ struct EditorRegions
 EditorRegions makeEditorRegions(juce::Rectangle<int> bounds, bool showDesign = false)
 {
     EditorRegions regions;
+    if constexpr (Edition::audioLab)
+    {
+        // No script or timeline: the preview, and Design beside it.
+        juce::ignoreUnused(showDesign);
+        regions.toolbar = bounds.removeFromTop(toolbarHeight);
+        bounds.removeFromTop(blendBarHeight);
+        regions.footer = bounds.removeFromBottom(footerHeight);
+        auto body = bounds.reduced(outerMargin, 11);
+        regions.inspectorCard = body.removeFromRight(juce::jlimit(270, 340, (int)std::lround(body.getWidth() * 0.27)));
+        body.removeFromRight(panelGap);
+        regions.previewCard = body;
+        return regions;
+    }
     regions.compact = bounds.getWidth() < 1100;
     regions.toolbar = bounds.removeFromTop(toolbarHeight);
     bounds.removeFromTop(blendBarHeight);
@@ -218,7 +231,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
             lastLyricText = events.empty() ? juce::String{}
                 : events[juce::jlimit(0, (int)events.size() - 1, selected)].text;
             lyricPreview.setLyricText(lastLyricText.isEmpty() && events.empty()
-                                       ? "lyricVST" : lastLyricText);
+                                       ? previewPlaceholder() : lastLyricText);
         }
         repaint();
     };
@@ -476,6 +489,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
             for (auto candidate : { LookPage::living, LookPage::spectrum, LookPage::audioViz, LookPage::levelMeters,
                                     LookPage::loudness, LookPage::stereometer, LookPage::ransom, LookPage::decode, LookPage::melisma })
                 if (on(candidate)) { page = candidate; break; }
+        // audioLAB has no word or paper pages: fall back to the visualizers.
+        if (!EditionDetail::pageInEdition(page)) page = on(LookPage::spectrum) ? LookPage::spectrum : LookPage::audioViz;
         if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) { compactDesignPage = true; resized(); }
         inspector.showPage(DesignPanel::pageId(page));
     };
@@ -729,7 +744,7 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             const auto file = editor->presetManager.getPresetFile(name);
             const bool yours = !preset.isFactory && file.existsAsFile();
             createdLabel.setText(yours ? "Saved " + file.getLastModificationTime().formatted("%b %d, %Y")
-                                       : juce::String("Included with lyricVST"), juce::dontSendNotification);
+                                       : "Included with " + juce::String(Edition::productName), juce::dontSendNotification);
             openInFinderBtn.setVisible(yours);
             deleteBtn.setVisible(yours);
             renderPreview(&preset);
@@ -948,16 +963,23 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
         {
             if (editor == nullptr) return;
             // A still is rendered only when the selection changes, with the
-            // project's own lyric. Nothing in the project changes.
+            // project's own lyric (none in audioLAB) and a fixed moment of
+            // music for the visualizers. Nothing in the project changes.
             auto p = editor->processor.getRawLook();
             if (preset != nullptr) PresetBlend::applyPreset(p, *preset);
-            juce::String lyric = editor->lastLyricText;
-            if (lyric.isEmpty() && !editor->processor.getLyricManager().getEvents().empty())
-                lyric = editor->processor.getLyricManager().getEvents().front().text;
-            if (lyric.isEmpty()) lyric = "Words in motion";
+            juce::String lyric;
+            if constexpr (Edition::lyrics)
+            {
+                lyric = editor->lastLyricText;
+                if (lyric.isEmpty() && !editor->processor.getLyricManager().getEvents().empty())
+                    lyric = editor->processor.getLyricManager().getEvents().front().text;
+                if (lyric.isEmpty()) lyric = "Words in motion";
+            }
             previewImage = juce::Image(juce::Image::RGB, 640, 360, true);
             juce::Graphics previewGraphics(previewImage);
-            FrameRenderer::render(previewGraphics, 640, 360, 2.0, lyric, p, 0.10f, 0.05f, 0.03f, 1.0f, 1, false);
+            LyricRenderContext context;
+            context.audio = AudioVisual::demoFrame();
+            FrameRenderer::render(previewGraphics, 640, 360, 2.0, lyric, p, 0.45f, 0.3f, 0.2f, 1.0f, 1, false, context);
         }
 
         void loadSelectedPreset()
@@ -1047,7 +1069,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(LyricTheme::text);
     g.setFont(juce::FontOptions(17.5f, juce::Font::bold));
-    g.drawText("lyricVST", 47, 11, 150, 22, juce::Justification::centredLeft, false);
+    g.drawText(Edition::productName, 47, 11, 150, 22, juce::Justification::centredLeft, false);
     g.setColour(LyricTheme::muted);
     g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
     g.drawText("HAINSTORM", 47, 33, 150, 16,
@@ -1086,7 +1108,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
 
     const auto lineDetail = events.empty() ? juce::String("EMPTY")
                                            : juce::String((int)events.size()) + " LINES";
-    if (!regions.compact)
+    if (!regions.compact && !regions.scriptCard.isEmpty())
         drawSectionTitle(g, regions.scriptCard, "Script", lineDetail);
 
     juce::String stageDetail = transportPlaying ? "PLAYING  " : "STANDBY  ";
@@ -1100,8 +1122,9 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
                      regions.previewCard.getWidth() >= 640 ? 470 : 356);
     if (!regions.compact)
         drawSectionTitle(g, regions.inspectorCard, showQuickStart ? "Quick start" : "Design");
-    drawSectionTitle(g, regions.timelineCard, "Timeline",
-                     juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 358);
+    if (!regions.timelineCard.isEmpty())
+        drawSectionTitle(g, regions.timelineCard, "Timeline",
+                         juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED", 358);
     // Quiet status strip
     g.setColour(LyricTheme::panel);
     g.fillRect(regions.footer);
@@ -1211,6 +1234,11 @@ void LyricVSTAudioProcessorEditor::resized()
     timelineZoomOutButton.setVisible(true);
     timelineFitButton.setVisible(true);
     timelineZoomInButton.setVisible(true);
+    if constexpr (Edition::audioLab)
+        for (auto* lyricOnly : std::initializer_list<juce::Component*> { &lyricEditor, &timeline, &statusLabel, &clearTimingButton,
+                                                                         &timingModeButton, &timelineZoomOutButton,
+                                                                         &timelineFitButton, &timelineZoomInButton })
+            lyricOnly->setVisible(false);
 
     auto toolbar = regions.toolbar.reduced(14, 13);
     toolbar.removeFromLeft(205);
@@ -1305,9 +1333,17 @@ void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
     repaint();
 }
 
+// The preview's text when there are no lyrics: the wordmark in lyricVST,
+// nothing in audioLAB (only the visualizers).
+juce::String LyricVSTAudioProcessorEditor::previewPlaceholder()
+{
+    return Edition::lyrics ? juce::String(Edition::productName) : juce::String();
+}
+
 void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
 {
-    const bool empty = processor.getLyricManager().getEvents().empty();
+    // audioLAB has no lyrics: the preview always shows the visualizers.
+    const bool empty = Edition::lyrics && processor.getLyricManager().getEvents().empty();
     // Native preview surfaces must stay hidden for the entire overlay lifetime,
     // including timer refreshes and its deferred dismissal.
     const bool unobstructed = !showExportPanel && presetOverlay == nullptr;
@@ -1589,7 +1625,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         else if (!events.empty())
             lyricPreview.setLyricText(events[0].text);
         else
-            lyricPreview.setLyricText("lyricVST");
+            lyricPreview.setLyricText(previewPlaceholder());
     }
 
     if (exportPanel.isExportActive())
@@ -1803,7 +1839,7 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
     menu.addItem(5, "Import preset bank...");
     menu.addItem(6, "Show library folder");
     menu.addSeparator();
-    menu.addItem(1, "Newcomer Demo");
+    if (Edition::lyrics) menu.addItem(1, "Newcomer Demo");
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectButton),
         [safe, entries, current, currentIsYours](int choice)
@@ -2278,7 +2314,16 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
         end = juce::jmax(end, event.startTime + (event.duration > 0.0 ? event.duration : 2.0));
     }
     using Level = ExportPanel::ChecklistItem::Level;
-    if (events.empty()) items.push_back({ "The script is empty: add lyrics first", Level::warning });
+    if constexpr (Edition::audioLab)
+    {
+        // No lyrics: the video is the visualizers, so one has to be on.
+        if (PresetBlend::showsVisualizers(processor.getCurrentLook()))
+            items.push_back({ "A visualizer is on", Level::ok });
+        else
+            items.push_back({ "No visualizer is on: the video would only show the background", Level::warning });
+        end = 0.0;
+    }
+    else if (events.empty()) items.push_back({ "The script is empty: add lyrics first", Level::warning });
     else if (timed < (int)events.size())
         items.push_back({ juce::String((int)events.size() - timed) + " of " + juce::String((int)events.size())
                           + " lines are not timed and will not appear", Level::warning });

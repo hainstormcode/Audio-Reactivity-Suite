@@ -197,21 +197,24 @@ int main()
             require(differentPixels(render(bare, audio), render(glowing, audio)) > 300, "Glow changes the sun and the moon");
         }
         {
-            // At 0% the sun keeps only a small core of its light (and its rings).
-            auto sun = nothing;
-            sun.effects.luAmount = 1.0f;
-            auto core = sun;
-            core.effects.luGlow = 0.0f;
-            const auto brightPixels = [&](const juce::Image& image)
-            {
-                int count = 0;
-                for (int y = 0; y < image.getHeight(); ++y)
-                    for (int x = 0; x < image.getWidth(); ++x)
-                        count += image.getPixelAt(x, y).getBrightness() > blank.getPixelAt(x, y).getBrightness() + 0.15f ? 1 : 0;
-                return count;
-            };
-            const int lit = brightPixels(render(sun, audio)), small = brightPixels(render(core, audio));
-            require(small * 3 < lit, "at 0% Glow the sun is a small core (" + juce::String(small) + " of " + juce::String(lit) + " pixels)");
+            // The sun's Glow brightens its ring and the light around it; the
+            // light at the centre keeps its size and brightness.
+            auto faint = nothing;
+            faint.effects.luAmount = 1.0f;
+            faint.effects.luGlow = 0.0f;
+            auto glowing = faint;
+            glowing.effects.luGlow = 1.0f;
+            const auto dim = render(faint, audio), bright = render(glowing, audio);
+            const auto brightness = [](const juce::Image& image, int x, int y) { return image.getPixelAt(x, y).getBrightness(); };
+            require(std::abs(brightness(dim, 160, 90) - brightness(bright, 160, 90)) < 0.02f, "Glow leaves the sun's centre alone");
+            float ringLight = 0.0f, centreLight = 0.0f;
+            for (int y = 0; y < 180; ++y)
+                for (int x = 0; x < 320; ++x)
+                {
+                    const float change = brightness(bright, x, y) - brightness(dim, x, y);
+                    (std::hypot(x - 160.0f, y - 90.0f) < 20.0f ? centreLight : ringLight) += change;
+                }
+            require(ringLight > 100.0f && std::abs(centreLight) < 5.0f, "Glow brightens the sun's ring and the light around it");
         }
 
         // The editor: no script, timeline, timing or welcome; the preview and Design.

@@ -536,27 +536,36 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     const juce::Point<float> centre { w * 0.5f, h * 0.5f };
     const float full = juce::jmin(w, h) * 0.45f * (0.4f + e.luSize);
     const float radius = full * momentary;
-    // Glow: 1 at 50% (the classic look), 2 at 100%; below 50% it falls
-    // off quadratically, so low settings are far smaller.
-    const float glowScale = e.luGlow <= 0.5f ? juce::square(2.0f * e.luGlow) : 2.0f * e.luGlow;
     if (sun > 0.001f)
     {
-        // The sun's light: a small bright core at 0%, filling the disc at
-        // 50%, spreading past it, brighter, up to 100%.
-        const float glowReach = radius * (glowScale <= 1.0f ? 0.15f + 0.85f * glowScale : 1.0f + 0.4f * (glowScale - 1.0f));
-        juce::ColourGradient glow(colour(sun * 0.55f * juce::jmax(1.0f, glowScale)), centre.x, centre.y,
-                                  colour(0.0f), centre.x + glowReach, centre.y, true);
-        g.setGradientFill(glow);
-        g.fillEllipse(juce::Rectangle<float>(glowReach * 2.0f, glowReach * 2.0f).withCentre(centre));
-        g.setColour(colour(sun * 0.5f));
-        g.drawEllipse(juce::Rectangle<float>(full * shortTerm * 2.0f, full * shortTerm * 2.0f).withCentre(centre), 1.5f);
+        // The sun's light fills the disc (momentary loudness).
+        juce::ColourGradient light(colour(sun * 0.55f), centre.x, centre.y, colour(0.0f), centre.x + radius, centre.y, true);
+        g.setGradientFill(light);
+        g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
+        // The ring (short-term loudness, so it holds its size): Glow sets its
+        // brightness and the soft light around it, from a faint line at 0%.
+        const float ring = full * shortTerm;
+        if (e.luGlow > 0.001f && ring > 1.0f)
+        {
+            const float spread = ring * (0.04f + 0.16f * e.luGlow), outer = ring + spread;
+            const float peak = sun * 0.65f * juce::square(e.luGlow);
+            juce::ColourGradient halo(colour(0.0f), centre.x, centre.y, colour(0.0f), centre.x + outer, centre.y, true);
+            halo.addColour((ring - spread) / outer, colour(0.0f));
+            halo.addColour((ring - spread * 0.5f) / outer, colour(peak * 0.3f));
+            halo.addColour(ring / outer, colour(peak));
+            halo.addColour((ring + spread * 0.5f) / outer, colour(peak * 0.3f));
+            g.setGradientFill(halo);
+            g.fillEllipse(juce::Rectangle<float>(outer * 2.0f, outer * 2.0f).withCentre(centre));
+        }
+        g.setColour(colour(sun * (0.2f + 0.6f * e.luGlow)));
+        g.drawEllipse(juce::Rectangle<float>(ring * 2.0f, ring * 2.0f).withCentre(centre), 1.5f);
         // The target ring, dashed; past it, rays flare out.
         const float targetRadius = full * target;
         for (int d = 0; d < 48; d += 2)
         {
             const float a0 = (float)d / 48.0f * juce::MathConstants<float>::twoPi;
             const float a1 = (float)(d + 1) / 48.0f * juce::MathConstants<float>::twoPi;
-            g.setColour(colour(sun * 0.35f));
+            g.setColour(colour(sun * (0.14f + 0.42f * e.luGlow)));
             g.drawLine(centre.x + std::cos(a0) * targetRadius, centre.y + std::sin(a0) * targetRadius,
                        centre.x + std::cos(a1) * targetRadius, centre.y + std::sin(a1) * targetRadius, 1.0f);
         }
@@ -575,6 +584,9 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
         // A crescent moon: the disc minus a shadow disc offset to the lower
         // right, with faint earthshine on the rest, a few craters and a halo
         // that brightens past the target.
+        // Glow: 1 at 50% (the classic halo), 2 at 100%; below 50% it falls
+        // off quadratically, so low settings hug the disc.
+        const float glowScale = e.luGlow <= 0.5f ? juce::square(2.0f * e.luGlow) : 2.0f * e.luGlow;
         const float halo = moon * (0.22f + 0.4f * juce::jmin(1.0f, excess / 8.0f)) * glowScale;
         const float haloReach = radius * (1.0f + 0.9f * glowScale);
         if (halo > 0.001f)

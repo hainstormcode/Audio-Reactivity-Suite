@@ -165,7 +165,7 @@ std::vector<VisualPreset> audioLabBuiltInPresets()
                       { "glow", 0.45f }, { "bloom", 0.4f } } },
         { "Stereo Field", { { "st_amount", 1.0f }, { "st_mode", 1.0f }, { "st_size", 0.45f }, { "st_colour", 0.8f },
                             { "st_hue", 170.0f }, { "glow", 0.45f } } },
-        { "Retro Terminal", { { "sc_amount", 1.0f }, { "sp_amount", 0.7f }, { "sp_height", 0.5f }, { "sp_colour", 0.0f }, { "text_hue", 125.0f },
+        { "Retro Terminal", { { "sc_amount", 1.0f }, { "sp_amount", 0.7f }, { "sp_colour", 0.0f }, { "text_hue", 125.0f },
                               { "text_saturation", 0.8f }, { "scanlines", 0.6f }, { "warp", 0.55f }, { "noise", 0.1f },
                               { "crt_static", 0.12f }, { "chromatic", 0.18f }, { "glow", 0.5f }, { "bloom", 0.25f } } },
     };

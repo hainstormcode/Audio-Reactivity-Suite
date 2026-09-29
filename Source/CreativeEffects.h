@@ -90,7 +90,7 @@ struct CreativeEffects
     float vmAmount = 0.0f, vmStyle = 0.0f, vmWidth = 0.35f, vmLength = 0.7f, vmFloor = -48.0f, vmHold = 1.0f;
     float vmHologram = 1.0f, vmTopHue = 300.0f, vmBottomHue = 190.0f;
     // Spectrum (log frequency). FFT: 0 1024, 1 2048, 2 4096 points.
-    float spAmount = 0.0f, spFft = 1.0f, spSmooth = 0.5f, spTilt = 4.5f, spHeight = 1.0f, spY = 0.85f, spWidth = 0.3f;
+    float spAmount = 0.0f, spFft = 1.0f, spSmooth = 0.5f, spTilt = 4.5f, spHeight = 0.5f, spWidth = 0.3f;
     float spHue = 200.0f, spColour = 0.6f;
     // Stereometer. Mode: 0 polar, 1 Lissajous.
     float stAmount = 0.0f, stMode = 0.0f, stSize = 0.16f, stX = 0.0f, stY = 0.0f, stLabels = 1.0f, stHue = 180.0f, stColour = 0.5f;

@@ -149,7 +149,7 @@ int main()
             require(entry.name != TemplateManager::newcomerDemoName, "no Newcomer Demo template in audioLAB");
 
         // A fresh instance starts without a visualizer (the spectrum is at 0%,
-        // full height when turned up); every factory look shows one.
+        // half height when turned up); every factory look shows one.
         const auto audio = toneFrame();
         auto nothing = processor.getRawLook();
         for (const auto& control : lookControls)
@@ -158,7 +158,7 @@ int main()
         const auto blank = render(nothing, audio);
         require(!PresetBlend::showsVisualizers(processor.getCurrentLook()), "a fresh audioLAB shows no visualizer");
         require(differentPixels(render(processor.getRawLook(), audio), blank) == 0, "the startup look draws no visualizer");
-        require(processor.getRawLook().effects.spHeight == 1.0f, "the spectrum reaches full height by default");
+        require(processor.getRawLook().effects.spHeight == 0.5f, "the spectrum reaches half height by default");
         for (const auto& preset : presets.getPresets())
             if (preset.name == "Night City")
                 require(preset.look.effects.skHeight == 0.8f, "Night City's skyline reaches 80%");

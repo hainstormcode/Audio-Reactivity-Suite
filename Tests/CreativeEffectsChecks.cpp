@@ -1604,7 +1604,7 @@ void checkAudioVisualization()
     }
     {
         // Sun turns into moon; the stereometer's labels toggle; the spectrum
-        // at +100% sits on the bottom edge; the RGB split reaches the visualizers.
+        // sits on the bottom edge; the RGB split reaches the visualizers.
         auto sun = look; sun.effects.luAmount = 1.0f;
         auto moon = sun; moon.effects.luStyle = 1.0f;
         require(differentPixels(render(sun), render(moon)) > 100, "Style turns the sun into the moon");
@@ -1613,13 +1613,13 @@ void checkAudioVisualization()
         require(differentPixels(render(meter), render(unlabelled)) > 5, "the stereometer's L / R labels toggle");
         auto big = meter; big.effects.stSize = 1.0f;
         require(differentPixels(render(meter), render(big)) > 200, "the stereometer grows far larger");
-        auto spec = cleanParams(); spec.effects.spAmount = 1.0f; spec.effects.spY = 1.0f;
+        auto spec = cleanParams(); spec.effects.spAmount = 1.0f;
         const auto bottom = render(spec);
         auto noSpec = spec; noSpec.effects.spAmount = 0.0f;
         const auto without = render(noSpec);
         int onBottom = 0;
         for (int x = 0; x < 320; ++x) onBottom += bottom.getPixelAt(x, 179) != without.getPixelAt(x, 179) ? 1 : 0;
-        require(onBottom > 100, "Spectrum at +100% touches the bottom of the frame");
+        require(onBottom > 100, "the spectrum sits on the bottom of the frame");
         auto split = spec; split.chromatic = 0.8f; split.effects.bypCrt = 0.0f;
         int fringe = 0;
         const auto splitImage = render(split);
@@ -1627,6 +1627,37 @@ void checkAudioVisualization()
             for (int x = 0; x < 320; ++x)
                 fringe += splitImage.getPixelAt(x, y) != bottom.getPixelAt(x, y) ? 1 : 0;
         require(fringe > 100, "the RGB split reaches the visualizers");
+    }
+    {
+        // A full Circle scope closes into one loop: the window's two ends
+        // (here a slow wave at opposite extremes) meet at the top instead of
+        // joining with a radial jump.
+        auto wave = std::make_shared<AudioVisualFrame>();
+        wave->left.resize(AudioVisualFeed::scopeSamples);
+        const int first = AudioVisualFeed::scopeSamples - 1024; // the newest window: 512 points, every second sample
+        for (int i = 0; i < AudioVisualFeed::scopeSamples; ++i)
+            wave->left[(size_t)i] = 0.9f * (float)std::cos(juce::MathConstants<double>::twoPi * (i - first) / 2048.0);
+        wave->right = wave->left;
+        auto withWave = context;
+        withWave.audio = wave;
+        const auto draw = [&](const LookParams& p)
+        {
+            juce::Image image(juce::Image::ARGB, 320, 180, true);
+            juce::Graphics g(image);
+            FrameRenderer::render(g, 320, 180, 1.0, "", p, 0.2f, 0.2f, 0.2f, 1.0f, 2, false, withWave);
+            return image;
+        };
+        auto ring = cleanParams();
+        ring.effects.scAmount = 1.0f; ring.effects.scCircle = 1.0f; ring.effects.scTrails = 0.0f;
+        auto none = ring; none.effects.scAmount = 0.0f;
+        const auto shown = draw(ring), hidden = draw(none);
+        // Where the trace crosses the vertical through the centre, above it.
+        int highest = 90, lowest = -1;
+        for (int y = 0; y < 90; ++y)
+            for (int x = 158; x <= 162; ++x)
+                if (shown.getPixelAt(x, y) != hidden.getPixelAt(x, y)) { highest = juce::jmin(highest, y); lowest = juce::jmax(lowest, y); }
+        require(lowest >= 0 && lowest - highest < 8,
+                "a full Circle scope joins seamlessly at the top (ends " + std::to_string(lowest - highest) + " px apart)");
 
         // Window colour diversity: a 1 kHz tone is all mids, so only orange
         // (mid) buildings light; all-yellow (bass) buildings stay dark.

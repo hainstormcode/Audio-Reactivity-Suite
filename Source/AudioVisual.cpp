@@ -331,19 +331,36 @@ void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, co
     const float radius = juce::jmin(w, h) * 0.25f * (0.4f + e.scSize);
     const float thickness = 1.0f + e.scWidth * h * 0.012f;
     const int trails = 1 + juce::roundToInt(e.scTrails * 5.0f);
+    // Circle bends the trace into a ring whose two ends meet at the top. They
+    // would join with a jump, so the last stretch is pulled (with Circle)
+    // towards the samples just before the first: the ring closes as one
+    // continuous loop.
+    constexpr int seam = 64;
+    const float closing = juce::jlimit(0.0f, 1.0f, e.scCircle);
     for (int trail = trails - 1; trail >= 0; --trail)
     {
         // Older windows fade out behind the newest, like phosphor persistence.
         const int end = available - trail * 96;
-        if (end - points * 2 < 0) continue;
+        if (end - points * 2 - seam * 2 < 0) continue;
         juce::Path path;
         for (int k = 0; k < points; ++k)
         {
             const int index = end - points * 2 + k * 2;
-            const float l = f.left[(size_t)index] * e.scGain, r = f.right[(size_t)index] * e.scGain;
+            float l = f.left[(size_t)index], r = f.right[(size_t)index];
+            if (closing > 0.0f && k >= points - seam)
+            {
+                const float u = (float)(k - (points - seam) + 1) / (float)seam; // up to 1 at the last point
+                const float pull = closing * 0.5f * (1.0f - std::cos(u * juce::MathConstants<float>::pi));
+                const int before = index - points * 2; // the last point takes the sample before the first
+                l += (f.left[(size_t)before] - l) * pull;
+                r += (f.right[(size_t)before] - r) * pull;
+            }
+            l *= e.scGain;
+            r *= e.scGain;
             const float t = (float)k / (float)(points - 1);
             const juce::Point<float> line { centre.x + (t - 0.5f) * width, centre.y - (l + r) * 0.5f * amplitude };
-            const float angle = t * juce::MathConstants<float>::twoPi - juce::MathConstants<float>::halfPi;
+            // Around the ring the last point sits one step before the first.
+            const float angle = (float)k / (float)points * juce::MathConstants<float>::twoPi - juce::MathConstants<float>::halfPi;
             const float ringRadius = radius * (1.0f + (l + r) * 0.25f);
             const juce::Point<float> ring { centre.x + std::cos(angle) * ringRadius, centre.y + std::sin(angle) * ringRadius };
             const juce::Point<float> xy { centre.x + (l - r) * 0.7071f * radius * 1.4f,
@@ -352,6 +369,7 @@ void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, co
             p = p + (xy - p) * e.scXY;
             if (k == 0) path.startNewSubPath(p); else path.lineTo(p);
         }
+        if (closing >= 0.999f) path.closeSubPath();
         g.setColour(tint(e.scHue, e.scColour, alpha * e.scAmount * (1.0f - (float)trail / (float)(trails + 1))));
         g.strokePath(path, juce::PathStrokeType(thickness * (trail == 0 ? 1.0f : 0.7f), juce::PathStrokeType::curved,
                                                 juce::PathStrokeType::rounded));
@@ -872,8 +890,7 @@ void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     const int points = juce::jlimit(96, 400, (int)(w / 3.0f));
     const auto db = spectrum(f, 10 + juce::jlimit(0, 2, (int)std::lround(e.spFft)), e.spSmooth, e.spTilt, points);
     constexpr float range = 78.0f; // dB shown, below 0 dB (a full-scale sine).
-    // Position +100% puts the baseline on the frame's bottom edge (-100% the top).
-    const float baseline = h * 0.5f + e.spY * h * 0.5f;
+    const float baseline = h; // always on the frame's bottom edge
     const float height = h * 0.8f * e.spHeight;
     juce::Path line, area;
     for (int i = 0; i < points; ++i)

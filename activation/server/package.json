@@ -1,0 +1,11 @@
+{
+    "name": "hainstorm-activation-server",
+    "private": true,
+    "description": "One-time online activation for lyricVST and audioLAB (see ACTIVATION.md)",
+    "type": "module",
+    "engines": { "node": ">=18" },
+    "scripts": {
+        "start": "node server.mjs",
+        "test": "node --test test.mjs"
+    }
+}

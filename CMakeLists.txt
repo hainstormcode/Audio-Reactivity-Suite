@@ -8,6 +8,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(LYRICVST_COPY_PLUGIN_AFTER_BUILD "Copy the built plugin into the user's plug-in folders" ON)
 option(LYRICVST_BUILD_TESTS "Build LyricVST integration smoke tests" OFF)
 option(LYRICVST_BUILD_AUDIOLAB "Also build audioLAB, the audio visualizer edition" ON)
+set(LYRICVST_ACTIVATION AUTO CACHE STRING
+    "Ask for an activation code: AUTO (when activation/config.json has a public key, except in test builds), ON or OFF")
+set_property(CACHE LYRICVST_ACTIVATION PROPERTY STRINGS AUTO ON OFF)
 
 # JUCE Setup
 include(FetchContent)
@@ -17,6 +20,62 @@ FetchContent_Declare(
     GIT_TAG 8.0.6
 )
 FetchContent_MakeAvailable(juce)
+
+# Monocypher: checks the Ed25519 signature of activation licences (Source/Licence.cpp).
+FetchContent_Declare(
+    monocypher
+    GIT_REPOSITORY https://github.com/LoupVaillant/Monocypher.git
+    GIT_TAG ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f # 4.0.3
+)
+FetchContent_MakeAvailable(monocypher)
+add_library(lyricvst_monocypher STATIC
+    ${monocypher_SOURCE_DIR}/src/monocypher.c
+    ${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c)
+target_include_directories(lyricvst_monocypher PUBLIC ${monocypher_SOURCE_DIR}/src ${monocypher_SOURCE_DIR}/src/optional)
+set_target_properties(lyricvst_monocypher PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Activation (ACTIVATION.md): activation/config.json holds the activation
+# server's address, the public keys that sign licences and where to buy each
+# product. Once it has a key, every build asks for activation (AUTO), except
+# test builds.
+set(activation_config_file "${CMAKE_CURRENT_SOURCE_DIR}/activation/config.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${activation_config_file}")
+file(READ "${activation_config_file}" activation_config)
+string(JSON LYRICVST_ACTIVATION_URL GET "${activation_config}" activationUrl)
+string(JSON LYRICVST_PURCHASE_URL_LYRICVST ERROR_VARIABLE no_purchase_url GET "${activation_config}" purchaseUrls lyricVST)
+string(JSON LYRICVST_PURCHASE_URL_AUDIOLAB ERROR_VARIABLE no_purchase_url GET "${activation_config}" purchaseUrls audioLAB)
+string(JSON licence_key_count LENGTH "${activation_config}" publicKeys)
+set(licence_keys "")
+if(licence_key_count GREATER 0)
+    math(EXPR last_licence_key "${licence_key_count} - 1")
+    foreach(index RANGE ${last_licence_key})
+        string(JSON licence_key GET "${activation_config}" publicKeys ${index})
+        string(LENGTH "${licence_key}" licence_key_length)
+        if(NOT licence_key_length EQUAL 64 OR NOT licence_key MATCHES "^[0-9a-fA-F]+$")
+            message(FATAL_ERROR "activation/config.json: \"${licence_key}\" is not a public key (64 hex digits)")
+        endif()
+        list(APPEND licence_keys ${licence_key})
+    endforeach()
+endif()
+list(JOIN licence_keys "," LYRICVST_LICENCE_KEYS)
+if(LYRICVST_ACTIVATION STREQUAL "ON"
+   OR (LYRICVST_ACTIVATION STREQUAL "AUTO" AND licence_key_count GREATER 0 AND NOT LYRICVST_BUILD_TESTS))
+    if(licence_key_count EQUAL 0)
+        message(FATAL_ERROR "LYRICVST_ACTIVATION is ON, but activation/config.json has no public key yet: "
+                            "run `node activation/server/admin.mjs keygen` (ACTIVATION.md)")
+    endif()
+    if(NOT LYRICVST_ACTIVATION_URL MATCHES "^https://")
+        message(FATAL_ERROR "activation/config.json: activationUrl must be the activation server's https:// address (ACTIVATION.md)")
+    endif()
+    set(LYRICVST_ACTIVATION_REQUIRED 1)
+    message(STATUS "lyricVST: activation required (${LYRICVST_ACTIVATION_URL})")
+else()
+    set(LYRICVST_ACTIVATION_REQUIRED 0)
+    message(STATUS "lyricVST: activation off: anyone can use this build (ACTIVATION.md)")
+endif()
+# The build scripts read this to say whether their build asks for activation.
+set(LYRICVST_ACTIVATION_ACTIVE ${LYRICVST_ACTIVATION_REQUIRED} CACHE INTERNAL "")
+configure_file(Source/ActivationConfig.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/ActivationConfig.h" @ONLY)
 
 # AU is Mac only. Standalone is the app: the plug-in running on its own,
 # playing the project's song and exporting without a DAW (Source/StandaloneApp.cpp).
@@ -118,6 +177,10 @@ set(LYRICVST_SOURCES
     Source/AppUndo.h
     Source/AppProject.cpp
     Source/AppProject.h
+    Source/Licence.cpp
+    Source/Licence.h
+    Source/ActivationPanel.cpp
+    Source/ActivationPanel.h
     Source/StandaloneApp.cpp
 )
 
@@ -200,9 +263,9 @@ endif()
 # next to the plug-in binary (LYRICVST_FFMPEG_EXE).
 function(lyricvst_setup_plugin target)
     target_sources(${target} PRIVATE ${LYRICVST_SOURCES})
-    target_include_directories(${target} PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS})
+    target_include_directories(${target} PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS} "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_directories(${target} PRIVATE ${FFMPEG_ALL_LIBRARY_DIRS})
-    target_link_libraries(${target} PRIVATE ${FFMPEG_LIBS})
+    target_link_libraries(${target} PRIVATE ${FFMPEG_LIBS} lyricvst_monocypher)
     foreach(format_target ${target}_AU ${target}_VST3 ${target}_Standalone)
         if(TARGET ${format_target})
             target_include_directories(${format_target} PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS})
@@ -380,6 +443,25 @@ if(LYRICVST_BUILD_TESTS)
     endif()
 
     enable_testing()
+
+    # Activation: licence files, the activation panel, and (with Node.js) the
+    # activation server on its own and against the plug-in's own client.
+    add_executable(LyricVSTLicenceChecks Tests/LicenceChecks.cpp)
+    target_include_directories(LyricVSTLicenceChecks PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS})
+    target_link_libraries(LyricVSTLicenceChecks PRIVATE LyricVST lyricvst_monocypher
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra ${FFMPEG_LIBS})
+    target_compile_features(LyricVSTLicenceChecks PRIVATE cxx_std_20)
+    add_test(NAME LyricVSTLicenceChecks COMMAND LyricVSTLicenceChecks)
+    set_tests_properties(LyricVSTLicenceChecks PROPERTIES TIMEOUT 60)
+    find_program(NODE_EXECUTABLE node)
+    if(NODE_EXECUTABLE)
+        add_test(NAME ActivationServerChecks COMMAND ${NODE_EXECUTABLE} --test test.mjs
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/activation/server)
+        add_test(NAME LyricVSTActivationEndToEnd
+                 COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/activation/server/e2e.mjs $<TARGET_FILE:LyricVSTLicenceChecks>)
+        set_tests_properties(ActivationServerChecks LyricVSTActivationEndToEnd PROPERTIES TIMEOUT 120)
+    endif()
+
     add_executable(LyricVSTPresetBlendChecks Tests/PresetBlendChecks.cpp)
     target_include_directories(LyricVSTPresetBlendChecks PRIVATE
         ${AVCODEC_INCLUDE_DIRS} ${AVFORMAT_INCLUDE_DIRS} ${SWSCALE_INCLUDE_DIRS} ${AVUTIL_INCLUDE_DIRS})

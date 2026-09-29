@@ -8,6 +8,7 @@
 #include "AppProject.h"
 #include "AppUndo.h"
 #include "Edition.h"
+#include "Licence.h"
 #include "LyricLookAndFeel.h"
 
 #if JucePlugin_Build_Standalone
@@ -68,6 +69,8 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
+        if (auto* pluginEditor = getEditor(); pluginEditor != nullptr && pluginEditor->isAwaitingActivation())
+            return false;
         if (key == juce::KeyPress::spaceKey)
         {
             if (!host.hasAudio()) host.chooseAudioFile();
@@ -427,11 +430,14 @@ private:
 
     void showAboutBox()
     {
+        juce::String licence;
+        if (const auto installed = Licence::installed(); installed.has_value() && installed->owner().isNotEmpty())
+            licence = "\n\nLicensed to " + installed->owner() + ".";
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,
             juce::String(Edition::productName) + " " + JucePlugin_VersionString,
             juce::String("By Hainstorm.\n\n")
                 + (Edition::lyrics ? "Lyric videos, rendered from your song." : "Audio visualizer videos, rendered from your song.")
-                + "\n\nAlso available as a VST3 and Audio Unit plug-in.\nBuilt with JUCE and FFmpeg.");
+                + "\n\nAlso available as a VST3 and Audio Unit plug-in.\nBuilt with JUCE and FFmpeg." + licence);
     }
 
     LyricVSTAudioProcessorEditor* currentEditor() const

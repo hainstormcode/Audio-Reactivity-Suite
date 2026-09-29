@@ -18,6 +18,7 @@
 #include "RenderCost.h"
 #include "FrameFormats.h"
 #include "QuickStart.h"
+#include "ActivationPanel.h"
 #include <optional>
 
 class AudioMeterStrip final : public juce::Component, public juce::SettableTooltipClient
@@ -85,6 +86,8 @@ public:
 
     // The app: shows the export page (File > Export Video).
     void openExportPanel();
+    // Not activated yet: the activation panel covers the editor.
+    bool isAwaitingActivation() const { return activationPanel != nullptr; }
     // The app: drop a song anywhere on the window (or a project to open it).
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void fileDragEnter(const juce::StringArray& files, int x, int y) override;
@@ -95,6 +98,8 @@ private:
     LyricVSTAudioProcessor& processor;
     LyricLookAndFeel lookAndFeel;
     HoverHelp hoverHelp;
+    // Over everything until this copy is activated (Licence.h).
+    std::unique_ptr<ActivationPanel> activationPanel;
 
     // Top panel: CRT preview + lyrics input
     LyricLineEditorComponent lyricEditor;

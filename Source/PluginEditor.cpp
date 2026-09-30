@@ -607,7 +607,6 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     designTabButton.onClick = [this] { compactDesignPage = true; resized(); repaint(); };
 
     wireParameters();
-    exportPanel.onActivate = [this] { showActivation(); };
     resized();
     timeline.fitToEvents();
     timeline.selectEvent(lyricEditor.getSelectedRow());
@@ -1197,8 +1196,6 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
 void LyricVSTAudioProcessorEditor::resized()
 {
     auto bounds = getLocalBounds();
-    if (activationPanel != nullptr)
-        activationPanel->setBounds(bounds);
     if (presetOverlay != nullptr)
         presetOverlay->setBounds(bounds);
     if (colourPicker != nullptr)
@@ -1207,7 +1204,7 @@ void LyricVSTAudioProcessorEditor::resized()
         const auto [panel, clear] = colourPickerAreas();
         colourPicker->setPanelArea(panel, clear);
     }
-    hoverHelp.setVisible(!showExportPanel && presetOverlay == nullptr && activationPanel == nullptr);
+    hoverHelp.setVisible(!showExportPanel && presetOverlay == nullptr);
     const auto regions = makeEditorRegions(bounds, compactDesignPage);
     blendBar.setVisible(!previewFullscreen && !showExportPanel);
     blendBar.setBounds(14, toolbarHeight + 6, getWidth() - 28, blendBarHeight - 10);
@@ -1434,7 +1431,7 @@ void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
     const bool empty = Edition::lyrics && processor.getLyricManager().getEvents().empty();
     // Native preview surfaces must stay hidden for the entire overlay lifetime,
     // including timer refreshes and its deferred dismissal.
-    const bool unobstructed = !showExportPanel && presetOverlay == nullptr && activationPanel == nullptr;
+    const bool unobstructed = !showExportPanel && presetOverlay == nullptr;
     lyricPreview.setVisible(unobstructed && !empty);
     previewWelcome.setVisible(unobstructed && empty);
     safeArea.setVisible(unobstructed && !empty && showSafeAreas() && !showExportPanel);
@@ -1476,45 +1473,8 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
     }
 }
 
-void LyricVSTAudioProcessorEditor::showActivation()
-{
-    if (activationPanel != nullptr || Licence::isUnlocked()) return;
-    activationPanel = std::make_unique<ActivationPanel>();
-    activationPanel->setAlwaysOnTop(true); // Above overlays that come to the front later.
-    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
-    activationPanel->onClose = [safe]
-    {
-        // After the click that asked for it has finished with the panel's button.
-        juce::MessageManager::callAsync([safe]
-        {
-            if (safe == nullptr) return;
-            safe->activationPanel.reset();
-            safe->updatePreviewVisibility();
-            safe->resized();
-        });
-    };
-    addAndMakeVisible(*activationPanel);
-    updatePreviewVisibility();
-    resized();
-    activationPanel->grabKeyboardFocus();
-}
-
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
-    if (activationPanel != nullptr)
-    {
-        // Paused while activating (the processor keeps host undo going); it
-        // closes itself once a licence is installed, here or in another
-        // window or app of this product.
-        if (!Licence::isUnlocked()) return;
-        activationPanel.reset();
-        updatePreviewVisibility();
-        resized();
-        const auto licence = Licence::installed();
-        hoverHelp.showNotice(juce::String(Edition::productName) + " is activated"
-                             + (licence.has_value() && licence->owner().isNotEmpty() ? " for " + licence->owner() : juce::String())
-                             + ". Thank you!");
-    }
     processor.applyPendingContentEdit();
     updateTransportDisplay();
     if (const int layerVersion = processor.getLayerVersion(); layerVersion != lastLayerVersion)

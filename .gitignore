@@ -7,6 +7,3 @@ LyricVST_artefacts/
 build-windows/
 dist/
 build-mac/
-
-# The activation server's signing key and codes: secret, never committed.
-activation/server/data/

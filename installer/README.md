@@ -37,7 +37,7 @@ When testing an installer on your development Mac, remove the copies
 `~/Applications` first, or your DAW sees two of each.
 
 **Uninstalling on the Mac** (the .pkg format has no uninstaller): delete the
-three items above. Your presets, templates, projects and licence stay in
+three items above. Your presets, templates and projects stay in
 `~/Library/Hainstorm` and `~/Library/Application Support/Hainstorm`.
 
 ## Windows
@@ -62,7 +62,7 @@ installs:
   DAW looks.
 
 It is uninstalled from Settings > Apps like any program; uninstalling leaves
-presets, templates, projects, settings and the licence in `%APPDATA%\Hainstorm`.
+presets, templates, projects and settings in `%APPDATA%\Hainstorm`.
 Installing a newer version over an older one updates it in place (same
 components, same folder). The uninstall key in `installer.nsi`
 (`Hainstorm <product>`) must never change: it is how an update finds the

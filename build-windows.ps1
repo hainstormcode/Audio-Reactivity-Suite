@@ -75,11 +75,6 @@ cmake -S . -B $build -G "Visual Studio 17 2022" -A x64 `
     -DLYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF `
     "-DLYRICVST_FFMPEG_EXE=$ffmpegExe"
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
-if (Select-String -Path "$build\CMakeCache.txt" -Pattern "^LYRICVST_ACTIVATION_ACTIVE:INTERNAL=1" -Quiet) {
-    Write-Host "Activation: required (activation/config.json)"
-} else {
-    Write-Warning "Activation is OFF: anyone can use this build (see ACTIVATION.md before shipping it)"
-}
 cmake --build $build --config Release --target LyricVST_VST3 AudioLab_VST3 LyricVST_Standalone AudioLab_Standalone --parallel
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 

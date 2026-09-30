@@ -8,7 +8,6 @@
 #include "AppProject.h"
 #include "AppUndo.h"
 #include "Edition.h"
-#include "Licence.h"
 #include "LyricLookAndFeel.h"
 
 #if JucePlugin_Build_Standalone
@@ -29,8 +28,7 @@ enum CommandIds
     redoCommand,
     playPause,
     goToStart,
-    showAbout,
-    activateApp
+    showAbout
 };
 
 constexpr int recentFilesBaseId = 0x4000;
@@ -70,8 +68,6 @@ public:
 
     bool keyPressed(const juce::KeyPress& key) override
     {
-        if (auto* pluginEditor = getEditor(); pluginEditor != nullptr && pluginEditor->isAwaitingActivation())
-            return false;
         if (key == juce::KeyPress::spaceKey)
         {
             if (!host.hasAudio()) host.chooseAudioFile();
@@ -361,8 +357,7 @@ private:
             document.changed();
         // Menu items follow the song, playback and exports.
         const int menuState = session == nullptr ? 0
-            : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0)
-                | (Licence::isUnlocked() ? 16 : 0); // Help > Activate goes once activated.
+            : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0);
         if (menuState != lastMenuState)
         {
             lastMenuState = menuState;
@@ -452,14 +447,11 @@ private:
 
     void showAboutBox()
     {
-        juce::String licence;
-        if (const auto installed = Licence::installed(); installed.has_value() && installed->owner().isNotEmpty())
-            licence = "\n\nLicensed to " + installed->owner() + ".";
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,
             juce::String(Edition::productName) + " " + JucePlugin_VersionString,
             juce::String("By Hainstorm.\n\n")
                 + (Edition::lyrics ? "Lyric videos, rendered from your song." : "Audio visualizer videos, rendered from your song.")
-                + "\n\nAlso available as a VST3 and Audio Unit plug-in.\nBuilt with JUCE and FFmpeg." + licence);
+                + "\n\nAlso available as a VST3 and Audio Unit plug-in.\nBuilt with JUCE and FFmpeg.");
     }
 
     LyricVSTAudioProcessorEditor* currentEditor() const
@@ -510,7 +502,6 @@ private:
         }
         else if (index == 3)
         {
-            if (!Licence::isUnlocked()) menu.addCommandItem(&commandManager, activateApp);
             menu.addCommandItem(&commandManager, showAbout);
         }
         return menu;
@@ -526,7 +517,7 @@ private:
     {
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, exportVideo,
-                            audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout, activateApp });
+                            audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout });
     }
 
     void getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info) override
@@ -604,11 +595,6 @@ private:
             case showAbout:
                 info.setInfo(juce::String("About ") + Edition::productName, "Version and credits", "Help", 0);
                 break;
-            case activateApp:
-                info.setInfo(juce::String("Activate ") + Edition::productName + "...",
-                             "Remove the export watermark and unlock every export setting", "Help", 0);
-                info.setActive(!Licence::isUnlocked() && !isExporting());
-                break;
             default:
                 juce::JUCEApplication::getCommandInfo(id, info);
                 break;
@@ -644,7 +630,6 @@ private:
                 return true;
             case goToStart: if (session != nullptr) session->engine->setPlayPosition(0.0); return true;
             case showAbout: showAboutBox(); return true;
-            case activateApp: if (auto* editor = currentEditor()) editor->showActivation(); return true;
             default: return juce::JUCEApplication::perform(info);
         }
     }

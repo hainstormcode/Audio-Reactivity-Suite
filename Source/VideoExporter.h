@@ -36,8 +36,6 @@ public:
         // of a DAW bounce: the song's length is known, so progress is real.
         bool fromApp = false;
         double expectedSeconds = 0.0;
-        // Drawn across every frame when not empty (a demo export: DemoExport.h).
-        juce::String watermark;
     };
 
     enum class State
@@ -203,7 +201,6 @@ private:
     // Worker-thread scratch, reused for every chunk/frame of an export.
     std::vector<int16_t> pcmScratch;
     juce::Image frameImage;
-    juce::Image watermarkImage; // The watermark over a transparent frame, made once per export size.
     // Sample buffers handed back by the worker for the audio thread to reuse
     // (guarded by queueMutex), so offline blocks do not allocate.
     std::vector<std::vector<float>> spareSampleBuffers;

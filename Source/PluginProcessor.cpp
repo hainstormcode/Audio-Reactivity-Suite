@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "DemoExport.h"
 #include "LyricText.h"
 #include "PluginEditor.h"
 #include "StartupDefaults.h"
@@ -665,8 +664,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
 bool LyricVSTAudioProcessor::armDawExport(const VideoExporter::ExportSettings& settings,
                                          const LookParams& crtParams)
 {
-    // A copy that is not activated exports with the watermark and the default settings.
-    return exporter.armExport(DemoExport::limit(settings), lyricManager, crtParams, getSampleRate());
+    return exporter.armExport(settings, lyricManager, crtParams, getSampleRate());
 }
 
 LookParams LyricVSTAudioProcessor::getCurrentLook() const

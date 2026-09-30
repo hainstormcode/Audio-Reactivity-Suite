@@ -1,6 +1,5 @@
 #include "ExportPanel.h"
 #include "LyricLookAndFeel.h"
-#include "DemoExport.h"
 
 namespace
 {
@@ -246,13 +245,6 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
             onBack();
     };
 
-    addChildComponent(activateButton);
-    activateButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    activateButton.setColour(juce::TextButton::textColourOffId, LyricTheme::accent);
-    activateButton.setTooltip(juce::String("Activate ") + Edition::productName
-                              + " to export without the watermark, with every setting");
-    activateButton.onClick = [this] { if (onActivate) onActivate(); };
-
     addAndMakeVisible(armButton);
     armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
     armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
@@ -325,7 +317,6 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     customWidth.onTextChange = [this] { updateSettingsSummary(); };
     customHeight.onTextChange = [this] { updateSettingsSummary(); };
     resolutionBox.onChange();
-    updateDemo();
     startTimerHz(10);
 }
 
@@ -621,11 +612,6 @@ void ExportPanel::resized()
 
     auto footer = layout.footer;
     backButton.setBounds(footer.removeFromLeft(layout.compact ? 126 : 136));
-    if (activateButton.isVisible())
-    {
-        footer.removeFromLeft(8);
-        activateButton.setBounds(footer.removeFromLeft(layout.compact ? 104 : 116));
-    }
 
     const int armWidth = layout.compact ? 178 : 198;
     armButton.setBounds(footer.removeFromRight(armWidth));
@@ -749,7 +735,6 @@ void ExportPanel::visibilityChanged()
 
 void ExportPanel::timerCallback()
 {
-    if (DemoExport::isDemo() != demo) updateDemo();
     if (processorPtr != nullptr)
         updateStateDisplay(processorPtr->getExportProgress());
     if (!hardwareKnown && hardwareToggle.isVisible() && VideoExporter::hardwareProbeFinished())
@@ -761,8 +746,8 @@ void ExportPanel::updateHardwareStatus()
     hardwareKnown = true;
     const auto encoder = VideoExporter::findHardwareEncoder();
     const bool available = encoder.isNotEmpty();
-    hardwareToggle.setEnabled(available && !isExportActive() && !demo);
-    hardwareToggle.setToggleState(available && !demo, juce::dontSendNotification);
+    hardwareToggle.setEnabled(available && !isExportActive());
+    hardwareToggle.setToggleState(available, juce::dontSendNotification);
     hardwareStatus.setText(available ? "Encodes with " + VideoExporter::describeEncoder(encoder)
                                      : juce::String("No NVIDIA or AMD video encoder found: the CPU encodes"),
                            juce::dontSendNotification);
@@ -894,38 +879,16 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
 
 void ExportPanel::setControlsEnabled(bool enabled)
 {
-    // A demo keeps the default settings; where the video goes stays free.
-    const bool settingsFree = enabled && !demo;
-    resolutionBox.setEnabled(settingsFree);
-    customWidth.setEnabled(settingsFree);
-    customHeight.setEnabled(settingsFree);
-    fpsBox.setEnabled(settingsFree);
-    bitrateSlider.setEnabled(settingsFree);
-    formatBox.setEnabled(settingsFree);
+    resolutionBox.setEnabled(enabled);
+    customWidth.setEnabled(enabled);
+    customHeight.setEnabled(enabled);
+    fpsBox.setEnabled(enabled);
+    bitrateSlider.setEnabled(enabled);
+    formatBox.setEnabled(enabled);
     cpuSlider.setEnabled(enabled);
     outputPath.setEnabled(enabled);
     browseButton.setEnabled(enabled);
-    hardwareToggle.setEnabled(settingsFree && hardwareKnown && VideoExporter::findHardwareEncoder().isNotEmpty());
-}
-
-void ExportPanel::updateDemo()
-{
-    demo = DemoExport::isDemo();
-    if (demo)
-    {
-        // The defaults, which DemoExport::limit also enforces when the export starts.
-        resolutionBox.setSelectedId(2, juce::sendNotificationSync);
-        fpsBox.setSelectedId(2, juce::sendNotificationSync);
-        bitrateSlider.setValue(DemoExport::bitrate / 1000000.0, juce::sendNotificationSync);
-        formatBox.setSelectedId(1, juce::sendNotificationSync);
-        hardwareToggle.setToggleState(false, juce::dontSendNotification);
-    }
-    else if (hardwareKnown)
-        updateHardwareStatus();
-    activateButton.setVisible(demo);
-    setControlsEnabled(!isExportActive());
-    updateSettingsSummary();
-    resized();
+    hardwareToggle.setEnabled(enabled && hardwareKnown && VideoExporter::findHardwareEncoder().isNotEmpty());
 }
 
 VideoExporter::ExportSettings ExportPanel::collectSettings() const
@@ -1029,12 +992,6 @@ void ExportPanel::updateHint()
     juce::StringArray warnings;
     for (const auto& item : checklist)
         if (item.level == ChecklistItem::Level::warning) warnings.add(item.text);
-    if (demo)
-    {
-        qualityHint.setDefaultText("Demo: videos carry a \"" + DemoExport::watermarkText() + "\" watermark and export at "
-                                   "the default settings. Activate to remove it and unlock every setting.");
-        return;
-    }
     qualityHint.setDefaultText(makeExportLayout(getLocalBounds()).checklist.isEmpty() && !warnings.isEmpty()
                                    ? (app() ? "Before you export: " : "Before you bounce: ") + warnings.joinIntoString(". ")
                                    : "Higher resolution and frame rate take longer to render. Preview quality does not affect export.");

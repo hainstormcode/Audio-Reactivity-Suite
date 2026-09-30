@@ -161,11 +161,6 @@ BUILD="$WORK/build-$VARIANT"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS" \
       -DLYRICVST_FFMPEG_PREFIX="$UNIVERSAL" -DLYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF > /dev/null
-if grep -q "^LYRICVST_ACTIVATION_ACTIVE:INTERNAL=1" "$BUILD/CMakeCache.txt"; then
-    echo "Activation: required (activation/config.json)"
-else
-    echo "Activation: OFF: anyone can use this build (see ACTIVATION.md before shipping it)"
-fi
 cmake --build "$BUILD" --config Release -j"$JOBS" \
       --target LyricVST_VST3 LyricVST_AU LyricVST_Standalone AudioLab_VST3 AudioLab_AU AudioLab_Standalone
 

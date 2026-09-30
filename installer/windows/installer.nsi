@@ -93,7 +93,7 @@ VIAddVersionKey "LegalCopyright" "Hainstorm"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipFolderWithoutApp
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_TEXT "Setup has installed ${PRODUCT} on your computer.$\r$\n$\r$\nThe VST3 plug-in is in Common Files\VST3: if your DAW does not list it yet, rescan plug-ins or restart the DAW.$\r$\n$\r$\nUntil you activate it with the code from your purchase (Activate... on the export page), videos export with a watermark."
+!define MUI_FINISHPAGE_TEXT "Setup has installed ${PRODUCT} on your computer.$\r$\n$\r$\nThe VST3 plug-in is in Common Files\VST3: if your DAW does not list it yet, rescan plug-ins or restart the DAW."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open ${PRODUCT}"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenApp

@@ -188,7 +188,7 @@ int main()
         const auto gpu = exportSong(*processor, *engine, gpuVideo, true);
         info = probe(gpuVideo);
         require(info.video && info.audio && std::abs(info.seconds - 3.0) < 0.15, "the GPU export has the whole song too");
-require(VideoExporter::findHardwareEncoder() == "h264_videotoolbox" && gpu.encoder.contains("GPU"),
+        require(VideoExporter::findHardwareEncoder() == "h264_videotoolbox" && gpu.encoder.contains("GPU"),
                 "hardware acceleration encodes on the GPU: " + gpu.encoder);
         juce::String refused;
         engine->removeAudio();

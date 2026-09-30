@@ -3,6 +3,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "LyricTextEditor.h"
 #include <cmath>
+#include <map>
 
 // Shared design tokens for every editor surface. Centralizing these keeps the
 // native UI cohesive as new controls and states are added.
@@ -52,7 +53,14 @@ class LyricLookAndFeel final : public juce::LookAndFeel_V4
 public:
     LyricLookAndFeel()
     {
+       #if JUCE_WINDOWS
+        // Opaque, and no drop-shadow windows (getMenuWindowFlags): on Windows a
+        // translucent menu is a layered window with four blurred shadow windows
+        // built on every open, which made menus open about half a second late.
+        setColour(juce::PopupMenu::backgroundColourId, LyricTheme::panel);
+       #else
         setColour(juce::PopupMenu::backgroundColourId, LyricTheme::panel.withAlpha(0.99f)); // Non-opaque: rounded corners.
+       #endif
         setColour(juce::PopupMenu::textColourId, LyricTheme::text);
         setColour(juce::PopupMenu::headerTextColourId, LyricTheme::muted);
         setColour(juce::PopupMenu::highlightedBackgroundColourId, LyricTheme::accent.withAlpha(0.24f));
@@ -127,13 +135,24 @@ public:
     // same panel/border/accent language rather than JUCE's stock grey.
     int getPopupMenuBorderSize() override { return 5; }
 
+   #if JUCE_WINDOWS
+    int getMenuWindowFlags() override { return 0; }
+   #endif
+
     void drawPopupMenuBackground(juce::Graphics& g, int width, int height) override
     {
         auto bounds = juce::Rectangle<float>(0.0f, 0.0f, (float)width, (float)height);
+       #if JUCE_WINDOWS
+        // An opaque window: every pixel is painted, corners included.
+        g.fillAll(LyricTheme::panel);
+        g.setColour(LyricTheme::border);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 3.0f, 1.0f);
+       #else
         g.setColour(LyricTheme::panel);
         g.fillRoundedRectangle(bounds, 8.0f);
         g.setColour(LyricTheme::border);
         g.drawRoundedRectangle(bounds.reduced(0.5f), 8.0f, 1.0f);
+       #endif
     }
 
     void getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator, int,
@@ -141,7 +160,14 @@ public:
     {
         if (isSeparator) { idealWidth = 40; idealHeight = 11; return; }
         idealHeight = 28;
+        // Measured once per text: a long list (the looks) is sized again on every open.
+        if (const auto known = popupTextWidths.find(text); known != popupTextWidths.end())
+        {
+            idealWidth = known->second;
+            return;
+        }
         idealWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(getPopupMenuFont(), text)) + 62;
+        if (popupTextWidths.size() < 2000) popupTextWidths.emplace(text, idealWidth);
     }
 
     void drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int>& area,
@@ -347,4 +373,7 @@ public:
         g.setColour(LyricTheme::subtle.withAlpha(isMouseDown ? 0.9f : isMouseOver ? 0.72f : 0.48f));
         g.fillRoundedRectangle(thumb, juce::jmin(3.0f, isVertical ? thumb.getWidth() : thumb.getHeight()));
     }
+
+private:
+    std::map<juce::String, int> popupTextWidths; // Popup item text -> its ideal width.
 };

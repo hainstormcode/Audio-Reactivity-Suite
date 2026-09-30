@@ -453,13 +453,13 @@ private:
     void selectionMenu(size_t clicked)
     {
         const auto bank = processor.getBlendBank();
-        const auto available = presets.getPresets();
+        const auto available = std::make_shared<const std::vector<VisualPreset>>(presets.getPresets());
         const std::vector<int> chosen(selection.begin(), selection.end());
         const int count = (int)chosen.size();
         juce::PopupMenu menu, factory, user;
         menu.setLookAndFeel(&getLookAndFeel());
-        for (size_t i = 0; i < available.size(); ++i)
-            (available[i].isFactory ? factory : user).addItem(100 + (int)i, available[i].name);
+        for (size_t i = 0; i < available->size(); ++i)
+            ((*available)[i].isFactory ? factory : user).addItem(100 + (int)i, (*available)[i].name);
         menu.addSectionHeader(juce::String(count) + " snapshots");
         menu.addItem(4, "Vary each a little");
         menu.addSeparator();
@@ -477,8 +477,8 @@ private:
                 if (choice == 2) { safe->confirmRemoveSelection(chosen); return; }
                 auto& processor = safe->processor;
                 auto edited = *processor.getBlendBank();
-                const VisualPreset* preset = choice >= 100 && (size_t)(choice - 100) < available.size()
-                                               ? &available[(size_t)(choice - 100)] : nullptr;
+                const VisualPreset* preset = choice >= 100 && (size_t)(choice - 100) < available->size()
+                                               ? &(*available)[(size_t)(choice - 100)] : nullptr;
                 if (choice != 4 && preset == nullptr) return;
                 bool enteredChanged = false;
                 for (const int index : chosen)
@@ -533,11 +533,11 @@ private:
     void slotMenu(size_t index)
     {
         const auto bank = processor.getBlendBank();
-        const auto available = presets.getPresets();
+        const auto available = std::make_shared<const std::vector<VisualPreset>>(presets.getPresets());
         juce::PopupMenu menu, factory, user;
         menu.setLookAndFeel(&getLookAndFeel());
-        for (size_t i = 0; i < available.size(); ++i)
-            (available[i].isFactory ? factory : user).addItem(100 + (int)i, available[i].name);
+        for (size_t i = 0; i < available->size(); ++i)
+            ((*available)[i].isFactory ? factory : user).addItem(100 + (int)i, (*available)[i].name);
         menu.addSectionHeader("Snapshot " + juce::String((int)index + 1));
         menu.addItem(3, "Duplicate", bank->slots.size() < PresetBlendBank::maximumSlots);
         menu.addItem(4, "Vary a little");
@@ -583,9 +583,9 @@ private:
                     slot.look = varied(lookOf(index));
                     if (safe->onNotice) safe->onNotice("Varied snapshot " + juce::String((int)index + 1) + " a little");
                 }
-                else if (choice >= 100 && (size_t)(choice - 100) < available.size())
+                else if (choice >= 100 && (size_t)(choice - 100) < available->size())
                 {
-                    const auto& preset = available[(size_t)(choice - 100)];
+                    const auto& preset = (*available)[(size_t)(choice - 100)];
                     slot.name = preset.name;
                     slot.look = PresetBlend::fromPreset(preset, entered ? processor.getRawLook().fontChoice
                                                                         : slot.look.fontChoice);

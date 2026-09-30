@@ -227,8 +227,33 @@ int main()
                 return sum / 3600.0f;
             };
             const float usual = middle(dim);
-            require(middle(render(off, audio)) < usual - 0.1f && middle(render(shining, audio)) > usual + 0.1f,
-                    "Glow sets how brightly the sun's centre shines");
+            const float offMiddle = middle(render(off, audio));
+            require(offMiddle < usual - 0.04f && middle(render(shining, audio)) > usual + 0.1f,
+                    "Glow sets how brightly the sun shines");
+            require(offMiddle > 0.1f, "the sun is still there at Glow 0%: a dimmer disc, not nothing");
+
+            // The moon: Glow sets how brightly it shines, and its halo leaves the
+            // middle alone (no bloom at the centre, which shines through the shadow).
+            auto moonFaint = faint;
+            moonFaint.effects.luStyle = 1.0f;
+            auto moonOff = moonFaint, moonBright = moonFaint, moonHalo = moonFaint;
+            moonOff.effects.luGlow = 0.0f;
+            moonBright.effects.luGlow = 1.0f;
+            moonHalo.effects.luEdge = 1.0f;
+            const auto total = [&](const juce::Image& image)
+            {
+                float sum = 0.0f;
+                for (int y = 0; y < 180; ++y)
+                    for (int x = 0; x < 320; ++x) sum += brightness(image, x, y);
+                return sum;
+            };
+            const auto moonUsual = render(moonFaint, audio);
+            require(total(render(moonOff, audio)) < total(moonUsual) * 0.85f
+                        && total(render(moonBright, audio)) > total(moonUsual) * 1.1f,
+                    "Glow sets how brightly the moon shines");
+            // The moon's centre is covered by its shadow: a halo must not light it up.
+            require(std::abs(brightness(render(moonHalo, audio), 160, 90) - brightness(moonUsual, 160, 90)) < 0.08f,
+                    "the moon's halo adds no bloom at its centre");
         }
 
         // The editor: no script, timeline, timing or welcome; the preview and Design.

@@ -538,12 +538,17 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     const float radius = full * momentary;
     if (sun > 0.001f)
     {
-        // The sun's light fills the disc (momentary loudness); Glow sets
-        // how brightly it shines (50% is the usual light).
-        if (e.luGlow > 0.001f)
+        // The sun's light fills the disc (momentary loudness); Glow sets how
+        // brightly it shines and how soft it is: 50% is the usual light, 100%
+        // twice as much; towards 0% it becomes a dimmer, crisp disc. The sun
+        // never disappears.
+        if (radius > 1.0f)
         {
-            juce::ColourGradient light(colour(sun * 1.1f * e.luGlow), centre.x, centre.y,
-                                       colour(0.0f), centre.x + radius, centre.y, true);
+            const float soft = juce::jmin(1.0f, 2.0f * e.luGlow);
+            const float centreLight = e.luGlow <= 0.5f ? 0.2f + 0.7f * e.luGlow : 0.55f + 1.1f * (e.luGlow - 0.5f);
+            const float edgeLight = 0.2f * (1.0f - soft);
+            juce::ColourGradient light(colour(sun * centreLight), centre.x, centre.y,
+                                       colour(sun * edgeLight), centre.x + radius, centre.y, true);
             g.setGradientFill(light);
             g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
         }
@@ -596,11 +601,19 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
         const float haloReach = radius * (1.0f + 0.9f * glowScale);
         if (halo > 0.001f)
         {
-            juce::ColourGradient glow(colour(halo), centre.x, centre.y, colour(0.0f), centre.x + haloReach, centre.y, true);
+            // The halo is light around the moon's edge: nothing at the centre (a
+            // peak there would shine through the shadow as a bloom), strongest
+            // at the rim, fading out to its reach.
+            juce::ColourGradient glow(colour(0.0f), centre.x, centre.y, colour(0.0f), centre.x + haloReach, centre.y, true);
+            glow.addColour(juce::jmin(0.98f, radius * 0.75f / haloReach), colour(0.0f));
+            glow.addColour(juce::jmin(0.99f, radius / haloReach), colour(halo));
             g.setGradientFill(glow);
             g.fillEllipse(juce::Rectangle<float>(haloReach * 2.0f, haloReach * 2.0f).withCentre(centre));
         }
-        g.setColour(colour(moon * 0.12f));
+        // Glow sets how brightly the moon shines: 50% is the usual light, 100%
+        // nearly twice as much, 0% a faint moon.
+        const float shine = e.luGlow <= 0.5f ? 0.35f + 1.3f * e.luGlow : 1.0f + 1.6f * (e.luGlow - 0.5f);
+        g.setColour(colour(moon * 0.12f * shine));
         g.fillEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(centre));
         const juce::Point<float> towards { 0.8f, 0.6f };
         const float offset = radius * 0.62f;
@@ -624,8 +637,8 @@ void drawLoudness(juce::Graphics& g, float w, float h, const CreativeEffects& e,
             crescent.lineTo(shadowCentre + juce::Point<float>(std::cos(a), std::sin(a)) * radius);
         }
         crescent.closeSubPath();
-        juce::ColourGradient body(colour(moon * 0.95f), centre.x - radius * 0.6f, centre.y - radius * 0.5f,
-                                  colour(moon * 0.55f), centre.x + radius * 0.3f, centre.y + radius * 0.4f, false);
+        juce::ColourGradient body(colour(juce::jmin(1.0f, moon * 0.95f * shine)), centre.x - radius * 0.6f, centre.y - radius * 0.5f,
+                                  colour(juce::jmin(1.0f, moon * 0.55f * shine)), centre.x + radius * 0.3f, centre.y + radius * 0.4f, false);
         g.setGradientFill(body);
         g.fillPath(crescent);
         {

@@ -319,7 +319,7 @@ int main()
                 auto* bar = find<PresetBlendBar>(editor);
                 auto* blendSlider = find<juce::Slider>(editor, [](juce::Slider& s) { return s.getTitle() == "Blend"; });
                 require(bar != nullptr && blendSlider != nullptr && processor->getBlendBank()->slots.size() >= 2, "the Blend bar is shown");
-                auto* note = find<juce::Label>(*bar, [](juce::Label& l) { return l.getText().contains("commanded by the blend lane"); });
+                auto* note = find<juce::Label>(*bar, [](juce::Label& l) { return l.getText() == "Blend Automation Active"; });
                 require(note != nullptr, "the bar has its note about the Blend lane");
                 auto& manager = processor->getLyricManager();
                 manager.setBlendLane({});
@@ -328,7 +328,7 @@ int main()
                 manager.setBlendLane({ { 0.0, 0.0 }, { 2.0, 1.0 } });
                 bar->refresh();
                 require(!blendSlider->isEnabled() && note->isVisible()
-                            && note->getText().contains("unless the blend lane automation is cleared"),
+                            && note->getText() == "Blend Automation Active",
                         "lane points command Blend: the slider is greyed out, with the note");
                 manager.setBlendLane({});
                 bar->refresh();

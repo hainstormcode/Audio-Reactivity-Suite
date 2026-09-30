@@ -271,7 +271,7 @@ private:
 
     void timerCallback() override { sync(); }
 
-    static inline const juce::String commandedText { "Blend is commanded by the blend lane unless the blend lane automation is cleared" };
+    static inline const juce::String commandedText { "Blend Automation Active" };
 
     // Greyed out and following the lane while the lane commands Blend.
     void updateCommanded()

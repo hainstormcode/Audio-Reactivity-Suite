@@ -105,7 +105,7 @@ void LyricPreview::renderThreadEntry()
         if (previewThreads < 1) previewThreads = 1;
 
         const double renderStart = juce::Time::getMillisecondCounterHiRes();
-        juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
+        juce::Image smallImg(juce::Image::ARGB, sw, sh, true, juce::SoftwareImageType());
         RenderCost cost;
         {
             RenderCost::sink() = &cost;

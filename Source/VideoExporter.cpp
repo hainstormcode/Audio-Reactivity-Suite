@@ -895,7 +895,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     }
 
     if (frameImage.getWidth() != width || frameImage.getHeight() != height)
-        frameImage = juce::Image(juce::Image::ARGB, width, height, true);
+        frameImage = juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
     else
         frameImage.clear(frameImage.getBounds());
     {

@@ -51,11 +51,11 @@ CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const LookPara
     {
         const auto& word = words[i];
         const auto& glyph = *word.glyph;
-        juce::Image mask(juce::Image::ARGB, glyph.width, 700, true), scrapMask;
+        juce::Image mask(juce::Image::ARGB, glyph.width, 700, true, juce::SoftwareImageType()), scrapMask;
         std::optional<juce::Graphics> scrapGraphics;
         if (withScraps)
         {
-            scrapMask = juce::Image(juce::Image::ARGB, glyph.width, 700, true);
+            scrapMask = juce::Image(juce::Image::ARGB, glyph.width, 700, true, juce::SoftwareImageType());
             scrapGraphics.emplace(scrapMask);
             scrapGraphics->fillAll(juce::Colours::black);
         }

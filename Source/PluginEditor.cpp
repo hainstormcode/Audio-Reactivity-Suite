@@ -1033,7 +1033,7 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                     lyric = editor->processor.getLyricManager().getEvents().front().text;
                 if (lyric.isEmpty()) lyric = "Words in motion";
             }
-            previewImage = juce::Image(juce::Image::RGB, 640, 360, true);
+            previewImage = juce::Image(juce::Image::RGB, 640, 360, true, juce::SoftwareImageType());
             juce::Graphics previewGraphics(previewImage);
             LyricRenderContext context;
             context.audio = AudioVisual::demoFrame();

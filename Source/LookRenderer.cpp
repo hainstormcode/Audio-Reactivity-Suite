@@ -274,7 +274,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
 {
     if (needShadow)
     {
-        juce::Image shadowImg(juce::Image::ARGB, width, height, true);
+        juce::Image shadowImg(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
         {
             juce::Graphics sg(shadowImg);
             sg.fillAll(juce::Colours::black);
@@ -343,7 +343,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
     juce::Image textImg;
     if ((posedText && posedLayout) || styledLetters || visualize)
     {
-        textImg = juce::Image(juce::Image::ARGB, width, height, true);
+        textImg = juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
         juce::Graphics tg(textImg);
         tg.fillAll(juce::Colours::black);
         const float textAlpha = juce::jmax(0.1f, params.textBrightness);
@@ -352,7 +352,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         // glow, so a glow push never swallows the lyric.
         if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::tube))
         {
-            juce::Image vizImg(juce::Image::ARGB, width, height, true);
+            juce::Image vizImg(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
             juce::Graphics vg(vizImg);
             vg.fillAll(juce::Colours::black);
             AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha, t, AudioVisual::Layer::tube);
@@ -361,7 +361,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         }
         if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::overlay))
         {
-            juce::Image overlayImg(juce::Image::ARGB, width, height, true);
+            juce::Image overlayImg(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
             juce::Graphics og(overlayImg);
             og.fillAll(juce::Colours::black);
             AudioVisual::draw(og, width, height, params.effects, *context.audio, 1.0f, t, AudioVisual::Layer::overlay);
@@ -380,7 +380,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         std::optional<juce::Graphics> unlit;
         if (growth != nullptr || paperLetters)
         {
-            unlitImg = juce::Image(juce::Image::ARGB, width, height, true);
+            unlitImg = juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
             unlit.emplace(*unlitImg);
             unlit->fillAll(juce::Colours::black);
         }
@@ -406,7 +406,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
                 drawVines(*unlit);
                 if (params.glow > 0.01f)
                 {
-                    juce::Image vineImg(juce::Image::ARGB, width, height, true);
+                    juce::Image vineImg(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
                     {
                         juce::Graphics vg(vineImg);
                         vg.fillAll(juce::Colours::black);
@@ -516,7 +516,7 @@ void LookFrame::buildMaterials()
         if (LetterStyle::reshapes(params, context) || inkPosed)
         {
             const int referenceWidth = WatercolorFrame::referenceWidth(width, height);
-            styledMask = juce::Image(juce::Image::ARGB, referenceWidth, 700, true);
+            styledMask = juce::Image(juce::Image::ARGB, referenceWidth, 700, true, juce::SoftwareImageType());
             juce::Graphics mg(*styledMask);
             mg.fillAll(juce::Colours::black);
             if (inkPosed)
@@ -545,7 +545,7 @@ void LookFrame::buildMaterials()
     };
     const auto layer = [&](const std::function<void(juce::Graphics&)>& draw, FloatRgb& out)
     {
-        juce::Image image(juce::Image::ARGB, width, height, true);
+        juce::Image image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
         juce::Graphics lg(image);
         lg.fillAll(juce::Colours::black);
         draw(lg);
@@ -561,7 +561,7 @@ void LookFrame::buildMaterials()
     {
         // Vines grow from wherever each material places the letters.
         const float fontHeight = params.textSize * ((float)height / 700.0f);
-        juce::Image scratch(juce::Image::ARGB, 1, 1, true);
+        juce::Image scratch(juce::Image::ARGB, 1, 1, true, juce::SoftwareImageType());
         juce::Graphics sg(scratch);
         if (ink)
         {
@@ -1238,7 +1238,7 @@ juce::Image LookFrame::shade() const
 {
     const auto& effects = params.effects;
     const auto& pal = *palette;
-    juce::Image outputImg(juce::Image::ARGB, width, height, true);
+    juce::Image outputImg(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
     juce::Image::BitmapData outBitmap(outputImg, juce::Image::BitmapData::writeOnly);
     const auto letterboxPixel = pal.backgroundColour().getPixelARGB();
     const float materialWeight = juce::jmax(ink ? effects.inkAmount : 0.0f, cutPaper ? effects.cutAmount : 0.0f);

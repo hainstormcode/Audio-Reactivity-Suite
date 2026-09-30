@@ -47,7 +47,7 @@ void crtChannel(juce::Graphics& g, const juce::Image& first, const juce::Image& 
     const float barChance = 0.34f * envelope * std::sqrt(envelope);
     const juce::Image::BitmapData firstPixels(first, juce::Image::BitmapData::readOnly);
     const juce::Image::BitmapData secondPixels(second, juce::Image::BitmapData::readOnly);
-    juce::Image channel(juce::Image::ARGB, width, height, true);
+    juce::Image channel(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
     juce::Image::BitmapData pixels(channel, juce::Image::BitmapData::writeOnly);
     // Every row depends only on its y, x and the tick: rows run in parallel.
     runRowsParallel([&](int y)
@@ -98,7 +98,7 @@ void tapeTear(juce::Graphics& g, const juce::Image& first, const juce::Image& se
         edges.push_back(edges.back() + 6 + (int)(unit(k * 31U + 7U) * 46.0f));
     const juce::Image::BitmapData firstPixels(first, juce::Image::BitmapData::readOnly);
     const juce::Image::BitmapData secondPixels(second, juce::Image::BitmapData::readOnly);
-    juce::Image torn(juce::Image::ARGB, width, height, true);
+    juce::Image torn(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
     juce::Image::BitmapData pixels(torn, juce::Image::BitmapData::writeOnly);
     runRowsParallel([&](int y)
     {

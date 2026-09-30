@@ -59,7 +59,7 @@ juce::Font createFont(const LookParams& params, float fontSize)
 juce::Image renderToImage(const juce::String& text, int width, int height,
                                              const LookParams& params)
 {
-    juce::Image img(juce::Image::ARGB, width, height, true);
+    juce::Image img(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
     juce::Graphics g(img);
     g.fillAll(juce::Colours::black);
     drawPlain(g, text, width, height, params);

@@ -93,7 +93,9 @@ foreach ($product in "LyricVST", "AudioLab") {
     Copy-Item $bundle.FullName "$dist\VST3" -Recurse
     Write-Host "Built: $dist\VST3\$($bundle.Name)"
 
-    $app = Get-ChildItem "$build\$($product)_artefacts\Release\Standalone" -Filter "*.exe" -File | Select-Object -First 1
+    # The app, not the ffmpeg.exe the build copies beside it (which sorts before "lyricVST.exe").
+    $app = Get-ChildItem "$build\$($product)_artefacts\Release\Standalone" -Filter "*.exe" -File |
+        Where-Object { $_.Name -ne "ffmpeg.exe" } | Select-Object -First 1
     if (-not $app) { throw "The $product app was not produced" }
     $appFolder = "$dist\$($app.BaseName)"
     Remove-Item $appFolder -Recurse -Force -ErrorAction SilentlyContinue

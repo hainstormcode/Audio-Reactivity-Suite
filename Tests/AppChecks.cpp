@@ -188,7 +188,7 @@ int main()
         const auto gpu = exportSong(*processor, *engine, gpuVideo, true);
         info = probe(gpuVideo);
         require(info.video && info.audio && std::abs(info.seconds - 3.0) < 0.15, "the GPU export has the whole song too");
-        require(VideoExporter::findHardwareEncoder() == "h264_videotoolbox" && gpu.encoder.contains("GPU"),
+require(VideoExporter::findHardwareEncoder() == "h264_videotoolbox" && gpu.encoder.contains("GPU"),
                 "hardware acceleration encodes on the GPU: " + gpu.encoder);
         juce::String refused;
         engine->removeAudio();
@@ -439,6 +439,49 @@ int main()
             notAProject.replaceWithText("junk");
             require(!AppProject::readAsTemplate(notAProject, error).isValid() && error.isNotEmpty(),
                     "anything but a project is refused, with a reason");
+        }
+
+        // Cancel export: the button appears while rendering and stops it.
+        {
+            const auto longSong = writeSong(scratch.getChildFile("long.wav"), 40.0);
+            require(engine->loadAudioFile(longSong), "a long song loads");
+            const auto cancelled = scratch.getChildFile("cancelled.mp4");
+            LyricVSTAudioProcessorEditor editor(*processor);
+            editor.setSize(1400, 900);
+            editor.setVisible(true);
+            editor.openExportPanel();
+            VideoExporter::ExportSettings settings;
+            settings.width = 640;
+            settings.height = 360;
+            settings.fps = 30;
+            settings.bitrate = 2000000;
+            settings.renderThreads = 1;
+            settings.outputPath = cancelled.getFullPathName();
+            juce::String error;
+            require(engine->startExport(settings, processor->getCurrentLook(), error), "a long export starts: " + error);
+            auto* page = find<ExportPanel>(editor);
+            require(page != nullptr, "the export page exists");
+            juce::Component* cancelButton = nullptr;
+            for (int i = 0; i < 300 && cancelButton == nullptr; ++i)
+            {
+                juce::Thread::sleep(20);
+                page->refresh();
+                if (processor->getExportProgress().state == VideoExporter::State::capturing)
+                    cancelButton = find<juce::TextButton>(editor, [](juce::TextButton& b)
+                                                          { return b.getButtonText() == "Cancel export" && b.isVisible(); });
+            }
+            require(cancelButton != nullptr, "Cancel export is offered while rendering");
+            static_cast<juce::TextButton*>(cancelButton)->onClick();
+            for (int i = 0; i < 500 && engine->isRenderingExport(); ++i)
+                juce::Thread::sleep(20);
+            engine->waitForExport();
+            require(!engine->isRenderingExport() && !processor->isExporting(), "cancelling stops the export");
+            require(processor->getExportProgress().state == VideoExporter::State::idle && !cancelled.existsAsFile(),
+                    "and leaves no unfinished video");
+            page->refresh();
+            auto* again = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Export" && b.isVisible(); });
+            require(again != nullptr, "the page is ready to export again");
+            require(engine->loadAudioFile(song2), "the short song loads again");
         }
 
         engine->release();

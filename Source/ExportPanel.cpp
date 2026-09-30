@@ -261,7 +261,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         if (processorPtr != nullptr && processorPtr->isExporting())
         {
             processorPtr->requestExportCancel();
-            stateDetailLabel.setText("Stopping safely...", juce::dontSendNotification);
+            stateDetailLabel.setText(app() ? "Cancelling..." : "Stopping safely...", juce::dontSendNotification);
         }
         else
         {
@@ -776,12 +776,19 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
                      || progress.state == VideoExporter::State::finalizing;
     setControlsEnabled(!active);
 
-    // No cancel button while the export runs (rendering or finishing); an
-    // export that is only armed can still be disarmed.
+    // In a DAW there is no cancel while the bounce runs (rendering or
+    // finishing), only disarming beforehand; the app renders by itself, so
+    // it can always be cancelled.
     const bool running = progress.state == VideoExporter::State::capturing
                       || progress.state == VideoExporter::State::finalizing;
-    armButton.setVisible(!running);
-    if (progress.state == VideoExporter::State::armed)
+    armButton.setVisible(!running || app());
+    if (app() && (running || progress.state == VideoExporter::State::armed))
+    {
+        armButton.setButtonText("Cancel export");
+        armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::danger);
+        armButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+    }
+    else if (progress.state == VideoExporter::State::armed)
     {
         armButton.setButtonText("Disarm export");
         armButton.setColour(juce::TextButton::buttonColourId, LyricTheme::danger);
@@ -861,7 +868,9 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
                        ? progress.errorText : "The export could not be completed.";
             break;
         case VideoExporter::State::idle:
-            if (progress.statusText.isNotEmpty() && progress.statusText != "Ready")
+            if (app() && progress.statusText == "Export disarmed")
+                detail = "Export cancelled. The unfinished video was deleted.";
+            else if (progress.statusText.isNotEmpty() && progress.statusText != "Ready")
                 detail = progress.statusText;
             break;
     }

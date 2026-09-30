@@ -49,6 +49,8 @@ public:
     void updateLook(const LookParams& params);
     void setProcessor(LyricVSTAudioProcessor* processor);
     bool isExportActive() const;
+    // Brings the page up to date with the export now (its timer does this ten times a second).
+    void refresh() { timerCallback(); }
 
     std::function<void()> onBack;
     // Demo (not activated): the Activate button asks the editor for the activation screen.

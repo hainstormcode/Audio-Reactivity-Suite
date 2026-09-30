@@ -23,11 +23,21 @@ public:
         slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
         slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
-        slider.setTooltip(AppMode::pick("Automate Blend in your DAW to travel through the snapshots from left to right. ",
-                                        "Blend travels through the snapshots from left to right; draw it over the song in the timeline's Blend lane. ")
-                          + "The small circles below mark each snapshot: click one to set Blend exactly there. Snapshot nodes choose how each pair transitions. Click a snapshot to edit it in Design.");
+        normalTooltip = AppMode::pick("Automate Blend in your DAW to travel through the snapshots from left to right. ",
+                                      "Blend travels through the snapshots from left to right; draw it over the song in the timeline's Blend lane. ")
+                        + "The small circles below mark each snapshot: click one to set Blend exactly there. Snapshot nodes choose how each pair transitions. Click a snapshot to edit it in Design.";
+        slider.setTooltip(normalTooltip);
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             processor.getAPVTS(), "preset_blend", slider);
+        // The app: once the timeline's Blend lane has points it commands Blend
+        // (the slider follows it, greyed out) until the lane is cleared.
+        addChildComponent(commandedNote);
+        commandedNote.setText(commandedText, juce::dontSendNotification);
+        commandedNote.setFont(juce::FontOptions(9.0f));
+        commandedNote.setColour(juce::Label::textColourId, LyricTheme::muted);
+        commandedNote.setJustificationType(juce::Justification::topLeft);
+        commandedNote.setBorderSize({ 0, 0, 0, 0 });
+        commandedNote.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(marks);
         marks.slider = &slider;
         marks.onPick = [this](int index, int count)
@@ -59,6 +69,9 @@ public:
         sync();
         startTimerHz(15);
     }
+
+    // Brings the bar up to date now (its timer does this 15 times a second).
+    void refresh() { sync(); }
 
     std::function<void(bool)> onSlotWarning;
     // Hovering a transition node previews it (-1: none).
@@ -96,10 +109,13 @@ public:
     void resized() override
     {
         auto bounds = getLocalBounds();
-        label.setBounds(bounds.removeFromLeft(46).withHeight(32));
+        const int labelWidth = 46;
+        label.setBounds(bounds.removeFromLeft(labelWidth).withHeight(commanded ? 20 : 32));
         const auto sliderArea = bounds.removeFromLeft(getWidth() < 1000 ? 140 : 180);
-        slider.setBounds(sliderArea.withHeight(26));
+        slider.setBounds(sliderArea.withHeight(commanded ? 20 : 26));
         marks.setBounds(sliderArea.withTrimmedTop(24).withHeight(juce::jmax(12, sliderArea.getHeight() - 24)));
+        // Under the label and the slider, in small text.
+        commandedNote.setBounds(0, 18, labelWidth + sliderArea.getWidth(), juce::jmax(0, getHeight() - 18));
         bounds.removeFromLeft(18);
         viewport.setBounds(bounds);
         // The + button follows the rightmost snapshot and scrolls with it.
@@ -254,8 +270,30 @@ private:
     };
 
     void timerCallback() override { sync(); }
+
+    static inline const juce::String commandedText { "Blend is commanded by the blend lane unless the blend lane automation is cleared" };
+
+    // Greyed out and following the lane while the lane commands Blend.
+    void updateCommanded()
+    {
+        const bool now = AppMode::isStandalone() && !processor.getLyricManager().getBlendLane().empty();
+        if (now != commanded)
+        {
+            commanded = now;
+            slider.setEnabled(!now);
+            marks.setVisible(!now);
+            commandedNote.setVisible(now);
+            slider.setTooltip(now ? commandedText + ". Clear the lane (right-click it) to move Blend by hand again." : normalTooltip);
+            if (!now) slider.setValue(processor.getAPVTS().getRawParameterValue("preset_blend")->load(), juce::dontSendNotification);
+            resized();
+        }
+        // The slider shows where the lane puts Blend at the playhead.
+        if (commanded) slider.setValue(processor.getEffectiveBlend(), juce::dontSendNotification);
+    }
+
     void sync()
     {
+        updateCommanded();
         const auto bank = processor.getBlendBank();
         // Only transition changes (e.g. dragging a transition's amount in its
         // menu): update the nodes in place, keeping the menu's target alive.
@@ -321,8 +359,7 @@ private:
             if (onSlotWarning) onSlotWarning(bank->slots.size() >= 6);
             resized();
         }
-        const float position = processor.getAPVTS().getRawParameterValue("preset_blend")->load()
-                               * (float)(buttons.size() - 1);
+        const float position = processor.getEffectiveBlend() * (float)(buttons.size() - 1);
         const int home = processor.getHomeSnapshot();
         for (size_t i = 0; i < buttons.size(); ++i)
         {
@@ -639,8 +676,10 @@ private:
 
     LyricVSTAudioProcessor& processor;
     PresetManager& presets;
-    juce::Label label;
+    juce::Label label, commandedNote;
     juce::Slider slider;
+    juce::String normalTooltip;
+    bool commanded = false;
     SnapshotMarks marks;
     juce::Component strip;
     juce::Viewport viewport;

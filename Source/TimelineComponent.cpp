@@ -366,11 +366,6 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
     }
     if (getBlendLaneArea().contains(position))
     {
-        if (!lyricManager.isFollowingBlendLane())
-        {
-            if (onNotice) onNotice("Blend follows your DAW here. Right-click the lane > Follow this lane to draw Blend in lyricVST");
-            return;
-        }
         int key = keyAt(position);
         lyricManager.beginEdit();
         if (key < 0)
@@ -378,7 +373,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
             auto keys = lyricManager.getBlendLane();
             const BlendKey added { juce::jmax(0.0, getTimeAtX(position.x)), blendAtY(position.y, !e.mods.isAltDown()) };
             keys.push_back(added);
-            lyricManager.setBlendLane(keys, true);
+            lyricManager.setBlendLane(keys);
             const auto& sorted = lyricManager.getBlendLane();
             key = (int)(std::find(sorted.begin(), sorted.end(), added) - sorted.begin());
         }
@@ -426,7 +421,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         if (dragKeyIndex >= (int)keys.size()) return;
         const BlendKey moved { juce::jmax(0.0, getTimeAtX(e.getPosition().x)), blendAtY(e.getPosition().y, !e.mods.isAltDown()) };
         keys[(size_t)dragKeyIndex] = moved;
-        lyricManager.setBlendLane(keys, true);
+        lyricManager.setBlendLane(keys);
         const auto& sorted = lyricManager.getBlendLane();
         dragKeyIndex = (int)(std::find(sorted.begin(), sorted.end(), moved) - sorted.begin());
         setTooltip("Blend " + juce::String(juce::roundToInt(moved.blend * 100.0f)) + "% at " + formatTime(moved.time, true));
@@ -523,7 +518,7 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
     {
         auto keys = lyricManager.getBlendLane();
         keys.erase(keys.begin() + key);
-        lyricManager.setBlendLane(keys, true);
+        lyricManager.setBlendLane(keys);
         repaint();
         return;
     }
@@ -754,7 +749,8 @@ bool TimelineComponent::hasSections() const
 
 bool TimelineComponent::showsBlendLane() const
 {
-    return snapshotNames.size() >= 2 && getTrackArea().getHeight() >= (showsCues ? 70 : 24);
+    // Only the apps have a Blend lane; in a DAW, Blend is automated in the DAW.
+    return AppMode::isStandalone() && snapshotNames.size() >= 2 && getTrackArea().getHeight() >= (showsCues ? 70 : 24);
 }
 
 juce::Rectangle<int> TimelineComponent::getSectionBand() const
@@ -888,11 +884,9 @@ void TimelineComponent::updateHover(juce::Point<int> position)
     }
     if (getBlendLaneArea().contains(position))
     {
-        const bool following = lyricManager.isFollowingBlendLane();
         setTooltip(keyAt(position) >= 0 ? "Drag this Blend point; double-click or right-click to delete it."
-                   : following ? "Blend lane: click to add a point (snaps to snapshots; hold Alt for any value). Right-click for options."
-                               : "Blend lane: shows your DAW's Blend automation as it plays. Right-click > Follow this lane to draw Blend here instead.");
-        setMouseCursor(following ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+                   : "Blend lane: click to add a point (snaps to snapshots; hold Alt for any value). Right-click for options.");
+        setMouseCursor(juce::MouseCursor::CrosshairCursor);
         clearCueHover();
         return;
     }
@@ -1059,7 +1053,6 @@ int TimelineComponent::yAtBlend(float blend) const
 
 int TimelineComponent::keyAt(juce::Point<int> position) const
 {
-    if (!lyricManager.isFollowingBlendLane()) return -1;
     const auto trackArea = getTrackArea();
     const auto& keys = lyricManager.getBlendLane();
     for (int i = 0; i < (int)keys.size(); ++i)
@@ -1090,8 +1083,7 @@ std::vector<TimelineComponent::TransitionMark> TimelineComponent::transitionMark
     const auto lane = getBlendLaneArea();
     const int count = snapshotNames.size();
     if (lane.isEmpty() || count < 2) return marks;
-    const bool following = lyricManager.isFollowingBlendLane() && !lyricManager.getBlendLane().empty();
-    if (!following) return marks;
+    if (lyricManager.getBlendLane().empty()) return marks;
     const auto valueAt = [&](double time) { return blendLaneValueAt(lyricManager.getBlendLane(), time); };
     const auto trackArea = getTrackArea();
     const float steps = (float)(count - 1);
@@ -1161,12 +1153,11 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
     if (lane.isEmpty()) return;
     const auto trackArea = getTrackArea();
     const int count = snapshotNames.size();
-    const bool following = lyricManager.isFollowingBlendLane();
     const auto& keys = lyricManager.getBlendLane();
 
     g.setColour(LyricTheme::panel.withAlpha(0.8f));
     g.fillRoundedRectangle(lane.toFloat(), 5.0f);
-    g.setColour((following ? LyricTheme::accent : LyricTheme::border).withAlpha(following ? 0.5f : 0.6f));
+    g.setColour(LyricTheme::accent.withAlpha(0.5f));
     g.drawRoundedRectangle(lane.toFloat().reduced(0.5f), 5.0f, 1.0f);
 
     juce::Graphics::ScopedSaveState state(g);
@@ -1197,7 +1188,7 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
         }
     };
 
-    if (following && !keys.empty())
+    if (!keys.empty())
     {
         juce::Path curve;
         curve.startNewSubPath((float)lane.getX(), (float)yAtBlend(keys.front().blend));
@@ -1215,14 +1206,7 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
             g.drawEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(centre), 1.6f);
         }
     }
-    if (!following)
-    {
-        g.setColour(LyricTheme::subtle);
-        g.setFont(juce::FontOptions(9.5f));
-        g.drawText("BLEND: follows your DAW's automation. Right-click to draw it here instead",
-                   lane.reduced(18, 2), juce::Justification::centredRight, true);
-    }
-    else if (following && keys.empty())
+    else
     {
         g.setColour(LyricTheme::muted);
         g.setFont(juce::FontOptions(9.5f));
@@ -1272,14 +1256,11 @@ void TimelineComponent::showLaneMenu(juce::Point<int> position)
     juce::PopupMenu menu;
     menu.setLookAndFeel(&getLookAndFeel());
     const int key = keyAt(position);
-    const bool following = lyricManager.isFollowingBlendLane();
     if (key >= 0) menu.addItem(1, "Delete this point");
-    if (!AppMode::isStandalone()) // The app has no DAW: Blend always follows the lane.
-        menu.addItem(2, "Follow this lane instead of DAW automation", true, following);
     if (showsCues) menu.addItem(3, "Make a snapshot for each section", true);
     menu.addItem(4, "Clear the lane", !lyricManager.getBlendLane().empty());
     juce::Component::SafePointer<TimelineComponent> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, key, following](int choice)
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, key](int choice)
     {
         if (safe == nullptr || choice == 0) return;
         auto& manager = safe->lyricManager;
@@ -1287,17 +1268,10 @@ void TimelineComponent::showLaneMenu(juce::Point<int> position)
         if (choice == 1 && key >= 0 && key < (int)keys.size())
         {
             keys.erase(keys.begin() + key);
-            manager.setBlendLane(keys, following);
-        }
-        else if (choice == 2)
-        {
-            manager.setBlendLane(keys, !following);
-            if (safe->onNotice)
-                safe->onNotice(!following ? "Blend now follows the lane drawn here: click the lane to add points"
-                                          : "Blend follows your DAW's automation again");
+            manager.setBlendLane(keys);
         }
         else if (choice == 3 && safe->onSnapshotPerSection) safe->onSnapshotPerSection();
-        else if (choice == 4) manager.setBlendLane({}, following);
+        else if (choice == 4) manager.setBlendLane({});
         safe->repaint();
     });
 }

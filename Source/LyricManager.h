@@ -30,8 +30,7 @@ struct DropMarker
     bool operator==(const DropMarker&) const = default;
 };
 
-// A point on the plugin's own Blend lane (used instead of DAW automation
-// when the lane is followed).
+// A point on the app's Blend lane (the app has no DAW to automate Blend).
 struct BlendKey
 {
     double time = 0.0;
@@ -195,13 +194,14 @@ public:
     // Splits a line in two at a word boundary; timing is shared in proportion.
     bool splitLine(int index, int wordsInFirst);
 
-    // Arrangement: drop markers and the plugin's Blend lane.
+    // Arrangement: drop markers and (in the apps) the Blend lane.
     const std::vector<DropMarker>& getDrops() const { return drops; }
     void setDrops(std::vector<DropMarker> markers);
     const std::vector<BlendKey>& getBlendLane() const { return blendLane; }
-    // The app has no DAW automation: its Blend always follows the lane.
-    bool isFollowingBlendLane() const { return followBlendLane || AppMode::isStandalone(); }
-    void setBlendLane(std::vector<BlendKey> keys, bool follow);
+    // Only the apps have a Blend lane (Blend follows it, there being no DAW to
+    // automate it); in a DAW, Blend is the host's own automation.
+    bool isFollowingBlendLane() const { return AppMode::isStandalone(); }
+    void setBlendLane(std::vector<BlendKey> keys);
     
     void clear();
 
@@ -220,7 +220,6 @@ private:
     std::vector<LyricEvent> events;
     std::vector<DropMarker> drops;
     std::vector<BlendKey> blendLane;
-    bool followBlendLane = false;
     int editDepth = 0;
     bool editChanged = false;
 };

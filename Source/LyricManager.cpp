@@ -202,7 +202,6 @@ void LyricManager::syncToState()
         tree.setProperty("blend", key.blend, nullptr);
         next.addChild(tree, -1, nullptr);
     }
-    if (followBlendLane) next.setProperty("followBlendLane", true, nullptr);
     if (next.isEquivalentTo(state))
         return;
     if (!editChanged && onEditBegin)
@@ -275,7 +274,6 @@ void LyricManager::syncFromState()
     events.clear();
     drops.clear();
     blendLane.clear();
-    followBlendLane = state.getProperty("followBlendLane", false);
     for (int i = 0; i < state.getNumChildren(); ++i)
     {
         auto child = state.getChild(i);
@@ -390,11 +388,10 @@ void LyricManager::setDrops(std::vector<DropMarker> markers)
     syncToState();
 }
 
-void LyricManager::setBlendLane(std::vector<BlendKey> keys, bool follow)
+void LyricManager::setBlendLane(std::vector<BlendKey> keys)
 {
     if (onBeforeEdit) onBeforeEdit();
     std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) { return a.time < b.time; });
     blendLane = std::move(keys);
-    followBlendLane = follow;
     syncToState();
 }

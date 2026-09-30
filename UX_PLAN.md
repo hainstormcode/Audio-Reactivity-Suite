@@ -350,3 +350,5 @@ vocabulary the rest of the plan builds on.
 | History panel | Removed at the user's request: the DAW's undo covers it |
 | Guided first run | Quick start (`QuickStartPanel`), opens in new empty projects |
 | Stage headers with purpose and "try this", in-context tips | Look stack stage headers and page "Try" lines; `LookAdvice::firstUseTips` |
+
+> **Update:** the Blend lane exists only in the apps (Standalone). A plugin in a DAW has no Blend lane: Blend is the DAW's automation, and the plugin no longer has a "follow this lane" mode. Mentions of a plugin-mode Blend lane above are superseded.

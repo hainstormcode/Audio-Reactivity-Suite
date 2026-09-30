@@ -140,7 +140,7 @@ private:
     QuickStartPanel quickStart { processor.getAPVTS() };
     juce::Viewport quickStartViewport;
     bool showQuickStart = false;
-    bool quickStartLookPicked = false, quickStartSectionsTried = false;
+    bool quickStartLookPicked = false, quickStartSectionsTried = false, snapshotsPerSectionMade = false;
     void setQuickStartOpen(bool open);
     // First-use tips for effect combinations (each shown once per project).
     double lastTipMs = 0.0;
@@ -219,8 +219,8 @@ private:
     void updateLook();
     std::shared_ptr<const PresetBlendBank> previewBankSource, previewBank;
     PreviewOverride previewBankView;
-    // Gives each tagged section its own snapshot and a Blend lane that
-    // moves between them at the section starts.
+    // Gives each tagged section its own snapshot (in the app, also a Blend lane
+    // that moves between them at the section starts).
     void makeSnapshotPerSection();
     void wireParameters();
     void loadPreset(const VisualPreset& preset);

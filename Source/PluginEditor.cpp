@@ -52,7 +52,7 @@ EditorRegions makeEditorRegions(juce::Rectangle<int> bounds, bool showDesign = f
     regions.footer = bounds.removeFromBottom(footerHeight);
 
     auto body = bounds.reduced(outerMargin, 11);
-    // Room for the section band, cues and the Blend lane.
+    // Room for the section band and cues (in the app, also the Blend lane).
     // The app adds the song's audio track under the lanes.
     const int timelineHeight = AppMode::isStandalone() ? juce::jlimit(190, 290, (int)std::lround(body.getHeight() * 0.34))
                                                        : juce::jlimit(150, 236, (int)std::lround(body.getHeight() * 0.29));
@@ -418,10 +418,13 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
           "Browse looks", [this] { return quickStartLookPicked; }, [this] { openLooksLibrary(false); } },
         { "Make it yours", "The three quickest changes: how big, what colour, how lively.",
           {}, [this] { return quickStart.tweaked; }, {} },
-        { "A look per section", "Give the chorus and verses their own snapshots; the timeline's Blend lane moves between them.",
+        { "A look per section",
+          AppMode::pick("Give the chorus and verses their own snapshots; automate Blend in your DAW to move between them.",
+                        "Give the chorus and verses their own snapshots; the timeline's Blend lane moves between them."),
           "One look per section", [this]
           {
-              return processor.getLyricManager().isFollowingBlendLane() && !processor.getLyricManager().getBlendLane().empty();
+              // In the app the Blend lane it draws; in a DAW, the snapshots themselves.
+              return AppMode::isStandalone() ? !processor.getLyricManager().getBlendLane().empty() : snapshotsPerSectionMade;
           },
           [this] { makeSnapshotPerSection(); } },
         { "Preview and export", AppMode::pick("Play the song through once to check it, then export: the video renders while your DAW bounces.",
@@ -2183,7 +2186,7 @@ void LyricVSTAudioProcessorEditor::startTour()
           [this] { return looksButton.getBounds().expanded(4); }, {} },
         { "6. Snapshots and Blend",
           "Each box is a snapshot: a complete look. Right-click one to duplicate, vary or remove it; Cmd- or Shift-click to "
-          + AppMode::pick("change several at once. Blend moves between them, from DAW automation or from the Blend lane on the timeline.",
+          + AppMode::pick("change several at once. Blend moves between them, from your DAW's automation.",
                           "change several at once. Blend moves between them, following the Blend lane on the timeline."),
           [this] { return blendBar.getBounds(); }, {} },
         { "7. Export",
@@ -2285,7 +2288,9 @@ void LyricVSTAudioProcessorEditor::makeSnapshotPerSection()
     }
     const int count = (int)bank.slots.size();
     processor.setBlendBank(bank);
-    // The Blend lane moves to each section's snapshot just before it starts.
+    snapshotsPerSectionMade = true;
+    // The app's Blend lane moves to each section's snapshot just before it
+    // starts. (In a DAW, Blend is automated in the DAW: nothing to draw here.)
     std::vector<BlendKey> keys;
     float previous = -1.0f;
     for (const auto& run : runs)
@@ -2299,11 +2304,14 @@ void LyricVSTAudioProcessorEditor::makeSnapshotPerSection()
         previous = value;
     }
     if (!keys.empty()) keys.front().time = 0.0;
-    if (!keys.empty()) manager.setBlendLane(keys, true);
+    if (AppMode::isStandalone() && !keys.empty()) manager.setBlendLane(keys);
     timeline.refreshEvents();
     juce::String message = "Each section has its own snapshot (" + kinds.joinIntoString(", ") + "). Click one above to change it";
-    message << (runs.empty() ? ". Time the lines, then press this again so the Blend lane moves between them."
-                             : "; the Blend lane on the timeline moves between them.");
+    if (AppMode::isStandalone())
+        message << (runs.empty() ? ". Time the lines, then press this again so the Blend lane moves between them."
+                                 : "; the Blend lane on the timeline moves between them.");
+    else
+        message << ". Automate Blend in your DAW to move between them.";
     if (guessed) message << " No lines repeat, so sections alternate every four lines: right-click a line in Script to retag it.";
     hoverHelp.showNotice(message);
 }

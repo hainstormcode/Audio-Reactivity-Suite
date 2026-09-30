@@ -7,6 +7,7 @@
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
 #include "../Source/AppUndo.h"
+#include "../Source/PresetBlendBar.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -312,6 +313,27 @@ int main()
             require(editor.isInterestedInFileDrag({ song2.getFullPathName() }) && editor.isInterestedInFileDrag({ projectFile.getFullPathName() })
                         && !editor.isInterestedInFileDrag({ scratch.getChildFile("notes.txt").getFullPathName() }),
                     "songs and projects can be dropped on the window");
+            {
+                // While the timeline's Blend lane has points it commands Blend: the
+                // slider is greyed out, with a note, until the lane is cleared.
+                auto* bar = find<PresetBlendBar>(editor);
+                auto* blendSlider = find<juce::Slider>(editor, [](juce::Slider& s) { return s.getTitle() == "Blend"; });
+                require(bar != nullptr && blendSlider != nullptr && processor->getBlendBank()->slots.size() >= 2, "the Blend bar is shown");
+                auto* note = find<juce::Label>(*bar, [](juce::Label& l) { return l.getText().contains("commanded by the blend lane"); });
+                require(note != nullptr, "the bar has its note about the Blend lane");
+                auto& manager = processor->getLyricManager();
+                manager.setBlendLane({});
+                bar->refresh();
+                require(blendSlider->isEnabled() && !note->isVisible(), "no lane points: Blend moves by hand");
+                manager.setBlendLane({ { 0.0, 0.0 }, { 2.0, 1.0 } });
+                bar->refresh();
+                require(!blendSlider->isEnabled() && note->isVisible()
+                            && note->getText().contains("unless the blend lane automation is cleared"),
+                        "lane points command Blend: the slider is greyed out, with the note");
+                manager.setBlendLane({});
+                bar->refresh();
+                require(blendSlider->isEnabled() && !note->isVisible(), "clearing the lane frees the slider again");
+            }
             editor.filesDropped({ song2.getFullPathName() }, 10, 10);
             require(engine->getAudioFile() == song2 && std::abs(engine->getAudioLength() - 2.0) < 0.01, "a dropped song replaces the audio");
             {

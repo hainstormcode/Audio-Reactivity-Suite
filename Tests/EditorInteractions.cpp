@@ -288,13 +288,13 @@ void checkTimelineLanes()
         timeline.mouseDown(event);
         timeline.mouseUp(event);
     };
-    // Not following: clicking the lane adds nothing.
+    // In a DAW there is no Blend lane: Blend is the DAW's automation, so
+    // clicking where the lane would be adds nothing.
     const int laneY = 150 - 14 - 12;
-    int noticed = 0;
-    timeline.onNotice = [&noticed](const juce::String&) { ++noticed; };
     click({ 300, laneY }, juce::ModifierKeys::leftButtonModifier);
-    require(manager.getBlendLane().empty() && noticed == 1, "The Blend lane only takes points once it is followed");
-    manager.setBlendLane({}, true);
+    require(manager.getBlendLane().empty() && !manager.isFollowingBlendLane(), "A plugin in a DAW has no Blend lane");
+    // The app has one.
+    AppMode::setStandalone(true);
     click({ 300, laneY }, juce::ModifierKeys::leftButtonModifier);
     require(manager.getBlendLane().size() == 1, "Clicking the followed lane adds a Blend point");
     const float value = manager.getBlendLane().front().blend;
@@ -306,6 +306,7 @@ void checkTimelineLanes()
     require(manager.getDrops().size() == 1 && manager.getDrops()[0].kind == 1, "Drops are stored with their kind");
     require(std::abs(blendLaneValueAt(manager.getBlendLane(), pointTime + 10.0) - value) < 1.0e-6f,
             "The lane holds its last value");
+    AppMode::setStandalone(false);
     // Dragging a cue by its middle moves its start and end together.
     timeline.onEventTimingChanged = [&manager](int index, double time) { manager.updateTiming(index, time); };
     const auto at = [&](juce::Point<int> position)
@@ -776,8 +777,8 @@ private:
             auto* perSection = findComponent<juce::TextButton>(*panel, [](auto& b) { return b.getButtonText() == "One look per section"; });
             require(perSection != nullptr, "The quick start has One look per section");
             perSection->onClick();
-            require(processor.getBlendBank()->slots.size() >= 2 && manager.isFollowingBlendLane() && !manager.getBlendLane().empty(),
-                    "One look per section makes snapshots and a Blend lane without repeated lines");
+            require(processor.getBlendBank()->slots.size() >= 2 && !manager.isFollowingBlendLane() && manager.getBlendLane().empty(),
+                    "In a DAW, one look per section makes snapshots without repeated lines, and no Blend lane (Blend is automated in the DAW)");
             std::cout << "Passed: Newcomer Demo hands over to the quick start; one look per section\n";
             finish(0);
         });

@@ -432,6 +432,24 @@ int main()
                             && std::abs(fresh->getLayerValue("glow") - 0.2f) < 1.0e-4,
                         "a missing song is reported and the look still loads: " + message);
             }
+            // A shared preset bank carries the looks, not this computer's song path.
+            {
+                const auto bankFile = scratch.getChildFile("shared.lyricbank");
+                require(templates.exportBank(bankFile), "the bank exports");
+                const auto savedTemplate = templates.findTemplate("With song");
+                require(savedTemplate.getChildWithName("Session").isValid(), "your own template keeps its song");
+                const auto otherLibrary = scratch.getChildFile("other-library");
+                PresetManager::setLibraryDirectoryForTesting(otherLibrary);
+                PresetManager otherPresets;
+                TemplateManager otherTemplates(otherPresets);
+                require(otherTemplates.importBank(bankFile).contains("1 template"), "the bank imports");
+                const auto imported = otherTemplates.findTemplate("With song");
+                require(imported.isValid() && !imported.getChildWithName("Session").isValid()
+                            && !otherLibrary.getChildFile("Templates").getChildFile("With song.lyrictemplate")
+                                    .loadFileAsString().contains(scratch.getFullPathName()),
+                        "an imported template has no song and no path of the exporter");
+                PresetManager::setLibraryDirectoryForTesting(scratch.getChildFile("library"));
+            }
             // The app lists its recent projects under Project > Load template.
             engine->recentProjects = [project] { return juce::Array<juce::File> { project }; };
             require(engine->getRecentProjects().contains(project), "the app's recent projects are offered as templates");

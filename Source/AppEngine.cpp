@@ -339,18 +339,24 @@ void AppEngine::waitForExport()
 
 // --- Saved with the project --------------------------------------------------------
 
-juce::ValueTree AppEngine::getSessionState(const juce::File& projectFile) const
+juce::ValueTree AppEngine::makeSessionState(const juce::File& song, double tempo, double position,
+                                            const juce::File& projectFile)
 {
     juce::ValueTree state("Session");
-    if (hasAudio())
+    if (song != juce::File())
     {
-        state.setProperty("audio", audioFile.getFullPathName(), nullptr);
+        state.setProperty("audio", song.getFullPathName(), nullptr);
         if (projectFile != juce::File())
-            state.setProperty("audioRelative", audioFile.getRelativePathFrom(projectFile.getParentDirectory()), nullptr);
+            state.setProperty("audioRelative", song.getRelativePathFrom(projectFile.getParentDirectory()), nullptr);
     }
-    state.setProperty("tempo", tempo.load(), nullptr);
-    state.setProperty("position", playheadSeconds.load(), nullptr);
+    state.setProperty("tempo", tempo, nullptr);
+    state.setProperty("position", position, nullptr);
     return state;
+}
+
+juce::ValueTree AppEngine::getSessionState(const juce::File& projectFile) const
+{
+    return makeSessionState(hasAudio() ? audioFile : juce::File(), tempo.load(), playheadSeconds.load(), projectFile);
 }
 
 juce::File AppEngine::findSong(const juce::ValueTree& state, const juce::File& projectFile)

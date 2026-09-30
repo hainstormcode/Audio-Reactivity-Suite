@@ -52,6 +52,11 @@ public:
     juce::ValueTree getSessionState(const juce::File& projectFile) const;
     // Restores the song and tempo; returns the song file when it is missing.
     juce::File setSessionState(const juce::ValueTree& state, const juce::File& projectFile);
+    // A Session tree: the song's path (none without a song), with its path
+    // relative to `projectFile` when saving into a project, the tempo and the
+    // playhead. What projects and templates keep of the app's session.
+    static juce::ValueTree makeSessionState(const juce::File& song, double tempo, double position,
+                                            const juce::File& projectFile = {});
     // A saved session's song: beside the project first (a moved or copied
     // folder), then where it was. When it is missing, where it was (or none).
     static juce::File findSong(const juce::ValueTree& state, const juce::File& projectFile);

@@ -48,8 +48,9 @@ public:
     // Script lines the demo adds to an empty project.
     static juce::StringArray newcomerDemoLyrics();
 
-    // Preset banks. Export writes every user preset and template; import adds
-    // them to your library (renaming on name clashes and fixing references).
+    // Preset banks. Export writes every user preset and template (without the
+    // app's song, a path on this computer); import adds them to your library
+    // (renaming on name clashes and fixing references).
     bool exportBank(const juce::File& file) const;
     juce::String importBank(const juce::File& file);
 

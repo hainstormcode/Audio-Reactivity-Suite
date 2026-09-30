@@ -1,5 +1,6 @@
 #include "TemplateManager.h"
 #include "PluginProcessor.h"
+#include "AppEngine.h"
 
 namespace
 {
@@ -128,11 +129,7 @@ juce::ValueTree TemplateManager::capture(const LyricVSTAudioProcessor& processor
     // In the app: the song (its file, as AppEngine saves it) and where the playhead is.
     if (const auto* host = processor.getAppHost(); host != nullptr && host->hasAudio())
     {
-        juce::ValueTree session("Session");
-        session.setProperty("audio", host->getAudioFile().getFullPathName(), nullptr);
-        session.setProperty("tempo", host->getTempo(), nullptr);
-        session.setProperty("position", host->getPlayPosition(), nullptr);
-        tree.appendChild(session, nullptr);
+        tree.appendChild(AppEngine::makeSessionState(host->getAudioFile(), host->getTempo(), host->getPlayPosition()), nullptr);
     }
     return tree;
 }
@@ -271,7 +268,12 @@ bool TemplateManager::exportBank(const juce::File& file) const
     for (const auto& entry : getTemplates())
         if (!entry.isFactory)
             if (auto tree = findTemplate(entry.name); tree.isValid())
+            {
+                // The song is a path on this computer (with its user name): a
+                // shared bank carries the looks only.
+                tree.removeChild(tree.getChildWithName("Session"), nullptr);
                 templateList->addChildElement(tree.createXml().release());
+            }
 
     juce::MemoryOutputStream text;
     root.writeTo(text);

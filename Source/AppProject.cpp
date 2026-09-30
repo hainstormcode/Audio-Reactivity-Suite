@@ -117,11 +117,8 @@ juce::ValueTree readAsTemplate(const juce::File& file, juce::String& error)
         const auto song = AppEngine::findSong(saved, file);
         if (song != juce::File())
         {
-            juce::ValueTree session("Session");
-            session.setProperty("audio", song.getFullPathName(), nullptr);
-            session.setProperty("tempo", saved.getProperty("tempo", 0.0), nullptr);
-            session.setProperty("position", saved.getProperty("position", 0.0), nullptr);
-            tree.appendChild(session, nullptr);
+            tree.appendChild(AppEngine::makeSessionState(song, saved.getProperty("tempo", 0.0),
+                                                         saved.getProperty("position", 0.0)), nullptr);
         }
     }
     return tree;

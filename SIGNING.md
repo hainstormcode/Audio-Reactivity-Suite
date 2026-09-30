@@ -18,7 +18,7 @@ year or two: see [Sources](#sources).)
 | **Installer (.exe)**: Authenticode | Windows | **Strongly recommended** | SmartScreen: *"Windows protected your PC"*; the buyer must click **More info** > **Run anyway**, then UAC shows **Publisher: Unknown**. Browsers may also say the file *"isn't commonly downloaded"*. It installs, but it looks like malware, costs sales and brings support mail. |
 | **App .exe and ffmpeg.exe** | Windows | **Recommended** | No SmartScreen prompt (installed files carry no download mark), but **Smart App Control** (Windows 11) blocks unsigned programs it does not know, with no "run anyway"; antivirus false positives are also more likely. |
 | **VST3 plug-in (.vst3 DLL)** | Windows | **Recommended** | DAWs do not check signatures, but Smart App Control also blocks unsigned DLLs a DAW loads (*"Smart App Control has blocked part of this app"*). |
-| **Uninstaller** | Windows | Nice to have | Its UAC prompt says Publisher: Unknown. Inno Setup signs it for free once you sign anything (`SignedUninstaller=yes`). |
+| **Uninstaller** | Windows | Nice to have | Its UAC prompt says Publisher: Unknown. The installer script signs it along with the setup .exe once you sign anything. |
 
 **Bottom line:** on the Mac, signing + notarizing is not optional for a product
 people download (about $99 a year). On Windows everything still *works*
@@ -195,12 +195,12 @@ powershell -ExecutionPolicy Bypass -File .\installer\windows\build-installers.ps
 ```
 
 `WINDOWS_SIGN_COMMAND` signs one file: `$f` stands for the file and `$q` for a
-double quote inside the command (Inno Setup's convention; use single quotes in
-PowerShell so `$f` stays as it is). The script signs, in order:
+double quote inside the command (use single quotes in PowerShell so `$f`
+stays as it is). The script signs, in order:
 
 1. `lyricVST.exe` and its `ffmpeg.exe`,
 2. the plug-in DLL, `lyricVST.vst3\Contents\x86_64-win\lyricVST.vst3`, and its `ffmpeg.exe`,
-3. then Inno Setup signs the setup .exe and the uninstaller inside it.
+3. then NSIS signs the uninstaller inside the setup and the setup .exe itself.
 
 Examples of the sign command:
 

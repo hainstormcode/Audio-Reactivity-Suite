@@ -42,8 +42,8 @@ three items above. Your presets, templates, projects and licence stay in
 
 ## Windows
 
-Needs [Inno Setup 6.3 or later](https://jrsoftware.org/isinfo.php)
-(`winget install JRSoftware.InnoSetup`).
+Needs [NSIS 3.08 or later](https://nsis.sourceforge.io/Download)
+(`winget install NSIS.NSIS`): free, zlib licence, commercial use included.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
@@ -64,8 +64,9 @@ installs:
 It is uninstalled from Settings > Apps like any program; uninstalling leaves
 presets, templates, projects, settings and the licence in `%APPDATA%\Hainstorm`.
 Installing a newer version over an older one updates it in place (same
-components, same folder). Each product's `AppId` in `installer.iss` must never
-change: it is how Windows recognises the installed version.
+components, same folder). The uninstall key in `installer.nsi`
+(`Hainstorm <product>`) must never change: it is how an update finds the
+installed version.
 
 ## Optional extras
 

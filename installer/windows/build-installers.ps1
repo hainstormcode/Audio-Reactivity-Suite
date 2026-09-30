@@ -10,11 +10,11 @@
 #   ... -Products lyricVST
 #       only this product (default: lyricVST and audioLAB)
 #
-# Needs Inno Setup 6.3 or later: https://jrsoftware.org/isinfo.php
-# (or `winget install JRSoftware.InnoSetup`).
+# Needs NSIS 3.08 or later (free, zlib licence: commercial use included):
+# https://nsis.sourceforge.io/Download (or `winget install NSIS.NSIS`).
 #
 # WINDOWS_SIGN_COMMAND is the signing command for one file, with $f where the
-# file goes and $q for any quote inside it (Inno Setup's convention), e.g.
+# file goes and $q for any quote inside it, e.g.
 #   signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a $f
 # signtool comes with the Windows SDK; this script finds it there.
 #
@@ -34,13 +34,13 @@ $stageRoot = "$root\build-windows\installer"
 $version = (Select-String -Path "$root\CMakeLists.txt" -Pattern '^project\(LyricVST VERSION ([0-9.]+)').Matches[0].Groups[1].Value
 if (-not $version) { throw "No version found in CMakeLists.txt" }
 
-# Inno Setup's compiler: on the PATH, or where its installer puts it.
-$iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
-if (-not $iscc) {
-    $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+# NSIS's compiler: on the PATH, or where its installer puts it.
+$makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+if (-not $makensis) {
+    $makensis = @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
 }
-if (-not $iscc) { throw "Inno Setup 6 not found: install it from https://jrsoftware.org/isinfo.php (or: winget install JRSoftware.InnoSetup)" }
+if (-not $makensis) { throw "NSIS not found: install it from https://nsis.sourceforge.io/Download (or: winget install NSIS.NSIS)" }
 
 if ($Sign) {
     $signCommand = $env:WINDOWS_SIGN_COMMAND
@@ -53,7 +53,8 @@ if ($Sign) {
     }
 }
 
-# Signs one file with WINDOWS_SIGN_COMMAND (as Inno Setup will for the installer).
+# Signs one file with WINDOWS_SIGN_COMMAND (NSIS does the same for the installer
+# and its uninstaller, through the include file made below).
 function Sign-File($file) {
     $command = $signCommand.Replace('$q', '"').Replace('$f', "`"$file`"")
     cmd /c $command
@@ -74,17 +75,21 @@ foreach ($product in $Products) {
     Copy-Item "$dist\$product\$product.exe", "$dist\$product\ffmpeg.exe" "$stage\$product"
     Copy-Item "$dist\VST3\$product.vst3" "$stage\VST3" -Recurse
 
-    $isccArgs = @("/Q", "/DProduct=$product", "/DAppVersion=$version", "/DDist=$stage", "/DOutputDir=$out")
+    $nsisArgs = @("/V2", "/WX", "/DPRODUCT=$product", "/DVERSION=$version", "/DDIST=$stage", "/DOUTDIR=$out")
     if ($Sign) {
         Write-Host "Signing the $product app and plug-in"
         $binaries = @(Get-ChildItem "$stage" -Recurse -File | Where-Object { $_.Extension -in ".exe", ".vst3" })
         foreach ($binary in $binaries) { Sign-File $binary.FullName }
-        $isccArgs += "/DSign"
-        $isccArgs += "/Ssigntool=$signCommand"
+        # NSIS signs the setup .exe and its uninstaller after building each ("%1" is the file).
+        $signLine = $signCommand.Replace('$q', '"').Replace('$f', '"%1"')
+        if ($signLine.Contains('`')) { throw "WINDOWS_SIGN_COMMAND may not contain a backtick" }
+        $signFile = "$stage\sign.nsh"
+        Set-Content -Path $signFile -Encoding ASCII -Value @("!finalize ``$signLine``", "!uninstfinalize ``$signLine``")
+        $nsisArgs += "/DSIGN_INCLUDE=$signFile"
     }
-    $isccArgs += "$PSScriptRoot\installer.iss"
-    & $iscc @isccArgs
-    if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed for $product" }
+    $nsisArgs += "$PSScriptRoot\installer.nsi"
+    & $makensis @nsisArgs
+    if ($LASTEXITCODE -ne 0) { throw "NSIS failed for $product" }
 
     $installer = "$out\$product-$version-windows-setup.exe"
     if ($Sign) {

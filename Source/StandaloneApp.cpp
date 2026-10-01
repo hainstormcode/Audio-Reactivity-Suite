@@ -7,6 +7,7 @@
 #include "AppEngine.h"
 #include "AppProject.h"
 #include "AppUndo.h"
+#include "AboutNotices.h"
 #include "Edition.h"
 #include "LyricLookAndFeel.h"
 
@@ -445,14 +446,7 @@ private:
         options.launchAsync();
     }
 
-    void showAboutBox()
-    {
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,
-            juce::String(Edition::productName) + " " + JucePlugin_VersionString,
-            juce::String("By Hainstorm.\n\n")
-                + (Edition::lyrics ? "Lyric videos, rendered from your song." : "Audio visualizer videos, rendered from your song.")
-                + "\n\nAlso available as a VST3 and Audio Unit plug-in.\nBuilt with JUCE and FFmpeg.");
-    }
+    void showAboutBox() { AboutNotices::showAbout(); }
 
     LyricVSTAudioProcessorEditor* currentEditor() const
     {

@@ -7,6 +7,7 @@
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
 #include "../Source/AppUndo.h"
+#include "../Source/AboutNotices.h"
 #include "../Source/PresetBlendBar.h"
 #include <cmath>
 #include <iostream>
@@ -131,6 +132,24 @@ int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     AppMode::setStandalone(true);
+    // The About box carries both legal texts, compiled in from the repository files.
+    require(AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices).contains("JUCE")
+                && AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices).contains("FFmpeg"),
+            "the third-party notices are in the app");
+    require(AboutNotices::textOf(AboutNotices::Document::licence).contains("LICENCE AGREEMENT"), "the licence agreement is in the app");
+    {
+        AboutNotices::AboutContent about;
+        juce::Image picture(juce::Image::ARGB, about.getWidth(), about.getHeight(), true);
+        juce::Graphics g(picture);
+        about.paintEntireComponent(g, true);
+        if (auto dump = juce::SystemStats::getEnvironmentVariable("APP_DUMP", {}); dump.isNotEmpty())
+        {
+            juce::File file(dump + "/about.png");
+            file.deleteFile();
+            juce::FileOutputStream out(file);
+            juce::PNGImageFormat().writeImageToStream(picture, out);
+        }
+    }
     // A GPU encoder this Mac has, standing in for NVENC / AMF (Windows).
     VideoExporter::setHardwareEncoderCandidatesForTesting({ "h264_videotoolbox" });
     const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(juce::String("app-checks-") + Edition::productName);

@@ -70,10 +70,15 @@ installed version.
 
 ## Optional extras
 
-- **Licence agreement:** put the text in `installer/EULA.txt`; both installers
-  then show it and ask the buyer to accept it.
+- **Licence agreement:** `installer/EULA.txt` (currently a DRAFT for legal review,
+  with a banner at the top that must be removed); both installers show it and
+  ask the buyer to accept it. It is also compiled into the apps and plug-ins
+  (About > Licence Agreement).
 - **Installer icon (Windows):** `installer/windows/lyricVST.ico` /
   `audioLAB.ico`.
-- **Third-party notices:** FFmpeg (and x264 in the GPL builds) and JUCE have
-  licence terms that belong in the About box and the installer; see HANDOFF.md,
-  "Before the apps ship".
+- **Third-party notices:** `THIRD_PARTY_NOTICES.md` (a DRAFT for legal review)
+  is compiled into every product (About > Third-Party Notices, `Source/AboutNotices.h`)
+  and the Windows installer copies it next to the app. The Mac .pkg does not
+  install it separately: the apps and plug-ins carry it. Licence texts for a
+  `licenses/` folder are still to be added once the licensing choices are made;
+  see HANDOFF.md, "Before the apps ship".

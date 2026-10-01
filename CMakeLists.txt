@@ -200,6 +200,14 @@ endif()
 # One plug-in's shared code: sources, FFmpeg, JUCE modules, and on Windows
 # the ffmpeg.exe that attaches the bounced audio, shipped inside the bundle
 # next to the plug-in binary (LYRICVST_FFMPEG_EXE).
+# The third-party notices and the licence agreement, compiled into every
+# product for the About box (Source/AboutNotices.h).
+juce_add_binary_data(LyricLegalData
+    HEADER_NAME LegalNoticesData.h
+    NAMESPACE LegalNotices
+    SOURCES THIRD_PARTY_NOTICES.md installer/EULA.txt)
+set_target_properties(LyricLegalData PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 function(lyricvst_setup_plugin target)
     target_sources(${target} PRIVATE ${LYRICVST_SOURCES})
     target_include_directories(${target} PRIVATE ${FFMPEG_ALL_INCLUDE_DIRS})
@@ -243,6 +251,8 @@ function(lyricvst_setup_plugin target)
         juce::juce_dsp
         juce::juce_opengl
     )
+    # PUBLIC: the test programs include AboutNotices.h too.
+    target_link_libraries(${target} PUBLIC LyricLegalData)
     juce_generate_juce_header(${target})
 endfunction()
 

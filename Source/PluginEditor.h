@@ -131,6 +131,7 @@ private:
     // Looks: the library window (browse, apply, save).
     PresetManager presetManager;
     PresetBlendBar blendBar { processor, presetManager };
+    juce::TextButton aboutButton { "About" }; // Version, third-party notices and the licence.
     juce::TextButton looksButton { "Looks" };
     int transitionPreview = -1;           // A transition node under the pointer (loops in the preview).
     double transitionPreviewStartMs = 0.0;

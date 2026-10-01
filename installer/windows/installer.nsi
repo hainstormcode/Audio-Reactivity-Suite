@@ -111,6 +111,7 @@ Section "${PRODUCT} app" SecApp
     SetOutPath "$INSTDIR"
     File "${DIST}\${PRODUCT}\${PRODUCT}.exe"
     File "${DIST}\${PRODUCT}\ffmpeg.exe"
+    File "${__FILEDIR__}\..\..\THIRD_PARTY_NOTICES.md"
     CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${PRODUCT}.exe"
 
     ; Projects open in the app on double-click.
@@ -229,6 +230,7 @@ FunctionEnd
 Section "Uninstall"
     Delete "$INSTDIR\${PRODUCT}.exe"
     Delete "$INSTDIR\ffmpeg.exe"
+    Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
     Delete "$INSTDIR\${UNINSTALLER}"
     RMDir "$INSTDIR"
     RMDir "$PROGRAMFILES64\Hainstorm" ; Only when empty (audioLAB may be there too).

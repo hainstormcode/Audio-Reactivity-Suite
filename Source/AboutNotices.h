@@ -1,0 +1,131 @@
+#pragma once
+
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "Edition.h"
+#include "LyricLookAndFeel.h"
+#include "LegalNoticesData.h"
+
+// The About box: version and credits, with the third-party notices and the
+// licence agreement one click away. Both texts are compiled in from
+// THIRD_PARTY_NOTICES.md and installer/EULA.txt (juce_add_binary_data in
+// CMakeLists.txt), so the apps and plug-ins always show the same text as the
+// files in the repository. The same box serves the apps' Help > About and the
+// plug-in's footer button.
+namespace AboutNotices
+{
+enum class Document { thirdPartyNotices, licence };
+
+inline juce::String textOf(Document document)
+{
+    return document == Document::thirdPartyNotices
+        ? juce::String::fromUTF8(LegalNotices::THIRD_PARTY_NOTICES_md, LegalNotices::THIRD_PARTY_NOTICES_mdSize)
+        : juce::String::fromUTF8(LegalNotices::EULA_txt, LegalNotices::EULA_txtSize);
+}
+
+// A scrolling, read-only copy of one document, in its own window.
+class DocumentWindow final : public juce::DialogWindow
+{
+public:
+    DocumentWindow(const juce::String& title, const juce::String& text)
+        : juce::DialogWindow(title, LyricTheme::panel, true, false)
+    {
+        viewer.setMultiLine(true, true);
+        viewer.setReadOnly(true);
+        viewer.setCaretVisible(false);
+        viewer.setScrollbarsShown(true);
+        viewer.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 12.5f, juce::Font::plain));
+        viewer.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+        viewer.setColour(juce::TextEditor::textColourId, LyricTheme::text);
+        viewer.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
+        viewer.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
+        viewer.setText(text, false);
+        viewer.setSize(760, 560);
+        setContentNonOwned(&viewer, true);
+        setUsingNativeTitleBar(true);
+        setResizable(true, true);
+        setResizeLimits(420, 260, 1400, 1000);
+        centreWithSize(getWidth(), getHeight());
+    }
+
+    void closeButtonPressed() override { delete this; }
+
+private:
+    juce::TextEditor viewer;
+};
+
+inline void showDocument(Document document)
+{
+    const auto title = document == Document::thirdPartyNotices ? juce::String("Third-Party Notices")
+                                                                : juce::String("Licence Agreement");
+    auto* window = new DocumentWindow(juce::String(Edition::productName) + " - " + title, textOf(document));
+    window->setVisible(true);
+    window->toFront(true);
+}
+
+// The About box itself.
+class AboutContent final : public juce::Component
+{
+public:
+    AboutContent()
+    {
+        title.setText(juce::String(Edition::productName) + " " + JucePlugin_VersionString, juce::dontSendNotification);
+        title.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+        title.setColour(juce::Label::textColourId, LyricTheme::text);
+        const auto about = juce::String(Edition::lyrics ? "Lyric videos, rendered from your song."
+                                                         : "Audio visualizer videos, rendered from your song.");
+        credits.setText("By Hainstorm.\n\n" + about + "\n\nAvailable as an app and as a VST3 and Audio Unit plug-in.\n\n"
+                        "Built with JUCE and FFmpeg. These and other open-source and third-party components are used "
+                        "under their own licences: see the notices below. VST is a trademark of Steinberg Media "
+                        "Technologies GmbH.\n\n(c) Hainstorm. All rights reserved.",
+                        juce::dontSendNotification);
+        credits.setJustificationType(juce::Justification::topLeft);
+        credits.setColour(juce::Label::textColourId, LyricTheme::muted);
+        credits.setFont(juce::FontOptions(13.0f));
+        for (auto* label : { &title, &credits }) addAndMakeVisible(*label);
+
+        noticesButton.onClick = [] { showDocument(Document::thirdPartyNotices); };
+        licenceButton.onClick = [] { showDocument(Document::licence); };
+        for (auto* button : { &noticesButton, &licenceButton })
+        {
+            addAndMakeVisible(*button);
+            button->setColour(juce::TextButton::buttonColourId, LyricTheme::elevated);
+            button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+        }
+        setSize(460, 340);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(22, 18);
+        title.setBounds(area.removeFromTop(32));
+        auto buttons = area.removeFromBottom(34);
+        noticesButton.setBounds(buttons.removeFromLeft(buttons.getWidth() / 2 - 4));
+        buttons.removeFromLeft(8);
+        licenceButton.setBounds(buttons);
+        area.removeFromBottom(10);
+        credits.setBounds(area);
+    }
+
+private:
+    juce::Label title, credits;
+    juce::TextButton noticesButton { "Third-Party Notices" }, licenceButton { "Licence Agreement" };
+};
+
+inline void showAbout()
+{
+    static juce::Component::SafePointer<juce::Component> open;
+    if (open != nullptr)
+    {
+        open->toFront(true);
+        return;
+    }
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned(new AboutContent());
+    options.dialogTitle = juce::String("About ") + Edition::productName;
+    options.dialogBackgroundColour = LyricTheme::panel;
+    options.escapeKeyTriggersCloseButton = true;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    open = options.launchAsync();
+}
+}

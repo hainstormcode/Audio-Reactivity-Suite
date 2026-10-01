@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 #include "FrameRenderer.h"
 #include "Transparency.h"
+#include "AboutNotices.h"
 #include "LyricTextEditor.h"
 #include "AppProject.h"
 
@@ -436,6 +437,11 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // Status
     addAndMakeVisible(statusLabel);
+    addAndMakeVisible(aboutButton);
+    aboutButton.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    aboutButton.setColour(juce::TextButton::textColourOffId, LyricTheme::subtle);
+    aboutButton.setTooltip("Version, third-party notices and the licence agreement");
+    aboutButton.onClick = [] { AboutNotices::showAbout(); };
     addAndMakeVisible(hoverHelp);
     hoverHelp.setDefaultText("Hover over a control to learn what it does.");
     addAndMakeVisible(blendBar);
@@ -1410,7 +1416,9 @@ void LyricVSTAudioProcessorEditor::resized()
     inspector.setSize(viewportContentWidth, inspector.getContentHeight());
     quickStart.setSize(juce::jmax(100, quickStartViewport.getMaximumVisibleWidth()), quickStart.getContentHeight());
 
-    statusLabel.setBounds(regions.footer.reduced(16, 5));
+    auto footerArea = regions.footer.reduced(16, 5);
+    aboutButton.setBounds(footerArea.removeFromRight(64));
+    statusLabel.setBounds(footerArea);
 }
 
 void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)

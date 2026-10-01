@@ -42,6 +42,17 @@ ExportLayout makeExportLayout(juce::Rectangle<int> bounds)
     return result;
 }
 
+// The destination without its video extension, for the chosen format's own
+// to replace. Only known video extensions go: "Song v1.2" keeps its ".2".
+juce::String withoutVideoExtension(const juce::String& path)
+{
+    const auto extension = juce::File(path).getFileExtension();
+    for (const auto* video : { ".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".wmv", ".mpg", ".mpeg" })
+        if (extension.equalsIgnoreCase(video))
+            return path.dropLastCharacters(extension.length());
+    return path;
+}
+
 juce::Colour stateColourFor(VideoExporter::State state)
 {
     switch (state)
@@ -220,6 +231,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     hardwareToggle.setTooltip("Encode the video on the graphics card (NVIDIA NVENC or AMD AMF): much faster, and it leaves "
                               "the CPU free to render. Without a supported card, or if it fails to start, the CPU encodes.");
     hardwareToggle.setEnabled(false);
+    hardwareToggle.onClick = [this] { hardwareWanted = hardwareToggle.getToggleState(); };
     addChildComponent(hardwareStatus);
     hardwareStatus.setColour(juce::Label::textColourId, LyricTheme::muted);
     hardwareStatus.setFont(juce::FontOptions(11.0f));
@@ -308,10 +320,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
             return;
         }
 
-        const auto currentExtension = juce::File(path).getFileExtension();
-        if (currentExtension.equalsIgnoreCase(".mp4") || currentExtension.equalsIgnoreCase(".mov"))
-            path = path.dropLastCharacters(currentExtension.length());
-        outputPath.setText(path + extension, juce::dontSendNotification);
+        outputPath.setText(withoutVideoExtension(path) + extension, juce::dontSendNotification);
     };
 
     outputPath.setText(createTimestampedOutputPath(".mp4"), false);
@@ -356,6 +365,7 @@ void ExportPanel::updateTransparency(const LookParams& params)
         formatBox.repaint();
     bitrateSlider.setTooltip(transparent ? juce::String("ProRes 4444 sets its own quality: the bitrate applies to H.264 only.")
                                          : juce::String("Higher bitrate keeps more image detail and creates larger files. 20 Mbps is a useful starting point for Full HD."));
+    if (hardwareKnown) updateHardwareStatus();
     setControlsEnabled(!isExportActive());
     updateSettingsSummary();
 }
@@ -771,9 +781,12 @@ void ExportPanel::updateHardwareStatus()
     const auto encoder = VideoExporter::findHardwareEncoder();
     const bool available = encoder.isNotEmpty();
     hardwareToggle.setEnabled(available && !transparentLook && !isExportActive());
-    hardwareToggle.setToggleState(available, juce::dontSendNotification);
-    hardwareStatus.setText(available ? "Encodes with " + VideoExporter::describeEncoder(encoder)
-                                     : juce::String("No NVIDIA or AMD video encoder found: the CPU encodes"),
+    // Transparent background is ProRes 4444 on the CPU: the toggle shows off
+    // until the look is opaque again, then returns to what was chosen.
+    hardwareToggle.setToggleState(available && hardwareWanted && !transparentLook, juce::dontSendNotification);
+    hardwareStatus.setText(transparentLook ? juce::String("Transparent background: the CPU encodes ProRes 4444")
+                           : available     ? "Encodes with " + VideoExporter::describeEncoder(encoder)
+                                           : juce::String("No NVIDIA or AMD video encoder found: the CPU encodes"),
                            juce::dontSendNotification);
 }
 
@@ -958,11 +971,7 @@ juce::String ExportPanel::getOutputPath() const
     if (path.isEmpty())
         path = createTimestampedOutputPath(wantedExtension);
 
-    auto extension = juce::File(path).getFileExtension();
-    if (extension.equalsIgnoreCase(".mp4") || extension.equalsIgnoreCase(".mov"))
-        path = path.dropLastCharacters(extension.length());
-
-    auto candidate = juce::File(path + wantedExtension);
+    auto candidate = juce::File(withoutVideoExtension(path) + wantedExtension);
     if (candidate.exists())
         candidate = candidate.getNonexistentSibling(true);
     return candidate.getFullPathName();

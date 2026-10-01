@@ -3,6 +3,7 @@
 #include "LookModifiers.h"
 #include "AudioRoutes.h"
 #include "AppMode.h"
+#include "Transparency.h"
 
 namespace
 {
@@ -946,7 +947,7 @@ void DesignPanel::paint(juce::Graphics& g)
                 {
                     // Transparent background: half the swatch is see-through.
                     const auto clear = swatch.withTrimmedLeft(swatch.getWidth() * 0.5f).reduced(0.0f, 0.5f);
-                    g.fillCheckerBoard(clear, 3.0f, 3.0f, juce::Colour(0xff5c5c5c), juce::Colour(0xff7e7e7e));
+                    Transparency::drawCheckerboard(g, clear);
                 }
                 g.setColour(LyricTheme::border); g.drawRoundedRectangle(swatch, 2.0f, 1.0f);
                 g.setColour(LyricTheme::muted);

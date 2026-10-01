@@ -1915,22 +1915,27 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
     juce::PopupMenu menu, load, remove;
     menu.setLookAndFeel(&lookAndFeel);
     const auto entries = templates.getTemplates();
+    // Menu ids: fixed items 1-9, projects (at most maxProjects) from 20 and 40,
+    // then one id per template to load and, after those, one per template to
+    // delete, so no range can run into another however large the library is.
+    enum { maxProjects = 12, projectTemplateId = 20, recentProjectId = 40, loadTemplateId = 100 };
+    const int deleteTemplateId = loadTemplateId + (int)entries.size();
     for (size_t i = 0; i < entries.size(); ++i)
     {
-        load.addItem(100 + (int)i, entries[i].name + (entries[i].isFactory ? "  (factory)" : ""));
-        if (!entries[i].isFactory) remove.addItem(300 + (int)i, entries[i].name);
+        load.addItem(loadTemplateId + (int)i, entries[i].name + (entries[i].isFactory ? "  (factory)" : ""));
+        if (!entries[i].isFactory) remove.addItem(deleteTemplateId + (int)i, entries[i].name);
     }
     // Saved projects are templates too (their looks; in the app, their song and playhead).
     juce::Array<juce::File> projects;
     if (const auto* host = processor.getAppHost())
         for (const auto& file : host->getRecentProjects())
-            if (file.existsAsFile() && projects.size() < 12) projects.add(file);
+            if (file.existsAsFile() && projects.size() < maxProjects) projects.add(file);
     load.addSeparator();
     if (!projects.isEmpty())
     {
         load.addSectionHeader("Your projects");
         for (int i = 0; i < projects.size(); ++i)
-            load.addItem(500 + i, projects[i].getFileNameWithoutExtension());
+            load.addItem(projectTemplateId + i, projects[i].getFileNameWithoutExtension());
     }
     load.addItem(9, "From a project file...");
     // The template this project was last loaded from or saved as.
@@ -1942,7 +1947,7 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
         // The app: open a recent project itself (script, looks, song), newest first.
         juce::PopupMenu recent;
         for (int i = 0; i < projects.size(); ++i)
-            recent.addItem(700 + i, projects[i].getFileNameWithoutExtension());
+            recent.addItem(recentProjectId + i, projects[i].getFileNameWithoutExtension());
         menu.addSubMenu("Load recent saves", recent, !projects.isEmpty());
         menu.addSeparator();
     }
@@ -1960,19 +1965,19 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
     if (Edition::lyrics) menu.addItem(1, "Newcomer Demo");
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectButton),
-        [safe, entries, projects, current, currentIsYours](int choice)
+        [safe, entries, projects, current, currentIsYours, deleteTemplateId](int choice)
         {
             if (safe == nullptr || choice == 0) return;
             if (choice == 9) { safe->chooseProjectAsTemplate(); return; }
-            if (choice >= 700 && choice < 700 + projects.size())
+            if (choice >= recentProjectId && choice < recentProjectId + projects.size())
             {
                 // Asks to save changes first; the new project gets a new editor.
-                if (auto* host = safe->processor.getAppHost()) host->openProject(projects[choice - 700]);
+                if (auto* host = safe->processor.getAppHost()) host->openProject(projects[choice - recentProjectId]);
                 return;
             }
-            if (choice >= 500 && choice < 500 + projects.size())
+            if (choice >= projectTemplateId && choice < projectTemplateId + projects.size())
             {
-                safe->loadProjectAsTemplate(projects[choice - 500]);
+                safe->loadProjectAsTemplate(projects[choice - projectTemplateId]);
                 return;
             }
             if (choice == 8)
@@ -1994,15 +1999,15 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
                 folder.createDirectory();
                 folder.revealToUser();
             }
-            else if (choice >= 100 && choice < 100 + (int)entries.size())
+            else if (choice >= loadTemplateId && choice < loadTemplateId + (int)entries.size())
             {
-                const auto name = entries[(size_t)(choice - 100)].name;
+                const auto name = entries[(size_t)(choice - loadTemplateId)].name;
                 safe->hoverHelp.showNotice(safe->templates.loadTemplate(safe->processor, name));
                 safe->processor.getAPVTS().state.setProperty("template_name", name, nullptr);
             }
-            else if (choice >= 300 && choice < 300 + (int)entries.size())
+            else if (choice >= deleteTemplateId && choice < deleteTemplateId + (int)entries.size())
             {
-                const auto name = entries[(size_t)(choice - 300)].name;
+                const auto name = entries[(size_t)(choice - deleteTemplateId)].name;
                 safe->hoverHelp.showNotice(safe->templates.deleteTemplate(name) ? "Deleted template \"" + name + "\""
                                                                                : "Could not delete that template");
             }

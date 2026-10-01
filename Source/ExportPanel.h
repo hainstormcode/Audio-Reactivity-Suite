@@ -118,6 +118,7 @@ private:
     juce::ToggleButton hardwareToggle { "Hardware acceleration" };
     juce::Label hardwareStatus;
     bool hardwareKnown = false;
+    bool hardwareWanted = true; // The user's choice, kept while transparency overrides it.
     void updateHardwareStatus();
 
     juce::Label outputLabel;

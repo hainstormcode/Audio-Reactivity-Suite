@@ -624,9 +624,10 @@ private:
                 else if (choice >= 100 && (size_t)(choice - 100) < available->size())
                 {
                     const auto& preset = (*available)[(size_t)(choice - 100)];
+                    const auto current = lookOf(index);
                     slot.name = preset.name;
-                    slot.look = PresetBlend::fromPreset(preset, entered ? processor.getRawLook().fontChoice
-                                                                        : slot.look.fontChoice);
+                    slot.look = PresetBlend::fromPreset(preset, current.fontChoice);
+                    PresetBlend::keepTransparency(slot.look, current);
                 }
                 else return;
                 const auto look = slot.look;

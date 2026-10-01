@@ -132,6 +132,14 @@ struct LookFrame
     float bgCos = 1.0f, bgSin = 0.0f, bgInvScale = 1.0f, frameAspect = 1.0f;
     bool bgTransform = false;
     float leakSpread = 1.0f, leakPeak = 1.0f;
+    // Transparent background (0 opaque .. 1 fully keyed) and the finished
+    // (graded) background colour that becomes transparent.
+    float transparency = 0.0f;
+    Rgb keyColour;
+    // The finished foreground minus the key (the palette's axis), and 1 /
+    // its squared length (0 when the two colours are the same).
+    Rgb inkAxis;
+    float inkAxisScale = 0.0f;
 
     void resolveLook(const LookParams& lookParams, const juce::String& cueText, double timeSeconds);
     void buildLyricLayers();
@@ -150,6 +158,7 @@ private:
     void applyTubeSignal(Rgb& c, float tubeU, float tubeV, const MaterialColour& paperBase) const;
     void applySceneToMaterials(Rgb& c, float tubeU, float tubeV, int px, int py, float weight) const;
     void finish(Rgb& c, int px, int py) const;
+    juce::PixelARGB keyed(const Rgb& c) const;
     void backgroundSpace(float inU, float inV, float& outU, float& outV) const;
     float lightLeakMask(float lu, float lv) const;
 };
@@ -694,6 +703,25 @@ void LookFrame::prepareShading()
                || std::abs(params.bgScale - 1.0f) > 0.001f;
     leakSpread = 1.0f + params.bgBlur * 0.8f;
     leakPeak = 1.0f / std::sqrt(leakSpread);
+
+    // Transparent background keys out the background as it finally appears:
+    // the palette background through the grade (the vignette leaves it as
+    // it is). Everything else is measured against it in shade().
+    transparency = context.opaque ? 0.0f : juce::jlimit(0.0f, 1.0f, effects.bgTransparent);
+    if (transparency > 0.0f)
+    {
+        keyColour = { palette->background[0], palette->background[1], palette->background[2] };
+        finish(keyColour, width / 2, height / 2);
+        keyColour.r = juce::jlimit(0.0f, 1.0f, keyColour.r);
+        keyColour.g = juce::jlimit(0.0f, 1.0f, keyColour.g);
+        keyColour.b = juce::jlimit(0.0f, 1.0f, keyColour.b);
+        Rgb ink { palette->foreground[0], palette->foreground[1], palette->foreground[2] };
+        finish(ink, width / 2, height / 2);
+        inkAxis = { juce::jlimit(0.0f, 1.0f, ink.r) - keyColour.r, juce::jlimit(0.0f, 1.0f, ink.g) - keyColour.g,
+                    juce::jlimit(0.0f, 1.0f, ink.b) - keyColour.b };
+        const float length = inkAxis.r * inkAxis.r + inkAxis.g * inkAxis.g + inkAxis.b * inkAxis.b;
+        inkAxisScale = length > 1.0e-4f ? 1.0f / length : 0.0f;
+    }
 }
 
 void LookFrame::backgroundSpace(float inU, float inV, float& outU, float& outV) const
@@ -1234,6 +1262,51 @@ void LookFrame::finish(Rgb& c, int px, int py) const
     }
 }
 
+// Transparent background: the finished colour, un-composited from the key
+// (background) colour, premultiplied as JUCE images are: c - key * (1 - alpha).
+// Any alpha at least the least one that reproduces the colour over the key
+// (a pixel's distance from the key, per channel, relative to how far that
+// channel could go: towards 1 above the key, 0 below) keeps the frame exactly
+// as designed when laid back over the background colour. So the bare
+// background vanishes, and glow, bloom, shadow, noise, grain, backdrop, light
+// leak, paper and visualizations keep their share. Alpha is also at least how
+// far the pixel has come along the palette, from background to foreground:
+// the lyric at full strength is solid in its own colour (a grey lyric stays
+// solid grey, not see-through white), and its glow and shadow are the
+// foreground colour at their strength.
+juce::PixelARGB LookFrame::keyed(const Rgb& colour) const
+{
+    const float c[3] { juce::jlimit(0.0f, 1.0f, colour.r), juce::jlimit(0.0f, 1.0f, colour.g),
+                       juce::jlimit(0.0f, 1.0f, colour.b) };
+    const float key[3] { keyColour.r, keyColour.g, keyColour.b };
+    float alpha = 0.0f;
+    for (int k = 0; k < 3; ++k)
+    {
+        const float d = c[k] - key[k];
+        const float room = d > 0.0f ? 1.0f - key[k] : key[k];
+        if (room > 1.0e-4f) alpha = juce::jmax(alpha, std::abs(d) / room);
+        else if (std::abs(d) > 1.0e-4f) alpha = 1.0f;
+    }
+    const float along = ((c[0] - key[0]) * inkAxis.r + (c[1] - key[1]) * inkAxis.g + (c[2] - key[2]) * inkAxis.b)
+                      * inkAxisScale;
+    alpha = juce::jmax(alpha, juce::jlimit(0.0f, 1.0f, along));
+    // Rounding in the grade leaves the plain background a hair off the key:
+    // that must not become a faint veil over the whole frame.
+    constexpr float floor = 0.5f / 255.0f;
+    alpha = juce::jlimit(0.0f, 1.0f, (alpha - floor) / (1.0f - floor));
+    // Partly transparent (Blend between an opaque and a transparent snapshot).
+    alpha = 1.0f - transparency * (1.0f - alpha);
+    juce::PixelARGB pixel;
+    const auto channel = [&](int k)
+    {
+        const float premultiplied = juce::jlimit(0.0f, alpha, c[k] - key[k] * (1.0f - alpha));
+        return (uint8_t)juce::roundToInt(premultiplied * 255.0f);
+    };
+    const auto a = (uint8_t)juce::roundToInt(alpha * 255.0f);
+    pixel.setARGB(a, juce::jmin(a, channel(0)), juce::jmin(a, channel(1)), juce::jmin(a, channel(2)));
+    return pixel;
+}
+
 juce::Image LookFrame::shade() const
 {
     const auto& effects = params.effects;
@@ -1352,6 +1425,11 @@ juce::Image LookFrame::shade() const
                 applySceneToMaterials(c, sample.tubeU, sample.tubeV, px, py, materialWeight);
 
             finish(c, px, py);
+            if (transparency > 0.0f)
+            {
+                outRow[px] = keyed(c);
+                continue;
+            }
             outRow[px].setARGB(255, (uint8_t)(std::clamp(c.r, 0.0f, 1.0f) * 255.0f),
                                (uint8_t)(std::clamp(c.g, 0.0f, 1.0f) * 255.0f),
                                (uint8_t)(std::clamp(c.b, 0.0f, 1.0f) * 255.0f));

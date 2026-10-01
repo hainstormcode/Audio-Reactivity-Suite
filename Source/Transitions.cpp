@@ -14,8 +14,36 @@ uint32_t hash(uint32_t v)
 }
 }
 
-void dissolve(juce::Graphics& g, const juce::Image& first, const juce::Image& second, float eased)
+void dissolve(juce::Graphics& g, const juce::Image& first, const juce::Image& second, float eased,
+              bool alpha, int threads)
 {
+    if (alpha)
+    {
+        // Drawing the second look over the first would leave the first
+        // showing through the second's transparent background to the end:
+        // mix the premultiplied pixels instead, alpha included.
+        const int width = first.getWidth(), height = first.getHeight();
+        const juce::Image::BitmapData firstPixels(first, juce::Image::BitmapData::readOnly);
+        const juce::Image::BitmapData secondPixels(second, juce::Image::BitmapData::readOnly);
+        juce::Image mixed(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        juce::Image::BitmapData pixels(mixed, juce::Image::BitmapData::writeOnly);
+        const float keep = 1.0f - eased;
+        runRowsParallel([&](int y)
+        {
+            const auto* a = reinterpret_cast<const juce::PixelARGB*>(firstPixels.getLinePointer(y));
+            const auto* b = reinterpret_cast<const juce::PixelARGB*>(secondPixels.getLinePointer(y));
+            auto* out = reinterpret_cast<juce::PixelARGB*>(pixels.getLinePointer(y));
+            const auto mix = [&](juce::uint8 from, juce::uint8 to)
+            {
+                return (juce::uint8)juce::roundToInt((float)from * keep + (float)to * eased);
+            };
+            for (int x = 0; x < width; ++x)
+                out[x].setARGB(mix(a[x].getAlpha(), b[x].getAlpha()), mix(a[x].getRed(), b[x].getRed()),
+                               mix(a[x].getGreen(), b[x].getGreen()), mix(a[x].getBlue(), b[x].getBlue()));
+        }, height, threads);
+        g.drawImageAt(mixed, 0, 0);
+        return;
+    }
     g.drawImageAt(first, 0, 0);
     const juce::Graphics::ScopedSaveState save(g);
     g.setOpacity(eased);
@@ -32,7 +60,7 @@ void swipe(juce::Graphics& g, const juce::Image& first, const juce::Image& secon
 }
 
 void crtChannel(juce::Graphics& g, const juce::Image& first, const juce::Image& second, float position,
-                float eased, float amount, double timeline, int threads)
+                float eased, float amount, double timeline, int threads, bool alpha)
 {
     const int width = first.getWidth(), height = first.getHeight();
     // The two looks crossfade underneath a detuned channel: faint snow
@@ -72,9 +100,27 @@ void crtChannel(juce::Graphics& g, const juce::Image& first, const juce::Image& 
             const float noise = (float)(seed & 255U) / 255.0f;
             const auto colour = juce::Colour::fromFloatRGBA(noise, noise, noise, 1.0f);
             const int sourceX = (x + shift + width) % width;
+            const bool inBar = x >= barStart && x < barEnd;
+            if (alpha)
+            {
+                // Premultiplied: the looks mix with their alpha, and the
+                // snow and static bars are solid picture over transparency.
+                const float mix = inBar ? staticOpacity : snow, level = noise * 255.0f;
+                const auto& a = firstRow[sourceX];
+                const auto& b = secondRow[sourceX];
+                const auto channel = [&](juce::uint8 from, juce::uint8 to, float solid)
+                {
+                    const float scene = (float)from + ((float)to - (float)from) * eased;
+                    return (juce::uint8)juce::jlimit(0, 255, juce::roundToInt(scene + (solid - scene) * mix));
+                };
+                const auto outAlpha = channel(a.getAlpha(), b.getAlpha(), 255.0f);
+                outRow[x].setARGB(outAlpha, juce::jmin(outAlpha, channel(a.getRed(), b.getRed(), level)),
+                                  juce::jmin(outAlpha, channel(a.getGreen(), b.getGreen(), level)),
+                                  juce::jmin(outAlpha, channel(a.getBlue(), b.getBlue(), level)));
+                continue;
+            }
             const auto scene = juce::Colour(firstRow[sourceX].getUnpremultiplied())
                                    .interpolatedWith(juce::Colour(secondRow[sourceX].getUnpremultiplied()), eased);
-            const bool inBar = x >= barStart && x < barEnd;
             outRow[x] = scene.interpolatedWith(colour, inBar ? staticOpacity : snow).getPixelARGB();
         }
     }, height, threads);
@@ -82,7 +128,7 @@ void crtChannel(juce::Graphics& g, const juce::Image& first, const juce::Image& 
 }
 
 void tapeTear(juce::Graphics& g, const juce::Image& first, const juce::Image& second, float eased,
-              float amount, int threads)
+              float amount, int threads, bool alpha)
 {
     const int width = first.getWidth(), height = first.getHeight();
     // Tape tear: the picture is torn into horizontal strips like a
@@ -118,6 +164,23 @@ void tapeTear(juce::Graphics& g, const juce::Image& first, const juce::Image& se
         const auto at = [&](int x) { return row[((x % width) + width) % width].getUnpremultiplied(); };
         // A torn edge: the strip's top rows flare and lose sync.
         const float flare = pull * (referenceY - edges[strip - 1] < 3 ? 0.55f : 0.0f);
+        if (alpha)
+        {
+            // Premultiplied samples keep each look's transparency; the flare
+            // is solid white light.
+            const auto raw = [&](int x) { return row[((x % width) + width) % width]; };
+            for (int x = 0; x < width; ++x)
+            {
+                const int sx = x + shift;
+                const auto centre = raw(sx);
+                const auto lift = [flare](float v) { return (juce::uint8)juce::jlimit(0.0f, 255.0f, v + (255.0f - v) * flare); };
+                const auto a = lift((float)centre.getAlpha());
+                outRow[x].setARGB(a, juce::jmin(a, lift((float)raw(sx + fringe).getRed())),
+                                  juce::jmin(a, lift((float)centre.getGreen())),
+                                  juce::jmin(a, lift((float)raw(sx - fringe).getBlue())));
+            }
+            return;
+        }
         for (int x = 0; x < width; ++x)
         {
             const int sx = x + shift;

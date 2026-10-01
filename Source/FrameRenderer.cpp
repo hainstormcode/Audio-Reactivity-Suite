@@ -58,15 +58,18 @@ void render(juce::Graphics& g, int width, int height, double timeSeconds, const 
         const auto first = scene(firstLook);
         const auto second = scene(secondLook);
         const int threads = renderThreadCount(maxThreads);
+        // Transparent background on either side: the transition mixes alpha.
+        const bool alpha = !context.opaque
+                        && (firstLook.effects.bgTransparent > 0.0f || secondLook.effects.bgTransparent > 0.0f);
         switch (segment.transition)
         {
             case PresetTransition::swipe: Transitions::swipe(g, first, second, eased); break;
-            case PresetTransition::tear: Transitions::tapeTear(g, first, second, eased, segment.amount, threads); break;
+            case PresetTransition::tear: Transitions::tapeTear(g, first, second, eased, segment.amount, threads, alpha); break;
             case PresetTransition::crt:
                 Transitions::crtChannel(g, first, second, position, eased, segment.amount,
-                                        context.timed ? context.timelineTime : timeSeconds, threads);
+                                        context.timed ? context.timelineTime : timeSeconds, threads, alpha);
                 break;
-            case PresetTransition::blend: Transitions::dissolve(g, first, second, eased); break;
+            case PresetTransition::blend: Transitions::dissolve(g, first, second, eased, alpha, threads); break;
         }
         return;
     }

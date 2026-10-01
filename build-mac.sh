@@ -73,7 +73,8 @@ if [ ! -x "$NASM" ]; then
 fi
 
 VARIANT=$([ "$LGPL" = 1 ] && echo lgpl || echo gpl)
-FFMPEG_ROOT="$WORK/ffmpeg-$FFMPEG_VERSION-$VARIANT-2" # -2: arm64 x264 assembly with the minimum macOS
+# -2: arm64 x264 assembly with the minimum macOS; -3: ProRes (transparent exports).
+FFMPEG_ROOT="$WORK/ffmpeg-$FFMPEG_VERSION-$VARIANT-3"
 UNIVERSAL="$FFMPEG_ROOT/universal"
 HOST_ARCH=$(uname -m)
 
@@ -106,10 +107,11 @@ build_ffmpeg_for() # arch
     mkdir -p "$WORK/ffmpeg-$arch"
     tar xJf "$SRC/ffmpeg-$FFMPEG_VERSION.tar.xz" -C "$WORK/ffmpeg-$arch" --strip-components 1
     # Only what lyricVST uses: H.264 (x264, VideoToolbox) into MP4 / MOV,
-    # the ffmpeg tool that joins the bounced WAV as AAC, and scaling. Nothing
-    # found on this Mac by chance (no autodetect), so no Homebrew libraries.
+    # ProRes 4444 with alpha into MOV (Transparent background), the ffmpeg
+    # tool that joins the bounced WAV as AAC, and scaling. Nothing found on
+    # this Mac by chance (no autodetect), so no Homebrew libraries.
     local gpl_options=()
-    local encoders="h264_videotoolbox,aac"
+    local encoders="h264_videotoolbox,prores_ks,aac"
     if [ "$LGPL" = 0 ]; then
         gpl_options=(--enable-gpl --enable-libx264)
         encoders="libx264,$encoders"
@@ -127,7 +129,7 @@ build_ffmpeg_for() # arch
                        ${gpl_options[@]+"${gpl_options[@]}"} \
                        --disable-everything \
                        --enable-encoder="$encoders" \
-                       --enable-decoder=h264,aac,pcm_s16le,pcm_f32le \
+                       --enable-decoder=h264,prores,aac,pcm_s16le,pcm_f32le \
                        --enable-parser=h264,aac \
                        --enable-muxer=mp4,mov \
                        --enable-demuxer=mov,wav \
@@ -136,6 +138,9 @@ build_ffmpeg_for() # arch
                        --enable-filter=abuffer,abuffersink,buffer,buffersink,aresample,aformat,anull,null,format,scale,atrim,trim \
                        > "$WORK/ffmpeg-$arch-configure.log" \
         && make -j"$JOBS" > /dev/null 2>&1 && make install > /dev/null)
+    # Transparent exports need the ProRes encoder in the libraries.
+    grep -q "CONFIG_PRORES_KS_ENCODER 1" "$WORK/ffmpeg-$arch/config_components.h" \
+        || { echo "FFmpeg ($arch) was built without the ProRes encoder" >&2; exit 1; }
     touch "$prefix/.done"
 }
 

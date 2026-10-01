@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -1727,6 +1728,277 @@ void checkAudioVisualization()
     }
 }
 
+// --- Transparent background ----------------------------------------------------
+
+juce::Image renderTransparencyCase(const LookParams& look, bool opaqueContext = false)
+{
+    juce::Image image(juce::Image::ARGB, frameWidth, frameHeight, true);
+    juce::Graphics graphics(image);
+    LyricRenderContext context;
+    context.timed = true;
+    context.elapsed = 1.0;
+    context.duration = 3.0;
+    context.timelineTime = 11.0;
+    context.wordCount = 3;
+    context.audio = AudioVisual::demoFrame();
+    context.opaque = opaqueContext;
+    FrameRenderer::render(graphics, frameWidth, frameHeight, 11.0, "hold the night", look,
+                          0.45f, 0.3f, 0.2f, 1.0f, 2, false, context);
+    return image;
+}
+
+struct AlphaStats
+{
+    int clear = 0, solid = 0, partial = 0;
+    double meanAlpha = 0.0;
+    int worstError = 0; // Keyed frame laid back over the background vs the opaque frame.
+};
+
+// The keyed frame over the background colour must give back the opaque
+// frame: nothing an effect draws may be lost or changed, only made see-through.
+AlphaStats compareKeyed(const juce::Image& opaque, const juce::Image& keyed)
+{
+    AlphaStats stats;
+    // The key: the opaque colour wherever the keyed frame is fully clear.
+    std::optional<juce::PixelARGB> key;
+    for (int y = 0; y < frameHeight && !key; ++y)
+        for (int x = 0; x < frameWidth && !key; ++x)
+            if (keyed.getPixelAt(x, y).getAlpha() == 0) key = opaque.getPixelAt(x, y).getPixelARGB();
+    for (int y = 0; y < frameHeight; ++y)
+        for (int x = 0; x < frameWidth; ++x)
+        {
+            const auto k = keyed.getPixelAt(x, y).getPixelARGB(); // Premultiplied.
+            const auto o = opaque.getPixelAt(x, y);
+            const int a = k.getAlpha();
+            stats.clear += a == 0;
+            stats.solid += a == 255;
+            stats.partial += a > 0 && a < 255;
+            stats.meanAlpha += a / 255.0;
+            const auto over = [&](int premultiplied, int keyChannel)
+            {
+                return premultiplied + juce::roundToInt(keyChannel * (255 - a) / 255.0);
+            };
+            if (key || a == 255)
+            {
+                const int kr = key ? key->getRed() : 0, kg = key ? key->getGreen() : 0, kb = key ? key->getBlue() : 0;
+                stats.worstError = juce::jmax(stats.worstError, std::abs(over(k.getRed(), kr) - o.getRed()),
+                                              std::abs(over(k.getGreen(), kg) - o.getGreen()),
+                                              std::abs(over(k.getBlue(), kb) - o.getBlue()));
+            }
+        }
+    stats.meanAlpha /= frameWidth * frameHeight;
+    return stats;
+}
+
+void checkTransparentBackground()
+{
+    const auto* control = findControl("bg_transparent");
+    require(control != nullptr && control->unit == ControlUnit::toggle && control->page == LookPage::colour
+                && control->defaultValue == 0.0f,
+            "Transparent background is a Colour page checkbox, off by default");
+    require(control != nullptr && !LookAdvice::randomisable(*control), "randomise leaves Transparent background alone");
+
+    // Every effect page switched on over a plain look, then every factory look.
+    std::vector<std::pair<std::string, LookParams>> looks;
+    {
+        auto plain = cleanParams();
+        plain.textSize = 90.0f;
+        plain.textBrightness = 0.8f;
+        looks.push_back({ "plain", plain });
+        auto grey = plain;
+        grey.textSaturation = 0.0f;
+        grey.effects.foregroundValue = 0.7f;
+        looks.push_back({ "grey words", grey });
+        auto lit = plain;
+        lit.glow = 0.8f; lit.bloom = 0.6f; lit.shadowBrightness = 0.6f; lit.shadowOffsetY = 8.0f;
+        looks.push_back({ "glow, bloom, shadow", lit });
+        auto tube = plain;
+        tube.scanlines = 0.6f; tube.warp = 0.4f; tube.noise = 0.4f; tube.crtStatic = 0.3f;
+        tube.chromatic = 0.5f; tube.filmGrain = 0.4f;
+        looks.push_back({ "CRT texture", tube });
+        auto scene = plain;
+        scene.lightLeak = 0.7f; scene.colorTint = 0.6f; scene.effects.gradientAmount = 0.8f;
+        scene.effects.vignetteAmount = 0.7f; scene.effects.gradeExposure = 0.5f; scene.effects.gradeFade = 0.5f;
+        scene.effects.gradeContrast = 1.3f; scene.effects.gradeShadowAmount = 0.6f;
+        looks.push_back({ "backdrop, frame and grade", scene });
+        auto light = plain;
+        light.effects.backgroundValue = 0.95f; light.effects.foregroundValue = 0.05f;
+        light.effects.backgroundHue = 40.0f; light.effects.backgroundSaturation = 0.3f; light.glow = 0.5f;
+        looks.push_back({ "dark words on a light background", light });
+        for (const auto& info : lookPages)
+        {
+            if (info.bypassId == nullptr) continue;
+            auto look = plain;
+            for (const auto& id : LookAdvice::activeIdsOf(info))
+                if (const auto* on = findControl(id))
+                    on->ref(look) = juce::jmax(on->minimum + 0.7f * (on->maximum - on->minimum), 0.7f);
+            looks.push_back({ std::string("effect page ") + info.name, look });
+        }
+        for (const auto& preset : PresetManager::getBuiltInPresets())
+            looks.push_back({ std::string("factory look ") + preset.name.toStdString(), PresetBlend::fromPreset(preset, 0) });
+    }
+    for (auto& [name, look] : looks)
+    {
+        look.effects.bgTransparent = 0.0f;
+        const auto opaque = renderTransparencyCase(look);
+        auto transparentLook = look;
+        transparentLook.effects.bgTransparent = 1.0f;
+        const auto keyed = renderTransparencyCase(transparentLook);
+        const auto stats = compareKeyed(opaque, keyed);
+        require(stats.worstError <= 4, "keyed frame over its background reproduces the look: " + name
+                                           + " (error " + std::to_string(stats.worstError) + ")");
+        require(stats.clear > 0 || stats.partial > 0, "transparent background is see-through: " + name);
+        require(stats.meanAlpha < 0.97, "most of the background is keyed out: " + name
+                                            + " (mean alpha " + std::to_string(stats.meanAlpha) + ")");
+        // The words keep their strength (the rest of the frame is keyed).
+        if (Edition::lyrics)
+        {
+            int strongest = 0;
+            for (int y = 0; y < frameHeight; ++y)
+                for (int x = 0; x < frameWidth; ++x) strongest = juce::jmax(strongest, (int)keyed.getPixelAt(x, y).getAlpha());
+            require(strongest > 120, "the words stay visible: " + name + " (" + std::to_string(strongest) + ")");
+        }
+        // An export without alpha ignores the switch entirely.
+        require(differentPixels(opaque, renderTransparencyCase(transparentLook, true)) == 0,
+                "an opaque context renders the transparent look as before: " + name);
+    }
+
+    // Words at full strength are solid in their own colour: grey words stay
+    // solid grey (not see-through white), orange words solid orange.
+    for (const float saturation : { 0.0f, 0.8f })
+    {
+        auto full = cleanParams();
+        full.textSize = 260.0f;
+        full.textBrightness = 2.0f;
+        full.textSaturation = saturation;
+        full.effects.foregroundValue = 0.7f;
+        full.effects.bgTransparent = 1.0f;
+        const auto frame = renderTransparencyCase(full);
+        const auto opaque = renderTransparencyCase(full, true);
+        int solid = 0, sameColour = 0;
+        for (int y = 0; y < frameHeight; ++y)
+            for (int x = 0; x < frameWidth; ++x)
+            {
+                const auto pixel = frame.getPixelAt(x, y).getPixelARGB();
+                if (pixel.getAlpha() != 255) continue;
+                ++solid;
+                const auto o = opaque.getPixelAt(x, y);
+                sameColour += std::abs(pixel.getRed() - o.getRed()) <= 2 && std::abs(pixel.getGreen() - o.getGreen()) <= 2
+                           && std::abs(pixel.getBlue() - o.getBlue()) <= 2;
+            }
+        require(solid > 200 && sameColour == solid, std::string("full-strength words are solid in their own colour: ")
+                                                        + (saturation > 0.0f ? "orange" : "grey") + " ("
+                                                        + std::to_string(solid) + " solid, " + std::to_string(sameColour) + " same)");
+    }
+
+    // Letterbox bars stay solid.
+    {
+        auto boxed = cleanParams();
+        boxed.effects.letterboxAmount = 0.15f;
+        boxed.effects.bgTransparent = 1.0f;
+        const auto frame = renderTransparencyCase(boxed);
+        require(frame.getPixelAt(frameWidth / 2, 2).getAlpha() == 255
+                    && frame.getPixelAt(frameWidth / 2, frameHeight - 3).getAlpha() == 255,
+                "letterbox bars stay solid on a transparent look");
+    }
+
+    // Snapshots: Blend fades the background, and every transition keeps alpha.
+    auto first = cleanParams();
+    first.textSize = 90.0f;
+    first.textBrightness = 0.8f; // The reference level: solid words.
+    first.effects.bgTransparent = 1.0f;
+    auto second = first;
+    second.effects.backgroundValue = 0.2f;
+    second.effects.backgroundHue = 220.0f;
+    second.effects.backgroundSaturation = 0.6f;
+    const auto withBank = [&](const LookParams& a, const LookParams& b, PresetTransition transition, float position)
+    {
+        PresetBlendBank bank;
+        bank.slots.resize(2);
+        bank.slots[0].look = a;
+        bank.slots[1].look = b;
+        bank.slots[0].transition = transition;
+        bank.activeSlot = 0;
+        auto look = a;
+        look.blendBank = std::make_shared<const PresetBlendBank>(std::move(bank));
+        look.blendPosition = position;
+        return look;
+    };
+    const auto corner = [](const juce::Image& image) { return (int)image.getPixelAt(4, frameHeight / 2).getAlpha(); };
+    {
+        auto opaqueSecond = second;
+        opaqueSecond.effects.bgTransparent = 0.0f;
+        require(PresetBlend::usesTransparency(withBank(first, opaqueSecond, PresetTransition::blend, 0.5f)),
+                "a transparent snapshot makes the project transparent");
+        auto opaqueFirst = first;
+        opaqueFirst.effects.bgTransparent = 0.0f;
+        require(!PresetBlend::usesTransparency(withBank(opaqueFirst, opaqueSecond, PresetTransition::blend, 0.5f)),
+                "opaque snapshots make an opaque project");
+        auto staleEntered = withBank(opaqueFirst, opaqueSecond, PresetTransition::blend, 0.5f);
+        auto bank = *staleEntered.blendBank;
+        bank.slots[0].look.effects.bgTransparent = 1.0f; // The entered snapshot renders from the live look.
+        staleEntered.blendBank = std::make_shared<const PresetBlendBank>(std::move(bank));
+        require(!PresetBlend::usesTransparency(staleEntered), "the entered snapshot's stored copy is not what renders");
+
+        const int halfway = corner(renderTransparencyCase(withBank(first, opaqueSecond, PresetTransition::blend, 0.5f)));
+        require(halfway > 90 && halfway < 170, "Blend fades the background in between transparent and opaque snapshots ("
+                                                   + std::to_string(halfway) + ")");
+        require(corner(renderTransparencyCase(withBank(first, opaqueSecond, PresetTransition::blend, 1.0f))) == 255,
+                "the opaque snapshot is opaque");
+    }
+    auto otherFont = second;
+    otherFont.fontChoice = 3;
+    for (const auto transition : { PresetTransition::blend, PresetTransition::swipe, PresetTransition::crt, PresetTransition::tear })
+    {
+        const auto frame = renderTransparencyCase(withBank(first, otherFont, transition, 0.5f));
+        int clear = 0, solid = 0;
+        for (int y = 0; y < frameHeight; ++y)
+            for (int x = 0; x < frameWidth; ++x)
+            {
+                const auto a = frame.getPixelAt(x, y).getAlpha();
+                clear += a < 60;
+                solid += a > 120;
+            }
+        const std::string name = PresetBlend::transitionName(transition);
+        require(clear > frameWidth * frameHeight / 4, "transition keeps the transparent background: " + name);
+        require(solid > 0, "transition keeps the words solid: " + name);
+    }
+    {
+        // The dissolve (fonts differ) must not leave the first look behind.
+        auto dissolveEnd = renderTransparencyCase(withBank(first, otherFont, PresetTransition::blend, 0.999f));
+        auto secondAlone = renderTransparencyCase(otherFont);
+        int different = 0;
+        for (int y = 0; y < frameHeight; ++y)
+            for (int x = 0; x < frameWidth; ++x)
+                different += std::abs((int)dissolveEnd.getPixelAt(x, y).getAlpha() - (int)secondAlone.getPixelAt(x, y).getAlpha()) > 8;
+        require(different < 40, "a dissolve between transparent looks ends on the second look alone");
+    }
+
+    // Applying a look keeps Transparent background on.
+    {
+        LookParams current;
+        current.effects.bgTransparent = 1.0f;
+        PresetBlend::applyPreset(current, PresetManager::getBuiltInPresets().front());
+        require(current.effects.bgTransparent == 1.0f, "applying a factory look keeps the background transparent");
+        LookParams opaqueLook;
+        VisualPreset transparentPreset;
+        transparentPreset.look.effects.bgTransparent = 1.0f;
+        PresetBlend::applyPreset(opaqueLook, transparentPreset);
+        require(opaqueLook.effects.bgTransparent == 1.0f, "a transparent look switches transparency on");
+    }
+
+    // Export settings: transparency means MOV with alpha, never MP4.
+    {
+        VideoExporter::ExportSettings settings;
+        settings.outputPath = "/tmp/video.mp4";
+        settings.hardwareEncoding = true;
+        VideoExporter::requireAlpha(settings);
+        require(settings.alpha && !settings.hardwareEncoding && settings.outputPath == "/tmp/video.mov",
+                "a transparent export is a MOV with alpha");
+        require(VideoExporter::alphaEncoderAvailable(), "this build's FFmpeg has the ProRes encoder");
+    }
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -1753,6 +2025,7 @@ int main(int argc, char* argv[])
     checkBeatChoreography();
     checkLetterEffects();
     checkAudioVisualization();
+    checkTransparentBackground();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

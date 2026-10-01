@@ -3,6 +3,10 @@
 #include <cmath>
 #include <iostream>
 
+extern "C" {
+#include <libavutil/pixdesc.h>
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -11,6 +15,8 @@ int main(int argc, char* argv[])
     const bool darkPaper = argc > 1 && juce::String(argv[1]) == "--paper-dark";
     const bool materialTest = inkTest || paperTest;
     const bool blendTest = argc > 1 && juce::String(argv[1]).startsWith("--blend");
+    // Transparent background: asked for an MP4, it must write a MOV with alpha.
+    const bool alphaTest = argc > 1 && juce::String(argv[1]) == "--alpha";
     LyricVSTAudioProcessor processor;
     constexpr double sampleRate = 44100.0;
     constexpr int blockSize = 512;
@@ -35,6 +41,8 @@ int main(int argc, char* argv[])
     setParameter("gradient_hue", 225.0f);
     setParameter("grade_saturation", 0.0f);
     setParameter("letterbox_amount", 0.2f);
+    if (alphaTest)
+        setParameter("bg_transparent", 1.0f);
     if (materialTest)
     {
         lyrics.updateEventText(0, "SOAK IN");
@@ -116,6 +124,16 @@ int main(int argc, char* argv[])
         juce::Thread::sleep(50);
 
     const auto progress = processor.getExportProgress();
+    if (alphaTest)
+    {
+        if (!progress.outputPath.endsWithIgnoreCase(".mov"))
+        {
+            std::cerr << "A transparent export was not written as a MOV: " << progress.outputPath << "\n";
+            output.deleteFile();
+            return 4;
+        }
+        output = juce::File(progress.outputPath);
+    }
     const bool succeeded = progress.state == VideoExporter::State::complete
                         && output.existsAsFile() && output.getSize() > 0;
 
@@ -129,6 +147,34 @@ int main(int argc, char* argv[])
     std::cout << "Rendered " << progress.renderedFrames << " frames to "
               << output.getSize() << " bytes\n";
 
+    if (alphaTest)
+    {
+        // The container holds ProRes 4444 with an alpha plane.
+        AVFormatContext* format = nullptr;
+        bool proresWithAlpha = false;
+        if (avformat_open_input(&format, output.getFullPathName().toRawUTF8(), nullptr, nullptr) == 0)
+        {
+            if (avformat_find_stream_info(format, nullptr) >= 0)
+                for (unsigned i = 0; i < format->nb_streams; ++i)
+                {
+                    const auto* parameters = format->streams[i]->codecpar;
+                    if (parameters->codec_type != AVMEDIA_TYPE_VIDEO) continue;
+                    const auto* descriptor = av_pix_fmt_desc_get((AVPixelFormat)parameters->format);
+                    proresWithAlpha = parameters->codec_id == AV_CODEC_ID_PRORES
+                                   && descriptor != nullptr && (descriptor->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
+                    std::cout << "Video stream: " << avcodec_get_name(parameters->codec_id) << ", "
+                              << (descriptor != nullptr ? descriptor->name : "?") << '\n';
+                }
+            avformat_close_input(&format);
+        }
+        if (!proresWithAlpha)
+        {
+            std::cerr << "The transparent export is not ProRes with alpha\n";
+            output.deleteFile();
+            return 5;
+        }
+    }
+
     // Check the actual encoded frame, not just the shared render function.
     // The monochrome backdrop and black bars must survive the offline path.
     juce::String ffmpeg = "ffmpeg";
@@ -137,7 +183,7 @@ int main(int argc, char* argv[])
     juce::ChildProcess decoder;
     const bool started = decoder.start(juce::StringArray { ffmpeg, "-v", "error", "-i",
         output.getFullPathName(), "-vf", materialTest || blendTest ? "select=eq(n\\,4)" : "select=eq(n\\,0)",
-        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1" },
+        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-pix_fmt", alphaTest ? "rgba" : "rgb24", "pipe:1" },
         juce::ChildProcess::wantStdOut);
     juce::MemoryOutputStream frameData;
     char chunk[4096];
@@ -177,6 +223,16 @@ int main(int argc, char* argv[])
         std::cout << "Encoded material mean colour error: " << error
                   << "; pigment pixels: " << pigmentPixels
                   << "; paper brightness: " << frame.getPixelAt(5, 5).getBrightness() << '\n';
+    }
+    else if (decoded && alphaTest)
+    {
+        // Solid black letterbox bars; a see-through gradient backdrop (its
+        // colour kept, over nothing); no alpha anywhere it should not be.
+        const auto top = frame.getPixelAt(settings.width / 2, 4);
+        const auto backdrop = frame.getPixelAt(12, settings.height / 2);
+        effectsPresent = top.getAlpha() == 255 && top.getBrightness() < 0.03f
+                      && backdrop.getAlpha() > 8 && backdrop.getAlpha() < 230;
+        std::cout << "Letterbox alpha " << (int)top.getAlpha() << ", backdrop alpha " << (int)backdrop.getAlpha() << '\n';
     }
     else if (decoded)
     {

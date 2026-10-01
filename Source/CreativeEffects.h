@@ -39,6 +39,9 @@ struct CreativeEffects
     float backgroundHue = 0.0f;
     float backgroundSaturation = 0.0f;
     float backgroundValue = 0.0f;
+    // Transparent background: the background becomes alpha (see
+    // LookRenderer). A checkbox; between snapshots it fades continuously.
+    float bgTransparent = 0.0f;
     float cutAmount = 0.0f;
     float cutRoughness = 0.4f;
     float cutLayers = 0.45f;

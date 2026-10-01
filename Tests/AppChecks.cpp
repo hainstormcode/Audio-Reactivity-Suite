@@ -14,6 +14,7 @@
 
 extern "C" {
 #include <libavformat/avformat.h>
+#include <libavutil/pixdesc.h>
 }
 
 namespace
@@ -54,7 +55,14 @@ juce::File writeSong(const juce::File& file, double seconds, double sampleRate =
     return file;
 }
 
-struct VideoInfo { double seconds = 0.0; bool video = false, audio = false; int width = 0, height = 0; };
+struct VideoInfo
+{
+    double seconds = 0.0;
+    bool video = false, audio = false;
+    int width = 0, height = 0;
+    AVCodecID codec = AV_CODEC_ID_NONE;
+    bool alpha = false; // The video's pixel format has an alpha plane.
+};
 
 VideoInfo probe(const juce::File& file)
 {
@@ -67,7 +75,15 @@ VideoInfo probe(const juce::File& file)
         for (unsigned i = 0; i < context->nb_streams; ++i)
         {
             const auto* parameters = context->streams[i]->codecpar;
-            if (parameters->codec_type == AVMEDIA_TYPE_VIDEO) { info.video = true; info.width = parameters->width; info.height = parameters->height; }
+            if (parameters->codec_type == AVMEDIA_TYPE_VIDEO)
+            {
+                info.video = true;
+                info.width = parameters->width;
+                info.height = parameters->height;
+                info.codec = parameters->codec_id;
+                const auto* descriptor = av_pix_fmt_desc_get((AVPixelFormat)parameters->format);
+                info.alpha = descriptor != nullptr && (descriptor->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
+            }
             if (parameters->codec_type == AVMEDIA_TYPE_AUDIO) info.audio = true;
         }
     }
@@ -191,6 +207,22 @@ int main()
         require(info.video && info.audio && std::abs(info.seconds - 3.0) < 0.15, "the GPU export has the whole song too");
         require(VideoExporter::findHardwareEncoder() == "h264_videotoolbox" && gpu.encoder.contains("GPU"),
                 "hardware acceleration encodes on the GPU: " + gpu.encoder);
+        {
+            // Transparent background: asked for an MP4 on the GPU, the app
+            // writes a MOV with alpha (ProRes 4444) on the CPU, with the song.
+            auto* transparent = processor->getAPVTS().getParameter("bg_transparent");
+            require(transparent != nullptr, "the look has Transparent background");
+            transparent->setValueNotifyingHost(1.0f);
+            const auto alphaVideo = scratch.getChildFile("alpha.mp4");
+            const auto alpha = exportSong(*processor, *engine, alphaVideo, true);
+            const juce::File written(alpha.outputPath);
+            info = probe(written);
+            require(written.getFileExtension() == ".mov" && !alphaVideo.existsAsFile(), "a transparent export is a MOV, never an MP4");
+            require(info.video && info.audio && std::abs(info.seconds - 3.0) < 0.15 && info.codec == AV_CODEC_ID_PRORES && info.alpha,
+                    "the transparent export is ProRes with alpha, with the whole song");
+            require(alpha.encoder.contains("ProRes"), "ProRes encodes the transparent export: " + alpha.encoder);
+            transparent->setValueNotifyingHost(0.0f);
+        }
         juce::String refused;
         engine->removeAudio();
         require(!engine->startExport({}, processor->getCurrentLook(), refused) && refused.contains("song"), "no song: no export");
@@ -367,6 +399,24 @@ int main()
                                                   { return b.getButtonText() == "Export" || b.getButtonText() == "Export another"; }) != nullptr
                         && find<juce::TextButton>(*exportPage, [](juce::TextButton& b) { return b.getButtonText().contains("Arm"); }) == nullptr,
                     "the app's export page renders straight away (no arming for a DAW)");
+            if (exportPage != nullptr)
+            {
+                // Transparent background leaves only MOV with alpha to choose.
+                auto* transparent = processor->getAPVTS().getParameter("bg_transparent");
+                transparent->setValueNotifyingHost(1.0f);
+                exportPage->updateLook(processor->getCurrentLook());
+                auto settings = exportPage->getSettings();
+                auto* format = find<juce::ComboBox>(*exportPage, [](juce::ComboBox& box) { return box.getTitle() == "Video format"; });
+                require(settings.alpha && settings.outputPath.endsWith(".mov") && !settings.hardwareEncoding,
+                        "with a transparent look the export page asks for a MOV with alpha");
+                require(format != nullptr && format->getSelectedId() == 2 && !format->isItemEnabled(1)
+                            && format->getItemText(1).contains("alpha"),
+                        "MP4 cannot be chosen while the look is transparent");
+                transparent->setValueNotifyingHost(0.0f);
+                exportPage->updateLook(processor->getCurrentLook());
+                settings = exportPage->getSettings();
+                require(!settings.alpha && format != nullptr && format->isItemEnabled(1), "opaque looks may export MP4 again");
+            }
             // Paint everything once (the audio lane's waveform included).
             juce::Image snapshot(juce::Image::ARGB, 1400, 900, true);
             juce::Graphics g(snapshot);

@@ -31,6 +31,10 @@ bool VideoExporter::armExport(const ExportSettings& settings,
         exportThread.join();
 
     armedSettings = settings;
+    // Transparent background anywhere in the look: the video keeps its alpha
+    // channel, so it is a MOV (ProRes 4444) whatever format was asked for.
+    if (PresetBlend::usesTransparency(initialParams))
+        requireAlpha(armedSettings);
     armedEvents = lyricManager.getEvents();
     armedDrops = lyricManager.getDrops();
     eventsByStart.clear();
@@ -61,7 +65,7 @@ bool VideoExporter::armExport(const ExportSettings& settings,
     {
         std::lock_guard<std::mutex> lock(statusMutex);
         errorMessage.clear();
-        currentOutputPath = settings.outputPath;
+        currentOutputPath = armedSettings.outputPath;
     }
 
     {
@@ -329,14 +333,15 @@ bool VideoExporter::beginLiveExport(const AudioChunk& firstChunk,
     }
 
     const auto stem = finalFile.getFileNameWithoutExtension() + "_lyricvst_tmp";
-    tempVideo = parent.getNonexistentChildFile(stem, ".mp4", false);
+    tempVideo = parent.getNonexistentChildFile(stem, armedSettings.alpha ? ".mov" : ".mp4", false);
     tempWav = parent.getNonexistentChildFile(stem, ".wav", false);
 
     ExportSettings encoderSettings = armedSettings;
     encoderSettings.outputPath = tempVideo.getFullPathName();
     if (!openEncoder(encoderSettings) || !writeHeader())
     {
-        fail("Could not start the H.264 video encoder");
+        fail(armedSettings.alpha ? "Could not start the ProRes 4444 (alpha) video encoder"
+                                 : "Could not start the H.264 video encoder");
         closeEncoder();
         return false;
     }
@@ -395,7 +400,7 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
 
         if (!encodeAndWriteFrame(frameBuffer.data(), armedSettings.width, armedSettings.height))
         {
-            fail("The H.264 encoder stopped while writing a frame");
+            fail("The video encoder stopped while writing a frame");
             return false;
         }
 
@@ -482,6 +487,14 @@ void configureEncoder(AVCodecContext* context, const juce::String& name)
         av_opt_set(context->priv_data, "usage", "transcoding", 0);
         av_opt_set(context->priv_data, "quality", "balanced", 0);
     }
+    else if (name == VideoExporter::alphaEncoderName)
+    {
+        // ProRes 4444 with its alpha channel; the Apple vendor code, which
+        // some players (QuickTime, Final Cut Pro) look for.
+        av_opt_set(context->priv_data, "profile", "4444", 0);
+        av_opt_set_int(context->priv_data, "alpha_bits", 16, 0);
+        av_opt_set(context->priv_data, "vendor", "apl0", 0);
+    }
 }
 
 // Whether this machine can open the encoder (a GPU encoder fails without its
@@ -551,11 +564,31 @@ juce::String VideoExporter::describeEncoder(const juce::String& codecName)
     if (codecName == "h264_amf") return "AMD AMF (GPU)";
     if (codecName == "h264_videotoolbox") return "Apple VideoToolbox (GPU)";
     if (codecName == "libx264") return "x264 (CPU)";
+    if (codecName == alphaEncoderName) return "ProRes 4444 with alpha (CPU)";
     return codecName;
+}
+
+bool VideoExporter::alphaEncoderAvailable()
+{
+    return avcodec_find_encoder_by_name(alphaEncoderName) != nullptr;
+}
+
+void VideoExporter::requireAlpha(ExportSettings& settings)
+{
+    settings.alpha = true;
+    settings.hardwareEncoding = false; // The GPU encoders are H.264 only.
+    auto path = settings.outputPath.trim();
+    const auto extension = juce::File(path).getFileExtension();
+    if (extension.equalsIgnoreCase(".mov")) return;
+    if (extension.equalsIgnoreCase(".mp4"))
+        path = path.dropLastCharacters(extension.length());
+    settings.outputPath = path + ".mov";
 }
 
 bool VideoExporter::openEncoder(const ExportSettings& settings)
 {
+    if (settings.alpha)
+        return openEncoderWith(avcodec_find_encoder_by_name(alphaEncoderName), settings);
     // The GPU encoder when asked for and present; x264 when it is not, or
     // when it fails to start (a busy GPU, an unsupported size).
     if (settings.hardwareEncoding)
@@ -588,18 +621,24 @@ bool VideoExporter::openEncoderWith(const AVCodec* codec, const ExportSettings& 
     if (codecContext == nullptr)
         return false;
 
-    codecContext->codec_id = AV_CODEC_ID_H264;
+    // ProRes 4444 keeps full colour and a 16-bit alpha channel (10-bit
+    // samples here); it is intra-only and sized by its profile, not bitrate.
+    const auto pixelFormat = settings.alpha ? AV_PIX_FMT_YUVA444P10LE : AV_PIX_FMT_YUV420P;
+    codecContext->codec_id = codec->id;
     codecContext->codec_type = AVMEDIA_TYPE_VIDEO;
-    codecContext->pix_fmt = AV_PIX_FMT_YUV420P;
+    codecContext->pix_fmt = pixelFormat;
     codecContext->width = settings.width;
     codecContext->height = settings.height;
-    codecContext->bit_rate = settings.bitrate;
+    if (!settings.alpha)
+    {
+        codecContext->bit_rate = settings.bitrate;
+        codecContext->gop_size = settings.fps;
+        codecContext->max_b_frames = 0;
+    }
     codecContext->time_base = { 1, settings.fps };
     codecContext->framerate = { settings.fps, 1 };
-    codecContext->gop_size = settings.fps;
-    codecContext->max_b_frames = 0;
     codecContext->thread_count = 0;
-    codecContext->thread_type = FF_THREAD_SLICE;
+    codecContext->thread_type = settings.alpha ? FF_THREAD_FRAME : FF_THREAD_SLICE;
 
     configureEncoder(codecContext, codec->name);
 
@@ -614,7 +653,7 @@ bool VideoExporter::openEncoderWith(const AVCodec* codec, const ExportSettings& 
     videoStream->time_base = codecContext->time_base;
 
     swsContext = sws_getContext(settings.width, settings.height, AV_PIX_FMT_BGRA,
-                                settings.width, settings.height, AV_PIX_FMT_YUV420P,
+                                settings.width, settings.height, pixelFormat,
                                 SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (swsContext == nullptr)
         return false;
@@ -622,7 +661,7 @@ bool VideoExporter::openEncoderWith(const AVCodec* codec, const ExportSettings& 
     frame = av_frame_alloc();
     if (frame == nullptr)
         return false;
-    frame->format = AV_PIX_FMT_YUV420P;
+    frame->format = pixelFormat;
     frame->width = settings.width;
     frame->height = settings.height;
     if (av_frame_get_buffer(frame, 0) < 0)
@@ -884,6 +923,9 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     }
     context.timelineTime = timelineSeconds;
     context.applyDrops(armedDrops, timelineSeconds);
+    // Without an alpha channel, a look made transparent during the bounce
+    // (automation) still renders on its background.
+    context.opaque = !armedSettings.alpha;
     {
         context.audio = PresetBlend::showsVisualizers(crtParams) ? visualFeed.snapshot() : nullptr;
     }
@@ -906,6 +948,18 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     }
 
     juce::Image::BitmapData bitmap(frameImage, juce::Image::BitmapData::readOnly);
+    if (armedSettings.alpha)
+    {
+        // JUCE images are premultiplied; ProRes 4444 stores straight alpha.
+        for (int y = 0; y < height; ++y)
+        {
+            const auto* source = reinterpret_cast<const juce::PixelARGB*>(bitmap.getLinePointer(y));
+            auto* target = reinterpret_cast<juce::PixelARGB*>(buffer + (size_t)y * (size_t)width * 4);
+            for (int x = 0; x < width; ++x)
+                target[x] = source[x].getUnpremultiplied();
+        }
+        return;
+    }
     for (int y = 0; y < height; ++y)
         std::memcpy(buffer + (size_t)y * (size_t)width * 4,
                     bitmap.getLinePointer(y), (size_t)width * 4);

@@ -107,6 +107,7 @@ set(LYRICVST_SOURCES
     Source/LookControls.h
     Source/LookAdvice.h
     Source/RenderCost.h
+    Source/Transparency.h
     Source/ColourPicker.cpp
     Source/ColourPicker.h
     Source/ColourLut.h
@@ -425,6 +426,8 @@ if(LYRICVST_BUILD_TESTS)
     add_test(NAME LyricVSTBlendExportSmoke COMMAND LyricVSTExporterSmoke --blend)
     add_test(NAME LyricVSTSwipeExportSmoke COMMAND LyricVSTExporterSmoke --blend-swipe)
     add_test(NAME LyricVSTChannelExportSmoke COMMAND LyricVSTExporterSmoke --blend-crt)
+    add_test(NAME LyricVSTAlphaExportSmoke COMMAND LyricVSTExporterSmoke --alpha)
+    set_tests_properties(LyricVSTAlphaExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTBlendExportSmoke LyricVSTSwipeExportSmoke LyricVSTChannelExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTPaperExportSmoke LyricVSTDarkPaperExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTInkExportSmoke PROPERTIES TIMEOUT 40)

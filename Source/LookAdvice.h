@@ -208,11 +208,12 @@ inline Range randomRange(const LookControl& control)
 }
 
 // Controls randomise leaves alone: macros, bypass dots, Beat choreography's
-// slots (random targets rarely help) and the readability switch.
+// slots (random targets rarely help), the readability switch and
+// Transparent background (a delivery choice, not a look).
 inline bool randomisable(const LookControl& control)
 {
     const juce::String id = control.id;
     return !control.hidden && control.page != LookPage::quick && control.page != LookPage::beat
-        && id != "contrast_guard" && id != "auto_wrap";
+        && id != "contrast_guard" && id != "auto_wrap" && id != "bg_transparent";
 }
 }

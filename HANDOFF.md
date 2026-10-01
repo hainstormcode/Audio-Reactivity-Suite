@@ -125,6 +125,36 @@ node's transition (`Transitions`). `LookRenderer` runs a `LookFrame` through:
    (`splitSign` < 1), the split's colour is mirrored around its brightness so
    the fringes stay red/blue instead of turning cyan/yellow.
 
+**Transparent background** (Colour > Background, `bg_transparent`, a per-look
+checkbox in both products) keys the background out at the end of `shade()`:
+`LookFrame::keyed` un-composites each finished pixel from the key colour (the
+palette background through the grade, `prepareShading`). Alpha is the larger
+of the least alpha that reproduces the pixel over the key ("colour to alpha")
+and how far the pixel lies along the palette from background to foreground, so
+full-strength words are solid in their own colour (grey stays grey) while glow,
+bloom, shadow, noise, static, grain, backdrop, light leak, paper, ink and
+visualizations keep exactly their share: laid back over the background colour,
+every frame is unchanged (CreativeEffectsChecks checks this for every effect
+page and every factory look). Letterbox bars stay solid. Images carry
+premultiplied alpha from there on: `FrameRenderer` passes `alpha` to the
+transitions, whose alpha paths mix premultiplied pixels (the opaque paths are
+unchanged, byte for byte); Blend fades `bgTransparent` continuously between
+snapshots (`PresetBlend::interpolate`). `LyricRenderContext::opaque` renders
+as if it were off. `PresetBlend::usesTransparency` (the look or any stored
+snapshot) drives the rest: the preview and the Looks library draw the frame
+over a checkerboard (`Transparency.h`); applying a look keeps transparency on
+(`PresetBlend::keepTransparency`); randomise leaves it alone. Export: the
+export page disables MP4 and offers "MOV - ProRes 4444 + alpha" (bitrate and
+GPU encoding do not apply), and `VideoExporter::armExport` enforces it for
+every caller (DAW or app): `requireAlpha` makes the output a `.mov`, and the
+exporter writes `prores_ks` (profile 4444, 16-bit alpha, vendor `apl0`,
+`yuva444p10le`) from unpremultiplied BGRA, then the ffmpeg tool attaches the
+AAC audio as usual. Factory looks made for it: "Clean Overlay" (lyricVST) and
+"Overlay Spectrum" (audioLAB). Tests: CreativeEffectsChecks
+(`checkTransparentBackground`), `LyricVSTAlphaExportSmoke` (a DAW bounce asked
+for MP4 writes ProRes with alpha) and the AppChecks (the app's export page and
+a whole-song alpha export).
+
 Each stage is wrapped in a `RenderCost::Scope`; the preview's render thread
 points `RenderCost::sink()` at a local cost so the LOAD meter and the export
 estimate see real stage timings. Nothing else pays for it.
@@ -140,7 +170,7 @@ render the EffectGallery sheets before and after and compare them.
 - **CMake 3.22+**, policy CMP0177 NEW, `LANGUAGES C CXX`, C++20
 - **JUCE 8.0.6** via `FetchContent` (JUCE 7 did not compile on macOS 26)
 - **Plugin formats:** VST3 + AU on macOS; VST3 on Windows; plus the Standalone app on both (see "The apps")
-- **Mac release builds:** `build-mac.sh` (`--install` also installs; `--lgpl` leaves out x264). It downloads pinned, checksummed sources into `build-mac/src` (nasm 2.16.03 as a build tool, x264 build 165, FFmpeg 7.1.2), builds x264 and a minimal static FFmpeg for arm64 and x86_64 (`--disable-autodetect --disable-everything` plus only what lyricVST uses: libx264 / h264_videotoolbox / aac encoders, h264 / aac / pcm decoders, mp4 / mov muxers, mov / wav demuxers, file / pipe, the filters the ffmpeg tool needs; VideoToolbox and AudioToolbox), lipos them into `build-mac/ffmpeg-7.1.2-<gpl|lgpl>/universal`, then builds all six targets universal (macOS 11+) with `-DLYRICVST_FFMPEG_PREFIX=<that>`. CMake then links the static libraries (flags from that prefix's own pkg-config files) and copies its `ffmpeg` tool into each bundle's `Contents/Helpers`, where `bindAudioWithFfmpeg` looks after the binary's own folder. The script collects `dist/mac` (`*.app`, `VST3/`, `Components/`) and fails if any binary links something outside `/System/Library` and `/usr/lib` or is not universal. Without `LYRICVST_FFMPEG_PREFIX`, CMake keeps using Homebrew's FFmpeg through pkg-config (fine for development, not for shipping).
+- **Mac release builds:** `build-mac.sh` (`--install` also installs; `--lgpl` leaves out x264). It downloads pinned, checksummed sources into `build-mac/src` (nasm 2.16.03 as a build tool, x264 build 165, FFmpeg 7.1.2), builds x264 and a minimal static FFmpeg for arm64 and x86_64 (`--disable-autodetect --disable-everything` plus only what lyricVST uses: libx264 / h264_videotoolbox / aac encoders, h264 / aac / pcm decoders, mp4 / mov muxers, mov / wav demuxers, file / pipe, the filters the ffmpeg tool needs; the ProRes encoder `prores_ks` and decoder for transparent exports; VideoToolbox and AudioToolbox), lipos them into `build-mac/ffmpeg-7.1.2-<gpl|lgpl>/universal`, then builds all six targets universal (macOS 11+) with `-DLYRICVST_FFMPEG_PREFIX=<that>`. CMake then links the static libraries (flags from that prefix's own pkg-config files) and copies its `ffmpeg` tool into each bundle's `Contents/Helpers`, where `bindAudioWithFfmpeg` looks after the binary's own folder. The script collects `dist/mac` (`*.app`, `VST3/`, `Components/`) and fails if any binary links something outside `/System/Library` and `/usr/lib` or is not universal. Without `LYRICVST_FFMPEG_PREFIX`, CMake keeps using Homebrew's FFmpeg through pkg-config (fine for development, not for shipping).
 - **Windows:** built natively with MSVC by `build-windows.ps1` (Visual Studio 2022 or Build Tools with "Desktop development with C++", plus Git). It bootstraps vcpkg in `build-windows\vcpkg`, builds a static FFmpeg with x264 and the `ffmpeg.exe` tool (`x64-windows-static`, static MSVC runtime), builds both VST3s and both apps (`LyricVST_VST3`, `AudioLab_VST3`, `LyricVST_Standalone`, `AudioLab_Standalone`), copies `ffmpeg.exe` next to each plug-in binary and each app (`LYRICVST_FFMPEG_EXE`, which `bindAudioWithFfmpeg` finds there first) and collects them in `dist\windows` (`VST3\*.vst3`, `lyricVST\`, `audioLAB\`; `-Install` also copies the VST3s to `C:\Program Files\Common Files\VST3`). FFmpeg is built with the `nvcodec` and `amf` features for NVENC / AMF when vcpkg can (falling back without them; the script prints which GPU encoders the build has). JUCE 8 refuses MinGW (`#error` in juce_TargetPlatform.h), so cross-compiling from macOS would need clang-cl with Microsoft's SDK. On MSVC, CMake takes FFmpeg from vcpkg's `find_package(FFMPEG)` instead of pkg-config. The Windows build has not been compiled or run from here yet.
 - **Shipping product:** `lyricVST` by Hainstorm. The original V1 plugin is retired; both its VST3 and AU bundles were moved to Trash at the user's request.
 - **Visible branding:** `PLUGIN_NAME`, `PRODUCT_NAME`, description, wordmark, and generated `lyricVST_...` export filenames all use `lyricVST`. Internal bundle ID `com.hainstorm.LyricVSTv2`, plugin code `LYV2`, serialized state tags, source/build target names, and the existing `Hainstorm/LyricVST/Presets` directory deliberately remain stable for compatibility. Do not change them to the retired V1 identity.

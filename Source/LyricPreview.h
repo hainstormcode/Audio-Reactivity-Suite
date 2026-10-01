@@ -75,6 +75,7 @@ private:
     juce::String cachedText;
     LookParams cachedParams;
     bool cachedFrameValid = false;
+    bool cachedTransparent = false; // The cached frame's look has Transparent background.
     juce::int64 lastAnimRenderMs = 0;
     juce::CriticalSection textLock;
     std::atomic<float> renderScale{0.5f};

@@ -105,6 +105,10 @@ private:
 
     juce::ComboBox formatBox;
     juce::Label formatLabel;
+    // Transparent background in the look (or a snapshot): MOV with alpha
+    // only; MP4 is not offered, the bitrate and GPU encoding do not apply.
+    bool transparentLook = false;
+    void updateTransparency(const LookParams& params);
 
     juce::Slider cpuSlider;
     juce::Label cpuLabel;

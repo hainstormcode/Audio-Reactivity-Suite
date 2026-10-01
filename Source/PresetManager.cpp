@@ -168,6 +168,10 @@ std::vector<VisualPreset> audioLabBuiltInPresets()
         { "Retro Terminal", { { "sc_amount", 1.0f }, { "sp_amount", 0.7f }, { "sp_colour", 0.0f }, { "text_hue", 125.0f },
                               { "text_saturation", 0.8f }, { "scanlines", 0.6f }, { "warp", 0.55f }, { "noise", 0.1f },
                               { "crt_static", 0.12f }, { "chromatic", 0.18f }, { "glow", 0.5f }, { "bloom", 0.25f } } },
+        // Made for laying over footage: a transparent background (MOV with alpha).
+        { "Overlay Spectrum", { { "sp_amount", 1.0f }, { "sp_colour", 0.8f }, { "sp_hue", 185.0f }, { "sp_height", 0.35f },
+                                { "vm_amount", 0.8f }, { "vm_style", 1.0f }, { "glow", 0.3f }, { "bloom", 0.15f },
+                                { "vignette_amount", 0.0f }, { "bg_transparent", 1.0f } } },
     };
     std::vector<VisualPreset> builtins;
     for (const auto& look : looks)
@@ -356,6 +360,15 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
         p.look.effects.backgroundHue = 42.0f;
         p.look.effects.backgroundSaturation = 0.1f;
         p.look.effects.backgroundValue = 0.98f;
+        builtins.push_back(p);
+    }
+    {
+        // Made for laying over footage: clean white words with a soft halo on
+        // a transparent background (exported as a MOV with alpha).
+        auto p = creativeBase("Clean Overlay");
+        p.look.glow = 0.3f; p.look.bloom = 0.12f;
+        p.look.textSize = 96.0f;
+        p.look.effects.bgTransparent = 1.0f;
         builtins.push_back(p);
     }
 

@@ -1,6 +1,8 @@
 #include "LyricPreview.h"
 #include "FrameRenderer.h"
 #include "Edition.h"
+#include "PresetBlend.h"
+#include "Transparency.h"
 
 LyricPreview::LyricPreview()
 {
@@ -126,6 +128,7 @@ void LyricPreview::renderThreadEntry()
             cachedH = sh;
             cachedText = text;
             cachedParams = p;
+            cachedTransparent = PresetBlend::usesTransparency(p);
             cachedFrameValid = true;
             lastCost = cost;
             textureNeedsUpdate.store(false);
@@ -224,17 +227,24 @@ void LyricPreview::paintSoftware(juce::Graphics& g)
     auto bounds = getLocalBounds();
     if (bounds.isEmpty()) return;
 
-    g.fillAll(juce::Colours::black);
-
     // Hand the render to the background thread; the UI thread only blits the
     // latest frame, so heavy software rendering can't block slider drags.
     requestRender();
 
     juce::Image frameToDraw;
+    bool transparent = false;
     {
         juce::CriticalSection::ScopedLockType lock(frameLock);
         frameToDraw = cachedFrame;
+        transparent = cachedTransparent;
     }
+
+    // Transparent background: the frame is drawn over a checkerboard, so
+    // looks are designed live for how they will sit over other footage.
+    if (transparent && frameToDraw.isValid())
+        Transparency::drawCheckerboard(g, bounds.toFloat());
+    else
+        g.fillAll(juce::Colours::black);
 
     if (frameToDraw.isValid())
     {

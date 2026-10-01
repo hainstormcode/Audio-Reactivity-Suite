@@ -70,11 +70,22 @@ inline VisualPreset toPreset(const LookParams& look, const juce::String& name)
     return preset;
 }
 
-// Overwrites every look control (the typeface and custom font are kept).
+// A look (preset) applied over `current` keeps Transparent background on:
+// browsing looks for an overlay must not switch the transparency off. A look
+// saved transparent switches it on.
+inline void keepTransparency(LookParams& applied, const LookParams& current)
+{
+    applied.effects.bgTransparent = juce::jmax(applied.effects.bgTransparent, current.effects.bgTransparent);
+}
+
+// Overwrites every look control (the typeface and custom font are kept, and
+// Transparent background stays on, see keepTransparency).
 inline void applyPreset(LookParams& look, const VisualPreset& preset)
 {
+    const auto current = look;
     for (const auto& control : lookControls)
         control.ref(look) = control.get(preset.look);
+    keepTransparency(look, current);
 }
 
 inline float interpolate(float a, float b, float t, bool circular = false)
@@ -89,6 +100,9 @@ inline float interpolate(float a, float b, float t, bool circular = false)
 // True when the look, or any snapshot in its bank, shows a visualizer that
 // is not bypassed: only then is audio analysed and copied for them.
 inline bool showsVisualizers(const LookParams& look);
+// True when the look, or any snapshot in its bank, has Transparent
+// background on: the video then needs an alpha channel (MOV, not MP4).
+inline bool usesTransparency(const LookParams& look);
 
 inline LookParams interpolate(const LookParams& a, const LookParams& b, float t)
 {
@@ -118,6 +132,9 @@ inline LookParams interpolate(const LookParams& a, const LookParams& b, float t)
     // them bypassed): the flowers lose their petals as the vines shrink.
     if ((from.effects.livAmount > 0.0f) != (to.effects.livAmount > 0.0f))
         result.effects.livFade = from.effects.livAmount > 0.0f ? 1.0f - t : t;
+    // Transparent background is a checkbox, but between snapshots the
+    // background fades in or out instead of switching at the midpoint.
+    result.effects.bgTransparent = interpolate(from.effects.bgTransparent, to.effects.bgTransparent, t);
     result.fontChoice = t < 0.5f ? a.fontChoice : b.fontChoice;
     result.customFont = a.customFont; // Both come from the same project.
     result.lut = a.lut;
@@ -231,5 +248,16 @@ inline bool PresetBlend::showsVisualizers(const LookParams& look)
     if (look.blendBank != nullptr)
         for (const auto& slot : look.blendBank->slots)
             if (AudioVisual::active(slot.look.effects)) return true;
+    return false;
+}
+
+inline bool PresetBlend::usesTransparency(const LookParams& look)
+{
+    if (look.effects.bgTransparent > 0.0f) return true;
+    // The entered snapshot renders from the look itself (see resolve).
+    if (look.blendBank != nullptr && look.blendBank->slots.size() >= 2)
+        for (size_t i = 0; i < look.blendBank->slots.size(); ++i)
+            if ((int)i != look.blendBank->activeSlot && look.blendBank->slots[i].look.effects.bgTransparent > 0.0f)
+                return true;
     return false;
 }

@@ -36,6 +36,10 @@ public:
         // of a DAW bounce: the song's length is known, so progress is real.
         bool fromApp = false;
         double expectedSeconds = 0.0;
+        // Transparent background: MOV with Apple ProRes 4444 and an alpha
+        // channel (MP4 / H.264 cannot carry one). armExport turns this on
+        // whenever the look, or any of its snapshots, is transparent.
+        bool alpha = false;
     };
 
     enum class State
@@ -59,7 +63,7 @@ public:
         juce::String outputPath;
         double renderedSeconds = 0.0;
         int64_t renderedFrames = 0;
-        juce::String encoder; // The H.264 encoder in use, e.g. "NVIDIA NVENC (GPU)".
+        juce::String encoder; // The encoder in use, e.g. "NVIDIA NVENC (GPU)".
     };
 
     VideoExporter();
@@ -98,6 +102,13 @@ public:
     static juce::String findHardwareEncoder();
     static bool hardwareProbeFinished();
     static juce::String describeEncoder(const juce::String& codecName);
+    // The encoder for videos with an alpha channel (Transparent background).
+    static constexpr const char* alphaEncoderName = "prores_ks";
+    // Whether this build can write them (an FFmpeg without ProRes cannot).
+    static bool alphaEncoderAvailable();
+    // The export must carry alpha: MOV, never MP4 (settings.alpha, and the
+    // output path's extension, follow).
+    static void requireAlpha(ExportSettings& settings);
     // Tests: probe these encoders instead (call before any probe).
     static void setHardwareEncoderCandidatesForTesting(const juce::StringArray& names);
     bool isActive() const { return active.load(); }

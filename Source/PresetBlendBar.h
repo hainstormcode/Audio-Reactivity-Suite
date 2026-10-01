@@ -529,6 +529,7 @@ private:
                     {
                         slot.name = preset->name;
                         slot.look = PresetBlend::fromPreset(*preset, look.fontChoice);
+                        PresetBlend::keepTransparency(slot.look, look);
                     }
                     else slot.look = varied(look);
                     enteredChanged = enteredChanged || entered;

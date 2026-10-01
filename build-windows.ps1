@@ -65,6 +65,11 @@ if (-not (Test-Path $ffmpegExe)) { throw "ffmpeg.exe was not built ($ffmpegExe)"
 $gpuEncoders = (& $ffmpegExe -hide_banner -encoders 2>$null | Select-String -Pattern "h264_nvenc|h264_amf" | ForEach-Object { ($_.Line.Trim() -split "\s+")[1] }) -join ", "
 if ($gpuEncoders) { Write-Host "GPU encoders in this build: $gpuEncoders" }
 else { Write-Warning "This FFmpeg has no GPU encoders: exports will always use the CPU." }
+# Transparent background exports ProRes 4444 with alpha (FFmpeg's own
+# prores_ks encoder, in every vcpkg FFmpeg with avcodec).
+if (-not (& $ffmpegExe -hide_banner -encoders 2>$null | Select-String -Pattern "prores_ks" -Quiet)) {
+    throw "This FFmpeg has no ProRes encoder (prores_ks): transparent exports would fail"
+}
 
 # Configure and build (static MSVC runtime, matching the static FFmpeg).
 $build = "$PSScriptRoot\build-windows\plugin"

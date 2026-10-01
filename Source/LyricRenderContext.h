@@ -34,6 +34,9 @@ struct LyricRenderContext
     // (-1 when none), and its kind (see LookModifiers::applyDrop).
     double sinceDrop = -1.0;
     int dropKind = 0;
+    // An opaque frame whatever Transparent background says: an export to a
+    // format without alpha.
+    bool opaque = false;
 
     bool operator==(const LyricRenderContext&) const = default;
 

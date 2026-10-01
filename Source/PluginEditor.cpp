@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FrameRenderer.h"
+#include "Transparency.h"
 #include "LyricTextEditor.h"
 #include "AppProject.h"
 
@@ -1038,6 +1039,9 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             }
             previewImage = juce::Image(juce::Image::RGB, 640, 360, true, juce::SoftwareImageType());
             juce::Graphics previewGraphics(previewImage);
+            // A transparent look is shown over the checkerboard, as in the preview.
+            if (PresetBlend::usesTransparency(p))
+                Transparency::drawCheckerboard(previewGraphics, previewImage.getBounds().toFloat());
             LyricRenderContext context;
             context.audio = AudioVisual::demoFrame();
             FrameRenderer::render(previewGraphics, 640, 360, 2.0, lyric, p, 0.45f, 0.3f, 0.2f, 1.0f, 1, false, context);
@@ -1855,7 +1859,9 @@ void LyricVSTAudioProcessorEditor::updateLook()
 
 void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
 {
-    applyLook(preset.look, "Applied look " + preset.name, preset.name);
+    auto look = preset.look;
+    PresetBlend::keepTransparency(look, processor.getRawLook());
+    applyLook(look, "Applied look " + preset.name, preset.name);
 }
 
 void LyricVSTAudioProcessorEditor::applyLook(const LookParams& look, const juce::String& historyLabel,
@@ -2521,6 +2527,11 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
                           + "x the song's length" + (realTime > 3.0 ? " (a heavy look: lower the size or frame rate to speed up)" : ""),
                           realTime > 3.0 ? Level::warning : Level::info });
     }
+    if (PresetBlend::usesTransparency(processor.getCurrentLook()))
+        items.push_back({ VideoExporter::alphaEncoderAvailable()
+                              ? juce::String("Transparent background: a MOV with alpha (ProRes 4444) for your video editor; MP4 cannot carry transparency")
+                              : juce::String("Transparent background needs ProRes, which this build's FFmpeg lacks"),
+                          VideoExporter::alphaEncoderAvailable() ? Level::info : Level::warning });
     const auto bank = processor.getBlendBank();
     if (bank->slots.size() >= 2)
         items.push_back({ processor.getLyricManager().isFollowingBlendLane()

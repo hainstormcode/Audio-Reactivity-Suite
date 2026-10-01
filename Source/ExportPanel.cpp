@@ -155,6 +155,8 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     formatBox.addItem("MP4  -  H.264", 1);
     formatBox.addItem("MOV  -  H.264", 2);
     formatBox.setSelectedId(1, juce::dontSendNotification);
+    formatBox.setTooltip("MP4 plays everywhere. MOV suits editing apps; with Transparent background on (Colour > Background) "
+                         "it is the only choice, and carries the transparency (ProRes 4444 with alpha).");
 
     auto configureEditor = [this](juce::TextEditor& editor)
     {
@@ -330,11 +332,32 @@ void ExportPanel::setExportData(const LookParams& params, double sampleRate)
 {
     crtParams = params;
     audioSampleRate = sampleRate;
+    updateTransparency(params);
 }
 
 void ExportPanel::updateLook(const LookParams& params)
 {
     crtParams = params;
+    updateTransparency(params);
+}
+
+void ExportPanel::updateTransparency(const LookParams& params)
+{
+    const bool transparent = PresetBlend::usesTransparency(params);
+    if (transparent == transparentLook) return;
+    transparentLook = transparent;
+    // An MP4 (H.264) cannot carry transparency: it is not offered while any
+    // look is transparent, and MOV writes ProRes 4444 with its alpha.
+    formatBox.changeItemText(2, transparent ? "MOV  -  ProRes 4444 + alpha" : "MOV  -  H.264");
+    formatBox.setItemEnabled(1, !transparent);
+    if (transparent && formatBox.getSelectedId() != 2)
+        formatBox.setSelectedId(2, juce::sendNotificationSync); // Also moves the destination to .mov.
+    else
+        formatBox.repaint();
+    bitrateSlider.setTooltip(transparent ? juce::String("ProRes 4444 sets its own quality: the bitrate applies to H.264 only.")
+                                         : juce::String("Higher bitrate keeps more image detail and creates larger files. 20 Mbps is a useful starting point for Full HD."));
+    setControlsEnabled(!isExportActive());
+    updateSettingsSummary();
 }
 
 void ExportPanel::setProcessor(LyricVSTAudioProcessor* processor)
@@ -633,7 +656,8 @@ void ExportPanel::updateSettingsSummary()
 {
     const auto settings = collectSettings();
     settingsSummary.setText(juce::String(FrameFormats::shortName(frameFormat)) + "  /  " + juce::String(settings.width)
-                            + " x " + juce::String(settings.height) + "  /  " + juce::String(settings.fps) + " fps",
+                            + " x " + juce::String(settings.height) + "  /  " + juce::String(settings.fps) + " fps"
+                            + (settings.alpha ? "  /  alpha" : ""),
                             juce::dontSendNotification);
 }
 
@@ -746,7 +770,7 @@ void ExportPanel::updateHardwareStatus()
     hardwareKnown = true;
     const auto encoder = VideoExporter::findHardwareEncoder();
     const bool available = encoder.isNotEmpty();
-    hardwareToggle.setEnabled(available && !isExportActive());
+    hardwareToggle.setEnabled(available && !transparentLook && !isExportActive());
     hardwareToggle.setToggleState(available, juce::dontSendNotification);
     hardwareStatus.setText(available ? "Encodes with " + VideoExporter::describeEncoder(encoder)
                                      : juce::String("No NVIDIA or AMD video encoder found: the CPU encodes"),
@@ -883,12 +907,12 @@ void ExportPanel::setControlsEnabled(bool enabled)
     customWidth.setEnabled(enabled);
     customHeight.setEnabled(enabled);
     fpsBox.setEnabled(enabled);
-    bitrateSlider.setEnabled(enabled);
+    bitrateSlider.setEnabled(enabled && !transparentLook);
     formatBox.setEnabled(enabled);
     cpuSlider.setEnabled(enabled);
     outputPath.setEnabled(enabled);
     browseButton.setEnabled(enabled);
-    hardwareToggle.setEnabled(enabled && hardwareKnown && VideoExporter::findHardwareEncoder().isNotEmpty());
+    hardwareToggle.setEnabled(enabled && !transparentLook && hardwareKnown && VideoExporter::findHardwareEncoder().isNotEmpty());
 }
 
 VideoExporter::ExportSettings ExportPanel::collectSettings() const
@@ -922,6 +946,8 @@ VideoExporter::ExportSettings ExportPanel::collectSettings() const
     if (cores < 1)
         cores = 4;
     settings.renderThreads = juce::jmax(1, (int)std::lround(cores * cpuSlider.getValue() / 100.0));
+    if (transparentLook)
+        VideoExporter::requireAlpha(settings);
     return settings;
 }
 

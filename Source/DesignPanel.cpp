@@ -942,6 +942,12 @@ void DesignPanel::paint(juce::Graphics& g)
                     valueOf(background ? "background_value" : "foreground_value"), 1.0f);
                 const juce::Rectangle<float> swatch((float)getWidth() - 100.0f, (float)y + 7, 20, 11);
                 g.setColour(colour); g.fillRoundedRectangle(swatch, 2.0f);
+                if (background && valueOf("bg_transparent") >= 0.5f)
+                {
+                    // Transparent background: half the swatch is see-through.
+                    const auto clear = swatch.withTrimmedLeft(swatch.getWidth() * 0.5f).reduced(0.0f, 0.5f);
+                    g.fillCheckerBoard(clear, 3.0f, 3.0f, juce::Colour(0xff5c5c5c), juce::Colour(0xff7e7e7e));
+                }
                 g.setColour(LyricTheme::border); g.drawRoundedRectangle(swatch, 2.0f, 1.0f);
                 g.setColour(LyricTheme::muted);
                 g.drawText("#" + colour.toDisplayString(false), getWidth() - 74, y + 4, 66, 17, juce::Justification::centredRight);

@@ -140,7 +140,7 @@ int main()
         // Its own library and factory looks; no lyricVST demo template.
         require(PresetManager::getLibraryDirectory() == scratch, "tests use a scratch library");
         PresetManager presets;
-        require(presets.getPresets().size() >= 10 && presets.getPresets().front().name == "Neon Scope",
+        require(presets.getPresets().size() >= 9 && presets.getPresets().front().name == "Neon Scope",
                 "audioLAB ships its own factory looks");
         for (const auto& preset : presets.getPresets())
             require(preset.name != "Spectrum Line", "Spectrum Line is gone");

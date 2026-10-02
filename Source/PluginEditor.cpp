@@ -1087,7 +1087,18 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
         void performSave(const juce::String& name)
         {
             if (editor == nullptr) return;
-            editor->presetManager.savePreset(PresetBlend::toPreset(editor->processor.getRawLook(), name));
+            const auto look = editor->processor.getRawLook();
+            editor->presetManager.savePreset(PresetBlend::toPreset(look, name));
+            // The snapshot that was saved takes the look's name, as when a look is applied.
+            auto bank = *editor->processor.getBlendBank();
+            if (bank.activeSlot >= 0 && bank.activeSlot < (int)bank.slots.size())
+            {
+                auto& slot = bank.slots[(size_t)bank.activeSlot];
+                slot.name = name;
+                slot.look = look;
+                slot.look.customFont.reset();
+                editor->processor.setBlendBank(std::move(bank));
+            }
             editor->hoverHelp.showNotice("Saved look \"" + name + "\" to your Looks library");
         }
 

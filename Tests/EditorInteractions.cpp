@@ -741,7 +741,42 @@ private:
         processor.loadLayer(originalLook);
         inspector->showPage(DesignPanel::stackPageId);
         std::cout << "Passed: toolbar search, Clear timing, per-snapshot edits and snapshot selection\n";
-        checkNewcomerDemo();
+        checkSavedLookNamesSnapshot();
+    }
+
+    // Saving the current look names the edited snapshot after it, at once.
+    void checkSavedLookNamesSnapshot()
+    {
+        const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("lyricvst-save-look-" + juce::String::toHexString(juce::Random::getSystemRandom().nextInt()));
+        PresetManager::setLibraryDirectoryForTesting(scratch); // Never the real library.
+        const auto original = *processor.getBlendBank();
+        auto* looks = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Looks"; });
+        require(looks != nullptr, "Looks button is missing");
+        looks->onClick();
+        auto* save = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Save current look..."; });
+        require(save != nullptr, "The library has Save current look");
+        save->onClick();
+        // The save window opens once the library has closed.
+        schedule([this, scratch, original]
+        {
+            auto* name = findComponent<juce::TextEditor>(*editor, [](auto& e) { return e.isVisible() && e.getText() == "My look"; });
+            auto* ok = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Save look"; });
+            require(name != nullptr && ok != nullptr, "Save your look asks for a name");
+            name->setText("Saved Name", true);
+            ok->onClick();
+            const auto bank = processor.getBlendBank();
+            const auto& slot = bank->slots[(size_t)bank->activeSlot];
+            require(scratch.getChildFile("Presets").getChildFile("Saved Name.xml").existsAsFile(), "The look was saved");
+            require(slot.name == "Saved Name", "Saving a look names the edited snapshot after it");
+            require(std::abs(slot.look.textSize - processor.getRawLook().textSize) < 0.01f,
+                    "The named snapshot holds the saved look");
+            PresetManager::setLibraryDirectoryForTesting({});
+            scratch.deleteRecursively();
+            processor.setBlendBank(original, false);
+            std::cout << "Passed: saving a look names the snapshot\n";
+            schedule([this] { checkNewcomerDemo(); });
+        });
     }
 
     // The Newcomer Demo: the tour, then the quick start, whose "One look per

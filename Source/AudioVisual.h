@@ -76,8 +76,9 @@ namespace AudioVisual
 // Which visualizations to draw: the whole set (materials paint them all),
 // the tube's own traces (scope, waveform: curved, vignetted, glowing with
 // the CRT, and the loudness art), or the on-screen overlay (meters,
-// spectrum, stereometer:
-// flat over the frame, so the tube's edge falloff never dims them).
+// spectrum, stereometer, skyline, aurora: fixed to the frame, so the camera
+// never moves them and the tube's edge falloff never dims them; they still
+// take the tube's curvature, scanlines, noise, static and RGB split).
 enum class Layer { all, tube, overlay };
 // True when any visualization is visible in this look (in that layer).
 bool active(const CreativeEffects& e, Layer layer = Layer::all);

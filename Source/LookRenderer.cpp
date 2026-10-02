@@ -92,7 +92,7 @@ struct LookFrame
     // --- CRT light layers (stages 2-3), coverage RGB at output size
     bool needShadow = false;
     FloatRgb shadowRgb, textRgb, vizRgb;
-    FloatRgb overlayRgb;           // Meters, dials, spectrum, stereometer: flat over the frame.
+    FloatRgb overlayRgb;           // Meters, dials, spectrum, stereometer: fixed to the frame.
     FloatRgb growthRgb;            // Unlit artwork: vines, paper scraps.
     FloatRgb vineRgb;              // Vines alone: the source of their glow.
     FloatRgb glowRgb, bloomRgb, vineGlowRgb, vizKeepOut;
@@ -834,11 +834,12 @@ Rgb LookFrame::shadeCrt(float u, float v, int px, int py) const
         echoB = (first * 0.95f + second * 0.70f) * amount;
     }
 
+    float scanMix = 1.0f;
     if (needScanlines)
     {
         float scanline = std::sin(warpedV * (float)height * 1.5f) * 0.5f + 0.5f;
         scanline = std::pow(scanline, scanPow);
-        const float scanMix = 1.0f - params.scanlines + params.scanlines * scanline;
+        scanMix = 1.0f - params.scanlines + params.scanlines * scanline;
         c.r *= scanMix;
         c.g *= scanMix;
         c.b *= scanMix;
@@ -921,20 +922,25 @@ Rgb LookFrame::shadeCrt(float u, float v, int px, int py) const
     c.g *= finalMul;
     c.b *= finalMul;
 
-    // On-screen visualizations: flat over the frame (no curvature, camera or
-    // tube falloff), parting around the words like the tube's traces.
+    // On-screen visualizations: fixed to the frame (no camera or tube
+    // falloff, so meters at the edges stay bright), parting around the words
+    // like the tube's traces. They are on the same screen, though: curved
+    // with the tube, and under its scanlines and noise (static, below, covers
+    // them as it does the rest).
     if (overlayRgb.w > 0)
     {
         const float fu = (float)px / (float)juce::jmax(1, width - 1), fv = (float)py / (float)juce::jmax(1, height - 1);
+        float ou, ov;
+        hwCrtWarp(fu, fv, params.warp, ou, ov);
         float orr, og, ob;
-        sampleSplit(overlayRgb, fu, fv, orr, og, ob);
-        float keep = 1.0f;
+        sampleSplit(overlayRgb, ou, ov, orr, og, ob);
+        float keep = scanMix * (needNoise ? 1.0f - noiseMix : 1.0f);
         if (vizKeepOut.w > 0)
         {
             float kr, kg, kb;
             vizKeepOut.sampleBilinear(warpedU, warpedV, kr, kg, kb);
             const float near = juce::jmax(kr, kg, kb) / juce::jmax(0.1f, params.textBrightness);
-            keep = 1.0f - 0.9f * juce::jlimit(0.0f, 1.0f, near * 3.0f);
+            keep *= 1.0f - 0.9f * juce::jlimit(0.0f, 1.0f, near * 3.0f);
         }
         c.r += orr * keep;
         c.g += og * keep;

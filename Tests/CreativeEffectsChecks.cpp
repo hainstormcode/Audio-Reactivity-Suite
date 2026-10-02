@@ -13,6 +13,7 @@
 #include "../Source/AudioVisual.h"
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <cmath>
 #include <iostream>
 #include <optional>
@@ -1628,6 +1629,51 @@ void checkAudioVisualization()
             for (int x = 0; x < 320; ++x)
                 fringe += splitImage.getPixelAt(x, y) != bottom.getPixelAt(x, y) ? 1 : 0;
         require(fringe > 100, "the RGB split reaches the visualizers");
+    }
+    {
+        // The CRT page reaches every visualizer, also those fixed to the
+        // frame (meters, spectrum, stereometer, skyline, aurora): scanlines
+        // darken them, curvature moves them and noise covers them.
+        struct Visualizer { std::string name; float CreativeEffects::* amount; };
+        for (const auto& visualizer : { Visualizer { "scope", &CreativeEffects::scAmount },
+                                        Visualizer { "waveform", &CreativeEffects::wfAmount },
+                                        Visualizer { "loudness sun", &CreativeEffects::luAmount },
+                                        Visualizer { "level meters", &CreativeEffects::vmAmount },
+                                        Visualizer { "spectrum", &CreativeEffects::spAmount },
+                                        Visualizer { "skyline", &CreativeEffects::skAmount },
+                                        Visualizer { "aurora", &CreativeEffects::auAmount },
+                                        Visualizer { "stereometer", &CreativeEffects::stAmount } })
+        {
+            // What the visualizer adds to the frame, with the same CRT
+            // settings on both sides, so the CRT's own texture cancels out.
+            const auto added = [&](const std::function<void(LookParams&)>& crt)
+            {
+                auto off = cleanParams();
+                off.effects.luTarget = -26.0f; // The -20 LUFS test tone is loud: skyline and aurora stand tall.
+                off.effects.stSize = 0.5f;
+                crt(off);
+                auto on = off;
+                on.effects.*(visualizer.amount) = 1.0f;
+                return std::pair { juce::Image(render(off)), juce::Image(render(on)) };
+            };
+            const auto light = [](const std::pair<juce::Image, juce::Image>& images)
+            {
+                double sum = 0.0;
+                for (int y = 0; y < 180; ++y)
+                    for (int x = 0; x < 320; ++x)
+                        sum += std::abs(images.second.getPixelAt(x, y).getBrightness() - images.first.getPixelAt(x, y).getBrightness());
+                return sum;
+            };
+            const auto flat = added([](LookParams&) {});
+            const double flatLight = light(flat);
+            require(flatLight > 20.0, visualizer.name + " draws");
+            const double scanned = light(added([](LookParams& p) { p.scanlines = 1.0f; }));
+            require(scanned < flatLight * 0.85, "scanlines darken the " + visualizer.name);
+            const double noisy = light(added([](LookParams& p) { p.noise = 1.0f; }));
+            require(noisy < flatLight * 0.75, "noise covers the " + visualizer.name);
+            const auto curved = added([](LookParams& p) { p.warp = 1.0f; });
+            require(differentPixels(curved.second, flat.second) > 100, "curvature bends the " + visualizer.name);
+        }
     }
     {
         // A full Circle scope closes into one loop: the window's two ends

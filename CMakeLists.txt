@@ -26,6 +26,16 @@ if(APPLE)
     list(APPEND LYRICVST_FORMATS AU)
 endif()
 
+# App icons: the 1024 px artwork, on macOS in the system's icon shape
+# (Resources/Icons/make-icons.swift makes those from the artwork).
+if(APPLE)
+    set(LYRICVST_ICON "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons/lyricVSTicon-mac.png")
+    set(AUDIOLAB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons/audioLABicon-mac.png")
+else()
+    set(LYRICVST_ICON "${CMAKE_CURRENT_SOURCE_DIR}/lyricVSTicon.png")
+    set(AUDIOLAB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/audioLABicon.png")
+endif()
+
 juce_add_plugin(LyricVST
     COMPANY_NAME "Hainstorm"
     BUNDLE_ID "com.hainstorm.LyricVSTv2"
@@ -45,6 +55,7 @@ juce_add_plugin(LyricVST
     PRODUCT_NAME "lyricVST"
     # The app's project files open in it (Finder / Explorer double-click).
     DOCUMENT_EXTENSIONS lyricvst
+    ICON_BIG "${LYRICVST_ICON}"
 )
 
 set(LYRICVST_SOURCES
@@ -277,6 +288,7 @@ if(LYRICVST_BUILD_AUDIOLAB)
         DESCRIPTION "audioLAB"
         PRODUCT_NAME "audioLAB"
         DOCUMENT_EXTENSIONS audiolab
+        ICON_BIG "${AUDIOLAB_ICON}"
     )
     lyricvst_setup_plugin(AudioLab)
     target_compile_definitions(AudioLab PUBLIC LYRICVST_AUDIOLAB=1)

@@ -163,19 +163,24 @@ int main()
             if (preset.name == "Night City")
                 require(preset.look.effects.skHeight == 0.8f, "Night City's skyline reaches 80%");
         // AUDIOLAB_DUMP=<folder> writes each factory look's still (with the
-        // Looks library's demo audio) for review.
+        // Looks library's demo audio) for review, at 640x360 or at
+        // AUDIOLAB_DUMP_SIZE=<width>x<height>.
         const auto dump = juce::SystemStats::getEnvironmentVariable("AUDIOLAB_DUMP", {});
+        const auto dumpSize = juce::StringArray::fromTokens(
+            juce::SystemStats::getEnvironmentVariable("AUDIOLAB_DUMP_SIZE", "640x360"), "x", {});
+        const int dumpWidth = juce::jlimit(16, 8192, dumpSize[0].getIntValue());
+        const int dumpHeight = juce::jlimit(16, 8192, dumpSize[1].getIntValue());
         for (const auto& preset : presets.getPresets())
         {
             auto look = processor.getRawLook();
             PresetBlend::applyPreset(look, preset);
             if (dump.isNotEmpty())
             {
-                juce::Image still(juce::Image::RGB, 640, 360, true);
+                juce::Image still(juce::Image::RGB, dumpWidth, dumpHeight, true);
                 juce::Graphics g(still);
                 LyricRenderContext context;
                 context.audio = AudioVisual::demoFrame();
-                FrameRenderer::render(g, 640, 360, 2.0, "", look, 0.45f, 0.3f, 0.2f, 1.0f, 2, false, context);
+                FrameRenderer::render(g, dumpWidth, dumpHeight, 2.0, "", look, 0.45f, 0.3f, 0.2f, 1.0f, 2, false, context);
                 juce::File file(dump + "/" + preset.name + ".png");
                 file.deleteFile();
                 juce::FileOutputStream out(file);

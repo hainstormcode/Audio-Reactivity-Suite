@@ -176,11 +176,11 @@ std::vector<VisualPreset> audioLabBuiltInPresets()
                               { "chromatic", 0.0204f }, { "sensitivity", 0.2847f } } },
         { "Refreshing Phase", { { "background_hue", 270.0f }, { "background_saturation", 0.6f },
                                 { "background_value", 0.06f }, { "bg_transparent", 1.0f }, { "sc_amount", 0.5042f },
-                                { "sc_size", 1.0f }, { "sc_y", -0.3197f }, { "sc_trails", 0.6f },
+                                { "sc_size", 1.0f }, { "sc_y", -0.6386f }, { "sc_trails", 0.6f },
                                 { "sc_hue", 216.7347f }, { "sc_colour", 0.6245f }, { "wf_colour", 0.0f },
-                                { "st_amount", 1.0f }, { "st_size", 0.3161f }, { "st_y", 0.7724f },
+                                { "st_amount", 1.0f }, { "st_size", 0.3161f }, { "st_y", 0.6869f },
                                 { "st_labels", 0.0f }, { "st_hue", 203.2653f }, { "st_colour", 0.5185f },
-                                { "glow", 0.0f }, { "bloom", 0.2177f }, { "scanlines", 0.6394f }, { "warp", 1.0f } } },
+                                { "glow", 0.0f }, { "bloom", 0.2177f }, { "scanlines", 0.6394f }, { "warp", 0.5175f } } },
     };
     std::vector<VisualPreset> builtins;
     for (const auto& look : looks)

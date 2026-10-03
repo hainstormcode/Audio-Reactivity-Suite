@@ -12,8 +12,11 @@ namespace Edition
 {
 inline constexpr bool audioLab = LYRICVST_AUDIOLAB != 0;
 inline constexpr bool lyrics = !audioLab;
+// Either product's name and library folder under Hainstorm/ (presets,
+// templates, LUTs): preset banks carry both products' looks.
+constexpr const char* productNameOf(bool audioLabEdition) { return audioLabEdition ? "audioLAB" : "lyricVST"; }
+constexpr const char* libraryFolderOf(bool audioLabEdition) { return audioLabEdition ? "audioLAB" : "LyricVST"; }
 // Shown in the editor and used for export file names.
-inline constexpr const char* productName = audioLab ? "audioLAB" : "lyricVST";
-// The library folder under Hainstorm/ (presets, templates, LUTs).
-inline constexpr const char* libraryFolder = audioLab ? "audioLAB" : "LyricVST";
+inline constexpr const char* productName = productNameOf(audioLab);
+inline constexpr const char* libraryFolder = libraryFolderOf(audioLab);
 }

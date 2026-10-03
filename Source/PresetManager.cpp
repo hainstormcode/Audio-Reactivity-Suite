@@ -198,9 +198,10 @@ std::vector<VisualPreset> audioLabBuiltInPresets()
 }
 }
 
-std::vector<VisualPreset> PresetManager::getBuiltInPresets()
+namespace
 {
-    if constexpr (Edition::audioLab) return audioLabBuiltInPresets();
+std::vector<VisualPreset> lyricBuiltInPresets()
+{
     std::vector<VisualPreset> builtins;
 
     // Classic CRT
@@ -383,6 +384,20 @@ std::vector<VisualPreset> PresetManager::getBuiltInPresets()
 
     return builtins;
 }
+}
+
+std::vector<VisualPreset> PresetManager::getBuiltInPresets()
+{
+    return Edition::audioLab ? audioLabBuiltInPresets() : lyricBuiltInPresets();
+}
+
+juce::StringArray PresetManager::getFactoryPresetNames(bool audioLabEdition)
+{
+    juce::StringArray names;
+    for (const auto& preset : audioLabEdition ? audioLabBuiltInPresets() : lyricBuiltInPresets())
+        names.add(preset.name);
+    return names;
+}
 
 namespace { juce::File libraryOverride; }
 
@@ -393,9 +408,16 @@ void PresetManager::setLibraryDirectoryForTesting(const juce::File& directory)
 
 juce::File PresetManager::getLibraryDirectory()
 {
-    if (libraryOverride != juce::File()) return libraryOverride;
+    return getLibraryDirectory(Edition::audioLab);
+}
+
+juce::File PresetManager::getLibraryDirectory(bool audioLabEdition)
+{
+    if (libraryOverride != juce::File())
+        return audioLabEdition == Edition::audioLab ? libraryOverride
+                                                    : libraryOverride.getChildFile("Other product library");
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("Hainstorm").getChildFile(Edition::libraryFolder);
+        .getChildFile("Hainstorm").getChildFile(Edition::libraryFolderOf(audioLabEdition));
 }
 
 juce::File PresetManager::getPresetDirectory()

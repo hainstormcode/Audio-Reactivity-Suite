@@ -13,8 +13,10 @@ class LyricVSTAudioProcessor;
 // playhead position, which the app loads with it (a DAW keeps its own song).
 // The app's saved projects load as templates too (AppProject::readAsTemplate).
 //
-// Preset banks (.lyricbank) bundle all your presets and templates into one
-// file for sharing: a "LYRICVSTBANK" header followed by compressed XML.
+// Preset banks (.lyricbank) bundle all your presets and templates, of both
+// lyricVST and audioLAB, into one file for sharing: a "LYRICVSTBANK" header
+// followed by compressed XML. Importing one, in either product, puts each
+// product's looks and templates into that product's library.
 class TemplateManager
 {
 public:
@@ -48,9 +50,10 @@ public:
     // Script lines the demo adds to an empty project.
     static juce::StringArray newcomerDemoLyrics();
 
-    // Preset banks. Export writes every user preset and template (without the
-    // app's song, a path on this computer); import adds them to your library
-    // (renaming on name clashes and fixing references).
+    // Preset banks. Export writes every user preset and template of both
+    // products (without the app's song, a path on this computer); import adds
+    // them to each product's library (renaming on name clashes and fixing
+    // references) and says how many went where.
     bool exportBank(const juce::File& file) const;
     juce::String importBank(const juce::File& file);
 

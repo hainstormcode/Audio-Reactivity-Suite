@@ -29,14 +29,19 @@ public:
 
     static VisualPreset createDefaultPreset(const juce::String& name);
     static std::vector<VisualPreset> getBuiltInPresets();
+    // The names of either product's factory looks.
+    static juce::StringArray getFactoryPresetNames(bool audioLabEdition);
 
     // Preset file format, shared by preset files and preset banks.
     static std::unique_ptr<juce::XmlElement> toXml(const VisualPreset& preset);
     static VisualPreset fromXml(const juce::XmlElement& xml);
     // ~/Library/Hainstorm/LyricVST (presets in Presets/, templates in Templates/).
     static juce::File getLibraryDirectory();
+    // Either product's library (preset banks fill both).
+    static juce::File getLibraryDirectory(bool audioLabEdition);
     static juce::File getPresetDirectory();
-    // Tests point the whole library (presets, templates) at a scratch folder.
+    // Tests point the whole library (presets, templates) at a scratch folder;
+    // the other product's library is then a folder inside it.
     static void setLibraryDirectoryForTesting(const juce::File& directory);
     // Where a look of yours with this name is stored.
     juce::File getPresetFile(const juce::String& name);

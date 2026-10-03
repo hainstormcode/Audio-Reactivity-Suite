@@ -2105,7 +2105,7 @@ void LyricVSTAudioProcessorEditor::promptSaveTemplate()
 void LyricVSTAudioProcessorEditor::exportPresetBank()
 {
     const auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-                           .getChildFile(juce::String("My lyricVST bank") + TemplateManager::bankExtension);
+                           .getChildFile(juce::String("My Hainstorm bank") + TemplateManager::bankExtension);
     bankChooser = std::make_unique<juce::FileChooser>("Export preset bank", start, juce::String("*") + TemplateManager::bankExtension);
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     bankChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
@@ -2117,7 +2117,7 @@ void LyricVSTAudioProcessorEditor::exportPresetBank()
             if (!file.hasFileExtension(TemplateManager::bankExtension))
                 file = file.withFileExtension(TemplateManager::bankExtension);
             safe->hoverHelp.showNotice(safe->templates.exportBank(file)
-                                           ? "Exported your presets and templates to " + file.getFileName()
+                                           ? "Exported your lyricVST and audioLAB presets and templates to " + file.getFileName()
                                            : "Could not write that preset bank");
         });
 }

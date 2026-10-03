@@ -6,7 +6,7 @@ namespace
 {
 constexpr const char* bankMagic = "LYRICVSTBANK";
 constexpr int bankMagicLength = 12;
-constexpr int bankVersion = 1;
+constexpr int bankVersion = 2;
 
 bool sameLook(const LookParams& a, const LookParams& b)
 {
@@ -256,24 +256,152 @@ juce::StringArray TemplateManager::newcomerDemoLyrics()
              "Tap Down Arrow on every line", "Blend between snapshots", "Now make it yours" };
 }
 
+namespace
+{
+juce::String counted(int count, const char* noun)
+{
+    return juce::String(count) + " " + noun + (count == 1 ? "" : "s");
+}
+
+// A look saved by audioLAB has none of lyricVST's type controls.
+bool presetIsAudioLab(const juce::XmlElement& preset)
+{
+    return !preset.hasAttribute("text_size") && !preset.hasAttribute("textSize");
+}
+
+// Which product an older bank's template was made in (newer banks say):
+// from its stored snapshots, else from the looks it refers to.
+bool templateIsAudioLab(const juce::XmlElement& tree, const std::map<juce::String, bool>& bankPresets)
+{
+    const auto* blend = tree.getChildByName("PresetBlend");
+    if (blend == nullptr) return Edition::audioLab;
+    for (const auto* slot : blend->getChildIterator())
+        if (!slot->hasAttribute("preset")) return !slot->hasAttribute("text_size");
+    const auto lyricLooks = PresetManager::getFactoryPresetNames(false);
+    const auto audioLabLooks = PresetManager::getFactoryPresetNames(true);
+    for (const auto* slot : blend->getChildIterator())
+    {
+        const auto look = slot->getStringAttribute("preset");
+        if (slot->getBoolAttribute("preset_factory", false))
+        {
+            if (lyricLooks.contains(look) != audioLabLooks.contains(look)) return audioLabLooks.contains(look);
+        }
+        else if (const auto found = bankPresets.find(look); found != bankPresets.end())
+            return found->second;
+    }
+    return Edition::audioLab;
+}
+
+struct BankContents
+{
+    std::vector<const juce::XmlElement*> presets, templates;
+};
+
+struct ImportCount
+{
+    int presets = 0, templates = 0, renamed = 0;
+};
+
+// Adds a bank's looks and templates to one product's library, as files (the
+// other product's controls are not known to this one). Identical looks are
+// skipped, clashing names renamed, and templates follow renamed looks.
+ImportCount importInto(bool audioLabEdition, const BankContents& contents)
+{
+    ImportCount count;
+    const auto library = PresetManager::getLibraryDirectory(audioLabEdition);
+    const auto presetDirectory = library.getChildFile("Presets");
+    const auto templateDirectory = library.getChildFile("Templates");
+    const auto factoryLooks = PresetManager::getFactoryPresetNames(audioLabEdition);
+    std::map<juce::String, juce::String> presetNames; // Bank name -> library name.
+    for (const auto* element : contents.presets)
+    {
+        const auto original = element->getStringAttribute("name", "Unnamed");
+        auto clean = juce::File::createLegalFileName(original.trim());
+        if (clean.isEmpty()) clean = "Imported look";
+        juce::XmlElement preset(*element);
+        preset.setAttribute("name", clean);
+        if (!factoryLooks.contains(clean))
+            if (const auto existing = juce::XmlDocument::parse(presetDirectory.getChildFile(clean + ".xml"));
+                existing != nullptr && existing->isEquivalentTo(&preset, true))
+            {
+                presetNames[original] = clean; // Already in the library.
+                continue;
+            }
+        const auto name = uniqueName(clean, [&](const juce::String& n)
+        {
+            return factoryLooks.contains(n) || presetDirectory.getChildFile(n + ".xml").existsAsFile();
+        });
+        preset.setAttribute("name", name);
+        presetNames[original] = name;
+        presetDirectory.createDirectory();
+        if (!preset.writeTo(presetDirectory.getChildFile(name + ".xml"))) continue;
+        count.renamed += name != clean ? 1 : 0;
+        ++count.presets;
+    }
+
+    for (const auto* element : contents.templates)
+    {
+        auto tree = juce::ValueTree::fromXml(*element);
+        // Keep user-preset references pointing at the imported copies.
+        auto blendState = tree.getChildWithName("PresetBlend");
+        for (int i = 0; i < blendState.getNumChildren(); ++i)
+        {
+            auto slot = blendState.getChild(i);
+            if (slot.hasProperty("preset") && !(bool)slot.getProperty("preset_factory", false))
+                if (const auto found = presetNames.find(slot.getProperty("preset").toString()); found != presetNames.end())
+                    slot.setProperty("preset", found->second, nullptr);
+        }
+        // The song is a path on the exporter's computer.
+        tree.removeChild(tree.getChildWithName("Session"), nullptr);
+        const auto original = juce::File::createLegalFileName(tree.getProperty("name").toString());
+        const auto name = uniqueName(original.isNotEmpty() ? original : "Imported template", [&](const juce::String& n)
+        {
+            return n == TemplateManager::newcomerDemoName
+                || templateDirectory.getChildFile(n + TemplateManager::fileExtension).existsAsFile();
+        });
+        tree.setProperty("name", name, nullptr);
+        templateDirectory.createDirectory();
+        if (auto out = tree.createXml();
+            out == nullptr || !out->writeTo(templateDirectory.getChildFile(name + TemplateManager::fileExtension)))
+            continue;
+        count.renamed += name != original ? 1 : 0;
+        ++count.templates;
+    }
+    return count;
+}
+}
+
 bool TemplateManager::exportBank(const juce::File& file) const
 {
+    // Both products' libraries, each under its own name, so an import (in
+    // either product) puts every look where it does something.
     juce::XmlElement root("LyricVSTBank");
     root.setAttribute("version", bankVersion);
-    auto* presetList = root.createNewChildElement("Presets");
-    for (const auto& preset : presets.getPresets())
-        if (!preset.isFactory)
-            presetList->addChildElement(PresetManager::toXml(preset).release());
-    auto* templateList = root.createNewChildElement("Templates");
-    for (const auto& entry : getTemplates())
-        if (!entry.isFactory)
-            if (auto tree = findTemplate(entry.name); tree.isValid())
+    for (const bool audioLabEdition : { false, true })
+    {
+        const auto library = PresetManager::getLibraryDirectory(audioLabEdition);
+        auto* product = root.createNewChildElement("Product");
+        product->setAttribute("name", Edition::productNameOf(audioLabEdition));
+        auto* presetList = product->createNewChildElement("Presets");
+        auto presetFiles = library.getChildFile("Presets").findChildFiles(juce::File::findFiles, false, "*.xml");
+        presetFiles.sort();
+        for (const auto& presetFile : presetFiles)
+            if (auto xml = juce::XmlDocument::parse(presetFile); xml != nullptr && xml->hasTagName("VisualPreset"))
+                presetList->addChildElement(xml.release());
+        auto* templateList = product->createNewChildElement("Templates");
+        auto templateFiles = library.getChildFile("Templates").findChildFiles(juce::File::findFiles, false,
+                                                                                juce::String("*") + fileExtension);
+        templateFiles.sort();
+        for (const auto& templateFile : templateFiles)
+            if (auto xml = juce::XmlDocument::parse(templateFile); xml != nullptr && xml->hasTagName("LyricVSTTemplate"))
             {
+                xml->setAttribute("name", templateFile.getFileNameWithoutExtension());
                 // The song is a path on this computer (with its user name): a
                 // shared bank carries the looks only.
-                tree.removeChild(tree.getChildWithName("Session"), nullptr);
-                templateList->addChildElement(tree.createXml().release());
+                while (auto* session = xml->getChildByName("Session")) xml->removeChildElement(session, true);
+                templateList->addChildElement(xml.release());
             }
+    }
 
     juce::MemoryOutputStream text;
     root.writeTo(text);
@@ -297,67 +425,60 @@ juce::String TemplateManager::importBank(const juce::File& file)
     if (in.failedToOpen()) return "Could not open that preset bank";
     char magic[bankMagicLength] {};
     if (in.read(magic, bankMagicLength) != bankMagicLength || std::memcmp(magic, bankMagic, bankMagicLength) != 0)
-        return "That file is not a lyricVST preset bank";
-    if (in.readInt() > bankVersion) return "That preset bank needs a newer lyricVST";
+        return "That file is not a preset bank";
+    if (in.readInt() > bankVersion) return juce::String("That preset bank needs a newer ") + Edition::productName;
     juce::GZIPDecompressorInputStream decompressed(&in, false);
     const auto xml = juce::XmlDocument::parse(decompressed.readEntireStreamAsString());
     if (xml == nullptr || !xml->hasTagName("LyricVSTBank")) return "That preset bank is damaged";
 
-    int presetCount = 0, templateCount = 0, renamed = 0;
-    std::map<juce::String, juce::String> presetNames; // Bank name -> library name.
-    if (const auto* list = xml->getChildByName("Presets"))
-        for (const auto* element : list->getChildIterator())
+    // Sort the bank by product: [0] lyricVST, [1] audioLAB.
+    BankContents contents[2];
+    const auto take = [](const juce::XmlElement& parent, const char* list, const char* tag, std::vector<const juce::XmlElement*>& into)
+    {
+        if (const auto* elements = parent.getChildByName(list))
+            for (const auto* element : elements->getChildIterator())
+                if (element->hasTagName(tag)) into.push_back(element);
+    };
+    if (xml->getChildByName("Product") != nullptr)
+    {
+        for (const auto* product : xml->getChildWithTagNameIterator("Product"))
+            for (const bool audioLabEdition : { false, true })
+                if (product->getStringAttribute("name") == Edition::productNameOf(audioLabEdition))
+                {
+                    take(*product, "Presets", "VisualPreset", contents[audioLabEdition].presets);
+                    take(*product, "Templates", "LyricVSTTemplate", contents[audioLabEdition].templates);
+                }
+    }
+    else
+    {
+        // An older bank (one product's library, unnamed): tell by the looks.
+        BankContents all;
+        take(*xml, "Presets", "VisualPreset", all.presets);
+        take(*xml, "Templates", "LyricVSTTemplate", all.templates);
+        std::map<juce::String, bool> bankPresets;
+        for (const auto* preset : all.presets)
         {
-            auto preset = PresetManager::fromXml(*element);
-            const auto original = preset.name;
-            const VisualPreset* existing = nullptr;
-            for (const auto& p : presets.getPresets())
-                if (p.name == original) existing = &p;
-            if (existing != nullptr && !existing->isFactory
-                && PresetManager::toXml(*existing)->isEquivalentTo(PresetManager::toXml(preset).get(), false))
-            {
-                presetNames[original] = original; // Already in the library.
-                continue;
-            }
-            preset.name = uniqueName(original, [this](const juce::String& n)
-            {
-                for (const auto& p : presets.getPresets()) if (p.name == n) return true;
-                return false;
-            });
-            renamed += preset.name != original ? 1 : 0;
-            presetNames[original] = preset.name;
-            presets.savePreset(preset);
-            ++presetCount;
+            const bool audioLabEdition = presetIsAudioLab(*preset);
+            bankPresets[preset->getStringAttribute("name")] = audioLabEdition;
+            contents[audioLabEdition].presets.push_back(preset);
         }
+        for (const auto* tree : all.templates)
+            contents[templateIsAudioLab(*tree, bankPresets)].templates.push_back(tree);
+    }
 
-    auto directory = getTemplateDirectory();
-    directory.createDirectory();
-    if (const auto* list = xml->getChildByName("Templates"))
-        for (const auto* element : list->getChildIterator())
-        {
-            auto tree = juce::ValueTree::fromXml(*element);
-            if (!tree.hasType("LyricVSTTemplate")) continue;
-            // Keep user-preset references pointing at the imported copies.
-            auto blendState = tree.getChildWithName("PresetBlend");
-            for (int i = 0; i < blendState.getNumChildren(); ++i)
-            {
-                auto slot = blendState.getChild(i);
-                if (slot.hasProperty("preset") && !(bool)slot.getProperty("preset_factory", false))
-                    if (const auto found = presetNames.find(slot.getProperty("preset").toString()); found != presetNames.end())
-                        slot.setProperty("preset", found->second, nullptr);
-            }
-            const auto original = juce::File::createLegalFileName(tree.getProperty("name").toString());
-            const auto name = uniqueName(original.isNotEmpty() ? original : "Imported template", [&](const juce::String& n)
-            {
-                return n == newcomerDemoName || directory.getChildFile(n + fileExtension).existsAsFile();
-            });
-            renamed += name != original ? 1 : 0;
-            tree.setProperty("name", name, nullptr);
-            if (auto out = tree.createXml(); out != nullptr && out->writeTo(directory.getChildFile(name + fileExtension)))
-                ++templateCount;
-        }
-    juce::String message = "Imported " + juce::String(presetCount) + " preset" + (presetCount == 1 ? "" : "s")
-                         + " and " + juce::String(templateCount) + " template" + (templateCount == 1 ? "" : "s");
-    if (renamed > 0) message << " (" << renamed << " renamed to avoid clashes)";
+    const auto mine = importInto(Edition::audioLab, contents[Edition::audioLab]);
+    const auto theirs = importInto(!Edition::audioLab, contents[!Edition::audioLab]);
+    presets.loadPresets();
+
+    const auto summary = [](const ImportCount& count)
+    {
+        return counted(count.presets, "preset") + " and " + counted(count.templates, "template");
+    };
+    juce::String message = "Imported " + summary(mine);
+    if (theirs.presets + theirs.templates > 0)
+        message << " for " << Edition::productName << ", and " << summary(theirs) << " for "
+                << Edition::productNameOf(!Edition::audioLab);
+    if (const int renamed = mine.renamed + theirs.renamed; renamed > 0)
+        message << " (" << renamed << " renamed to avoid clashes)";
     return message;
 }

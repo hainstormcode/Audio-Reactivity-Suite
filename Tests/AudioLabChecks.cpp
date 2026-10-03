@@ -147,6 +147,58 @@ int main()
         TemplateManager templates(presets);
         for (const auto& entry : templates.getTemplates())
             require(entry.name != TemplateManager::newcomerDemoName, "no Newcomer Demo template in audioLAB");
+        {
+            // A preset bank from lyricVST (here an older one, which does not
+            // name its product): its looks do nothing in audioLAB, so they go
+            // to lyricVST's library and audioLAB's stays as it was.
+            juce::XmlElement bank("LyricVSTBank");
+            auto* look = bank.createNewChildElement("Presets")->createNewChildElement("VisualPreset");
+            look->setAttribute("name", "Big Words");
+            look->setAttribute("text_size", 140.0);
+            look->setAttribute("glow", 0.4);
+            auto* set = bank.createNewChildElement("Templates")->createNewChildElement("LyricVSTTemplate");
+            set->setAttribute("name", "Words set");
+            auto* slot = set->createNewChildElement("PresetBlend")->createNewChildElement("Slot");
+            slot->setAttribute("name", "Big Words");
+            slot->setAttribute("preset", "Big Words");
+            slot->setAttribute("preset_factory", false);
+            const auto bankFile = scratch.getChildFile("from-lyricvst.lyricbank");
+            {
+                juce::MemoryOutputStream text;
+                bank.writeTo(text);
+                juce::FileOutputStream out(bankFile);
+                out.write("LYRICVSTBANK", 12);
+                out.writeInt(1);
+                juce::GZIPCompressorOutputStream compressed(out, 9);
+                compressed.write(text.getData(), text.getDataSize());
+                compressed.flush();
+            }
+            const auto looksBefore = presets.getPresets().size();
+            const auto templatesBefore = templates.getTemplates().size();
+            const auto summary = templates.importBank(bankFile);
+            const auto lyricLibrary = PresetManager::getLibraryDirectory(false);
+            require(summary.contains("0 presets and 0 templates for audioLAB") && summary.contains("1 preset and 1 template for lyricVST"),
+                    "a lyricVST bank imports nothing into audioLAB: " + summary);
+            require(presets.getPresets().size() == looksBefore && templates.getTemplates().size() == templatesBefore
+                        && !scratch.getChildFile("Presets").getChildFile("Big Words.xml").existsAsFile(),
+                    "audioLAB's library is unchanged by a lyricVST bank");
+            require(lyricLibrary.isAChildOf(scratch) && lyricLibrary.getChildFile("Presets").getChildFile("Big Words.xml").existsAsFile()
+                        && lyricLibrary.getChildFile("Templates").getChildFile("Words set.lyrictemplate").existsAsFile(),
+                    "the lyricVST looks and templates go to lyricVST's library");
+            // Exported from audioLAB, the bank carries both libraries.
+            const auto exported = scratch.getChildFile("from-audiolab.lyricbank");
+            VisualPreset own = presets.getPresets().front();
+            own.name = "My Scope"; own.isFactory = false;
+            presets.savePreset(own);
+            require(templates.exportBank(exported), "audioLAB exports a bank");
+            juce::FileInputStream in(exported);
+            in.setPosition(16);
+            juce::GZIPDecompressorInputStream decompressed(&in, false);
+            const auto text = decompressed.readEntireStreamAsString();
+            require(text.contains("My Scope") && text.contains("Big Words") && text.contains("Words set"),
+                    "a bank exported from audioLAB includes lyricVST's looks and templates");
+            presets.deletePreset("My Scope");
+        }
 
         // A fresh instance starts without a visualizer (the spectrum is at 0%,
         // half height when turned up); every factory look shows one.

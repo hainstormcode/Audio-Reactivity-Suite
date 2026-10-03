@@ -7,6 +7,7 @@
 namespace
 {
 void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
+void require(bool ok, const juce::String& message) { if (!ok) throw std::runtime_error(message.toStdString()); }
 
 bool sameLooks(const PresetBlendBank& a, const PresetBlendBank& b)
 {
@@ -16,6 +17,20 @@ bool sameLooks(const PresetBlendBank& a, const PresetBlendBank& b)
             return false;
     return true;
 }
+}
+
+// An older preset bank (version 1): one unnamed list of looks and templates.
+void writeOlderBank(const juce::File& file, const juce::XmlElement& root)
+{
+    juce::MemoryOutputStream text;
+    root.writeTo(text);
+    file.deleteFile();
+    juce::FileOutputStream out(file);
+    out.write("LYRICVSTBANK", 12);
+    out.writeInt(1);
+    juce::GZIPCompressorOutputStream compressed(out, 9);
+    compressed.write(text.getData(), text.getDataSize());
+    compressed.flush();
 }
 
 int main()
@@ -109,6 +124,87 @@ int main()
                 "an imported template resolves its presets");
         require(freshTemplates.importBank(scratch.getChildFile("missing.lyricbank")).contains("Could not"),
                 "a missing bank file is reported");
+
+        // A bank carries both products' libraries, and an import puts each
+        // product's looks and templates into that product's library.
+        {
+            const auto audioLabLibrary = PresetManager::getLibraryDirectory(true);
+            require(audioLabLibrary != PresetManager::getLibraryDirectory() && otherLibrary.isAChildOf(juce::File::getSpecialLocation(juce::File::tempDirectory))
+                        && audioLabLibrary.isAChildOf(otherLibrary), "tests keep both libraries in the scratch folder");
+            // What audioLAB saves: no type controls.
+            juce::XmlElement scope("VisualPreset");
+            scope.setAttribute("name", "Lab Scope");
+            scope.setAttribute("sc_amount", 1.0);
+            scope.setAttribute("glow", 0.3);
+            audioLabLibrary.getChildFile("Presets").createDirectory();
+            require(scope.writeTo(audioLabLibrary.getChildFile("Presets").getChildFile("Lab Scope.xml")), "an audioLAB look");
+            juce::XmlElement labSet("LyricVSTTemplate");
+            labSet.setAttribute("name", "Lab set");
+            auto* labBlend = labSet.createNewChildElement("PresetBlend");
+            labBlend->setAttribute("active", 0);
+            auto* labSlot = labBlend->createNewChildElement("Slot");
+            labSlot->setAttribute("name", "Lab Scope");
+            labSlot->setAttribute("preset", "Lab Scope");
+            labSlot->setAttribute("preset_factory", false);
+            labSet.createNewChildElement("Session")->setAttribute("audio", "/Users/someone/song.wav");
+            audioLabLibrary.getChildFile("Templates").createDirectory();
+            require(labSet.writeTo(audioLabLibrary.getChildFile("Templates").getChildFile("Lab set.lyrictemplate")), "an audioLAB template");
+
+            const auto bothFile = scratch.getChildFile("both.lyricbank");
+            require(freshTemplates.exportBank(bothFile), "exporting both products' libraries");
+            const auto thirdLibrary = juce::File::createTempFile("lyricvst-library-3");
+            PresetManager::setLibraryDirectoryForTesting(thirdLibrary);
+            PresetManager thirdPresets;
+            TemplateManager thirdTemplates(thirdPresets);
+            const auto both = thirdTemplates.importBank(bothFile);
+            require(both.contains("2 presets and 2 templates for lyricVST") && both.contains("1 preset and 1 template for audioLAB"),
+                    "the import says what went to each product: " + both);
+            bool hasLabLook = false, hasMine = false;
+            for (const auto& preset : thirdPresets.getPresets())
+            {
+                hasLabLook = hasLabLook || preset.name == "Lab Scope";
+                hasMine = hasMine || preset.name == "Mine (2)";
+            }
+            require(hasMine && !hasLabLook, "lyricVST takes its own looks and none of audioLAB's");
+            const auto thirdLab = PresetManager::getLibraryDirectory(true);
+            require(thirdLab.getChildFile("Presets").getChildFile("Lab Scope.xml").existsAsFile()
+                        && !thirdLab.getChildFile("Presets").getChildFile("Mine.xml").existsAsFile()
+                        && !thirdTemplates.findTemplate("Lab set").isValid(),
+                    "audioLAB's looks go to audioLAB's library");
+            const auto importedLabSet = thirdLab.getChildFile("Templates").getChildFile("Lab set.lyrictemplate").loadFileAsString();
+            require(importedLabSet.contains("Lab Scope") && !importedLabSet.contains("someone"),
+                    "audioLAB's templates go there too, without the exporter's song");
+            require(thirdTemplates.importBank(bothFile).startsWith("Imported 0 presets and 2 templates")
+                        && thirdLab.getChildFile("Presets").getNumberOfChildFiles(juce::File::findFiles) == 1,
+                    "looks already in either library are not imported again");
+
+            // An older bank does not say which product it is from: its looks tell.
+            juce::XmlElement older("LyricVSTBank");
+            auto* olderPresets = older.createNewChildElement("Presets");
+            auto* labLook = new juce::XmlElement(scope);
+            labLook->setAttribute("name", "Older Lab Look");
+            olderPresets->addChildElement(labLook);
+            VisualPreset words = mine;
+            words.name = "Older Words";
+            olderPresets->addChildElement(PresetManager::toXml(words).release());
+            auto* olderTemplates = older.createNewChildElement("Templates");
+            auto* olderSet = new juce::XmlElement(labSet);
+            olderSet->setAttribute("name", "Older lab set");
+            olderSet->getChildByName("PresetBlend")->getFirstChildElement()->setAttribute("preset", "Older Lab Look");
+            olderTemplates->addChildElement(olderSet);
+            const auto olderFile = scratch.getChildFile("older.lyricbank");
+            writeOlderBank(olderFile, older);
+            const auto olderSummary = thirdTemplates.importBank(olderFile);
+            require(olderSummary.contains("1 preset and 0 templates for lyricVST")
+                        && olderSummary.contains("1 preset and 1 template for audioLAB")
+                        && thirdLab.getChildFile("Presets").getChildFile("Older Lab Look.xml").existsAsFile()
+                        && thirdLab.getChildFile("Templates").getChildFile("Older lab set.lyrictemplate").existsAsFile()
+                        && thirdLibrary.getChildFile("Presets").getChildFile("Older Words.xml").existsAsFile()
+                        && !thirdLibrary.getChildFile("Presets").getChildFile("Older Lab Look.xml").existsAsFile(),
+                    "an older bank's looks are sorted by product: " + olderSummary);
+            thirdLibrary.deleteRecursively();
+            PresetManager::setLibraryDirectoryForTesting(otherLibrary);
+        }
 
         // Templates load as one undo step.
         const float before = fourth.getAPVTS().getParameter("content_revision")->getValue();

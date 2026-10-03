@@ -162,6 +162,7 @@ int main()
             slot->setAttribute("name", "Big Words");
             slot->setAttribute("preset", "Big Words");
             slot->setAttribute("preset_factory", false);
+            scratch.createDirectory(); // Nothing has been saved to the library yet.
             const auto bankFile = scratch.getChildFile("from-lyricvst.lyricbank");
             {
                 juce::MemoryOutputStream text;

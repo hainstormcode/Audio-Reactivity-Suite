@@ -1,0 +1,169 @@
+# Commercial clearance
+
+What has to be cleared before the products can be sold closed-source, and a
+free route for each item. An engineering survey of the tree at commit `8cd8c0b`
+(October 2026), not legal advice: the licence choices and the EULA still need
+counsel (see `THIRD_PARTY_NOTICES.md` and `installer/EULA.txt`).
+
+"Status" says what the `commercial` branch has done about each item.
+
+## List 1: what needs clearance
+
+### Blockers (copyleft or missing permission)
+
+| # | Item | Where it was | Problem |
+|---|---|---|---|
+| 1 | JUCE 8.0.6 | `CMakeLists.txt` (FetchContent), every source file | AGPLv3 unless you hold a JUCE licence |
+| 2 | x264 build 165 | linked into every plug-in, app and the `ffmpeg` helper | GPL v2+ |
+| 3 | FFmpeg 7.1.2 | `build-mac.sh`, `build-windows.ps1` | built with `--enable-gpl`, and statically linked into the product's binaries |
+| 4 | Steinberg VST3 SDK 3.7.12 | bundled inside JUCE 8.0.6 | GPLv3, or a proprietary licence that needs an agreement signed by Steinberg |
+| 5 | "VST" in the name lyricVST | product name, plug-in name, EULA | Steinberg's trademark rules do not allow VST merged into a product brand |
+
+### Patents and proprietary formats
+
+| # | Item | Where it was | Problem |
+|---|---|---|---|
+| 6 | H.264/AVC patent pool (Via LA) | any H.264 encoder shipped in the product (x264) | royalty-bearing above a volume threshold |
+| 7 | AAC patent pool (Via LA) | FFmpeg's own `aac` encoder, used when the audio is attached | no free tier |
+| 8 | Apple ProRes | FFmpeg `prores_ks`, tagged with Apple's vendor code `apl0` | not an Apple-authorised encoder; "ProRes" is Apple's trademark |
+| 9 | JUCE's MP3 decoder | `JUCE_USE_MP3AUDIOFORMAT=1` | JUCE disclaims all patent and copyright responsibility for it |
+
+### Permissive: notices only, no permission needed
+
+| # | Item | Licence |
+|---|---|---|
+| 10 | Libraries compiled in via JUCE: HarfBuzz, SheenBidi, libpng, IJG libjpeg, zlib, FLAC, Ogg Vorbis, Apple AudioUnitSDK, GLEW/Mesa/Khronos headers | MIT, Apache-2.0, zlib, BSD, IJG (IJG needs a credit line) |
+| 11 | NVIDIA nv-codec-headers, AMD AMF headers (Windows) | MIT |
+| 12 | OS components: VideoToolbox, AudioToolbox, Core Audio, Media Foundation, MSVC static runtime | covered by the Apple and Microsoft SDK terms |
+
+### Brand and assets
+
+| # | Item | Problem |
+|---|---|---|
+| 13 | The name "audioLAB" | a registered trademark of someone else |
+| 14 | The two app icons | no third-party logos or "VST" text in them; confirm the artwork is yours |
+| 15 | Other companies' marks named in the UI and notices (ProRes, NVENC, AMF, Audio Units) | descriptive use only, with trademark notices; no logos without their logo licences |
+| 16 | System fonts offered by name (Courier, American Typewriter, Monaco, Impact, Georgia) | none are bundled, so nothing to clear for the software |
+
+### Tooling
+
+| # | Item | Problem |
+|---|---|---|
+| 17 | NSIS installer stub (ships inside the Windows setup) | zlib licence, commercial use allowed |
+| 18 | Visual Studio / MSVC (CMake, NASM, vcpkg and pkg-config are not shipped) | Community edition has size and revenue limits |
+
+### Checked and clean
+
+`Source/` and `Tests/` include only the standard library, JUCE and (in the
+tests) FFmpeg headers, with no copied third-party code. The demo lyrics are six
+original lines and the factory look names are generic. No fonts, LUTs, audio or
+images are embedded apart from the icons.
+
+## List 2: a free closed-source route for each item
+
+1. **JUCE:** stay on JUCE under the free Starter tier.
+   - **Constraint:** annual revenue or funding up to $20,000. For a company this
+     counts all revenue of the entity and its affiliates; for an individual,
+     revenue from using JUCE.
+   - **Above the limit:** Indie is $40/month or $800 once, up to $300,000; Pro is
+     $175/month or $3,500, with no limit. Licences are per developer seat.
+     JUCE 8 has no splash screen requirement.
+   - **No-cap alternative:** iPlug2 (zlib-style), DPF (ISC), or CLAP with
+     `clap-wrapper` (MIT) plus a permissive UI library. A rewrite of the UI, text
+     layout, file handling and plug-in shell: not recommended.
+
+2. **x264:** remove it and use encoders the platform already provides.
+   - **Mac:** `h264_videotoolbox` (Apple's encoder).
+   - **Windows:** `h264_mf` (Media Foundation) on the CPU, after NVENC and AMF.
+     Windows N editions lack it without the Media Feature Pack.
+   - **Constraint:** none.
+
+3. **FFmpeg:** build it as LGPL (no `--enable-gpl`) and do not link it into the
+   product.
+   - **Route taken:** pipe raw frames to the bundled `ffmpeg` program, which
+     stays a separate LGPL program.
+   - **Obligations:** the LGPL text, an About-box notice, and the source for the
+     exact build. FFmpeg's checklist also says not to prohibit reverse
+     engineering of it in the EULA.
+   - **Windows:** vcpkg's FFmpeg enables every codec; a minimal configure like
+     the Mac one would shrink what ships.
+   - **No-FFmpeg alternative:** AVAssetWriter on Mac and the Media Foundation
+     Sink Writer on Windows: two back-ends to write, and no transparent export
+     on Windows.
+
+4. **VST3 SDK:** JUCE 8.0.11 and later bundle VST3 SDK 3.8.0 under the MIT
+   licence.
+   - **Constraint:** none; add the MIT notice.
+   - **Caveat:** from 8.0.11 JUCE also vendors the ASIO SDK under GPLv3, so
+     `JUCE_ASIO` must stay off.
+
+5. **"lyricVST" name:** rename. Steinberg's rules still require "VST is a
+   registered trademark of Steinberg Media Technologies GmbH" wherever the
+   format is mentioned. Keep the plug-in and manufacturer codes so saved DAW
+   projects still load.
+
+6. **H.264 patents:** covered by item 2, because the encoder is then Apple's,
+   Microsoft's or the GPU vendor's.
+   - **If you ship your own encoder:** Via LA's schedule is $0 for the first
+     100,000 units a year, then $0.20 per unit (confirm enrolment terms with
+     Via LA).
+   - **OpenH264:** Cisco covers the patents only if each user's machine
+     downloads Cisco's binary separately; it cannot be bundled in an installer.
+
+7. **AAC patents:** use the OS encoders, `aac_at` on Mac and `aac_mf` on
+   Windows, and leave FFmpeg's own `aac` encoder out of the build.
+   - **Constraint:** none.
+   - **If you keep FFmpeg's encoder:** Via LA charges $0.98 per unit plus a
+     one-time $15,000 fee, or $1,000 for companies with 15 or fewer staff and
+     under $1M revenue.
+   - **Royalty-free formats instead:** ALAC or PCM audio in MOV.
+
+8. **ProRes:**
+   - **Mac:** `prores_videotoolbox`, Apple's own encoder (4444 with alpha).
+   - **Windows:** there is no system ProRes encoder. Use QuickTime Animation
+     (`qtrle`) or GoPro CineForm RGBA (`cfhd`), both native FFmpeg encoders with
+     alpha, or a PNG sequence. Test with the editors your buyers use.
+   - **Licence route:** Apple's ProRes programme (ProRes@apple.com); terms are
+     not public.
+
+9. **MP3 decoder:** set `JUCE_USE_MP3AUDIOFORMAT=0` and let Core Audio and
+   Windows Media read MP3s (verify on Windows), or swap in minimp3 (CC0). The MP3
+   patents have expired, so this is low risk either way.
+
+10. **Libraries inside JUCE:** keep them all. Ship their licence texts in a
+    `licenses/` folder, plus the IJG credit. Dropping the unused
+    `juce::juce_opengl` link removes the GLEW/Mesa/Khronos notices.
+
+11. **NVIDIA and AMD headers:** keep; add the two MIT notices.
+
+12. **OS components:** nothing to do.
+
+13. **"audioLAB" name:** rename.
+
+14. **Icons:** if you made them yourself, nothing to do. If a contractor did, get
+    a written assignment.
+
+15. **Third-party marks:** keep the notices section.
+
+16. **Fonts:** nothing required. For identical looks on both platforms, bundle
+    open fonts (SIL OFL or Apache-2.0) such as Inter, Courier Prime, Special
+    Elite, JetBrains Mono, Anton and Gelasio.
+
+17. **NSIS:** keep. Inno Setup asks commercial users to pay.
+
+18. **Visual Studio:** Community is free for an individual, and for
+    organisations of up to 5 users with under 250 PCs and under $1M revenue.
+    Above that, buy Professional.
+
+## Sources
+
+- JUCE licence tiers: https://juce.com/get-juce/
+- JUCE 8 End User Licence Agreement: https://juce.com/legal/juce-8-licence/
+- JUCE change list (VST3 SDK 3.8.0 in 8.0.11): https://github.com/juce-framework/JUCE/blob/master/CHANGE_LIST.md
+- Steinberg VST usage guidelines: https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/Usage+guidelines.html
+- FFmpeg licence and legal considerations: https://ffmpeg.org/legal.html
+- x264 commercial licensing: https://mailman.videolan.org/pipermail/x264-devel/2010-July/007554.html
+- Via LA AVC/H.264 and AAC: https://www.via-la.com/licensing-2/
+- OpenH264 binary licence: https://www.openh264.org/BINARY_LICENSE.txt
+- Apple ProRes authorised products: https://support.apple.com/118584
+- Visual Studio Community: https://visualstudio.microsoft.com/vs/community/

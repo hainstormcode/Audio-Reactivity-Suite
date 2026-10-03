@@ -167,7 +167,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     formatBox.addItem("MOV  -  H.264", 2);
     formatBox.setSelectedId(1, juce::dontSendNotification);
     formatBox.setTooltip("MP4 plays everywhere. MOV suits editing apps; with Transparent background on (Colour > Background) "
-                         "it is the only choice, and carries the transparency (ProRes 4444 with alpha).");
+                         "it is the only choice, and carries the transparency (" + VideoExporter::alphaFormatName() + " with alpha).");
 
     auto configureEditor = [this](juce::TextEditor& editor)
     {
@@ -356,14 +356,15 @@ void ExportPanel::updateTransparency(const LookParams& params)
     if (transparent == transparentLook) return;
     transparentLook = transparent;
     // An MP4 (H.264) cannot carry transparency: it is not offered while any
-    // look is transparent, and MOV writes ProRes 4444 with its alpha.
-    formatBox.changeItemText(2, transparent ? "MOV  -  ProRes 4444 + alpha" : "MOV  -  H.264");
+    // look is transparent, and MOV writes its alpha (as ProRes 4444 on the
+    // Mac, QuickTime Animation on Windows).
+    formatBox.changeItemText(2, transparent ? "MOV  -  " + VideoExporter::alphaFormatName() + " + alpha" : juce::String("MOV  -  H.264"));
     formatBox.setItemEnabled(1, !transparent);
     if (transparent && formatBox.getSelectedId() != 2)
         formatBox.setSelectedId(2, juce::sendNotificationSync); // Also moves the destination to .mov.
     else
         formatBox.repaint();
-    bitrateSlider.setTooltip(transparent ? juce::String("ProRes 4444 sets its own quality: the bitrate applies to H.264 only.")
+    bitrateSlider.setTooltip(transparent ? VideoExporter::alphaFormatName() + " sets its own quality: the bitrate applies to H.264 only."
                                          : juce::String("Higher bitrate keeps more image detail and creates larger files. 20 Mbps is a useful starting point for Full HD."));
     if (hardwareKnown) updateHardwareStatus();
     setControlsEnabled(!isExportActive());
@@ -781,10 +782,10 @@ void ExportPanel::updateHardwareStatus()
     const auto encoder = VideoExporter::findHardwareEncoder();
     const bool available = encoder.isNotEmpty();
     hardwareToggle.setEnabled(available && !transparentLook && !isExportActive());
-    // Transparent background is ProRes 4444 on the CPU: the toggle shows off
-    // until the look is opaque again, then returns to what was chosen.
+    // Transparent background has its own encoder: the toggle shows off until
+    // the look is opaque again, then returns to what was chosen.
     hardwareToggle.setToggleState(available && hardwareWanted && !transparentLook, juce::dontSendNotification);
-    hardwareStatus.setText(transparentLook ? juce::String("Transparent background: the CPU encodes ProRes 4444")
+    hardwareStatus.setText(transparentLook ? "Transparent background: the video is " + VideoExporter::alphaFormatName()
                            : available     ? "Encodes with " + VideoExporter::describeEncoder(encoder)
                                            : juce::String("No NVIDIA or AMD video encoder found: the CPU encodes"),
                            juce::dontSendNotification);

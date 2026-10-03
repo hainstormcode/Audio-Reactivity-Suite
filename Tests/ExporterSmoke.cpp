@@ -1,11 +1,8 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/FrameRenderer.h"
+#include "VideoProbe.h"
 #include <cmath>
 #include <iostream>
-
-extern "C" {
-#include <libavutil/pixdesc.h>
-}
 
 int main(int argc, char* argv[])
 {
@@ -149,27 +146,14 @@ int main(int argc, char* argv[])
 
     if (alphaTest)
     {
-        // The container holds ProRes 4444 with an alpha plane.
-        AVFormatContext* format = nullptr;
-        bool proresWithAlpha = false;
-        if (avformat_open_input(&format, output.getFullPathName().toRawUTF8(), nullptr, nullptr) == 0)
+        // The container holds the alpha format (ProRes 4444 where Apple's
+        // encoder is, else QuickTime Animation) with an alpha channel.
+        const auto video = VideoProbe::read(output);
+        const juce::String expected = VideoExporter::findAlphaEncoder() == "prores_videotoolbox" ? "prores" : "qtrle";
+        std::cout << "Video stream: " << video.codec << (video.alpha ? ", with alpha" : ", no alpha") << '\n';
+        if (video.codec != expected || !video.alpha)
         {
-            if (avformat_find_stream_info(format, nullptr) >= 0)
-                for (unsigned i = 0; i < format->nb_streams; ++i)
-                {
-                    const auto* parameters = format->streams[i]->codecpar;
-                    if (parameters->codec_type != AVMEDIA_TYPE_VIDEO) continue;
-                    const auto* descriptor = av_pix_fmt_desc_get((AVPixelFormat)parameters->format);
-                    proresWithAlpha = parameters->codec_id == AV_CODEC_ID_PRORES
-                                   && descriptor != nullptr && (descriptor->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
-                    std::cout << "Video stream: " << avcodec_get_name(parameters->codec_id) << ", "
-                              << (descriptor != nullptr ? descriptor->name : "?") << '\n';
-                }
-            avformat_close_input(&format);
-        }
-        if (!proresWithAlpha)
-        {
-            std::cerr << "The transparent export is not ProRes with alpha\n";
+            std::cerr << "The transparent export is not " << expected << " with alpha\n";
             output.deleteFile();
             return 5;
         }

@@ -79,6 +79,8 @@ installed version.
 - **Third-party notices:** `THIRD_PARTY_NOTICES.md` (a DRAFT for legal review)
   is compiled into every product (About > Third-Party Notices, `Source/AboutNotices.h`)
   and the Windows installer copies it next to the app. The Mac .pkg does not
-  install it separately: the apps and plug-ins carry it. Licence texts for a
-  `licenses/` folder are still to be added once the licensing choices are made;
-  see HANDOFF.md, "Before the apps ship".
+  install it separately: the apps and plug-ins carry it. The notices end with
+  the full text of FFmpeg's licence, the LGPL (`licenses/FFmpeg_LGPL.txt`,
+  which the Windows installer also copies next to `ffmpeg.exe`). The licence
+  texts of the libraries inside JUCE are still to be added; see HANDOFF.md,
+  "Before the apps ship".

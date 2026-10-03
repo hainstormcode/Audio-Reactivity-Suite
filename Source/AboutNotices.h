@@ -9,7 +9,8 @@
 // licence agreement one click away. Both texts are compiled in from
 // THIRD_PARTY_NOTICES.md and installer/EULA.txt (juce_add_binary_data in
 // CMakeLists.txt), so the apps and plug-ins always show the same text as the
-// files in the repository. The same box serves the apps' Help > About and the
+// files in the repository. The notices end with the full text of the LGPL
+// (licenses/FFmpeg_LGPL.txt), which must accompany the ffmpeg program. The same box serves the apps' Help > About and the
 // plug-in's footer button.
 namespace AboutNotices
 {
@@ -17,9 +18,11 @@ enum class Document { thirdPartyNotices, licence };
 
 inline juce::String textOf(Document document)
 {
-    return document == Document::thirdPartyNotices
-        ? juce::String::fromUTF8(LegalNotices::THIRD_PARTY_NOTICES_md, LegalNotices::THIRD_PARTY_NOTICES_mdSize)
-        : juce::String::fromUTF8(LegalNotices::EULA_txt, LegalNotices::EULA_txtSize);
+    if (document == Document::licence)
+        return juce::String::fromUTF8(LegalNotices::EULA_txt, LegalNotices::EULA_txtSize);
+    return juce::String::fromUTF8(LegalNotices::THIRD_PARTY_NOTICES_md, LegalNotices::THIRD_PARTY_NOTICES_mdSize)
+         + "\n\n---\n\n# FFmpeg's licence\n\n"
+         + juce::String::fromUTF8(LegalNotices::FFmpeg_LGPL_txt, LegalNotices::FFmpeg_LGPL_txtSize);
 }
 
 // A scrolling, read-only copy of one document, in its own window.
@@ -75,8 +78,8 @@ public:
                                                          : "Audio visualizer videos, rendered from your song.");
         credits.setText("By Hainstorm.\n\n" + about + "\n\nAvailable as an app and as a VST3 and Audio Unit plug-in.\n\n"
                         "Built with JUCE and FFmpeg. These and other open-source and third-party components are used "
-                        "under their own licences: see the notices below. VST is a trademark of Steinberg Media "
-                        "Technologies GmbH.\n\n(c) Hainstorm. All rights reserved.",
+                        "under their own licences: see the notices below. VST is a registered trademark of Steinberg "
+                        "Media Technologies GmbH.\n\n(c) Hainstorm. All rights reserved.",
                         juce::dontSendNotification);
         credits.setJustificationType(juce::Justification::topLeft);
         credits.setColour(juce::Label::textColourId, LyricTheme::muted);

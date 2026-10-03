@@ -13,10 +13,7 @@
 #include <iostream>
 #include <stdexcept>
 
-extern "C" {
-#include <libavformat/avformat.h>
-#include <libavutil/pixdesc.h>
-}
+#include "VideoProbe.h"
 
 namespace
 {
@@ -54,42 +51,6 @@ juce::File writeSong(const juce::File& file, double seconds, double sampleRate =
     }
     writer->writeFromAudioSampleBuffer(audio, 0, length);
     return file;
-}
-
-struct VideoInfo
-{
-    double seconds = 0.0;
-    bool video = false, audio = false;
-    int width = 0, height = 0;
-    AVCodecID codec = AV_CODEC_ID_NONE;
-    bool alpha = false; // The video's pixel format has an alpha plane.
-};
-
-VideoInfo probe(const juce::File& file)
-{
-    VideoInfo info;
-    AVFormatContext* context = nullptr;
-    if (avformat_open_input(&context, file.getFullPathName().toRawUTF8(), nullptr, nullptr) < 0) return info;
-    if (avformat_find_stream_info(context, nullptr) >= 0)
-    {
-        info.seconds = context->duration > 0 ? (double)context->duration / AV_TIME_BASE : 0.0;
-        for (unsigned i = 0; i < context->nb_streams; ++i)
-        {
-            const auto* parameters = context->streams[i]->codecpar;
-            if (parameters->codec_type == AVMEDIA_TYPE_VIDEO)
-            {
-                info.video = true;
-                info.width = parameters->width;
-                info.height = parameters->height;
-                info.codec = parameters->codec_id;
-                const auto* descriptor = av_pix_fmt_desc_get((AVPixelFormat)parameters->format);
-                info.alpha = descriptor != nullptr && (descriptor->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
-            }
-            if (parameters->codec_type == AVMEDIA_TYPE_AUDIO) info.audio = true;
-        }
-    }
-    avformat_close_input(&context);
-    return info;
 }
 
 // Renders and waits for the export to finish.
@@ -214,32 +175,36 @@ int main()
         // Export: the whole song, without a DAW, on the CPU and on the GPU.
         const auto cpuVideo = scratch.getChildFile("cpu.mp4");
         const auto cpu = exportSong(*processor, *engine, cpuVideo, false);
-        auto info = probe(cpuVideo);
+        auto info = VideoProbe::read(cpuVideo);
         require(info.video && info.audio && info.width == 320 && std::abs(info.seconds - 3.0) < 0.15,
                 "the exported video has the whole song, with its audio (" + juce::String(info.seconds) + " s)");
-        require(cpu.encoder.isEmpty() || cpu.encoder.contains("CPU"), "without hardware acceleration the CPU encodes: " + cpu.encoder);
+        require(cpu.encoder.isEmpty() || cpu.encoder == VideoExporter::describeEncoder(VideoExporter::systemEncoderName()),
+                "without hardware acceleration the system's encoder is used: " + cpu.encoder);
+        require(info.codec == "h264" && info.audioCodec == "aac", "the video is H.264 with AAC audio: " + info.codec + ", " + info.audioCodec);
         require(!engine->isRenderingExport() && !processor->isNonRealtime(), "after the export, playback resumes normally");
         engine->renderBlock(outputs, 2, 512);
         const auto gpuVideo = scratch.getChildFile("gpu.mp4");
         const auto gpu = exportSong(*processor, *engine, gpuVideo, true);
-        info = probe(gpuVideo);
+        info = VideoProbe::read(gpuVideo);
         require(info.video && info.audio && std::abs(info.seconds - 3.0) < 0.15, "the GPU export has the whole song too");
-        require(VideoExporter::findHardwareEncoder() == "h264_videotoolbox" && gpu.encoder.contains("GPU"),
-                "hardware acceleration encodes on the GPU: " + gpu.encoder);
+        require(VideoExporter::findHardwareEncoder() == "h264_videotoolbox" && gpu.encoder.contains("VideoToolbox"),
+                "hardware acceleration encodes with the probed encoder: " + gpu.encoder);
         {
             // Transparent background: asked for an MP4 on the GPU, the app
-            // writes a MOV with alpha (ProRes 4444) on the CPU, with the song.
+            // writes a MOV with alpha (ProRes 4444 by Apple's encoder), with the song.
             auto* transparent = processor->getAPVTS().getParameter("bg_transparent");
             require(transparent != nullptr, "the look has Transparent background");
             transparent->setValueNotifyingHost(1.0f);
             const auto alphaVideo = scratch.getChildFile("alpha.mp4");
             const auto alpha = exportSong(*processor, *engine, alphaVideo, true);
             const juce::File written(alpha.outputPath);
-            info = probe(written);
+            info = VideoProbe::read(written);
             require(written.getFileExtension() == ".mov" && !alphaVideo.existsAsFile(), "a transparent export is a MOV, never an MP4");
-            require(info.video && info.audio && std::abs(info.seconds - 3.0) < 0.15 && info.codec == AV_CODEC_ID_PRORES && info.alpha,
-                    "the transparent export is ProRes with alpha, with the whole song");
-            require(alpha.encoder.contains("ProRes"), "ProRes encodes the transparent export: " + alpha.encoder);
+            const auto alphaEncoder = VideoExporter::findAlphaEncoder();
+            require(info.video && info.audio && std::abs(info.seconds - 3.0) < 0.15 && info.alpha
+                        && info.codec == (alphaEncoder == "prores_videotoolbox" ? "prores" : "qtrle"),
+                    "the transparent export has alpha (" + info.codec + "), with the whole song");
+            require(alpha.encoder == VideoExporter::describeEncoder(alphaEncoder), "the alpha encoder writes the transparent export: " + alpha.encoder);
             transparent->setValueNotifyingHost(0.0f);
         }
         juce::String refused;

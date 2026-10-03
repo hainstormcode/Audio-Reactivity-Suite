@@ -116,6 +116,7 @@ Section "${PRODUCT} app" SecApp
     File "${DIST}\${PRODUCT}\${PRODUCT}.exe"
     File "${DIST}\${PRODUCT}\ffmpeg.exe"
     File "${__FILEDIR__}\..\..\THIRD_PARTY_NOTICES.md"
+    File "${__FILEDIR__}\..\..\licenses\FFmpeg_LGPL.txt" ; The licence of the ffmpeg.exe beside the app.
     CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${PRODUCT}.exe"
 
     ; Projects open in the app on double-click.
@@ -235,6 +236,7 @@ Section "Uninstall"
     Delete "$INSTDIR\${PRODUCT}.exe"
     Delete "$INSTDIR\ffmpeg.exe"
     Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
+    Delete "$INSTDIR\FFmpeg_LGPL.txt"
     Delete "$INSTDIR\${UNINSTALLER}"
     RMDir "$INSTDIR"
     RMDir "$PROGRAMFILES64\Hainstorm" ; Only when empty (Audio Playground may be there too).

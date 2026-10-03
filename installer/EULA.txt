@@ -63,7 +63,10 @@ The Software contains software from others, listed in THIRD_PARTY_NOTICES (in
 the Software under Help > Third-Party Notices, and installed with it). That
 software is under its own licences, which apply to it instead of this agreement
 where they require. Nothing in this agreement limits your rights under those
-licences [DECISION: wording depends on the FFmpeg / x264 / JUCE choices].
+licences. In particular, the FFmpeg program installed with the Software is
+licensed under the GNU Lesser General Public License, version 2.1 or later: you
+may copy, modify, reverse engineer and replace that program as that licence
+allows, and section 2(b) does not apply to it [COUNSEL: confirm].
 
 6. VIDEO FORMATS
 Some video formats and codecs (for example H.264, AAC and ProRes) may be covered

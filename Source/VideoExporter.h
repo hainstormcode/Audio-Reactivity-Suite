@@ -5,6 +5,7 @@
 #include "LookParams.h"
 #include "LyricRenderContext.h"
 #include "AudioVisual.h"
+#include "EncoderProcess.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -12,12 +13,10 @@
 #include <mutex>
 #include <thread>
 
-extern "C" {
-#include <libavcodec/avcodec.h>
-#include <libavformat/avformat.h>
-#include <libswscale/swscale.h>
-}
-
+// Renders the video during an offline bounce. The frames are encoded by the
+// `ffmpeg` program that ships beside the plug-in (EncoderProcess): nothing of
+// FFmpeg is linked in, and every codec is the platform's own (Apple
+// VideoToolbox / AudioToolbox, Windows Media Foundation, the GPU's encoder).
 class VideoExporter
 {
 public:
@@ -30,15 +29,17 @@ public:
         int renderThreads = 0; // 0 = use all available cores
         juce::String outputPath;
         // Encode on the GPU (NVIDIA NVENC, AMD AMF) when the machine has a
-        // supported encoder; otherwise, or if it fails to start, x264 on the CPU.
+        // supported encoder; otherwise, or if it fails to start, the system's
+        // H.264 encoder.
         bool hardwareEncoding = false;
         // Rendered by the Lyric Video Maker / Audio Playground app from its audio file instead
         // of a DAW bounce: the song's length is known, so progress is real.
         bool fromApp = false;
         double expectedSeconds = 0.0;
-        // Transparent background: MOV with Apple ProRes 4444 and an alpha
-        // channel (MP4 / H.264 cannot carry one). armExport turns this on
-        // whenever the look, or any of its snapshots, is transparent.
+        // Transparent background: MOV with an alpha channel, as Apple ProRes
+        // 4444 where the system encodes it (Mac), else QuickTime Animation
+        // (MP4 / H.264 cannot carry one). armExport turns this on whenever
+        // the look, or any of its snapshots, is transparent.
         bool alpha = false;
     };
 
@@ -102,10 +103,20 @@ public:
     static juce::String findHardwareEncoder();
     static bool hardwareProbeFinished();
     static juce::String describeEncoder(const juce::String& codecName);
-    // The encoder for videos with an alpha channel (Transparent background).
-    static constexpr const char* alphaEncoderName = "prores_ks";
-    // Whether this build can write them (an FFmpeg without ProRes cannot).
+    // The system's own H.264 encoder: Apple VideoToolbox, Windows Media
+    // Foundation ("" on other systems).
+    static juce::String systemEncoderName();
+    // The encoders for videos with an alpha channel (Transparent background),
+    // in order of preference: Apple's ProRes 4444 (Mac), QuickTime Animation.
+    static juce::StringArray alphaEncoderCandidates();
+    // The first of them the bundled ffmpeg has ("" if none), and what to call
+    // its format ("ProRes 4444", "QuickTime Animation").
+    static juce::String findAlphaEncoder();
+    static juce::String alphaFormatName();
     static bool alphaEncoderAvailable();
+    // The ffmpeg program: the one shipped beside the plug-in or app, then the
+    // usual install locations, then whatever the PATH finds.
+    static juce::String ffmpegPath();
     // The export must carry alpha: MOV, never MP4 (settings.alpha, and the
     // output path's extension, follow).
     static void requireAlpha(ExportSettings& settings);
@@ -158,14 +169,9 @@ private:
     LookParams armedInitialParams;
     double armedSampleRate = 44100.0;
 
-    AVFormatContext* formatContext = nullptr;
-    AVCodecContext* codecContext = nullptr;
-    AVStream* videoStream = nullptr;
-    SwsContext* swsContext = nullptr;
-    AVFrame* frame = nullptr;
-    AVPacket* packet = nullptr;
-    int64_t encoderFrameCount = 0;
-    bool headerWritten = false;
+    // The ffmpeg program taking this export's frames, and what it reported.
+    EncoderProcess encoder;
+    juce::File encoderLog;
 
     void exportThreadEntry();
     bool beginLiveExport(const AudioChunk& firstChunk,
@@ -184,11 +190,13 @@ private:
                           const juce::File& tempWav);
 
     bool openEncoder(const ExportSettings& settings);
-    bool openEncoderWith(const AVCodec* codec, const ExportSettings& settings);
     juce::String encoderInUse;
-    bool writeHeader();
-    bool encodeAndWriteFrame(const uint8_t* pixels, int width, int height);
+    bool writeFrame(const uint8_t* pixels, int width, int height);
+    // Ends the frames: true when ffmpeg finished the video file.
+    bool finishEncoder();
     void closeEncoder();
+    // The last thing ffmpeg reported, for an error message.
+    juce::String encoderComplaint() const;
 
     static void writeWavHeader(juce::OutputStream& out, int sampleRate,
                                int channels, int64_t sampleFrames);
@@ -197,7 +205,8 @@ private:
     bool bindAudioWithFfmpeg(const juce::String& videoPath,
                              const juce::String& wavPath,
                              const juce::String& outputPath,
-                             double durationSeconds);
+                             double durationSeconds,
+                             int sampleRate);
 
     void renderFrameToBuffer(uint8_t* buffer, int width, int height,
                              double timelineSeconds,

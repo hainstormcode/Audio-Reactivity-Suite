@@ -2554,8 +2554,10 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
     }
     if (PresetBlend::usesTransparency(processor.getCurrentLook()))
         items.push_back({ VideoExporter::alphaEncoderAvailable()
-                              ? juce::String("Transparent background: a MOV with alpha (ProRes 4444) for your video editor; MP4 cannot carry transparency")
-                              : juce::String("Transparent background needs ProRes, which this build's FFmpeg lacks"),
+                              ? "Transparent background: a MOV with alpha (" + VideoExporter::alphaFormatName()
+                                    + ") for your video editor; MP4 cannot carry transparency"
+                              : juce::String("Transparent background cannot be exported: the ffmpeg program installed with "
+                                             + juce::String(Edition::productName) + " is missing"),
                           VideoExporter::alphaEncoderAvailable() ? Level::info : Level::warning });
     const auto bank = processor.getBlendBank();
     if (bank->slots.size() >= 2)

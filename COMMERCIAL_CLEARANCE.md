@@ -5,7 +5,34 @@ free route for each item. An engineering survey of the tree at commit `8cd8c0b`
 (October 2026), not legal advice: the licence choices and the EULA still need
 counsel (see `THIRD_PARTY_NOTICES.md` and `installer/EULA.txt`).
 
-"Status" says what the `commercial` branch has done about each item.
+## Status on the `commercial` branch
+
+| # | Item | Status |
+|---|---|---|
+| 1 | JUCE | **Yours to do:** register for the JUCE Starter licence (free under $20,000 a year), one seat per developer. The code now uses JUCE 8.0.15. |
+| 2 | x264 | **Done.** Removed from both build scripts; nothing links or ships it. |
+| 3 | FFmpeg | **Done on the Mac, written but untested on Windows.** Built under the LGPL and never linked in: the products run the `ffmpeg` program and pipe frames to it (`Source/EncoderProcess.h`). The build scripts refuse to ship a GPL ffmpeg. The LGPL's text is in the About box. |
+| 4 | VST3 SDK | **Done.** JUCE 8.0.15 bundles SDK 3.8 (MIT). `JUCE_ASIO` stays off. |
+| 5 | "lyricVST" | **Done.** Renamed Lyric Video Maker (shown as LVM). |
+| 6 | H.264 patents | **Done** by item 2: Apple VideoToolbox, Windows Media Foundation, or the GPU. |
+| 7 | AAC patents | **Done.** Apple AudioToolbox (`aac_at`), Windows Media Foundation (`aac_mf`); FFmpeg's own encoder is not in the Mac build. |
+| 8 | ProRes | **Done.** The Mac uses Apple's own encoder; Windows writes QuickTime Animation instead. FFmpeg's `prores_ks` and the `apl0` tag are gone. |
+| 9 | MP3 decoder | Unchanged (low risk: the patents have expired). |
+| 10 | Libraries inside JUCE | **Partly.** `juce_opengl` is no longer linked. Their licence texts still have to be added to the notices. |
+| 11, 12 | GPU headers, OS components | Nothing needed beyond the notices. |
+| 13 | "audioLAB" | **Done.** Renamed Audio Playground (shown as AP). |
+| 14 | Icons | **Yours to do:** the artwork is still the old one (the audioLAB icon shows "AL"). |
+| 15 to 18 | Marks, fonts, NSIS, Visual Studio | Nothing needed. |
+
+Still open after this branch:
+
+- **Windows has not been built or run.** `EncoderProcess`'s Windows half, the
+  Media Foundation encoders and the installer changes are untested.
+- **The Windows `ffmpeg.exe`** is vcpkg's full FFmpeg (LGPL, but it contains
+  FFmpeg's own H.264 / AAC / ProRes code, which the products never call). A
+  minimal build like the Mac one would remove that.
+- **Trademark searches** for "Lyric Video Maker" and "Audio Playground".
+- **Counsel:** the EULA, the notices and the patent position are drafts.
 
 ## List 1: what needs clearance
 

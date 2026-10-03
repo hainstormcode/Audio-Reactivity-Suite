@@ -7,10 +7,7 @@
 #include <future>
 #include <optional>
 #include <limits>
-
-extern "C" {
-#include <libavutil/opt.h>
-}
+#include <set>
 
 VideoExporter::VideoExporter() = default;
 
@@ -32,7 +29,7 @@ bool VideoExporter::armExport(const ExportSettings& settings,
 
     armedSettings = settings;
     // Transparent background anywhere in the look: the video keeps its alpha
-    // channel, so it is a MOV (ProRes 4444) whatever format was asked for.
+    // channel, so it is a MOV whatever format was asked for.
     if (PresetBlend::usesTransparency(initialParams))
         requireAlpha(armedSettings);
     armedEvents = lyricManager.getEvents();
@@ -59,8 +56,6 @@ bool VideoExporter::armExport(const ExportSettings& settings,
     progressValue.store(-1.0f);
     renderedSeconds.store(0.0);
     renderedFrameCount.store(0);
-    encoderFrameCount = 0;
-    headerWritten = false;
 
     {
         std::lock_guard<std::mutex> lock(statusMutex);
@@ -338,10 +333,10 @@ bool VideoExporter::beginLiveExport(const AudioChunk& firstChunk,
 
     ExportSettings encoderSettings = armedSettings;
     encoderSettings.outputPath = tempVideo.getFullPathName();
-    if (!openEncoder(encoderSettings) || !writeHeader())
+    if (!openEncoder(encoderSettings))
     {
-        fail(armedSettings.alpha ? "Could not start the ProRes 4444 (alpha) video encoder"
-                                 : "Could not start the H.264 video encoder");
+        fail((armedSettings.alpha ? "Could not start the " + alphaFormatName() + " (alpha) video encoder"
+                                  : juce::String("Could not start the H.264 video encoder")) + encoderComplaint());
         closeEncoder();
         return false;
     }
@@ -398,9 +393,10 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
                             chunk.bass, chunk.mid, chunk.treble,
                             armedSettings.renderThreads, chunk);
 
-        if (!encodeAndWriteFrame(frameBuffer.data(), armedSettings.width, armedSettings.height))
+        if (!writeFrame(frameBuffer.data(), armedSettings.width, armedSettings.height))
         {
-            fail("The video encoder stopped while writing a frame");
+            if (!cancelRequested.load()) // (A cancel also ends the write.)
+                fail("The video encoder stopped while writing a frame" + encoderComplaint());
             return false;
         }
 
@@ -431,9 +427,9 @@ bool VideoExporter::finishLiveExport(int64_t capturedAudioFrames,
                                      const juce::File& tempVideo,
                                      const juce::File& tempWav)
 {
-    if (!encodeAndWriteFrame(nullptr, 0, 0))
+    if (!finishEncoder())
     {
-        fail("Could not flush the final video frames");
+        fail("Could not flush the final video frames" + encoderComplaint());
         closeEncoder();
         return false;
     }
@@ -443,7 +439,7 @@ bool VideoExporter::finishLiveExport(int64_t capturedAudioFrames,
         ? (double)capturedAudioFrames / (double)captureSampleRate : 0.0;
 
     if (!bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
-                             armedSettings.outputPath, duration))
+                             armedSettings.outputPath, duration, captureSampleRate))
     {
         fail(armedSettings.fromApp ? "Video rendered, but FFmpeg could not attach the audio"
                                    : "Video rendered, but FFmpeg could not attach the bounced audio");
@@ -467,63 +463,110 @@ std::optional<juce::StringArray>& hardwareCandidatesOverride()
     return names;
 }
 
-// Options for each encoder: the CPU encoder favours speed; the GPU encoders
-// use their balanced quality presets at the chosen bitrate.
-void configureEncoder(AVCodecContext* context, const juce::String& name)
+// The encoders the ffmpeg program was built with (`ffmpeg -encoders`), asked
+// once.
+const std::set<juce::String>& ffmpegEncoders()
 {
-    if (name == "libx264")
+    static const std::set<juce::String> names = []
     {
-        av_opt_set(context->priv_data, "preset", "fast", 0);
-        av_opt_set(context->priv_data, "tune", "zerolatency", 0);
-    }
-    else if (name == "h264_nvenc")
-    {
-        av_opt_set(context->priv_data, "preset", "p4", 0);
-        av_opt_set(context->priv_data, "tune", "hq", 0);
-        av_opt_set(context->priv_data, "rc", "vbr", 0);
-    }
-    else if (name == "h264_amf")
-    {
-        av_opt_set(context->priv_data, "usage", "transcoding", 0);
-        av_opt_set(context->priv_data, "quality", "balanced", 0);
-    }
-    else if (name == VideoExporter::alphaEncoderName)
-    {
-        // ProRes 4444 with its alpha channel; the Apple vendor code, which
-        // some players (QuickTime, Final Cut Pro) look for.
-        av_opt_set(context->priv_data, "profile", "4444", 0);
-        av_opt_set_int(context->priv_data, "alpha_bits", 16, 0);
-        av_opt_set(context->priv_data, "vendor", "apl0", 0);
-    }
+        std::set<juce::String> found;
+        juce::ChildProcess process;
+        if (process.start(juce::StringArray { VideoExporter::ffmpegPath(), "-hide_banner", "-encoders" },
+                          juce::ChildProcess::wantStdOut))
+        {
+            // After a line of dashes: " V....D h264_videotoolbox    VideoToolbox H.264 Encoder".
+            const auto listing = process.readAllProcessOutput().fromFirstOccurrenceOf("------", false, false);
+            for (const auto& line : juce::StringArray::fromLines(listing))
+            {
+                juce::StringArray words;
+                words.addTokens(line, " ", "");
+                words.removeEmptyStrings();
+                if (words.size() >= 2) found.insert(words[1]);
+            }
+        }
+        return found;
+    }();
+    return names;
 }
 
-// Whether this machine can open the encoder (a GPU encoder fails without its
-// hardware or driver).
-bool encoderOpens(const juce::String& name)
+// The ffmpeg command that encodes raw BGRA frames, read from its standard
+// input, into `output`.
+std::vector<std::string> encoderCommand(const juce::String& name, const VideoExporter::ExportSettings& settings,
+                                        const juce::String& output)
 {
-    const AVCodec* codec = avcodec_find_encoder_by_name(name.toRawUTF8());
-    if (codec == nullptr) return false;
-    AVCodecContext* context = avcodec_alloc_context3(codec);
-    if (context == nullptr) return false;
-    context->width = 640;
-    context->height = 360;
-    context->pix_fmt = AV_PIX_FMT_YUV420P;
-    context->time_base = { 1, 30 };
-    context->framerate = { 30, 1 };
-    context->bit_rate = 2000000;
-    configureEncoder(context, name);
-    const bool opened = avcodec_open2(context, codec, nullptr) >= 0;
-    avcodec_free_context(&context);
-    return opened;
+    juce::StringArray command { VideoExporter::ffmpegPath(), "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-nostdin",
+                                "-f", "rawvideo", "-pixel_format", "bgra",
+                                "-video_size", juce::String(settings.width) + "x" + juce::String(settings.height),
+                                "-framerate", juce::String(settings.fps), "-i", "pipe:0", "-an", "-c:v", name };
+    if (settings.alpha)
+    {
+        // Full colour and straight alpha. ProRes 4444 is intra-only and sized
+        // by its profile, not a bitrate; Animation is lossless.
+        if (name == "prores_videotoolbox")
+            command.addArray({ "-profile:v", "4444", "-allow_sw", "1", "-pix_fmt", "bgra" });
+        else
+            command.addArray({ "-pix_fmt", "argb" });
+    }
+    else
+    {
+        command.addArray({ "-pix_fmt", "yuv420p", "-sws_flags", "bilinear", "-b:v", juce::String(settings.bitrate),
+                           "-g", juce::String(settings.fps), "-bf", "0" });
+        // VideoToolbox uses the Mac's hardware encoder, or its software one on
+        // a Mac without; the GPU encoders use their balanced quality presets
+        // at the chosen bitrate.
+        if (name == "h264_videotoolbox")
+            command.addArray({ "-allow_sw", "1" });
+        else if (name == "h264_nvenc")
+            command.addArray({ "-preset", "p4", "-tune", "hq", "-rc", "vbr" });
+        else if (name == "h264_amf")
+            command.addArray({ "-usage", "transcoding", "-quality", "balanced" });
+    }
+    command.add(output);
+
+    std::vector<std::string> words;
+    for (const auto& word : command)
+        words.push_back(word.toStdString());
+    return words;
+}
+
+// Whether this machine can encode with it at this size (a GPU encoder fails
+// without its hardware or driver, or at a size it does not take): two blank
+// frames into a scratch file. What ffmpeg reported is left in `log`.
+bool encoderWorks(const juce::String& name, const VideoExporter::ExportSettings& settings, const juce::File& log)
+{
+    if (ffmpegEncoders().count(name) == 0) return false;
+    const auto scratch = juce::File::createTempFile(settings.alpha ? ".mov" : ".mp4");
+    const std::atomic<bool> never { false };
+    EncoderProcess process;
+    bool worked = process.start(encoderCommand(name, settings, scratch.getFullPathName()),
+                                log.getFullPathName().toStdString());
+    if (worked)
+    {
+        const std::vector<uint8_t> blank((size_t)settings.width * (size_t)settings.height * 4, 0);
+        for (int frame = 0; frame < 2 && worked; ++frame)
+            worked = process.write(blank.data(), blank.size(), never);
+        const bool finished = process.finish(never) == 0;
+        worked = worked && finished && scratch.getSize() > 0;
+    }
+    scratch.deleteFile();
+    return worked;
 }
 
 std::shared_future<juce::String>& hardwareProbe()
 {
     static std::shared_future<juce::String> probe = std::async(std::launch::async, []
     {
+        VideoExporter::ExportSettings small;
+        small.width = 640;
+        small.height = 360;
+        small.fps = 30;
+        small.bitrate = 2000000;
+        const auto log = juce::File::createTempFile(".log");
+        juce::String found;
         for (const auto& name : VideoExporter::hardwareEncoderCandidates())
-            if (encoderOpens(name)) return name;
-        return juce::String();
+            if (encoderWorks(name, small, log)) { found = name; break; }
+        log.deleteFile();
+        return found;
     }).share();
     return probe;
 }
@@ -558,19 +601,52 @@ bool VideoExporter::hardwareProbeFinished()
     return hardwareProbe().wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 }
 
+juce::String VideoExporter::systemEncoderName()
+{
+   #if JUCE_MAC
+    return "h264_videotoolbox";
+   #elif JUCE_WINDOWS
+    return "h264_mf";
+   #else
+    return {};
+   #endif
+}
+
 juce::String VideoExporter::describeEncoder(const juce::String& codecName)
 {
     if (codecName == "h264_nvenc") return "NVIDIA NVENC (GPU)";
     if (codecName == "h264_amf") return "AMD AMF (GPU)";
-    if (codecName == "h264_videotoolbox") return "Apple VideoToolbox (GPU)";
-    if (codecName == "libx264") return "x264 (CPU)";
-    if (codecName == alphaEncoderName) return "ProRes 4444 with alpha (CPU)";
+    if (codecName == "h264_videotoolbox") return "Apple VideoToolbox";
+    if (codecName == "h264_mf") return "Windows Media Foundation (CPU)";
+    if (codecName == "prores_videotoolbox") return "ProRes 4444 with alpha";
+    if (codecName == "qtrle") return "QuickTime Animation with alpha (CPU)";
     return codecName;
+}
+
+juce::StringArray VideoExporter::alphaEncoderCandidates()
+{
+   #if JUCE_MAC
+    return { "prores_videotoolbox", "qtrle" };
+   #else
+    return { "qtrle" };
+   #endif
+}
+
+juce::String VideoExporter::findAlphaEncoder()
+{
+    for (const auto& name : alphaEncoderCandidates())
+        if (ffmpegEncoders().count(name) > 0) return name;
+    return {};
+}
+
+juce::String VideoExporter::alphaFormatName()
+{
+    return findAlphaEncoder() == "prores_videotoolbox" ? "ProRes 4444" : "QuickTime Animation";
 }
 
 bool VideoExporter::alphaEncoderAvailable()
 {
-    return avcodec_find_encoder_by_name(alphaEncoderName) != nullptr;
+    return findAlphaEncoder().isNotEmpty();
 }
 
 void VideoExporter::requireAlpha(ExportSettings& settings)
@@ -585,177 +661,93 @@ void VideoExporter::requireAlpha(ExportSettings& settings)
     settings.outputPath = path + ".mov";
 }
 
+juce::String VideoExporter::ffmpegPath()
+{
+   #if JUCE_WINDOWS
+    const juce::String executableName = "ffmpeg.exe";
+   #else
+    const juce::String executableName = "ffmpeg";
+   #endif
+    const auto pluginFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+    // Beside the binary (Windows), or in the bundle's Contents/Helpers (Mac).
+    const juce::StringArray candidates = { pluginFolder.getChildFile(executableName).getFullPathName(),
+                                           pluginFolder.getSiblingFile("Helpers").getChildFile(executableName).getFullPathName(),
+                                           "/opt/homebrew/bin/ffmpeg",
+                                           "/usr/local/bin/ffmpeg",
+                                           "/usr/bin/ffmpeg" };
+    for (const auto& candidate : candidates)
+        if (juce::File(candidate).existsAsFile())
+            return candidate;
+    return executableName;
+}
+
 bool VideoExporter::openEncoder(const ExportSettings& settings)
 {
+    // In order of preference: the first that works at this size encodes.
+    juce::StringArray names;
     if (settings.alpha)
-        return openEncoderWith(avcodec_find_encoder_by_name(alphaEncoderName), settings);
-    // The GPU encoder when asked for and present; x264 when it is not, or
-    // when it fails to start (a busy GPU, an unsupported size).
-    if (settings.hardwareEncoding)
-        if (const auto name = findHardwareEncoder(); name.isNotEmpty())
-        {
-            if (openEncoderWith(avcodec_find_encoder_by_name(name.toRawUTF8()), settings))
-                return true;
-            closeEncoder();
-        }
-    return openEncoderWith(avcodec_find_encoder(AV_CODEC_ID_H264), settings);
-}
-
-bool VideoExporter::openEncoderWith(const AVCodec* codec, const ExportSettings& settings)
-{
-    encoderFrameCount = 0;
-    headerWritten = false;
-    if (codec == nullptr)
-        return false;
-
-    avformat_alloc_output_context2(&formatContext, nullptr, nullptr,
-                                   settings.outputPath.toRawUTF8());
-    if (formatContext == nullptr)
-        return false;
-
-    videoStream = avformat_new_stream(formatContext, codec);
-    if (videoStream == nullptr)
-        return false;
-
-    codecContext = avcodec_alloc_context3(codec);
-    if (codecContext == nullptr)
-        return false;
-
-    // ProRes 4444 keeps full colour and a 16-bit alpha channel (10-bit
-    // samples here); it is intra-only and sized by its profile, not bitrate.
-    const auto pixelFormat = settings.alpha ? AV_PIX_FMT_YUVA444P10LE : AV_PIX_FMT_YUV420P;
-    codecContext->codec_id = codec->id;
-    codecContext->codec_type = AVMEDIA_TYPE_VIDEO;
-    codecContext->pix_fmt = pixelFormat;
-    codecContext->width = settings.width;
-    codecContext->height = settings.height;
-    if (!settings.alpha)
+        names = alphaEncoderCandidates();
+    else
     {
-        codecContext->bit_rate = settings.bitrate;
-        codecContext->gop_size = settings.fps;
-        codecContext->max_b_frames = 0;
+        // The GPU encoder when asked for and present; the system's encoder
+        // when it is not, or when it fails to start (a busy GPU, an
+        // unsupported size).
+        if (settings.hardwareEncoding)
+            names.add(findHardwareEncoder());
+        names.add(systemEncoderName());
+       #if JUCE_WINDOWS
+        // A Windows without Media Foundation's encoder (the N editions): a
+        // GPU encoder even when it was not asked for.
+        names.addArray(hardwareEncoderCandidates());
+       #endif
     }
-    codecContext->time_base = { 1, settings.fps };
-    codecContext->framerate = { settings.fps, 1 };
-    codecContext->thread_count = 0;
-    codecContext->thread_type = settings.alpha ? FF_THREAD_FRAME : FF_THREAD_SLICE;
+    names.removeEmptyStrings();
+    names.removeDuplicates(false);
 
-    configureEncoder(codecContext, codec->name);
-
-    if (formatContext->oformat->flags & AVFMT_GLOBALHEADER)
-        codecContext->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-
-    if (avcodec_open2(codecContext, codec, nullptr) < 0)
-        return false;
-
-    if (avcodec_parameters_from_context(videoStream->codecpar, codecContext) < 0)
-        return false;
-    videoStream->time_base = codecContext->time_base;
-
-    swsContext = sws_getContext(settings.width, settings.height, AV_PIX_FMT_BGRA,
-                                settings.width, settings.height, pixelFormat,
-                                SWS_BILINEAR, nullptr, nullptr, nullptr);
-    if (swsContext == nullptr)
-        return false;
-
-    frame = av_frame_alloc();
-    if (frame == nullptr)
-        return false;
-    frame->format = pixelFormat;
-    frame->width = settings.width;
-    frame->height = settings.height;
-    if (av_frame_get_buffer(frame, 0) < 0)
-        return false;
-
-    packet = av_packet_alloc();
-    if (packet == nullptr)
-        return false;
-    const std::lock_guard<std::mutex> lock(statusMutex);
-    encoderInUse = codec->name;
-    return true;
-}
-
-bool VideoExporter::writeHeader()
-{
-    if (formatContext == nullptr)
-        return false;
-
-    if (!(formatContext->oformat->flags & AVFMT_NOFILE)
-        && avio_open(&formatContext->pb, formatContext->url, AVIO_FLAG_WRITE) < 0)
-        return false;
-
-    headerWritten = avformat_write_header(formatContext, nullptr) >= 0;
-    return headerWritten;
-}
-
-bool VideoExporter::encodeAndWriteFrame(const uint8_t* pixels, int width, int height)
-{
-    if (codecContext == nullptr || formatContext == nullptr)
-        return false;
-
-    if (pixels == nullptr)
+    encoderLog = juce::File::createTempFile(".log");
+    for (const auto& name : names)
     {
-        if (avcodec_send_frame(codecContext, nullptr) < 0)
-            return false;
-        while (avcodec_receive_packet(codecContext, packet) >= 0)
-        {
-            av_packet_rescale_ts(packet, codecContext->time_base, videoStream->time_base);
-            packet->stream_index = videoStream->index;
-            if (av_interleaved_write_frame(formatContext, packet) < 0)
-                return false;
-            av_packet_unref(packet);
-        }
+        if (!encoderWorks(name, settings, encoderLog))
+            continue;
+        if (!encoder.start(encoderCommand(name, settings, settings.outputPath), encoderLog.getFullPathName().toStdString()))
+            continue;
+        const std::lock_guard<std::mutex> lock(statusMutex);
+        encoderInUse = name;
         return true;
     }
+    return false;
+}
 
-    if (av_frame_make_writable(frame) < 0)
-        return false;
+bool VideoExporter::writeFrame(const uint8_t* pixels, int width, int height)
+{
+    return encoder.write(pixels, (size_t)width * (size_t)height * 4, cancelRequested);
+}
 
-    const uint8_t* srcSlice[1] = { pixels };
-    int srcStride[1] = { width * 4 };
-    sws_scale(swsContext, srcSlice, srcStride, 0, height, frame->data, frame->linesize);
-    frame->pts = encoderFrameCount++;
-
-    if (avcodec_send_frame(codecContext, frame) < 0)
-        return false;
-
-    while (avcodec_receive_packet(codecContext, packet) >= 0)
-    {
-        av_packet_rescale_ts(packet, codecContext->time_base, videoStream->time_base);
-        packet->stream_index = videoStream->index;
-        if (av_interleaved_write_frame(formatContext, packet) < 0)
-            return false;
-        av_packet_unref(packet);
-    }
-    return true;
+bool VideoExporter::finishEncoder()
+{
+    return encoder.finish(cancelRequested) == 0;
 }
 
 void VideoExporter::closeEncoder()
 {
-    if (formatContext != nullptr)
-    {
-        if (headerWritten)
-            av_write_trailer(formatContext);
-        if (!(formatContext->oformat->flags & AVFMT_NOFILE) && formatContext->pb != nullptr)
-            avio_closep(&formatContext->pb);
-        avformat_free_context(formatContext);
-        formatContext = nullptr;
-    }
+    encoder.kill();
+    encoderLog.deleteFile();
+    encoderLog = juce::File();
+}
 
-    if (codecContext != nullptr)
-        avcodec_free_context(&codecContext);
-    if (swsContext != nullptr)
-    {
-        sws_freeContext(swsContext);
-        swsContext = nullptr;
-    }
-    if (frame != nullptr)
-        av_frame_free(&frame);
-    if (packet != nullptr)
-        av_packet_free(&packet);
-
-    videoStream = nullptr;
-    headerWritten = false;
+juce::String VideoExporter::encoderComplaint() const
+{
+    if (ffmpegEncoders().empty())
+        return " (the ffmpeg program installed with it could not be run)";
+    juce::StringArray lines;
+    lines.addLines(encoderLog.loadFileAsString());
+    lines.removeEmptyStrings();
+    if (lines.isEmpty()) return {};
+    // "[h264_nvenc @ 0x1234] Cannot load nvcuda.dll" without its source tag.
+    auto line = lines[0].trim();
+    if (line.startsWithChar('[') && line.contains("] "))
+        line = line.fromFirstOccurrenceOf("] ", false, false);
+    return " (" + line.substring(0, 160) + ")";
 }
 
 void VideoExporter::writeWavHeader(juce::OutputStream& out, int sampleRate,
@@ -808,46 +800,30 @@ bool VideoExporter::writeAudioChunk(juce::OutputStream& out, const AudioChunk& c
 bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
                                         const juce::String& wavPath,
                                         const juce::String& outputPath,
-                                        double durationSeconds)
+                                        double durationSeconds,
+                                        int sampleRate)
 {
-    // The ffmpeg shipped with the plug-in or app (both builds bundle one),
-    // then the usual install locations, then whatever the PATH finds.
-   #if JUCE_WINDOWS
-    const juce::String executableName = "ffmpeg.exe";
-   #else
-    const juce::String executableName = "ffmpeg";
-   #endif
-    juce::String ffmpegPath = executableName;
-    const auto pluginFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
-    // Beside the binary (Windows), or in the bundle's Contents/Helpers (Mac).
-    const juce::StringArray candidates = { pluginFolder.getChildFile(executableName).getFullPathName(),
-                                           pluginFolder.getSiblingFile("Helpers").getChildFile(executableName).getFullPathName(),
-                                           "/opt/homebrew/bin/ffmpeg",
-                                           "/usr/local/bin/ffmpeg",
-                                           "/usr/bin/ffmpeg" };
-    for (const auto& candidate : candidates)
-    {
-        if (juce::File(candidate).existsAsFile())
-        {
-            ffmpegPath = candidate;
-            break;
-        }
-    }
+    // AAC by the system's encoder (Apple AudioToolbox, Windows Media
+    // Foundation); FFmpeg's own only in a development ffmpeg without them.
+    juce::String audioEncoder = "aac";
+    for (const auto* name : { "aac_at", "aac_mf" })
+        if (ffmpegEncoders().count(name) > 0) { audioEncoder = name; break; }
 
     juce::StringArray args = {
-        ffmpegPath, "-y",
+        ffmpegPath(), "-y",
         "-i", videoPath,
         "-i", wavPath,
         "-map", "0:v:0",
         "-map", "1:a:0",
         "-c:v", "copy",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-shortest",
-        "-progress", "pipe:1",
-        "-nostats",
-        outputPath
+        "-c:a", audioEncoder,
+        "-b:a", "192k"
     };
+    // The system encoders take 44.1 and 48 kHz: a bounce at another rate is
+    // resampled.
+    if (sampleRate != 44100 && sampleRate != 48000)
+        args.addArray({ "-ar", "48000" });
+    args.addArray({ "-shortest", "-progress", "pipe:1", "-nostats", outputPath });
 
     juce::ChildProcess process;
     if (!process.start(args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
@@ -950,7 +926,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     juce::Image::BitmapData bitmap(frameImage, juce::Image::BitmapData::readOnly);
     if (armedSettings.alpha)
     {
-        // JUCE images are premultiplied; ProRes 4444 stores straight alpha.
+        // JUCE images are premultiplied; the video stores straight alpha.
         for (int y = 0; y < height; ++y)
         {
             const auto* source = reinterpret_cast<const juce::PixelARGB*>(bitmap.getLinePointer(y));

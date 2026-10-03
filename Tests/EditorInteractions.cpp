@@ -856,7 +856,7 @@ private:
         require(destination != nullptr, "Video destination field was not found");
         // Check only the generated basename; the user's directory is not UI copy.
         const auto filename = juce::File(destination->getText()).getFileName();
-        require(filename.startsWith("Lyric Video Maker_"), "Generated video uses old display branding");
+        require(filename.startsWith(juce::String(Edition::title) + "_"), "Generated video does not start with the product's short title");
         requireCleanUiText(filename, "generated video filename");
 
         auto* backButton = findComponent<juce::TextButton>(*panel, [](auto& button)

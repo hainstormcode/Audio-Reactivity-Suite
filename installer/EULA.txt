@@ -3,7 +3,7 @@
 *** installers show this file to the buyer automatically.
 
 HAINSTORM SOFTWARE LICENCE AGREEMENT
-lyricVST and audioLAB (the "Software")
+Lyric Video Maker and Audio Playground (the "Software")
 
 Version: [DRAFT 0.1]            Last updated: [DATE]
 
@@ -40,7 +40,7 @@ You may not, and may not allow anyone else to:
 
 3. OWNERSHIP
 The Software is licensed, not sold. We and our licensors keep all rights in it,
-including copyright, the names "lyricVST" and "audioLAB" [DECISION: trademark
+including copyright, the names "Lyric Video Maker" and "Audio Playground" [DECISION: trademark
 status], and the factory looks and presets supplied with it. You own the
 videos and projects you create. You grant us no rights in them.
 

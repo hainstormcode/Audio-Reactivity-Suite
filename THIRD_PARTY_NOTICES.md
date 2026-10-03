@@ -8,7 +8,7 @@
 > next to them, so remove this banner and the open-decisions section before
 > shipping.
 
-lyricVST and audioLAB are products of Hainstorm. They include or link the
+Lyric Video Maker and Audio Playground are products of Hainstorm. They include or link the
 software below. Each component stays under its own licence; nothing here
 changes those licences. Full licence texts are to be shipped in a `licenses/` folder next to
 the application **[DECISION: not created yet, see the end]** and are available
@@ -92,7 +92,7 @@ AMD drivers that run them are not shipped.
 
 - "VST" is a trademark of Steinberg Media Technologies GmbH. VST is not
   included in the product name; it is used descriptively. **[VERIFY against
-  Steinberg's VST usage guidelines, including whether the "lyricVST" name is
+  Steinberg's VST usage guidelines, including whether the "Lyric Video Maker" name is
   allowed.]**
 - "Audio Units" and "macOS" are trademarks of Apple Inc. "Windows" is a
   trademark of Microsoft Corporation. "ProRes" is a trademark of Apple Inc.

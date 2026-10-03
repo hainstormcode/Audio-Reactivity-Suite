@@ -33,8 +33,8 @@ inline constexpr std::array<StartupDefault, 45> startupDefaults {{
     { "gradient_angle", 237.8277435302734f }, { "vignette_amount", 1.0f }, { "letterbox_amount", 0.0f }
 }};
 
-// audioLAB starts clean, at full brightness, with no visualizer shown
-// (lyricVST's defaults dim the light for words); a spectrum turned up gets a
+// Audio Playground starts clean, at full brightness, with no visualizer shown
+// (Lyric Video Maker's defaults dim the light for words); a spectrum turned up gets a
 // glowing colour. Controls not listed keep their own defaults.
 inline constexpr std::array<StartupDefault, 11> audioLabStartupDefaults {{
     { "glow", 0.25f }, { "bloom", 0.15f }, { "scanlines", 0.0f }, { "warp", 0.0f },

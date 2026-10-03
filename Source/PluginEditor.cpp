@@ -510,7 +510,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
             for (auto candidate : { LookPage::living, LookPage::spectrum, LookPage::audioViz, LookPage::levelMeters,
                                     LookPage::loudness, LookPage::stereometer, LookPage::ransom, LookPage::decode, LookPage::melisma })
                 if (on(candidate)) { page = candidate; break; }
-        // audioLAB has no word or paper pages: fall back to the visualizers.
+        // Audio Playground has no word or paper pages: fall back to the visualizers.
         if (!EditionDetail::pageInEdition(page)) page = on(LookPage::spectrum) ? LookPage::spectrum : LookPage::audioViz;
         if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) { compactDesignPage = true; resized(); }
         inspector.showPage(DesignPanel::pageId(page));
@@ -1031,7 +1031,7 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
         {
             if (editor == nullptr) return;
             // A still is rendered only when the selection changes, with the
-            // project's own lyric (none in audioLAB) and a fixed moment of
+            // project's own lyric (none in Audio Playground) and a fixed moment of
             // music for the visualizers. Nothing in the project changes.
             auto p = editor->processor.getRawLook();
             if (preset != nullptr) PresetBlend::applyPreset(p, *preset);
@@ -1151,7 +1151,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(LyricTheme::text);
     g.setFont(juce::FontOptions(17.5f, juce::Font::bold));
-    g.drawText(Edition::productName, 47, 11, 150, 22, juce::Justification::centredLeft, false);
+    g.drawText(Edition::title, 47, 11, 150, 22, juce::Justification::centredLeft, false);
     g.setColour(LyricTheme::muted);
     g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
     g.drawText("HAINSTORM", 47, 33, 150, 16,
@@ -1444,16 +1444,16 @@ void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
     repaint();
 }
 
-// The preview's text when there are no lyrics: the wordmark in lyricVST,
-// nothing in audioLAB (only the visualizers).
+// The preview's text when there are no lyrics: the wordmark in Lyric Video Maker,
+// nothing in Audio Playground (only the visualizers).
 juce::String LyricVSTAudioProcessorEditor::previewPlaceholder()
 {
-    return Edition::lyrics ? juce::String(Edition::productName) : juce::String();
+    return Edition::lyrics ? juce::String(Edition::title) : juce::String();
 }
 
 void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
 {
-    // audioLAB has no lyrics: the preview always shows the visualizers.
+    // Audio Playground has no lyrics: the preview always shows the visualizers.
     const bool empty = Edition::lyrics && processor.getLyricManager().getEvents().empty();
     // Native preview surfaces must stay hidden for the entire overlay lifetime,
     // including timer refreshes and its deferred dismissal.
@@ -2117,7 +2117,8 @@ void LyricVSTAudioProcessorEditor::exportPresetBank()
             if (!file.hasFileExtension(TemplateManager::bankExtension))
                 file = file.withFileExtension(TemplateManager::bankExtension);
             safe->hoverHelp.showNotice(safe->templates.exportBank(file)
-                                           ? "Exported your lyricVST and audioLAB presets and templates to " + file.getFileName()
+                                           ? juce::String("Exported your ") + Edition::productNameOf(false) + " and " + Edition::productNameOf(true)
+                                                 + " presets and templates to " + file.getFileName()
                                            : "Could not write that preset bank");
         });
 }
@@ -2179,7 +2180,7 @@ void LyricVSTAudioProcessorEditor::startTour()
         };
     };
     std::vector<NewcomerTour::Step> steps {
-        { "Welcome to lyricVST",
+        { "Welcome to Lyric Video Maker",
           "The demo loaded three looks into snapshots: Tuff, Minimalist CRT and Night Signal. In a few steps you will see "
           "how lyrics, timing, looks and export fit together. Use the arrow keys or Next.",
           {}, {} },

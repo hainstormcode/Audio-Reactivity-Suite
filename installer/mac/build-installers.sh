@@ -8,14 +8,15 @@
 #   installer/mac/build-installers.sh --sign       signed with your Developer ID
 #   installer/mac/build-installers.sh --notarize   signed, notarized by Apple and
 #                                                  stapled: what you give to customers
-#   ... [lyricVST] [audioLAB]                      only these products (default: both)
+#   ... [LVM] [AP]                                 only this product (default: both)
 #
 # Signing reads these (SIGNING.md explains how to get each one):
 #   MAC_APP_IDENTITY        "Developer ID Application: Your Name (TEAMID)"
 #   MAC_INSTALLER_IDENTITY  "Developer ID Installer: Your Name (TEAMID)"
 #   MAC_NOTARY_PROFILE      the name given to `xcrun notarytool store-credentials`
 #
-# Results: dist/installers/<product>-<version>-mac.pkg, installing
+# Results: dist/installers/LyricVideoMaker-<version>-mac.pkg and
+# AudioPlayground-<version>-mac.pkg, each installing
 #   /Applications/<product>.app
 #   /Library/Audio/Plug-Ins/VST3/<product>.vst3
 #   /Library/Audio/Plug-Ins/Components/<product>.component
@@ -35,11 +36,12 @@ for argument in "$@"; do
     case "$argument" in
         --sign) SIGN=1 ;;
         --notarize) SIGN=1; NOTARIZE=1 ;;
-        lyricVST|audioLAB) PRODUCTS+=("$argument") ;;
+        LVM|lvm) PRODUCTS+=("Lyric Video Maker") ;;
+        AP|ap) PRODUCTS+=("Audio Playground") ;;
         *) echo "Unknown option: $argument (see the top of this script)" >&2; exit 1 ;;
     esac
 done
-if [ ${#PRODUCTS[@]} -eq 0 ]; then PRODUCTS=(lyricVST audioLAB); fi
+if [ ${#PRODUCTS[@]} -eq 0 ]; then PRODUCTS=("Lyric Video Maker" "Audio Playground"); fi
 
 for tool in pkgbuild productbuild ditto xattr /usr/libexec/PlistBuddy; do
     command -v "$tool" > /dev/null || { echo "$tool not found: this script runs on a Mac" >&2; exit 1; }
@@ -110,7 +112,9 @@ notarize() # file
 
 mkdir -p "$OUT"
 for product in "${PRODUCTS[@]}"; do
-    id=$(printf '%s' "$product" | tr '[:upper:]' '[:lower:]')
+    # File names and package identifiers take the name without its spaces.
+    slug=$(printf '%s' "$product" | tr -d ' ')
+    id=$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')
     app="$DIST/$product.app"
     vst3="$DIST/VST3/$product.vst3"
     au="$DIST/Components/$product.component"
@@ -118,7 +122,7 @@ for product in "${PRODUCTS[@]}"; do
         [ -d "$bundle" ] || { echo "Missing $bundle: run ./build-mac.sh first" >&2; exit 1; }
     done
 
-    work="$WORK/$product"
+    work="$WORK/$slug"
     rm -rf "$work"
     mkdir -p "$work/components" "$work/resources" "$work/au-scripts" \
              "$work/root-app/Applications" "$work/root-vst3/Library/Audio/Plug-Ins/VST3" \
@@ -144,11 +148,11 @@ exit 0
 SCRIPT
     chmod +x "$work/au-scripts/postinstall"
 
-    make_component "$work/root-app" "com.hainstorm.$id.app" "$work/components/$product-app.pkg"
-    make_component "$work/root-vst3" "com.hainstorm.$id.vst3" "$work/components/$product-vst3.pkg"
-    make_component "$work/root-au" "com.hainstorm.$id.au" "$work/components/$product-au.pkg" "$work/au-scripts"
+    make_component "$work/root-app" "com.hainstorm.$id.app" "$work/components/$slug-app.pkg"
+    make_component "$work/root-vst3" "com.hainstorm.$id.vst3" "$work/components/$slug-vst3.pkg"
+    make_component "$work/root-au" "com.hainstorm.$id.au" "$work/components/$slug-au.pkg" "$work/au-scripts"
 
-    if [ "$product" = lyricVST ]; then
+    if [ "$product" = "Lyric Video Maker" ]; then
         blurb="Lyric videos, rendered from your song: in your DAW as a plug-in, or on their own in the app."
     else
         blurb="Audio visualizer videos, rendered from your song: in your DAW as a plug-in, or on their own in the app."
@@ -208,13 +212,13 @@ HTML
     <choice id="au" title="Audio Unit plug-in" description="For Logic Pro, GarageBand and other Audio Unit hosts. Installed in /Library/Audio/Plug-Ins/Components.">
         <pkg-ref id="com.hainstorm.$id.au"/>
     </choice>
-    <pkg-ref id="com.hainstorm.$id.app" version="$VERSION" onConclusion="none">$product-app.pkg</pkg-ref>
-    <pkg-ref id="com.hainstorm.$id.vst3" version="$VERSION" onConclusion="none">$product-vst3.pkg</pkg-ref>
-    <pkg-ref id="com.hainstorm.$id.au" version="$VERSION" onConclusion="none">$product-au.pkg</pkg-ref>
+    <pkg-ref id="com.hainstorm.$id.app" version="$VERSION" onConclusion="none">$slug-app.pkg</pkg-ref>
+    <pkg-ref id="com.hainstorm.$id.vst3" version="$VERSION" onConclusion="none">$slug-vst3.pkg</pkg-ref>
+    <pkg-ref id="com.hainstorm.$id.au" version="$VERSION" onConclusion="none">$slug-au.pkg</pkg-ref>
 </installer-gui-script>
 XML
 
-    pkg="$OUT/$product-$VERSION-mac.pkg"
+    pkg="$OUT/$slug-$VERSION-mac.pkg"
     rm -f "$pkg"
     sign_args=()
     if [ "$SIGN" = 1 ]; then sign_args=(--sign "$MAC_INSTALLER_IDENTITY" --timestamp); fi

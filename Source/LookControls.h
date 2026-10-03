@@ -60,8 +60,8 @@ struct LookControl
     bool circular() const { return unit == ControlUnit::degrees && maximum - minimum >= 359.0f; }
 };
 
-// Every control of lyricVST. `lookControls` (below) is the edition's own list:
-// all of these for lyricVST, the visualizer-related ones for audioLAB.
+// Every control of Lyric Video Maker. `lookControls` (below) is the edition's own list:
+// all of these for Lyric Video Maker, the visualizer-related ones for Audio Playground.
 inline constexpr auto allLookControls = std::to_array<LookControl>({
     // --- quick
     { "macro_energy", "Energy", LookPage::quick, "MACROS",
@@ -855,7 +855,7 @@ constexpr bool same(const char* a, const char* b)
     return true;
 }
 
-// audioLAB keeps the visualizers and the look around them; everything about
+// Audio Playground keeps the visualizers and the look around them; everything about
 // words (and the timeline's drops) goes.
 constexpr bool pageInAudioLab(LookPage page)
 {
@@ -875,7 +875,7 @@ constexpr const char* audioLabDropped[] {
     "echo_amount", "echo_spread", "drop_amount"
 };
 
-// audioLAB's own wording where lyricVST talks about the lyric. nullptr keeps
+// Audio Playground's own wording where Lyric Video Maker talks about the lyric. nullptr keeps
 // the original.
 struct Wording { const char* id; const char* name; const char* section; const char* tooltip; };
 constexpr Wording audioLabWording[] {

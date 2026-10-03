@@ -57,7 +57,7 @@ public:
     VideoExporter::ExportProgress getExportProgress() const { return exporter.getProgress(); }
     VideoExporter& getExporter() { return exporter; }
 
-    // Running as the lyricVST / audioLAB app: the app's audio track,
+    // Running as the Lyric Video Maker / Audio Playground app: the app's audio track,
     // transport and export (nullptr inside a DAW).
     void setAppHost(AppHost* host) { appHost = host; }
     AppHost* getAppHost() const { return appHost; }

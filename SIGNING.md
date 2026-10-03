@@ -1,4 +1,4 @@
-# Signing lyricVST and audioLAB
+# Signing Lyric Video Maker and Audio Playground
 
 How to sign the installers, the apps and the plug-ins on the Mac and on Windows,
 and what happens to your customers if you skip each part. The installer
@@ -66,8 +66,8 @@ export MAC_NOTARY_PROFILE="hainstorm-notary"
 installer/mac/build-installers.sh --notarize
 ```
 
-This gives `dist/installers/lyricVST-<version>-mac.pkg` and
-`audioLAB-<version>-mac.pkg`, signed, notarized and stapled: ready to upload.
+This gives `dist/installers/LyricVideoMaker-<version>-mac.pkg` and
+`AudioPlayground-<version>-mac.pkg`, signed, notarized and stapled: ready to upload.
 Notarization takes a few minutes per installer (Apple's servers).
 
 ### What the script does (the manual commands)
@@ -78,10 +78,10 @@ For each product, on copies of the bundles from `dist/mac`:
    each bundle's `Contents/Helpers`, then the bundle.
 
    ```sh
-   codesign --force --timestamp --options runtime --sign "$MAC_APP_IDENTITY" lyricVST.app/Contents/Helpers/ffmpeg
-   codesign --force --timestamp --options runtime --sign "$MAC_APP_IDENTITY" lyricVST.app
-   # the same for lyricVST.vst3 and lyricVST.component
-   codesign --verify --strict --deep --verbose=2 lyricVST.app
+   codesign --force --timestamp --options runtime --sign "$MAC_APP_IDENTITY" "Lyric Video Maker.app/Contents/Helpers/ffmpeg"
+   codesign --force --timestamp --options runtime --sign "$MAC_APP_IDENTITY" "Lyric Video Maker.app"
+   # the same for Lyric Video Maker.vst3 and Lyric Video Maker.component
+   codesign --verify --strict --deep --verbose=2 "Lyric Video Maker.app"
    ```
 
    `--options runtime` is the hardened runtime and `--timestamp` a secure
@@ -90,12 +90,12 @@ For each product, on copies of the bundles from `dist/mac`:
    ever records audio, add the `com.apple.security.device.audio-input`
    entitlement and an `NSMicrophoneUsageDescription`.)
 2. Build the installer and sign it with the *Installer* identity:
-   `productbuild ... --sign "$MAC_INSTALLER_IDENTITY" --timestamp lyricVST.pkg`.
+   `productbuild ... --sign "$MAC_INSTALLER_IDENTITY" --timestamp LyricVideoMaker.pkg`.
 3. Notarize and staple the installer:
 
    ```sh
-   xcrun notarytool submit lyricVST.pkg --keychain-profile "$MAC_NOTARY_PROFILE" --wait
-   xcrun stapler staple lyricVST.pkg
+   xcrun notarytool submit LyricVideoMaker.pkg --keychain-profile "$MAC_NOTARY_PROFILE" --wait
+   xcrun stapler staple LyricVideoMaker.pkg
    ```
 
    Notarizing the .pkg covers everything inside it: Apple records a ticket for
@@ -105,12 +105,12 @@ For each product, on copies of the bundles from `dist/mac`:
 ### Checking
 
 ```sh
-spctl --assess --type install -vv dist/installers/lyricVST-2.0.0-mac.pkg
+spctl --assess --type install -vv dist/installers/LyricVideoMaker-2.0.0-mac.pkg
 #   -> accepted, source=Notarized Developer ID
-pkgutil --check-signature dist/installers/lyricVST-2.0.0-mac.pkg
+pkgutil --check-signature dist/installers/LyricVideoMaker-2.0.0-mac.pkg
 # after installing:
-spctl --assess -vv /Applications/lyricVST.app
-codesign --verify --strict --deep -vv /Library/Audio/Plug-Ins/VST3/lyricVST.vst3
+spctl --assess -vv "/Applications/Lyric Video Maker.app"
+codesign --verify --strict --deep -vv "/Library/Audio/Plug-Ins/VST3/Lyric Video Maker.vst3"
 ```
 
 The real test: upload the .pkg somewhere, download it with Safari on another
@@ -130,9 +130,9 @@ If you also offer the app as a .zip or .dmg, notarize and staple the app
 itself (a .pkg's ticket is not stapled to the app):
 
 ```sh
-ditto -c -k --keepParent lyricVST.app lyricVST.zip
-xcrun notarytool submit lyricVST.zip --keychain-profile "$MAC_NOTARY_PROFILE" --wait
-xcrun stapler staple lyricVST.app   # then zip it again for download
+ditto -c -k --keepParent "Lyric Video Maker.app" LyricVideoMaker.zip
+xcrun notarytool submit LyricVideoMaker.zip --keychain-profile "$MAC_NOTARY_PROFILE" --wait
+xcrun stapler staple "Lyric Video Maker.app"   # then zip it again for download
 ```
 
 Plug-in bundles handed out loose (a .vst3 in a .zip) are quarantined when
@@ -143,10 +143,10 @@ installer avoids this entirely.
 ### How inconvenient is skipping it on the Mac?
 
 - **Unsigned or un-notarized .pkg** (signed but not notarized is treated the
-  same): blocked on double-click. macOS 15 and later: *"lyricVST.pkg" Not
+  same): blocked on double-click. macOS 15 and later: *"LyricVideoMaker.pkg" Not
   Opened*, with only **Done** and **Move to Trash**. The way through is System
   Settings > Privacy & Security > scroll down > **Open Anyway** > confirm with
-  the password (or `xattr -d com.apple.quarantine lyricVST.pkg` in Terminal).
+  the password (or `xattr -d com.apple.quarantine LyricVideoMaker.pkg` in Terminal).
   Up to macOS 14: right-click > Open > Open. Workable for you and friends, not
   for customers. **Verdict: required.**
 - **Unsigned app / plug-ins inside a signed .pkg**: notarization rejects the
@@ -198,8 +198,8 @@ powershell -ExecutionPolicy Bypass -File .\installer\windows\build-installers.ps
 double quote inside the command (use single quotes in PowerShell so `$f`
 stays as it is). The script signs, in order:
 
-1. `lyricVST.exe` and its `ffmpeg.exe`,
-2. the plug-in DLL, `lyricVST.vst3\Contents\x86_64-win\lyricVST.vst3`, and its `ffmpeg.exe`,
+1. `Lyric Video Maker.exe` and its `ffmpeg.exe`,
+2. the plug-in DLL, `Lyric Video Maker.vst3\Contents\x86_64-win\Lyric Video Maker.vst3`, and its `ffmpeg.exe`,
 3. then NSIS signs the uninstaller inside the setup and the setup .exe itself.
 
 Examples of the sign command:
@@ -220,12 +220,12 @@ expire with the certificate, and with 15-month certificates that is soon.
 ### Checking
 
 ```powershell
-signtool verify /pa /v dist\installers\lyricVST-2.0.0-windows-setup.exe
+signtool verify /pa /v dist\installers\LyricVideoMaker-2.0.0-windows-setup.exe
 ```
 
 Or right-click the file > Properties > Digital Signatures. After installing,
-check `C:\Program Files\Hainstorm\lyricVST\lyricVST.exe` and
-`C:\Program Files\Common Files\VST3\lyricVST.vst3\Contents\x86_64-win\lyricVST.vst3` the same way.
+check `C:\Program Files\Hainstorm\Lyric Video Maker\Lyric Video Maker.exe` and
+`C:\Program Files\Common Files\VST3\Lyric Video Maker.vst3\Contents\x86_64-win\Lyric Video Maker.vst3` the same way.
 
 ### How inconvenient is skipping it on Windows?
 

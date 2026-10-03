@@ -3,7 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <atomic>
 
-// lyricVST and audioLAB also run as their own apps (the Standalone target):
+// Lyric Video Maker and Audio Playground also run as their own apps (the Standalone target):
 // the app plays the project's audio file through the plug-in, keeps the
 // timeline's time, and renders exports itself, with no DAW.
 namespace AppMode

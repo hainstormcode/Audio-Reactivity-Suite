@@ -1,8 +1,8 @@
-; The Windows installer for lyricVST or audioLAB (one script for both), made
+; The Windows installer for Lyric Video Maker or Audio Playground (one script for both), made
 ; with NSIS 3.08 or later (https://nsis.sourceforge.io: free, zlib licence,
 ; commercial use included). build-installers.ps1 compiles it once per
 ; product, passing:
-;   /DPRODUCT=lyricVST or /DPRODUCT=audioLAB
+;   "/DPRODUCT=Lyric Video Maker" or "/DPRODUCT=Audio Playground"
 ;   /DVERSION=2.0.0           (from CMakeLists.txt)
 ;   /DDIST=<folder>           laid out like dist\windows (build-windows.ps1)
 ;   /DOUTDIR=<folder>         where the setup .exe goes
@@ -11,7 +11,7 @@
 ;
 ; Installs:
 ;   the app:  C:\Program Files\Hainstorm\<product>\<product>.exe (+ ffmpeg.exe),
-;             a Start menu entry, and double-click for .lyricvst / .audiolab projects
+;             a Start menu entry, and double-click for .lyricvideo / .audioplayground projects
 ;   the VST3: C:\Program Files\Common Files\VST3\<product>.vst3 (every DAW looks there)
 ; Uninstalling leaves the user's presets, projects, settings and licence alone.
 
@@ -19,7 +19,7 @@ Unicode true
 ManifestDPIAware true
 
 !ifndef PRODUCT
-  !error "Pass /DPRODUCT=lyricVST or /DPRODUCT=audioLAB (build-installers.ps1 does)"
+  !error "Pass /DPRODUCT=Lyric Video Maker or /DPRODUCT=Audio Playground (build-installers.ps1 does)"
 !endif
 !ifndef VERSION
   !error "Pass /DVERSION=<version> (build-installers.ps1 does)"
@@ -31,14 +31,18 @@ ManifestDPIAware true
   !define OUTDIR "${__FILEDIR__}\..\..\dist\installers"
 !endif
 
-!if "${PRODUCT}" == "lyricVST"
-  !define EXTENSION ".lyricvst"
-!else if "${PRODUCT}" == "audioLAB"
-  !define EXTENSION ".audiolab"
+; SLUG: the name without spaces, for the setup's file name and the registry's
+; file-type name.
+!if "${PRODUCT}" == "Lyric Video Maker"
+  !define EXTENSION ".lyricvideo"
+  !define SLUG "LyricVideoMaker"
+!else if "${PRODUCT}" == "Audio Playground"
+  !define EXTENSION ".audioplayground"
+  !define SLUG "AudioPlayground"
 !else
-  !error "PRODUCT must be lyricVST or audioLAB"
+  !error "PRODUCT must be Lyric Video Maker or Audio Playground"
 !endif
-!define PROGID "Hainstorm.${PRODUCT}.Project"
+!define PROGID "Hainstorm.${SLUG}.Project"
 ; Where Windows lists the product under Installed apps, and where an update
 ; finds the installed version: never change it.
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Hainstorm ${PRODUCT}"
@@ -57,7 +61,7 @@ ManifestDPIAware true
 !endif
 
 Name "${PRODUCT}"
-OutFile "${OUTDIR}\${PRODUCT}-${VERSION}-windows-setup.exe"
+OutFile "${OUTDIR}\${SLUG}-${VERSION}-windows-setup.exe"
 InstallDir "$PROGRAMFILES64\Hainstorm\${PRODUCT}"
 ; The VST3 folder is in Common Files: an administrator installs it.
 RequestExecutionLevel admin
@@ -233,7 +237,7 @@ Section "Uninstall"
     Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
     Delete "$INSTDIR\${UNINSTALLER}"
     RMDir "$INSTDIR"
-    RMDir "$PROGRAMFILES64\Hainstorm" ; Only when empty (audioLAB may be there too).
+    RMDir "$PROGRAMFILES64\Hainstorm" ; Only when empty (Audio Playground may be there too).
     RMDir /r "${VST3_DIR}"
     Delete "$SMPROGRAMS\${PRODUCT}.lnk"
     Delete "$DESKTOP\${PRODUCT}.lnk"

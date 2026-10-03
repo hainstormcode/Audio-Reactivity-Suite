@@ -1,4 +1,4 @@
-# lyricVST code audit: inefficient or poorly written implementations
+# Lyric Video Maker code audit: inefficient or poorly written implementations
 
 Scope: every file in `Source/` (tests and CMake were checked but have nothing worth changing). Each entry names where the code is, what is wrong with how it is written, and a rewrite that keeps behaviour **exactly** the same (same pixels, same saved state, same host-visible parameters and undo).
 
@@ -45,7 +45,7 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 ### 6. Renderer globals for the custom font are shared by all plugin instances without synchronisation
 - **Status: fixed.** The font is loaded by each processor (`refreshCustomFont`) whenever the project's font path changes (selection, undo, state restore). It travels with the look as `CrtParams::customFont`, and stored snapshots take the project's font. There are no globals left. Thread-local caches key on the font's path and modification time and never hold a typeface.
 - **Where:** `Source/CrtRenderer.cpp:191-192` (`static bool customFontExists`, `static juce::File customFontFileGlobal`). Written on the message thread in `setCustomFontFile`; read from the preview render thread, every export thread and every other plugin instance.
-- **Problem:** A `juce::File` (which holds a String) is read and written concurrently, which is a data race. Two lyricVST instances with different custom fonts also overwrite each other's font. Each frame also calls `getLastModificationTime()` (`:1215`, a filesystem `stat`) whenever any custom font exists, even when the look uses a built-in font.
+- **Problem:** A `juce::File` (which holds a String) is read and written concurrently, which is a data race. Two Lyric Video Maker instances with different custom fonts also overwrite each other's font. Each frame also calls `getLastModificationTime()` (`:1215`, a filesystem `stat`) whenever any custom font exists, even when the look uses a built-in font.
 - **Fix:** Put the font (path, modification time, cached typeface from #1) into an immutable `std::shared_ptr<const CustomFont>` that travels with `CrtParams`, the same way `blendBank` already does. Every render gets a consistent snapshot, instances stay independent, and the `stat` happens once when the font is chosen. For a single instance the output is the same.
 
 ### 7. Parameter reads look up each parameter by string name, about 80 times per call

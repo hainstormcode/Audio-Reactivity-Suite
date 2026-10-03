@@ -32,7 +32,7 @@ public:
         // Encode on the GPU (NVIDIA NVENC, AMD AMF) when the machine has a
         // supported encoder; otherwise, or if it fails to start, x264 on the CPU.
         bool hardwareEncoding = false;
-        // Rendered by the lyricVST / audioLAB app from its audio file instead
+        // Rendered by the Lyric Video Maker / Audio Playground app from its audio file instead
         // of a DAW bounce: the song's length is known, so progress is real.
         bool fromApp = false;
         double expectedSeconds = 0.0;

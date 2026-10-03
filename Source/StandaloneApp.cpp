@@ -1,4 +1,4 @@
-// The lyricVST / audioLAB app: the plug-in as its own application (the
+// The Lyric Video Maker / Audio Playground app: the plug-in as its own application (the
 // Standalone target, with JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP). It plays the
 // project's song through the plug-in, saves projects, keeps an undo history
 // and exports without a DAW.
@@ -138,7 +138,7 @@ public:
         commandManager.registerAllCommandsForTarget(this);
         setApplicationCommandManagerToWatch(&commandManager);
 
-        window = std::make_unique<MainWindow>(Edition::productName);
+        window = std::make_unique<MainWindow>(Edition::title);
         window->addKeyListener(commandManager.getKeyMappings());
        #if JUCE_MAC
         juce::PopupMenu appleMenu;
@@ -233,7 +233,7 @@ public:
         return result;
     }
 
-    // Where new projects are saved: "lyricVST Saves" / "audioLAB Saves" on the
+    // Where new projects are saved: "Lyric Video Maker Saves" / "Audio Playground Saves" on the
     // Desktop, made on the first save.
     static juce::File savesFolder()
     {
@@ -345,7 +345,7 @@ private:
         if (window == nullptr) return;
         auto title = document.getDocumentTitle();
         if (document.hasChangedSinceSaved()) title << " (edited)";
-        window->setName(title + " - " + Edition::productName);
+        window->setName(title + " - " + Edition::title);
     }
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override { updateTitle(); }
@@ -372,7 +372,7 @@ private:
         for (auto argument : juce::StringArray::fromTokens(commandLine, true))
         {
             argument = argument.unquoted();
-            if (juce::File::isAbsolutePath(argument) && juce::File(argument).hasFileExtension(AppProject::fileExtension().substring(1)))
+            if (juce::File::isAbsolutePath(argument) && juce::File(argument).hasFileExtension(AppProject::fileExtension() + ";" + AppProject::formerFileExtension()))
             {
                 openProjectAfterAsking(juce::File(argument));
                 return;

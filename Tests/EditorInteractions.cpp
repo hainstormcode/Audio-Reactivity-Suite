@@ -216,7 +216,7 @@ void checkStaticExportProgress()
 
 void checkPublishedParameters(LyricVSTAudioProcessor& processor)
 {
-    require(processor.getName() == "lyricVST", "The host-facing plugin name is incorrect");
+    require(processor.getName() == "Lyric Video Maker", "The host-facing plugin name is incorrect");
     for (const auto& entry : startupDefaults)
     {
         auto* parameter = processor.getAPVTS().getParameter(juce::String(entry.id.data()));
@@ -856,7 +856,7 @@ private:
         require(destination != nullptr, "Video destination field was not found");
         // Check only the generated basename; the user's directory is not UI copy.
         const auto filename = juce::File(destination->getText()).getFileName();
-        require(filename.startsWith("lyricVST_"), "Generated video uses old display branding");
+        require(filename.startsWith("Lyric Video Maker_"), "Generated video uses old display branding");
         requireCleanUiText(filename, "generated video filename");
 
         auto* backButton = findComponent<juce::TextButton>(*panel, [](auto& button)
@@ -1253,7 +1253,7 @@ private:
 class EditorChecksApplication final : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override { return "lyricVST UI checks"; }
+    const juce::String getApplicationName() override { return "Lyric Video Maker UI checks"; }
     const juce::String getApplicationVersion() override { return "1.0"; }
     bool moreThanOneInstanceAllowed() override { return true; }
 

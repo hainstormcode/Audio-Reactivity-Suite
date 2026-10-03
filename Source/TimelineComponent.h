@@ -55,7 +55,7 @@ public:
     // or the audio track moves the playhead.
     void setAppHost(AppHost* host);
     void setAudioDropHighlight(bool highlighted);
-    // audioLAB has no cues: the Blend lane takes the whole track.
+    // Audio Playground has no cues: the Blend lane takes the whole track.
     void setShowsCues(bool shows);
 
 private:

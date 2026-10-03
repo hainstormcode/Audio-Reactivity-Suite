@@ -14,7 +14,7 @@ class LyricVSTAudioProcessor;
 // The app's saved projects load as templates too (AppProject::readAsTemplate).
 //
 // Preset banks (.lyricbank) bundle all your presets and templates, of both
-// lyricVST and audioLAB, into one file for sharing: a "LYRICVSTBANK" header
+// Lyric Video Maker and Audio Playground, into one file for sharing: a "LYRICVSTBANK" header
 // followed by compressed XML. Importing one, in either product, puts each
 // product's looks and templates into that product's library.
 class TemplateManager

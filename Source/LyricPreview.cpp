@@ -168,7 +168,7 @@ void LyricPreview::resized()
 
 void LyricPreview::setLyricText(const juce::String& shown)
 {
-    const juce::String text = Edition::lyrics ? shown : juce::String(); // audioLAB never draws words.
+    const juce::String text = Edition::lyrics ? shown : juce::String(); // Audio Playground never draws words.
     {
         juce::CriticalSection::ScopedLockType lock(textLock);
         if (text == currentLyricText)

@@ -7,8 +7,8 @@
 #   ... -Sign
 #       signs the app, the plug-in, each ffmpeg.exe, the installer and its
 #       uninstaller with the command in WINDOWS_SIGN_COMMAND (see SIGNING.md)
-#   ... -Products lyricVST
-#       only this product (default: lyricVST and audioLAB)
+#   ... -Products "Lyric Video Maker"
+#       only this product (default: Lyric Video Maker and Audio Playground)
 #
 # Needs NSIS 3.08 or later (free, zlib licence: commercial use included):
 # https://nsis.sourceforge.io/Download (or `winget install NSIS.NSIS`).
@@ -18,11 +18,12 @@
 #   signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a $f
 # signtool comes with the Windows SDK; this script finds it there.
 #
-# Results: dist\installers\<product>-<version>-windows-setup.exe
+# Results: dist\installers\LyricVideoMaker-<version>-windows-setup.exe and
+# AudioPlayground-<version>-windows-setup.exe
 # If installer\EULA.txt exists, the installer shows it and asks the user to agree;
 # installer\windows\<product>.ico, if present, becomes the installer's icon.
 
-param([switch]$Sign, [string[]]$Products = @("lyricVST", "audioLAB"))
+param([switch]$Sign, [string[]]$Products = @("Lyric Video Maker", "Audio Playground"))
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $root
@@ -63,7 +64,7 @@ function Sign-File($file) {
 
 New-Item -ItemType Directory -Force $out | Out-Null
 foreach ($product in $Products) {
-    if ($product -notin @("lyricVST", "audioLAB")) { throw "Unknown product: $product" }
+    if ($product -notin @("Lyric Video Maker", "Audio Playground")) { throw "Unknown product: $product" }
     foreach ($path in "$dist\$product\$product.exe", "$dist\$product\ffmpeg.exe", "$dist\VST3\$product.vst3") {
         if (-not (Test-Path $path)) { throw "Missing $path`: run build-windows.ps1 first" }
     }
@@ -91,7 +92,7 @@ foreach ($product in $Products) {
     & $makensis @nsisArgs
     if ($LASTEXITCODE -ne 0) { throw "NSIS failed for $product" }
 
-    $installer = "$out\$product-$version-windows-setup.exe"
+    $installer = "$out\$($product -replace " ", "")-$version-windows-setup.exe"
     if ($Sign) {
         signtool verify /pa $installer | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "The installer's signature does not verify: $installer" }

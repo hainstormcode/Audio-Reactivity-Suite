@@ -983,7 +983,7 @@ juce::String ExportPanel::createTimestampedOutputPath(const juce::String& extens
     const auto now = juce::Time::getCurrentTime();
     const auto milliseconds = juce::String(now.toMilliseconds() % 1000).paddedLeft('0', 3);
     const auto timestamp = now.formatted("%Y-%m-%d_%H-%M-%S") + "_" + milliseconds;
-    auto output = desktop.getChildFile(juce::String(Edition::productName) + "_" + timestamp + extension);
+    auto output = desktop.getChildFile(juce::String(Edition::title) + "_" + timestamp + extension);
     if (output.exists())
         output = output.getNonexistentSibling(true);
     return output.getFullPathName();

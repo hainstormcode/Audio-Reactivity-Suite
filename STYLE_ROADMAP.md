@@ -1,4 +1,4 @@
-# lyricVST style roadmap: new settings and visual ideas
+# Lyric Video Maker style roadmap: new settings and visual ideas
 
 This follows the first combiner stage (`59d4055`, **Design > Style mix**) and builds on the architecture in `RENDER_STYLES.md`.
 

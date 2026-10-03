@@ -1,4 +1,4 @@
-# lyricVST: plan for intuitive use and creative design
+# Lyric Video Maker: plan for intuitive use and creative design
 
 > **Status (2026-09-27): implemented.** Everything in Parts 1 and 2 is in
 > the plugin; see "Implementation status" at the end for where each item
@@ -84,7 +84,7 @@ jump back freely.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────┐
-│ lyricVST   [Project ▾]  [Looks ▾]                         [Undo] [Export ▸]    │  toolbar
+│ Lyric Video Maker   [Project ▾]  [Looks ▾]                         [Undo] [Export ▸]    │  toolbar
 ├───────────────┬──────────────────────────────────────────┬─────────────────────┤
 │ 1 SCRIPT      │                                          │ LOOK STACK          │
 │  lines, split │              PREVIEW                     │  Words              │

@@ -332,7 +332,7 @@ bool VideoExporter::beginLiveExport(const AudioChunk& firstChunk,
         return false;
     }
 
-    const auto stem = finalFile.getFileNameWithoutExtension() + "_lyricvst_tmp";
+    const auto stem = finalFile.getFileNameWithoutExtension() + "_export_tmp";
     tempVideo = parent.getNonexistentChildFile(stem, armedSettings.alpha ? ".mov" : ".mp4", false);
     tempWav = parent.getNonexistentChildFile(stem, ".wav", false);
 
@@ -905,7 +905,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
 {
     const int activeIndex = activeEventAt(timelineSeconds);
 
-    juce::String text; // audioLAB never draws words.
+    juce::String text; // Audio Playground never draws words.
     if (Edition::lyrics && activeIndex >= 0 && activeIndex < (int)events.size())
         text = events[(size_t)activeIndex].text;
 

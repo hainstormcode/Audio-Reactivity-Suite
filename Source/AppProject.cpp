@@ -17,9 +17,12 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
         return {};
     }
     const auto product = root->getStringAttribute("product");
-    if (product != Edition::productName)
+    if (product != Edition::productName && product != Edition::formerProductNameOf(Edition::audioLab))
     {
-        error = file.getFileName() + " is a " + product + " project. Open it in " + product + ".";
+        // The other product's project, under the name that product has now.
+        const juce::String owner = product == Edition::formerProductNameOf(!Edition::audioLab)
+                                       ? juce::String(Edition::productNameOf(!Edition::audioLab)) : product;
+        error = file.getFileName() + " is a project made in " + owner + ". Open it in " + owner + ".";
         return {};
     }
     if (root->getIntAttribute("version") > formatVersion)

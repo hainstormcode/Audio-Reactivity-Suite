@@ -5,8 +5,8 @@ One installer per product and platform, built from what `build-mac.sh` and
 
 | | Mac (.pkg) | Windows (setup .exe) |
 |---|---|---|
-| **lyricVST** | app, VST3, Audio Unit | app, VST3 |
-| **audioLAB** | app, VST3, Audio Unit | app, VST3 |
+| **Lyric Video Maker** | app, VST3, Audio Unit | app, VST3 |
+| **Audio Playground** | app, VST3, Audio Unit | app, VST3 |
 
 Everything is ticked by default; the buyer can leave any part out (Mac:
 Customize; Windows: the components page). The installers land in
@@ -20,8 +20,8 @@ installer/mac/build-installers.sh           # unsigned (testing on this Mac)
 installer/mac/build-installers.sh --notarize  # signed + notarized (to ship)
 ```
 
-Gives `dist/installers/lyricVST-<version>-mac.pkg` and
-`audioLAB-<version>-mac.pkg`. Each installs, for every user of the Mac:
+Gives `dist/installers/LyricVideoMaker-<version>-mac.pkg` and
+`AudioPlayground-<version>-mac.pkg`. Each installs, for every user of the Mac:
 
 - `/Applications/<product>.app`
 - `/Library/Audio/Plug-Ins/VST3/<product>.vst3`
@@ -51,13 +51,13 @@ powershell -ExecutionPolicy Bypass -File .\installer\windows\build-installers.ps
 powershell -ExecutionPolicy Bypass -File .\installer\windows\build-installers.ps1 -Sign    # signed (to ship)
 ```
 
-Gives `dist\installers\lyricVST-<version>-windows-setup.exe` and
-`audioLAB-<version>-windows-setup.exe` (64-bit Windows 10 or later). Each
+Gives `dist\installers\LyricVideoMaker-<version>-windows-setup.exe` and
+`AudioPlayground-<version>-windows-setup.exe` (64-bit Windows 10 or later). Each
 installs:
 
 - the app: `C:\Program Files\Hainstorm\<product>\<product>.exe` with its
   `ffmpeg.exe`, a Start menu entry (a desktop shortcut if ticked), and
-  double-click opening for `.lyricvst` / `.audiolab` projects;
+  double-click opening for `.lyricvideo` / `.audioplayground` projects;
 - the VST3: `C:\Program Files\Common Files\VST3\<product>.vst3`, where every
   DAW looks.
 
@@ -74,8 +74,8 @@ installed version.
   with a banner at the top that must be removed); both installers show it and
   ask the buyer to accept it. It is also compiled into the apps and plug-ins
   (About > Licence Agreement).
-- **Installer icon (Windows):** `installer/windows/lyricVST.ico` /
-  `audioLAB.ico`.
+- **Installer icon (Windows):** `installer/windows/Lyric Video Maker.ico` /
+  `Audio Playground.ico`.
 - **Third-party notices:** `THIRD_PARTY_NOTICES.md` (a DRAFT for legal review)
   is compiled into every product (About > Third-Party Notices, `Source/AboutNotices.h`)
   and the Windows installer copies it next to the app. The Mac .pkg does not

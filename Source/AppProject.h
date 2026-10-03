@@ -5,13 +5,15 @@
 
 class LyricVSTAudioProcessor;
 
-// The app's project file (.lyricvst / .audiolab): the plug-in's whole state
+// The app's project file (.lyricvideo / .audioplayground): the plug-in's whole state
 // (script, timing, snapshots, looks: exactly what a DAW saves), the song and
 // the tempo. XML, so it stays readable and can be versioned.
 namespace AppProject
 {
-inline juce::String fileExtension() { return Edition::audioLab ? ".audiolab" : ".lyricvst"; }
-inline juce::String fileWildcard() { return "*" + fileExtension(); }
+inline juce::String fileExtension() { return Edition::projectExtensionOf(Edition::audioLab); }
+// Projects saved before the products were renamed still open.
+inline juce::String formerFileExtension() { return Edition::formerProjectExtensionOf(Edition::audioLab); }
+inline juce::String fileWildcard() { return "*" + fileExtension() + ";*" + formerFileExtension(); }
 constexpr int formatVersion = 1;
 
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine& engine);

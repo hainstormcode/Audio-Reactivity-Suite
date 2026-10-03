@@ -1,6 +1,6 @@
-# lyricVST creative suite: 20 blendable visual ideas
+# Lyric Video Maker creative suite: 20 blendable visual ideas
 
-These are ideas for making lyricVST a creative suite, where any style of lyric video can be built from flexible, blendable controls rather than fixed looks. They go beyond filters: the most distinctive ones react to **what the lyrics say and how the song is structured**, not only to audio levels.
+These are ideas for making Lyric Video Maker a creative suite, where any style of lyric video can be built from flexible, blendable controls rather than fixed looks. They go beyond filters: the most distinctive ones react to **what the lyrics say and how the song is structured**, not only to audio levels.
 
 Every idea is designed to be implemented within the current architecture, and each section says how.
 
@@ -99,7 +99,7 @@ Sizes are rough: **S** is about a day, **M** a few days, **L** a week or more.
 
 ### 6. Portal type (letters are windows into another snapshot) — M
 **What you see:** the inside of each letter shows a *different look*: another snapshot, rendered live. Your verse snapshot's words could be windows into your chorus look. As Blend approaches the chorus, the windows grow until they swallow the frame.
-**Why it's special:** it uses the snapshot system as a material, which is unique to lyricVST. Transitions become "falling into the word".
+**Why it's special:** it uses the snapshot system as a material, which is unique to Lyric Video Maker. Transitions become "falling into the word".
 **Controls:**
 - **Portal amount**;
 - **Portal look** (position in the snapshot bank, continuous, so it scrubs through the snapshots);

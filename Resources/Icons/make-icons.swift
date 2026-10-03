@@ -86,7 +86,7 @@ func ico(_ art: CGImage) -> Data {
     return data
 }
 
-for (artwork, product) in [("lyricVSTicon", "lyricVST"), ("audioLABicon", "audioLAB")] {
+for (artwork, product) in [("lyricVSTicon", "Lyric Video Maker"), ("audioLABicon", "Audio Playground")] {
     let art = load("\(artwork).png")
     try! png(macIcon(art)).write(to: root.appendingPathComponent("Resources/Icons/\(artwork)-mac.png"))
     try! ico(art).write(to: root.appendingPathComponent("installer/windows/\(product).ico"))

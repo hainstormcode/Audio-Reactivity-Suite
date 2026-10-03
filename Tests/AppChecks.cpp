@@ -1,4 +1,4 @@
-// Checks for the lyricVST / audioLAB app (the Standalone target): the song's
+// Checks for the Lyric Video Maker / Audio Playground app (the Standalone target): the song's
 // audio track, playback through the plug-in, the whole-song export (also on
 // a GPU encoder), project files, undo, and the editor's app features.
 // Built for both editions (LyricVSTAppChecks, AudioLabAppChecks).
@@ -338,7 +338,7 @@ int main()
         }
         {
             const auto other = scratch.getChildFile("Other" + AppProject::fileExtension());
-            other.replaceWithText(juce::String("<HainstormProject product=\"") + (Edition::lyrics ? "audioLAB" : "lyricVST")
+            other.replaceWithText(juce::String("<HainstormProject product=\"") + (Edition::lyrics ? "Audio Playground" : "Lyric Video Maker")
                                   + "\" version=\"1\"/>");
             juce::File missing;
             auto fresh = std::make_unique<LyricVSTAudioProcessor>();
@@ -358,7 +358,7 @@ int main()
             editor.resized();
             auto* timeline = find<TimelineComponent>(editor);
             require(timeline != nullptr && timeline->isVisible() && timeline->getHeight() > 120,
-                    "the app shows the timeline (also audioLAB, for Blend and the song)");
+                    "the app shows the timeline (also Audio Playground, for Blend and the song)");
             auto* play = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Play" || b.getButtonText() == "Add song"; });
             require(play != nullptr && play->isVisible(), "the transport's Play button is shown");
             require(editor.isInterestedInFileDrag({ song2.getFullPathName() }) && editor.isInterestedInFileDrag({ projectFile.getFullPathName() })

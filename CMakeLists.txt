@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(LYRICVST_COPY_PLUGIN_AFTER_BUILD "Copy the built plugin into the user's plug-in folders" ON)
 option(LYRICVST_BUILD_TESTS "Build LyricVST integration smoke tests" OFF)
-option(LYRICVST_BUILD_AUDIOLAB "Also build audioLAB, the audio visualizer edition" ON)
+option(LYRICVST_BUILD_AUDIOLAB "Also build Audio Playground, the audio visualizer edition" ON)
 
 # JUCE Setup
 include(FetchContent)
@@ -38,7 +38,7 @@ endif()
 
 juce_add_plugin(LyricVST
     COMPANY_NAME "Hainstorm"
-    BUNDLE_ID "com.hainstorm.LyricVSTv2"
+    BUNDLE_ID "com.hainstorm.LyricVideoMaker"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
@@ -48,13 +48,13 @@ juce_add_plugin(LyricVST
     PLUGIN_MANUFACTURER_CODE "HAIN"
     PLUGIN_CODE "LYV2"
     FORMATS ${LYRICVST_FORMATS}
-    # Keep the existing V2 identity for saved DAW projects; the shipping name
-    # no longer needs a suffix now that the original plugin has been retired.
-    PLUGIN_NAME "lyricVST"
-    DESCRIPTION "lyricVST"
-    PRODUCT_NAME "lyricVST"
+    # The codes are the plug-in's identity in saved DAW projects: they stay,
+    # whatever the product is called.
+    PLUGIN_NAME "Lyric Video Maker"
+    DESCRIPTION "Lyric Video Maker"
+    PRODUCT_NAME "Lyric Video Maker"
     # The app's project files open in it (Finder / Explorer double-click).
-    DOCUMENT_EXTENSIONS lyricvst
+    DOCUMENT_EXTENSIONS lyricvideo
     ICON_BIG "${LYRICVST_ICON}"
 )
 
@@ -188,7 +188,7 @@ elseif(LYRICVST_FFMPEG_PREFIX)
     if(NOT LYRICVST_FFMPEG_EXE)
         set(LYRICVST_FFMPEG_EXE "${LYRICVST_FFMPEG_PREFIX}/bin/ffmpeg")
     endif()
-    message(STATUS "lyricVST: static FFmpeg from ${LYRICVST_FFMPEG_PREFIX}")
+    message(STATUS "Lyric Video Maker: static FFmpeg from ${LYRICVST_FFMPEG_PREFIX}")
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(AVCODEC REQUIRED libavcodec)
@@ -269,12 +269,12 @@ endfunction()
 
 lyricvst_setup_plugin(LyricVST)
 
-# audioLAB: the audio visualizer edition, built from the same code without the
+# Audio Playground: the audio visualizer edition, built from the same code without the
 # lyric features (Source/Edition.h). A separate product with its own identity.
 if(LYRICVST_BUILD_AUDIOLAB)
     juce_add_plugin(AudioLab
         COMPANY_NAME "Hainstorm"
-        BUNDLE_ID "com.hainstorm.audioLAB"
+        BUNDLE_ID "com.hainstorm.AudioPlayground"
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT FALSE
@@ -284,10 +284,10 @@ if(LYRICVST_BUILD_AUDIOLAB)
         PLUGIN_MANUFACTURER_CODE "HAIN"
         PLUGIN_CODE "AUDL"
         FORMATS ${LYRICVST_FORMATS}
-        PLUGIN_NAME "audioLAB"
-        DESCRIPTION "audioLAB"
-        PRODUCT_NAME "audioLAB"
-        DOCUMENT_EXTENSIONS audiolab
+        PLUGIN_NAME "Audio Playground"
+        DESCRIPTION "Audio Playground"
+        PRODUCT_NAME "Audio Playground"
+        DOCUMENT_EXTENSIONS audioplayground
         ICON_BIG "${AUDIOLAB_ICON}"
     )
     lyricvst_setup_plugin(AudioLab)
@@ -389,7 +389,7 @@ if(LYRICVST_BUILD_TESTS)
     endforeach()
 
     if(LYRICVST_BUILD_AUDIOLAB)
-        # audioLAB: its own checks and screenshot tool, linked to its shared code.
+        # Audio Playground: its own checks and screenshot tool, linked to its shared code.
         foreach(tool AudioLabChecks AudioLabEditorSnapshot)
             if(tool STREQUAL "AudioLabChecks")
                 add_executable(${tool} Tests/AudioLabChecks.cpp)

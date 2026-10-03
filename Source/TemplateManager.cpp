@@ -61,7 +61,7 @@ juce::File TemplateManager::getTemplateDirectory()
 
 std::vector<TemplateManager::Entry> TemplateManager::getTemplates() const
 {
-    // The Newcomer Demo is lyricVST's (lyric looks and demo lyrics).
+    // The Newcomer Demo is Lyric Video Maker's (lyric looks and demo lyrics).
     std::vector<Entry> result;
     if (Edition::lyrics) result.push_back({ newcomerDemoName, true });
     juce::StringArray names;
@@ -252,7 +252,7 @@ juce::ValueTree TemplateManager::newcomerDemo()
 
 juce::StringArray TemplateManager::newcomerDemoLyrics()
 {
-    return { "Welcome to lyricVST", "Your words, your look", "Paste lyrics into Script",
+    return { juce::String("Welcome to ") + Edition::titleOf(false), "Your words, your look", "Paste lyrics into Script",
              "Tap Down Arrow on every line", "Blend between snapshots", "Now make it yours" };
 }
 
@@ -263,7 +263,7 @@ juce::String counted(int count, const char* noun)
     return juce::String(count) + " " + noun + (count == 1 ? "" : "s");
 }
 
-// A look saved by audioLAB has none of lyricVST's type controls.
+// A look saved by Audio Playground has none of Lyric Video Maker's type controls.
 bool presetIsAudioLab(const juce::XmlElement& preset)
 {
     return !preset.hasAttribute("text_size") && !preset.hasAttribute("textSize");
@@ -431,7 +431,7 @@ juce::String TemplateManager::importBank(const juce::File& file)
     const auto xml = juce::XmlDocument::parse(decompressed.readEntireStreamAsString());
     if (xml == nullptr || !xml->hasTagName("LyricVSTBank")) return "That preset bank is damaged";
 
-    // Sort the bank by product: [0] lyricVST, [1] audioLAB.
+    // Sort the bank by product: [0] Lyric Video Maker, [1] Audio Playground.
     BankContents contents[2];
     const auto take = [](const juce::XmlElement& parent, const char* list, const char* tag, std::vector<const juce::XmlElement*>& into)
     {
@@ -443,7 +443,8 @@ juce::String TemplateManager::importBank(const juce::File& file)
     {
         for (const auto* product : xml->getChildWithTagNameIterator("Product"))
             for (const bool audioLabEdition : { false, true })
-                if (product->getStringAttribute("name") == Edition::productNameOf(audioLabEdition))
+                if (const auto name = product->getStringAttribute("name"); name == Edition::productNameOf(audioLabEdition)
+                                                                   || name == Edition::formerProductNameOf(audioLabEdition))
                 {
                     take(*product, "Presets", "VisualPreset", contents[audioLabEdition].presets);
                     take(*product, "Templates", "LyricVSTTemplate", contents[audioLabEdition].templates);

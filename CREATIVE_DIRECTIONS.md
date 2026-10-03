@@ -1,4 +1,4 @@
-# Beyond CRT: proposed lyricVST visual directions
+# Beyond CRT: proposed Lyric Video Maker visual directions
 
 Ink Bloom and Cut-Paper Stage are implemented; the remaining directions are
 concepts only. Material blends default off. A shared Background / foreground

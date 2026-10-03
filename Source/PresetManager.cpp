@@ -132,7 +132,7 @@ VisualPreset PresetManager::createDefaultPreset(const juce::String& name)
 
 namespace
 {
-// audioLAB's factory looks: each shows off a visualizer (or a pair) on a
+// Audio Playground's factory looks: each shows off a visualizer (or a pair) on a
 // clean base, set by control ID.
 std::vector<VisualPreset> audioLabBuiltInPresets()
 {
@@ -416,8 +416,14 @@ juce::File PresetManager::getLibraryDirectory(bool audioLabEdition)
     if (libraryOverride != juce::File())
         return audioLabEdition == Edition::audioLab ? libraryOverride
                                                     : libraryOverride.getChildFile("Other product library");
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("Hainstorm").getChildFile(Edition::libraryFolderOf(audioLabEdition));
+    const auto hainstorm = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Hainstorm");
+    const auto library = hainstorm.getChildFile(Edition::libraryFolderOf(audioLabEdition));
+    // A library made before the products were renamed: copied to the new
+    // folder the first time it is wanted (the old one is left alone).
+    if (!library.exists())
+        if (const auto former = hainstorm.getChildFile(Edition::formerLibraryFolderOf(audioLabEdition)); former.isDirectory())
+            former.copyDirectoryTo(library);
+    return library;
 }
 
 juce::File PresetManager::getPresetDirectory()

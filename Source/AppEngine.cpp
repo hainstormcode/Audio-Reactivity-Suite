@@ -65,7 +65,8 @@ bool AppEngine::loadAudioFile(const juce::File& file)
 
 bool AppEngine::isProjectFile(const juce::String& path) const
 {
-    return juce::File(path).hasFileExtension(Edition::audioLab ? "audiolab" : "lyricvst");
+    return juce::File(path).hasFileExtension(juce::String(Edition::projectExtensionOf(Edition::audioLab)) + ";"
+                                             + Edition::formerProjectExtensionOf(Edition::audioLab));
 }
 
 void AppEngine::chooseAudioFile()

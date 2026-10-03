@@ -1,4 +1,4 @@
-# lyricVST render styles: a mixable, blendable style system
+# Lyric Video Maker render styles: a mixable, blendable style system
 
 This is a design proposal. Apart from the "Today" notes and the first combiner stage below, nothing here is implemented yet.
 

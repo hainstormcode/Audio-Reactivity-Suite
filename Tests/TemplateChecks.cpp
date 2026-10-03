@@ -101,7 +101,7 @@ int main()
             juce::FileInputStream in(bankFile);
             char magic[12] {};
             in.read(magic, 12);
-            require(std::memcmp(magic, "LYRICVSTBANK", 12) == 0, "preset banks carry the lyricVST header");
+            require(std::memcmp(magic, "LYRICVSTBANK", 12) == 0, "preset banks carry the Lyric Video Maker header");
         }
         PresetManager::setLibraryDirectoryForTesting(otherLibrary);
         PresetManager freshPresets;
@@ -131,13 +131,13 @@ int main()
             const auto audioLabLibrary = PresetManager::getLibraryDirectory(true);
             require(audioLabLibrary != PresetManager::getLibraryDirectory() && otherLibrary.isAChildOf(juce::File::getSpecialLocation(juce::File::tempDirectory))
                         && audioLabLibrary.isAChildOf(otherLibrary), "tests keep both libraries in the scratch folder");
-            // What audioLAB saves: no type controls.
+            // What Audio Playground saves: no type controls.
             juce::XmlElement scope("VisualPreset");
             scope.setAttribute("name", "Lab Scope");
             scope.setAttribute("sc_amount", 1.0);
             scope.setAttribute("glow", 0.3);
             audioLabLibrary.getChildFile("Presets").createDirectory();
-            require(scope.writeTo(audioLabLibrary.getChildFile("Presets").getChildFile("Lab Scope.xml")), "an audioLAB look");
+            require(scope.writeTo(audioLabLibrary.getChildFile("Presets").getChildFile("Lab Scope.xml")), "an Audio Playground look");
             juce::XmlElement labSet("LyricVSTTemplate");
             labSet.setAttribute("name", "Lab set");
             auto* labBlend = labSet.createNewChildElement("PresetBlend");
@@ -148,7 +148,7 @@ int main()
             labSlot->setAttribute("preset_factory", false);
             labSet.createNewChildElement("Session")->setAttribute("audio", "/Users/someone/song.wav");
             audioLabLibrary.getChildFile("Templates").createDirectory();
-            require(labSet.writeTo(audioLabLibrary.getChildFile("Templates").getChildFile("Lab set.lyrictemplate")), "an audioLAB template");
+            require(labSet.writeTo(audioLabLibrary.getChildFile("Templates").getChildFile("Lab set.lyrictemplate")), "an Audio Playground template");
 
             const auto bothFile = scratch.getChildFile("both.lyricbank");
             require(freshTemplates.exportBank(bothFile), "exporting both products' libraries");
@@ -157,7 +157,7 @@ int main()
             PresetManager thirdPresets;
             TemplateManager thirdTemplates(thirdPresets);
             const auto both = thirdTemplates.importBank(bothFile);
-            require(both.contains("2 presets and 2 templates for lyricVST") && both.contains("1 preset and 1 template for audioLAB"),
+            require(both.contains("2 presets and 2 templates for Lyric Video Maker") && both.contains("1 preset and 1 template for Audio Playground"),
                     "the import says what went to each product: " + both);
             bool hasLabLook = false, hasMine = false;
             for (const auto& preset : thirdPresets.getPresets())
@@ -165,15 +165,15 @@ int main()
                 hasLabLook = hasLabLook || preset.name == "Lab Scope";
                 hasMine = hasMine || preset.name == "Mine (2)";
             }
-            require(hasMine && !hasLabLook, "lyricVST takes its own looks and none of audioLAB's");
+            require(hasMine && !hasLabLook, "Lyric Video Maker takes its own looks and none of Audio Playground's");
             const auto thirdLab = PresetManager::getLibraryDirectory(true);
             require(thirdLab.getChildFile("Presets").getChildFile("Lab Scope.xml").existsAsFile()
                         && !thirdLab.getChildFile("Presets").getChildFile("Mine.xml").existsAsFile()
                         && !thirdTemplates.findTemplate("Lab set").isValid(),
-                    "audioLAB's looks go to audioLAB's library");
+                    "Audio Playground's looks go to Audio Playground's library");
             const auto importedLabSet = thirdLab.getChildFile("Templates").getChildFile("Lab set.lyrictemplate").loadFileAsString();
             require(importedLabSet.contains("Lab Scope") && !importedLabSet.contains("someone"),
-                    "audioLAB's templates go there too, without the exporter's song");
+                    "Audio Playground's templates go there too, without the exporter's song");
             require(thirdTemplates.importBank(bothFile).startsWith("Imported 0 presets and 2 templates")
                         && thirdLab.getChildFile("Presets").getNumberOfChildFiles(juce::File::findFiles) == 1,
                     "looks already in either library are not imported again");
@@ -195,8 +195,8 @@ int main()
             const auto olderFile = scratch.getChildFile("older.lyricbank");
             writeOlderBank(olderFile, older);
             const auto olderSummary = thirdTemplates.importBank(olderFile);
-            require(olderSummary.contains("1 preset and 0 templates for lyricVST")
-                        && olderSummary.contains("1 preset and 1 template for audioLAB")
+            require(olderSummary.contains("1 preset and 0 templates for Lyric Video Maker")
+                        && olderSummary.contains("1 preset and 1 template for Audio Playground")
                         && thirdLab.getChildFile("Presets").getChildFile("Older Lab Look.xml").existsAsFile()
                         && thirdLab.getChildFile("Templates").getChildFile("Older lab set.lyrictemplate").existsAsFile()
                         && thirdLibrary.getChildFile("Presets").getChildFile("Older Words.xml").existsAsFile()

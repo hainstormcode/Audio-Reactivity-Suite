@@ -21,7 +21,7 @@ counsel (see `THIRD_PARTY_NOTICES.md` and `installer/EULA.txt`).
 | 10 | Libraries inside JUCE | **Partly.** `juce_opengl` is no longer linked. Their licence texts still have to be added to the notices. |
 | 11, 12 | GPU headers, OS components | Nothing needed beyond the notices. |
 | 13 | "audioLAB" | **Done.** Renamed Audio Playground (shown as AP). |
-| 14 | Icons | **Yours to do:** the artwork is still the old one (the audioLAB icon shows "AL"). |
+| 14 | Icons | **Done.** Audio Playground has a new icon ("AP"); Lyric Video Maker keeps its own. |
 | 15 to 18 | Marks, fonts, NSIS, Visual Studio | Nothing needed. |
 
 Still open after this branch:

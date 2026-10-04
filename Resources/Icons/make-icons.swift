@@ -1,5 +1,5 @@
 // Makes the platform icon files from the 1024x1024 artwork in the repository
-// root (lyricVSTicon.png, audioLABicon.png). Run again when the artwork changes:
+// root (lyricVSTicon.png, audioPLAYicon.png). Run again when the artwork changes:
 //
 //     swift Resources/Icons/make-icons.swift
 //
@@ -86,7 +86,7 @@ func ico(_ art: CGImage) -> Data {
     return data
 }
 
-for (artwork, product) in [("lyricVSTicon", "Lyric Video Maker"), ("audioLABicon", "Audio Playground")] {
+for (artwork, product) in [("lyricVSTicon", "Lyric Video Maker"), ("audioPLAYicon", "Audio Playground")] {
     let art = load("\(artwork).png")
     try! png(macIcon(art)).write(to: root.appendingPathComponent("Resources/Icons/\(artwork)-mac.png"))
     try! ico(art).write(to: root.appendingPathComponent("installer/windows/\(product).ico"))

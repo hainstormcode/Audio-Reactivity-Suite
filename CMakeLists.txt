@@ -32,10 +32,10 @@ endif()
 # (Resources/Icons/make-icons.swift makes those from the artwork).
 if(APPLE)
     set(LYRICVST_ICON "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons/lyricVSTicon-mac.png")
-    set(AUDIOLAB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons/audioLABicon-mac.png")
+    set(AUDIOLAB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Icons/audioPLAYicon-mac.png")
 else()
     set(LYRICVST_ICON "${CMAKE_CURRENT_SOURCE_DIR}/lyricVSTicon.png")
-    set(AUDIOLAB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/audioLABicon.png")
+    set(AUDIOLAB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/audioPLAYicon.png")
 endif()
 
 juce_add_plugin(LyricVST

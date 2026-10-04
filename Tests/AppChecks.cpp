@@ -309,6 +309,18 @@ int main()
             auto fresh = std::make_unique<LyricVSTAudioProcessor>();
             AppEngine freshEngine(*fresh);
             require(AppProject::load(other, *fresh, freshEngine, missing).failed(), "the other product's projects are refused");
+            // Projects saved before the products were renamed: this product's
+            // are still its own (this one has no data, so it is "damaged", not
+            // refused), and the other product's are named as it is called now.
+            other.replaceWithText(juce::String("<HainstormProject product=\"") + Edition::formerProductNameOf(Edition::audioLab)
+                                  + "\" version=\"1\"/>");
+            require(AppProject::load(other, *fresh, freshEngine, missing).getErrorMessage().contains("damaged"),
+                    "a project saved under the product's former name is still this product's");
+            other.replaceWithText(juce::String("<HainstormProject product=\"") + Edition::formerProductNameOf(!Edition::audioLab)
+                                  + "\" version=\"1\"/>");
+            require(AppProject::load(other, *fresh, freshEngine, missing).getErrorMessage().contains(Edition::productNameOf(!Edition::audioLab)),
+                    "the other product's former projects are refused, naming the product as it is called now");
+            require(engine->isProjectFile("/x/y" + AppProject::formerFileExtension()), "projects with the former extension are recognised");
             other.replaceWithText("junk");
             require(AppProject::load(other, *fresh, freshEngine, missing).failed(), "junk is refused");
         }

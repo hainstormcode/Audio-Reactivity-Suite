@@ -620,7 +620,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     resized();
     timeline.fitToEvents();
     timeline.selectEvent(lyricEditor.getSelectedRow());
-    startTimerHz(15);
+    startTimerHz(editorTimerHz);
+    lyricPreview.onFrame = [this] { feedPreview(); };
     setWantsKeyboardFocus(true);
     addMouseListener(this, true);
 }
@@ -1499,6 +1500,84 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
     }
 }
 
+// What a preview frame is drawn from. The editor's timer refreshes it 15 times
+// a second; a preview that runs faster (a light look: LyricPreview) asks for it
+// before each of its frames, so the faster frames show new levels, a new cue
+// time and the look as it is now.
+void LyricVSTAudioProcessorEditor::feedPreviewAudio()
+{
+    auto& analyzer = processor.getAnalyzer();
+    lyricPreview.setAudioData(analyzer.getBassLevel(), analyzer.getMidLevel(), analyzer.getTrebleLevel());
+    // Only copy audio for the preview when some look shows a visualization.
+    lyricPreview.setAudioVisual(PresetBlend::showsVisualizers(processor.getCurrentLook())
+                                    ? processor.getAudioVisualFrame() : nullptr);
+}
+
+void LyricVSTAudioProcessorEditor::feedPreviewLyric(bool isPlaying, bool hasTransportPosition, double currentTime)
+{
+    const auto& events = processor.getLyricManager().getEvents();
+    // Stopped or scrubbing, the preview still shows the cue under the
+    // playhead with its full context (Repetition reads the whole script, so a
+    // chorus counts as repeated even if its earlier times were not played).
+    const int stoppedIndex = !isPlaying && hasTransportPosition
+        ? processor.getLyricManager().getActiveLyricIndex(currentTime) : -1;
+    if ((isPlaying || stoppedIndex >= 0) && !events.empty())
+    {
+        int idx = processor.getLyricManager().getActiveLyricIndex(currentTime);
+        if (idx >= 0 && idx < (int)events.size())
+        {
+            lastLyricText = events[idx].text;
+            const int scriptVersion = processor.getLyricManager().stateVersion.load();
+            if (idx != contextCueIndex || scriptVersion != contextStateVersion)
+            {
+                contextCueIndex = idx;
+                contextStateVersion = scriptVersion;
+                cueContext = LyricRenderContext::atTime(events, currentTime, idx);
+            }
+            auto context = cueContext;
+            context.elapsed = currentTime - events[(size_t)idx].startTime;
+            context.timelineTime = currentTime;
+            context.applyDrops(processor.getLyricManager().getDrops(), currentTime);
+            lyricPreview.setLyricFrame(events[idx].text, context);
+        }
+        else
+        {
+            lastLyricText.clear();
+            lyricPreview.setLyricText("");
+        }
+    }
+    else
+    {
+        // Frozen on last lyric, or placeholder if no lyrics yet
+        if (lastLyricText.isNotEmpty())
+            lyricPreview.setLyricText(lastLyricText);
+        else if (!events.empty())
+            lyricPreview.setLyricText(events[0].text);
+        else
+            lyricPreview.setLyricText(previewPlaceholder());
+    }
+}
+
+void LyricVSTAudioProcessorEditor::feedPreview()
+{
+    if (lyricPreview.getFrameRate() <= editorTimerHz) return; // The editor's own ticks are as often.
+    feedPreviewAudio();
+    bool isPlaying = false, hasTransportPosition = false;
+    double currentTime = 0.0;
+    if (auto* playHead = processor.getPlayHead())
+        if (auto position = playHead->getPosition())
+        {
+            hasTransportPosition = true;
+            isPlaying = position->getIsPlaying();
+            if (const auto seconds = position->getTimeInSeconds(); seconds.hasValue())
+                currentTime = *seconds;
+            const auto ppq = position->getPpqPosition();
+            lyricPreview.setBeat(ppq.hasValue() ? *ppq : 0.0, ppq.hasValue());
+        }
+    feedPreviewLyric(isPlaying, hasTransportPosition, currentTime);
+    updateLook();
+}
+
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
     processor.applyPendingContentEdit();
@@ -1522,15 +1601,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     }
 
     auto& analyzer = processor.getAnalyzer();
-    float bass = analyzer.getBassLevel();
-    float mid = analyzer.getMidLevel();
-    float treble = analyzer.getTrebleLevel();
-    lyricPreview.setAudioData(bass, mid, treble);
-    {
-        // Only copy audio for the preview when some look shows a visualization.
-        lyricPreview.setAudioVisual(PresetBlend::showsVisualizers(processor.getCurrentLook())
-                                        ? processor.getAudioVisualFrame() : nullptr);
-    }
+    feedPreviewAudio();
     audioMeters.setLevels(analyzer.getBassMeterLevel(), analyzer.getMidMeterLevel(),
                           analyzer.getTrebleMeterLevel());
 
@@ -1571,7 +1642,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             lastQualityTime = 0.0;
         updatePreviewQuality();
         const auto bank = processor.getBlendBank();
-        costMeter.update(lyricPreview.getBusyMs(), lyricPreview.getLastCost(), lyricPreview.getRenderScale());
+        costMeter.update(lyricPreview.getBusyMs(), lyricPreview.getLastCost(), lyricPreview.getRenderScale(), lyricPreview.getFrameRate());
         if (const auto lut = processor.getLut()) inspector.setLutName(lut->name);
         else inspector.setLutName({});
         if (showQuickStart)
@@ -1699,46 +1770,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     }
     wasDeleteDown = isDeleteNow;
 
-    // Stopped or scrubbing, the preview still shows the cue under the
-    // playhead with its full context (Repetition reads the whole script, so a
-    // chorus counts as repeated even if its earlier times were not played).
-    const int stoppedIndex = !isPlaying && hasTransportPosition
-        ? processor.getLyricManager().getActiveLyricIndex(currentTime) : -1;
-    if ((isPlaying || stoppedIndex >= 0) && !events.empty())
-    {
-        int idx = processor.getLyricManager().getActiveLyricIndex(currentTime);
-        if (idx >= 0 && idx < (int)events.size())
-        {
-            lastLyricText = events[idx].text;
-            const int scriptVersion = processor.getLyricManager().stateVersion.load();
-            if (idx != contextCueIndex || scriptVersion != contextStateVersion)
-            {
-                contextCueIndex = idx;
-                contextStateVersion = scriptVersion;
-                cueContext = LyricRenderContext::atTime(events, currentTime, idx);
-            }
-            auto context = cueContext;
-            context.elapsed = currentTime - events[(size_t)idx].startTime;
-            context.timelineTime = currentTime;
-            context.applyDrops(processor.getLyricManager().getDrops(), currentTime);
-            lyricPreview.setLyricFrame(events[idx].text, context);
-        }
-        else
-        {
-            lastLyricText.clear();
-            lyricPreview.setLyricText("");
-        }
-    }
-    else
-    {
-        // Frozen on last lyric, or placeholder if no lyrics yet
-        if (lastLyricText.isNotEmpty())
-            lyricPreview.setLyricText(lastLyricText);
-        else if (!events.empty())
-            lyricPreview.setLyricText(events[0].text);
-        else
-            lyricPreview.setLyricText(previewPlaceholder());
-    }
+    feedPreviewLyric(isPlaying, hasTransportPosition, currentTime);
 
     if (exportPanel.isExportActive())
     {
@@ -2356,7 +2388,7 @@ RenderCostMeter::RenderCostMeter()
     setTooltip("Render cost: how heavy this look is to draw. It appears once the preview has drawn a frame.");
 }
 
-void RenderCostMeter::update(double busyMs, const RenderCost& lastFrame, float quality)
+void RenderCostMeter::update(double busyMs, const RenderCost& lastFrame, float quality, int framesPerSecond)
 {
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (lastBusyMs < 0.0) { lastBusyMs = busyMs; lastSampleMs = now; return; }
@@ -2372,6 +2404,8 @@ void RenderCostMeter::update(double busyMs, const RenderCost& lastFrame, float q
         parts << (i > 0 ? ", " : "") << RenderCost::partName(i) << " " << juce::String(cost.ms[(size_t)i], 1) << " ms";
     setTooltip("Preview load: the preview spends " + juce::String(juce::roundToInt(load * 100.0f))
                + "% of its time rendering right now (nothing renders while the song is stopped and nothing changes)."
+               + " It draws up to " + juce::String(framesPerSecond) + " frames a second: more, up to 60, the lighter the look"
+                 " or the lower the Preview quality."
                + (known ? " Last frame at " + juce::String(juce::roundToInt(quality * 100.0f)) + "% quality: "
                               + juce::String(cost.totalMs(), 1) + " ms (" + parts + "). Click to open the heaviest part."
                         : juce::String()));

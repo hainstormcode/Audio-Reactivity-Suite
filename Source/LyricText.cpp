@@ -240,7 +240,9 @@ void drawStyled(juce::Graphics& g, int width, int height, const juce::String& te
 // Renders one look (no blend bank) to a new opaque image.
 // Typography > Auto wrap: long lines break onto rows that fit 80% of the
 // visible frame width, and the type shrinks if the rows still do not fit, as
-// on the Cut-Paper stage. A line that already fits is left untouched.
+// on the Cut-Paper stage. A line that stays on one row (a short line, a single
+// word) is left untouched, at the size that was chosen: only wrapped lines are
+// fitted.
 juce::String wrapToFrame(const juce::String& text, LookParams& params, int width, int height)
 {
     if (params.effects.autoWrap < 0.5f || text.trim().isEmpty()) return text;
@@ -271,10 +273,11 @@ juce::String wrapToFrame(const juce::String& text, LookParams& params, int width
         rows.add(row);
         widest = juce::jmax(widest, widthOf(row));
     }
+    if (rows.size() < 2) return text;
     const float lineHeight = fontSize * juce::jmax(0.5f, params.lineSpacing);
     const float fit = juce::jmin(1.0f, available / juce::jmax(1.0f, widest),
                                  (float)height * 0.63f / zoom / juce::jmax(1.0f, lineHeight * (float)rows.size()));
     params.textSize *= fit;
-    return rows.size() > 1 || fit < 1.0f ? rows.joinIntoString("\n") : text;
+    return rows.joinIntoString("\n");
 }
 }

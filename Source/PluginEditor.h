@@ -43,7 +43,7 @@ public:
     RenderCostMeter();
     // `busyMs`: the preview's total render time so far; the meter shows the
     // share of real time spent rendering (0 while nothing renders).
-    void update(double busyMs, const RenderCost& lastFrame, float quality);
+    void update(double busyMs, const RenderCost& lastFrame, float quality, int framesPerSecond);
     std::function<void(int part)> onShowPart;
     void paint(juce::Graphics&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -201,6 +201,11 @@ private:
     int lastQualityLayer = -1;
     double lastQualityTime = -1.0, lastInteractionMs = 0.0;
     void updatePreviewQuality();
+    // What a preview frame is drawn from (see feedPreviewAudio).
+    static constexpr int editorTimerHz = 15;
+    void feedPreview();
+    void feedPreviewAudio();
+    void feedPreviewLyric(bool isPlaying, bool hasTransportPosition, double currentTime);
     AudioMeterStrip audioMeters;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> previewQualityAttachment;
 

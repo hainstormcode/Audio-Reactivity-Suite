@@ -792,6 +792,55 @@ void checkPaletteToolsAndFormats()
             "type in a vertical frame matches a widescreen frame of the same width");
 }
 
+void checkAutoWrapKeepsShortLines()
+{
+    // A short line or single word stays on one row: Auto wrap leaves it at the
+    // size that was chosen, up to the control's maximum (the default line
+    // spacing used to cap it below 400).
+    for (const float size : { 120.0f, 400.0f })
+    {
+        auto look = cleanParams();
+        look.effects.autoWrap = 1.0f;
+        look.lineSpacing = 1.2f;
+        look.textSize = size;
+        const auto shown = LyricText::wrapToFrame("Hi", look, 1280, 720);
+        require(shown == "Hi" && std::abs(look.textSize - size) < 1.0e-4f,
+                "Auto wrap leaves a one-row line at its size: " + std::to_string(look.textSize));
+    }
+    // A long line still breaks onto rows and shrinks to fit the frame.
+    auto look = cleanParams();
+    look.effects.autoWrap = 1.0f;
+    look.textSize = 200.0f;
+    const auto wrapped = LyricText::wrapToFrame("we turn the static into something golden tonight", look, 1280, 720);
+    require(wrapped.containsChar('\n') && look.textSize < 200.0f, "Auto wrap still wraps and fits a long line");
+}
+
+void checkPreviewFrameRate()
+{
+    // A light look at a small size renders in well under a frame: the preview
+    // steps up from 15 to 60 frames a second, and asks for its inputs before
+    // every frame.
+    LyricPreview preview;
+    preview.setSize(160, 90);
+    preview.setVisible(true);
+    preview.addToDesktop(0);
+    preview.setParams(cleanParams());
+    preview.setRenderScale(0.2f);
+    preview.setLyricText("Hi");
+    preview.setAnimationActive(true);
+    int fed = 0;
+    preview.onFrame = [&fed] { ++fed; };
+    require(preview.getFrameRate() == 15, "the preview starts at 15 frames a second");
+    for (int tick = 0; tick < 200 && preview.getFrameRate() < 60; ++tick)
+    {
+        preview.timerCallback();
+        juce::Thread::sleep(10);
+    }
+    require(preview.getFrameRate() == 60, "a light look previews at 60 frames a second: " + std::to_string(preview.getFrameRate()));
+    require(fed > 0, "the preview asks for fresh inputs before its frames");
+    preview.removeFromDesktop();
+}
+
 void checkGradeAndLut()
 {
     // An inverting 2-point .cube, with comments and a title.
@@ -2057,6 +2106,8 @@ int main(int argc, char* argv[])
     checkGradeAndLut();
     checkScriptHelpers();
     checkPaletteToolsAndFormats();
+    checkAutoWrapKeepsShortLines();
+    checkPreviewFrameRate();
     checkWatercolor(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();

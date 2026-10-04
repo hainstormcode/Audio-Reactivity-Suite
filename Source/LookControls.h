@@ -84,7 +84,7 @@ inline constexpr auto allLookControls = std::to_array<LookControl>({
       "Wrapped-line spacing as a multiple of the type size",
       0.5f, 3.0f, 1.2f, ControlUnit::multiplier, &LookParams::lineSpacing, nullptr, nullptr, false },
     { "auto_wrap", "Auto wrap", LookPage::type, "LAYOUT",
-      "Break long lines onto several rows that fit the frame, and shrink the type if they still do not, like Cut-Paper Stage. Off keeps each script line on one row.",
+      "Break long lines onto several rows that fit the frame, and shrink the type if they still do not, like Cut-Paper Stage. A short line or single word that stays on one row keeps the size you set. Off keeps each script line on one row.",
       0.0f, 1.0f, 1.0f, ControlUnit::toggle, nullptr, &CreativeEffects::autoWrap, nullptr, false },
     { "emph_size", "Emphasis size", LookPage::type, "EMPHASIS",
       "How much bigger emphasised words are (mark words in the script: right-click a line).",

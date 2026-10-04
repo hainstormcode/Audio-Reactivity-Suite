@@ -12,9 +12,13 @@
 struct AudioVisualFrame;
 
 // Software-rendered preview. Frames are rendered on a worker thread and the
-// message thread only presents the latest finished frame.
+// message thread only presents the latest finished frame. A light look (or a
+// low Preview quality) leaves the processor idle between frames: the preview
+// then asks for frames more often, up to 60 a second, and shows each one the
+// moment it is finished, so the picture follows the sound more closely.
 class LyricPreview : public juce::Component,
-                    private juce::Timer
+                    private juce::Timer,
+                    private juce::AsyncUpdater
 {
 public:
     LyricPreview();
@@ -34,6 +38,13 @@ public:
     void setAnimationActive(bool active);
     void setRenderScale(float scale) { renderScale.store(scale); textureNeedsUpdate.store(true); }
     float getRenderScale() const { return renderScale.load(); }
+    // Called on the message thread before each frame is asked for, at the
+    // preview's own rate: the editor refreshes what a frame is drawn from
+    // (levels, the cue's time, the look), so a faster preview shows new data.
+    std::function<void()> onFrame;
+    // Frames a second the preview asks for now: 15 for a heavy look, up to
+    // 60 for a light one.
+    int getFrameRate() const { return frameRate.load(); }
     // What the last rendered frame cost, by part of the look.
     // Total milliseconds the render thread has spent rendering (for the load
     // meter: busy time per second of real time).
@@ -95,7 +106,12 @@ private:
     juce::CriticalSection paramLock;   // guards params
     std::atomic<int> previewSizeW{0};  // snapshotted on the message thread
     std::atomic<int> previewSizeH{0};
-    static constexpr juce::int64 animationRenderIntervalMs = 66;
+    // The frame rate follows the render time (see updateFrameRate).
+    static constexpr int frameRates[] { 15, 20, 30, 45, 60 };
+    std::atomic<int> frameRate { frameRates[0] };
+    std::atomic<float> averageRenderMs { 0.0f };
+    void updateFrameRate();
+    void handleAsyncUpdate() override;
 
     void requestRender();
     void renderThreadEntry();

@@ -80,24 +80,26 @@ inline void hwCrtWarp(float u, float v, float amount, float& outU, float& outV)
 struct FloatRgb {
     std::vector<float> r, g, b;
     int w = 0, h = 0;
-    // Overscan: a layer may be wider than the frame, with more of the picture
-    // on both sides, and taller, with more below, for the tube's curvature,
-    // which looks beyond the frame's edges. The frame's u in 0..1 is then
-    // u0 .. u0 + uScale of the layer, and its v in 0..1 is 0 .. vScale.
-    // Without it (1), looking beyond an edge repeats the edge.
-    float u0 = 0.0f, uScale = 1.0f, vScale = 1.0f;
+    // Overscan: a layer may be larger than the frame, with more of the
+    // picture on every side, for the tube's curvature, which looks beyond the
+    // frame's edges. The frame's u in 0..1 is then u0 .. u0 + uScale of the
+    // layer, and its v in 0..1 is v0 .. v0 + vScale. Without it (1), looking
+    // beyond an edge repeats the edge.
+    float u0 = 0.0f, uScale = 1.0f, v0 = 0.0f, vScale = 1.0f;
 
     void resize(int width, int height) { w = width; h = height; r.resize(w * h, 0.0f); g.resize(w * h, 0.0f); b.resize(w * h, 0.0f); }
     // The layer has `pad` more columns than the frame on each side, and
-    // `below` more rows under it.
-    void setOverscan(int pad, int below = 0)
+    // `rows` more rows above and below it.
+    void setOverscan(int pad, int rows = 0)
     {
         const bool padded = pad > 0 && w > 2 * pad + 1;
         u0 = padded ? (float)pad / (float)(w - 1) : 0.0f;
         uScale = padded ? (float)(w - 2 * pad - 1) / (float)(w - 1) : 1.0f;
-        vScale = below > 0 && h > below + 1 ? (float)(h - below - 1) / (float)(h - 1) : 1.0f;
+        const bool taller = rows > 0 && h > 2 * rows + 1;
+        v0 = taller ? (float)rows / (float)(h - 1) : 0.0f;
+        vScale = taller ? (float)(h - 2 * rows - 1) / (float)(h - 1) : 1.0f;
     }
-    void setOverscanOf(const FloatRgb& other) { u0 = other.u0; uScale = other.uScale; vScale = other.vScale; }
+    void setOverscanOf(const FloatRgb& other) { u0 = other.u0; uScale = other.uScale; v0 = other.v0; vScale = other.vScale; }
 
     // Clamped bilinear footprint, shared by every channel lookup.
     struct Tap
@@ -123,9 +125,9 @@ struct FloatRgb {
         }
         if (vScale != 1.0f)
         {
-            // The same under the extra rows.
-            v *= vScale;
-            tap.gain *= std::clamp((1.0f - v) / ((1.0f - vScale) * 0.25f), 0.0f, 1.0f);
+            // The same above and under the extra rows.
+            v = v0 + v * vScale;
+            tap.gain *= std::clamp(std::min(v, 1.0f - v) / (v0 * 0.25f), 0.0f, 1.0f);
             if (tap.gain <= 0.0f) return tap;
         }
         u = std::clamp(u, 0.0f, 1.0f);
@@ -173,13 +175,13 @@ inline void keepArtworkHue(FloatRgb& layer, const MaterialPalette& palette, size
 }
 
 // The image as a layer, with `pad` empty columns added on each side and
-// `below` empty rows under it (see FloatRgb's overscan; the caller says what
-// they are).
-inline void textImageToFloatRgb(const juce::Image& img, FloatRgb& out, int pad = 0, int below = 0)
+// `rows` empty rows above and below it (see FloatRgb's overscan; the caller
+// says what they are).
+inline void textImageToFloatRgb(const juce::Image& img, FloatRgb& out, int pad = 0, int rows = 0)
 {
     const int w = img.getWidth(), h = img.getHeight(), ow = w + 2 * pad;
     out.w = ow;
-    out.h = h + below;
+    out.h = h + 2 * rows;
     out.setOverscan(0);
     for (auto* channel : { &out.r, &out.g, &out.b })
         channel->assign((size_t)ow * (size_t)out.h, 0.0f);
@@ -194,7 +196,7 @@ inline void textImageToFloatRgb(const juce::Image& img, FloatRgb& out, int pad =
             // Most of a light layer is dark: nothing to convert there.
             if (row[x].getRed() == 0 && row[x].getGreen() == 0 && row[x].getBlue() == 0) continue;
             const auto c = row[x].getUnpremultiplied(); // As Colour/getPixelAt reports it.
-            int i = y * ow + x + pad;
+            int i = (y + rows) * ow + x + pad;
             out.r[i] = (float)c.getRed() / 255.0f;
             out.g[i] = (float)c.getGreen() / 255.0f;
             out.b[i] = (float)c.getBlue() / 255.0f;

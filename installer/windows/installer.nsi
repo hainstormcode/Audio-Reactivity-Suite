@@ -3,7 +3,7 @@
 ; commercial use included). build-installers.ps1 compiles it once per
 ; product, passing:
 ;   "/DPRODUCT=Lyric Video Maker" or "/DPRODUCT=Audio Playground"
-;   /DVERSION=2.0.0           (from CMakeLists.txt)
+;   /DVERSION=1.0.0           (from CMakeLists.txt)
 ;   /DDIST=<folder>           laid out like dist\windows (build-windows.ps1)
 ;   /DOUTDIR=<folder>         where the setup .exe goes
 ;   /DSIGN_INCLUDE=<file>     (optional) !finalize / !uninstfinalize lines that

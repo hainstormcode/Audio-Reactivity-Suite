@@ -888,6 +888,27 @@ void checkCurvatureOverscan(const juce::String& galleryDirectory)
         file.deleteFile();
         juce::FileOutputStream out(file);
         juce::PNGImageFormat().writeImageToStream(image, out);
+        // Every other visualization at full curvature, for a look at their edges.
+        {
+            auto all = cleanParams();
+            all.warp = 1.0f;
+            all.glow = 0.3f;
+            all.effects.wfAmount = 1.0f; all.effects.wfHeight = 1.0f; all.effects.wfY = 0.6f; all.effects.wfMirror = 1.0f;
+            all.effects.scAmount = 1.0f; all.effects.scSize = 1.0f; all.effects.scY = -0.5f;
+            all.effects.vmAmount = 1.0f; all.effects.vmLength = 1.0f;
+            all.effects.spAmount = 1.0f;
+            all.effects.luAmount = 1.0f;
+            all.effects.stAmount = 1.0f;
+            juce::Image picture(juce::Image::ARGB, 960, 540, true);
+            {
+                juce::Graphics g(picture);
+                FrameRenderer::render(g, 960, 540, 3.0, "", all, 0.5f, 0.4f, 0.3f, 1.0f, 4, false, context);
+            }
+            const auto other = juce::File(galleryDirectory).getChildFile("curvature-visualizers.png");
+            other.deleteFile();
+            juce::FileOutputStream stream(other);
+            juce::PNGImageFormat().writeImageToStream(picture, stream);
+        }
         // What the wider layers cost, at Full HD.
         for (const float warp : { 0.0f, 1.0f })
         {

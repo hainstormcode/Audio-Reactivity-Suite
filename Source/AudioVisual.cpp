@@ -330,7 +330,8 @@ int reflected(int index, int count)
     return index < count ? index : period - index;
 }
 
-void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
+void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
+               float overscan)
 {
     constexpr int points = 512;
     const int available = (int)f.left.size();
@@ -353,8 +354,13 @@ void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, co
         const int end = available - trail * 96;
         if (end - points * 2 - seam * 2 < 0) continue;
         juce::Path path;
-        for (int k = 0; k < points; ++k)
+        // A straight trace that reaches the frame's edges carries on past
+        // them as its mirror image (a circle or an XY figure is whole).
+        const bool straight = e.scCircle <= 0.0f && e.scXY <= 0.0f && width >= w * 0.98f;
+        const int extra = straight ? juce::jmax(0, (int)std::ceil(((w - width) * -0.5f + overscan) / width * (float)(points - 1))) : 0;
+        for (int step = -extra; step < points + extra; ++step)
         {
+            const int k = reflected(step, points);
             const int index = end - points * 2 + k * 2;
             float l = f.left[(size_t)index], r = f.right[(size_t)index];
             if (closing > 0.0f && k >= points - seam)
@@ -367,7 +373,7 @@ void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, co
             }
             l *= e.scGain;
             r *= e.scGain;
-            const float t = (float)k / (float)(points - 1);
+            const float t = (float)step / (float)(points - 1);
             const juce::Point<float> line { centre.x + (t - 0.5f) * width, centre.y - (l + r) * 0.5f * amplitude };
             // Around the ring the last point sits one step before the first.
             const float angle = (float)k / (float)points * juce::MathConstants<float>::twoPi - juce::MathConstants<float>::halfPi;
@@ -377,7 +383,7 @@ void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, co
                                           centre.y - (l + r) * 0.7071f * radius * 1.4f };
             auto p = line + (ring - line) * e.scCircle;
             p = p + (xy - p) * e.scXY;
-            if (k == 0) path.startNewSubPath(p); else path.lineTo(p);
+            if (step == -extra) path.startNewSubPath(p); else path.lineTo(p);
         }
         if (closing >= 0.999f) path.closeSubPath();
         g.setColour(tint(e.scHue, e.scColour, alpha * e.scAmount * (1.0f - (float)trail / (float)(trails + 1))));
@@ -1051,7 +1057,7 @@ void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,
     if (tube && e.wfAmount > 0.0f) drawWaveform(g, w, h, e, frame, alpha, overscan);
     if (tube && e.luAmount > 0.0f) drawLoudness(g, w, h, e, frame, alpha);
     if (overlay && e.stAmount > 0.0f) drawStereometer(g, w, h, e, frame, alpha);
-    if (tube && e.scAmount > 0.0f) drawScope(g, w, h, e, frame, alpha);
+    if (tube && e.scAmount > 0.0f) drawScope(g, w, h, e, frame, alpha, overscan);
     if (overlay && e.vmAmount > 0.0f) drawLevelMeters(g, w, h, e, frame, alpha, time);
 }
 }

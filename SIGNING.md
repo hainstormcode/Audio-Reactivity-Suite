@@ -105,9 +105,9 @@ For each product, on copies of the bundles from `dist/mac`:
 ### Checking
 
 ```sh
-spctl --assess --type install -vv dist/installers/LyricVideoMaker-2.0.0-mac.pkg
+spctl --assess --type install -vv dist/installers/LyricVideoMaker-1.0.0-mac.pkg
 #   -> accepted, source=Notarized Developer ID
-pkgutil --check-signature dist/installers/LyricVideoMaker-2.0.0-mac.pkg
+pkgutil --check-signature dist/installers/LyricVideoMaker-1.0.0-mac.pkg
 # after installing:
 spctl --assess -vv "/Applications/Lyric Video Maker.app"
 codesign --verify --strict --deep -vv "/Library/Audio/Plug-Ins/VST3/Lyric Video Maker.vst3"
@@ -220,7 +220,7 @@ expire with the certificate, and with 15-month certificates that is soon.
 ### Checking
 
 ```powershell
-signtool verify /pa /v dist\installers\LyricVideoMaker-2.0.0-windows-setup.exe
+signtool verify /pa /v dist\installers\LyricVideoMaker-1.0.0-windows-setup.exe
 ```
 
 Or right-click the file > Properties > Digital Signatures. After installing,

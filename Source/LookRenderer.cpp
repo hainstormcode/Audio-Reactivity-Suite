@@ -75,8 +75,9 @@ struct LookFrame
     const int numThreads;
     bool useTextCache;
     // Extra columns on each side of the CRT's light layers, and extra rows
-    // under them, for the tube's curvature to look into (see resolveLook).
-    int overscan = 0, overscanBelow = 0;
+    // above and below them, for the tube's curvature to look into (see
+    // resolveLook).
+    int overscan = 0, overscanRows = 0;
     float quality = 1.0f;
     bool preview = false;
     int blurDown = 1;
@@ -228,11 +229,11 @@ void LookFrame::resolveLook(const LookParams& lookParams, const juce::String& cu
     // and needs none.
     overscan = visualize && params.warp > 0.02f
         ? juce::roundToInt(0.5f * juce::jlimit(0.0f, 1.0f, params.warp) * (float)width) : 0;
-    // The skyline stands on the frame's bottom edge: its towers go on below
-    // it, windows and all (repeating the bottom row there gave bare stripes,
-    // and a bar flashing under any tower with a window on that row).
-    overscanBelow = overscan > 0 && params.effects.skAmount > 0.0f
-        ? juce::roundToInt(0.5f * juce::jlimit(0.0f, 1.0f, params.warp) * (float)height) : 0;
+    // The same above and below: the skyline's towers go on under the frame,
+    // windows and all, a waveform or meter that reaches its top or bottom
+    // edge ends there, and so on (repeating the edge row gave stripes, and a
+    // bar flashing under any tower with a window on that row).
+    overscanRows = overscan > 0 ? juce::roundToInt(0.5f * juce::jlimit(0.0f, 1.0f, params.warp) * (float)height) : 0;
 }
 
 // --- Stage 2: the CRT light layers --------------------------------------------
@@ -299,14 +300,14 @@ void LookFrame::buildLyricLayers()
 void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
 {
     // Every layer here is `overscan` columns wider than the frame on each
-    // side and `overscanBelow` rows taller. The visualizations are drawn that
+    // side and `overscanRows` rows taller each way. The visualizations are drawn that
     // large; the lyric ends inside the frame, so its images are the frame's
     // size and get empty columns and rows.
     const auto toLayer = [this](const juce::Image& image, FloatRgb& layer)
     {
         textImageToFloatRgb(image, layer, (width + 2 * overscan - image.getWidth()) / 2,
-                            height + overscanBelow - image.getHeight());
-        layer.setOverscan(overscan, overscanBelow);
+                            (height + 2 * overscanRows - image.getHeight()) / 2);
+        layer.setOverscan(overscan, overscanRows);
     };
     if (needShadow)
     {
@@ -390,23 +391,23 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         // glow, so a glow push never swallows the lyric.
         if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::tube))
         {
-            juce::Image vizImg(juce::Image::ARGB, width + 2 * overscan, height + overscanBelow, true, juce::SoftwareImageType());
+            juce::Image vizImg(juce::Image::ARGB, width + 2 * overscan, height + 2 * overscanRows, true, juce::SoftwareImageType());
             juce::Graphics vg(vizImg);
             vg.fillAll(juce::Colours::black);
-            vg.setOrigin(overscan, 0);
+            vg.setOrigin(overscan, overscanRows);
             AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha, t, AudioVisual::Layer::tube,
-                              (float)overscan, (float)overscanBelow);
+                              (float)overscan, (float)overscanRows);
             toLayer(vizImg, vizRgb);
             keepHue(vizRgb);
         }
         if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::overlay))
         {
-            juce::Image overlayImg(juce::Image::ARGB, width + 2 * overscan, height + overscanBelow, true, juce::SoftwareImageType());
+            juce::Image overlayImg(juce::Image::ARGB, width + 2 * overscan, height + 2 * overscanRows, true, juce::SoftwareImageType());
             juce::Graphics og(overlayImg);
             og.fillAll(juce::Colours::black);
-            og.setOrigin(overscan, 0);
+            og.setOrigin(overscan, overscanRows);
             AudioVisual::draw(og, width, height, params.effects, *context.audio, 1.0f, t, AudioVisual::Layer::overlay,
-                              (float)overscan, (float)overscanBelow);
+                              (float)overscan, (float)overscanRows);
             toLayer(overlayImg, overlayRgb);
             keepHue(overlayRgb);
         }

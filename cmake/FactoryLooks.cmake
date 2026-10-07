@@ -1,0 +1,30 @@
+# Compiles the look files in FactoryLooks/ into the products: writes a source
+# file with each file's text, which Source/PresetManager.cpp reads as factory
+# looks. Adding, removing or editing a file there re-runs this.
+function(lyricvst_generate_factory_looks output)
+    set(source "// Generated from FactoryLooks/ by cmake/FactoryLooks.cmake: do not edit.\n#include <vector>\n\nnamespace FactoryLooks\n{\n")
+    foreach(product LyricVideoMaker AudioPlayground)
+        file(GLOB looks CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/FactoryLooks/${product}/*.xml")
+        list(SORT looks)
+        string(APPEND source "const std::vector<const char*>& files${product}()\n{\n    static const std::vector<const char*> files {\n")
+        foreach(look ${looks})
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${look}")
+            file(READ "${look}" text)
+            string(LENGTH "${text}" length)
+            # In pieces: compilers limit the length of one string literal.
+            set(position 0)
+            string(APPEND source "        // ${look}\n")
+            while(position LESS length)
+                string(SUBSTRING "${text}" ${position} 4000 piece)
+                string(APPEND source "        R\"LOOKFILE(${piece})LOOKFILE\"\n")
+                math(EXPR position "${position} + 4000")
+            endwhile()
+            string(APPEND source "        ,\n")
+        endforeach()
+        string(APPEND source "    };\n    return files;\n}\n\n")
+    endforeach()
+    string(APPEND source "}\n")
+    # Written only when it changed, so an unchanged set of looks rebuilds nothing.
+    file(WRITE "${output}.new" "${source}")
+    execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different "${output}.new" "${output}")
+endfunction()

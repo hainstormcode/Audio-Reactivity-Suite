@@ -36,6 +36,22 @@ void writeOlderBank(const juce::File& file, const juce::XmlElement& root)
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    // Factory looks (those written in the code and the files of FactoryLooks/):
+    // every one has a name of its own.
+    for (const bool audioLabEdition : { false, true })
+    {
+        const auto names = PresetManager::getFactoryPresetNames(audioLabEdition);
+        auto unique = names;
+        unique.removeDuplicates(false);
+        unique.removeEmptyStrings();
+        if (unique.size() != names.size() || names.isEmpty())
+        {
+            std::cerr << "Factory looks must have names of their own: " << names.joinIntoString(", ") << '\n';
+            return 1;
+        }
+        if (juce::SystemStats::getEnvironmentVariable("LIST_FACTORY_LOOKS", {}).isNotEmpty())
+            std::cout << (audioLabEdition ? "Audio Playground: " : "Lyric Video Maker: ") << names.joinIntoString(", ") << '\n';
+    }
     const auto scratch = juce::File::createTempFile("lyricvst-library");
     const auto otherLibrary = juce::File::createTempFile("lyricvst-library-2");
     try
@@ -81,6 +97,35 @@ int main()
         VisualPreset mine = presets.getPresetByName("Soft Minimal");
         mine.name = "Mine"; mine.isFactory = false; mine.look.glow = 0.42f;
         presets.savePreset(mine);
+        // Factory looks cannot be changed from the app: saving under one's
+        // name saves beside it, deleting one does nothing, and a file of the
+        // user's with its name becomes a look of their own.
+        {
+            const auto factory = presets.getPresets().front();
+            require(factory.isFactory, "the library starts with the factory looks");
+            VisualPreset changed = factory;
+            changed.isFactory = false;
+            changed.look.glow = factory.look.glow > 0.5f ? 0.0f : 1.0f;
+            const auto savedAs = presets.savePreset(changed);
+            require(savedAs == factory.name + " (2)", "a look saved with a factory look's name is saved beside it: " + savedAs);
+            require(presets.getPresetByName(factory.name).look == factory.look && presets.getPresets().front().isFactory,
+                    "saving does not change the factory look");
+            require(presets.getPresetByName(savedAs).look.glow == changed.look.glow, "the saved look is the user's");
+            presets.deletePreset(factory.name);
+            require(presets.getPresetByName(factory.name).look == factory.look && presets.isFactoryName(factory.name),
+                    "a factory look cannot be deleted");
+            presets.deletePreset(savedAs);
+            // A file with the factory look's name, put in the user's folder.
+            changed.name = factory.name;
+            const auto folder = PresetManager::getLibraryDirectory().getChildFile("Presets");
+            require(PresetManager::toXml(changed)->writeTo(folder.getChildFile(factory.name + ".xml")), "a file is written");
+            PresetManager reloaded;
+            require(reloaded.getPresetByName(factory.name).look == factory.look, "a user's file never replaces a factory look");
+            require(reloaded.getPresetByName(factory.name + " (2)").look.glow == changed.look.glow
+                        && !folder.getChildFile(factory.name + ".xml").existsAsFile(),
+                    "the user's file with a factory name becomes a look of their own");
+            reloaded.deletePreset(factory.name + " (2)");
+        }
         PresetBlendBank referenceBank;
         referenceBank.slots.resize(2);
         referenceBank.slots[0].look = PresetBlend::fromPreset(mine, 0);

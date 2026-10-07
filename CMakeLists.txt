@@ -138,6 +138,11 @@ set(LYRICVST_SOURCES
     Source/StandaloneApp.cpp
 )
 
+# Factory looks: every look file in FactoryLooks/ (see its README).
+include(cmake/FactoryLooks.cmake)
+lyricvst_generate_factory_looks("${CMAKE_CURRENT_BINARY_DIR}/FactoryLooksData.cpp")
+list(APPEND LYRICVST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/FactoryLooksData.cpp")
+
 # FFmpeg is a separate program (built under the LGPL) and is never linked in:
 # the products run the `ffmpeg` beside them and send it the frames
 # (Source/EncoderProcess.h). LYRICVST_FFMPEG_EXE is the one to ship:

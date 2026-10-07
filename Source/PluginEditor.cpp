@@ -940,7 +940,7 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                 // "my look" would replace "My Look" too.
                 bool exists = false;
                 for (const auto& p : editor->presetManager.getPresets())
-                    if (p.name.equalsIgnoreCase(name)) { exists = true; break; }
+                    if (!p.isFactory && p.name.equalsIgnoreCase(name)) { exists = true; break; } // (Factory looks are never replaced.)
                 if (exists)
                 {
                     confirmationPending = true;
@@ -1085,11 +1085,12 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                 }));
         }
 
-        void performSave(const juce::String& name)
+        void performSave(const juce::String& wanted)
         {
             if (editor == nullptr) return;
             const auto look = editor->processor.getRawLook();
-            editor->presetManager.savePreset(PresetBlend::toPreset(look, name));
+            // (A factory look's name gives "name (2)": those cannot be changed.)
+            const auto name = editor->presetManager.savePreset(PresetBlend::toPreset(look, wanted));
             // The snapshot that was saved takes the look's name, as when a look is applied.
             auto bank = *editor->processor.getBlendBank();
             if (bank.activeSlot >= 0 && bank.activeSlot < (int)bank.slots.size())
@@ -1100,7 +1101,8 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                 slot.look.customFont.reset();
                 editor->processor.setBlendBank(std::move(bank));
             }
-            editor->hoverHelp.showNotice("Saved look \"" + name + "\" to your Looks library");
+            editor->hoverHelp.showNotice(name == wanted ? "Saved look \"" + name + "\" to your Looks library"
+                                                        : "Factory looks cannot be changed: saved as \"" + name + "\" in your Looks library");
         }
 
         void close()

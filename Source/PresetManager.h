@@ -20,8 +20,13 @@ public:
     ~PresetManager();
 
     void loadPresets();
-    void savePreset(const VisualPreset& preset);
+    // Saves one of the user's looks, and says under which name: a factory
+    // look cannot be changed, so a look saved with a factory look's name is
+    // saved beside it as "name (2)".
+    juce::String savePreset(const VisualPreset& preset);
+    // Deletes one of the user's looks (never a factory look).
     void deletePreset(const juce::String& name);
+    bool isFactoryName(const juce::String& name) const;
 
     const std::vector<VisualPreset>& getPresets() const { return presets; }
     int getFactoryPresetCount() const;
@@ -47,6 +52,7 @@ public:
     juce::File getPresetFile(const juce::String& name);
 
 private:
+    juce::String nameForUserLook(const juce::String& name) const;
     std::vector<VisualPreset> presets;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PresetManager)

@@ -19,21 +19,56 @@ void PresetManager::loadPresets()
     for (auto& p : presets)
         p.isFactory = true;
 
-    // Load user presets from disk
+    // Load user presets from disk. A factory look's name is its own: a file
+    // of the user's with that name (saved before the look was a factory one)
+    // is their look still, under a name of its own from now on.
     auto dir = getPresetDirectory();
     if (dir.isDirectory())
     {
         for (auto& file : dir.findChildFiles(juce::File::findFiles, false, "*.xml"))
         {
             auto xml = juce::XmlDocument::parse(file);
-            if (xml != nullptr && xml->hasTagName("VisualPreset"))
-                presets.push_back(fromXml(*xml));
+            if (xml == nullptr || !xml->hasTagName("VisualPreset")) continue;
+            auto preset = fromXml(*xml);
+            if (isFactoryName(preset.name))
+            {
+                preset.name = nameForUserLook(preset.name);
+                if (toXml(preset)->writeTo(dir.getChildFile(preset.name + ".xml")))
+                    file.deleteFile();
+            }
+            presets.push_back(preset);
         }
     }
 }
 
-void PresetManager::savePreset(const VisualPreset& preset)
+bool PresetManager::isFactoryName(const juce::String& name) const
 {
+    for (const auto& p : presets)
+        if (p.isFactory && p.name.equalsIgnoreCase(name)) return true;
+    return false;
+}
+
+// `name`, or "name (2)", "name (3)"... : the first that is neither a factory
+// look's nor one of the user's.
+juce::String PresetManager::nameForUserLook(const juce::String& name) const
+{
+    const auto dir = getPresetDirectory();
+    for (int number = 2;; ++number)
+    {
+        const auto candidate = name + " (" + juce::String(number) + ")";
+        if (!isFactoryName(candidate) && !dir.getChildFile(candidate + ".xml").existsAsFile()) return candidate;
+    }
+}
+
+juce::String PresetManager::savePreset(const VisualPreset& look)
+{
+    // Factory looks cannot be saved over: the look is saved beside it, under
+    // a name of its own.
+    auto preset = look;
+    preset.isFactory = false;
+    if (isFactoryName(preset.name))
+        preset.name = nameForUserLook(preset.name);
+
     auto dir = getPresetDirectory();
     dir.createDirectory();
 
@@ -46,7 +81,7 @@ void PresetManager::savePreset(const VisualPreset& preset)
     bool found = false;
     for (auto& p : presets)
     {
-        if (p.name == preset.name || (!p.isFactory && p.name.equalsIgnoreCase(preset.name)))
+        if (!p.isFactory && p.name.equalsIgnoreCase(preset.name))
         {
             p = preset;
             found = true;
@@ -55,17 +90,20 @@ void PresetManager::savePreset(const VisualPreset& preset)
     }
     if (!found)
         presets.push_back(preset);
+    return preset.name;
 }
 
 void PresetManager::deletePreset(const juce::String& name)
 {
+    // Only the user's looks: a factory look is never deleted.
+    if (isFactoryName(name)) return;
     auto file = getPresetFile(name);
     if (file.existsAsFile())
         file.deleteFile();
 
     presets.erase(
         std::remove_if(presets.begin(), presets.end(),
-                        [&name](const VisualPreset& p) { return p.name == name; }),
+                        [&name](const VisualPreset& p) { return !p.isFactory && p.name == name; }),
         presets.end());
 }
 
@@ -386,15 +424,47 @@ std::vector<VisualPreset> lyricBuiltInPresets()
 }
 }
 
+// The look files of FactoryLooks/, compiled in (cmake/FactoryLooks.cmake).
+namespace FactoryLooks
+{
+const std::vector<const char*>& filesLyricVideoMaker();
+const std::vector<const char*>& filesAudioPlayground();
+}
+
+namespace
+{
+// A product's factory looks: the ones written above, then every look file in
+// its FactoryLooks/ folder. A file named like an earlier look replaces it.
+std::vector<VisualPreset> factoryLooks(bool audioLabEdition)
+{
+    auto looks = audioLabEdition ? audioLabBuiltInPresets() : lyricBuiltInPresets();
+    for (const auto* text : audioLabEdition ? FactoryLooks::filesAudioPlayground() : FactoryLooks::filesLyricVideoMaker())
+    {
+        const auto xml = juce::XmlDocument::parse(juce::String::fromUTF8(text));
+        if (xml == nullptr || !xml->hasTagName("VisualPreset"))
+        {
+            jassertfalse; // A file in FactoryLooks/ is not a look.
+            continue;
+        }
+        auto look = PresetManager::fromXml(*xml);
+        if (look.name.isEmpty()) continue;
+        const auto same = std::find_if(looks.begin(), looks.end(), [&](const VisualPreset& p) { return p.name == look.name; });
+        if (same != looks.end()) *same = look;
+        else looks.push_back(look);
+    }
+    return looks;
+}
+}
+
 std::vector<VisualPreset> PresetManager::getBuiltInPresets()
 {
-    return Edition::audioLab ? audioLabBuiltInPresets() : lyricBuiltInPresets();
+    return factoryLooks(Edition::audioLab);
 }
 
 juce::StringArray PresetManager::getFactoryPresetNames(bool audioLabEdition)
 {
     juce::StringArray names;
-    for (const auto& preset : audioLabEdition ? audioLabBuiltInPresets() : lyricBuiltInPresets())
+    for (const auto& preset : factoryLooks(audioLabEdition))
         names.add(preset.name);
     return names;
 }

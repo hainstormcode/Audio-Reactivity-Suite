@@ -80,14 +80,31 @@ inline void hwCrtWarp(float u, float v, float amount, float& outU, float& outV)
 struct FloatRgb {
     std::vector<float> r, g, b;
     int w = 0, h = 0;
+    // Overscan: a layer may be wider than the frame, with more of the picture
+    // on both sides, and taller, with more below, for the tube's curvature,
+    // which looks beyond the frame's edges. The frame's u in 0..1 is then
+    // u0 .. u0 + uScale of the layer, and its v in 0..1 is 0 .. vScale.
+    // Without it (1), looking beyond an edge repeats the edge.
+    float u0 = 0.0f, uScale = 1.0f, vScale = 1.0f;
 
     void resize(int width, int height) { w = width; h = height; r.resize(w * h, 0.0f); g.resize(w * h, 0.0f); b.resize(w * h, 0.0f); }
+    // The layer has `pad` more columns than the frame on each side, and
+    // `below` more rows under it.
+    void setOverscan(int pad, int below = 0)
+    {
+        const bool padded = pad > 0 && w > 2 * pad + 1;
+        u0 = padded ? (float)pad / (float)(w - 1) : 0.0f;
+        uScale = padded ? (float)(w - 2 * pad - 1) / (float)(w - 1) : 1.0f;
+        vScale = below > 0 && h > below + 1 ? (float)(h - below - 1) / (float)(h - 1) : 1.0f;
+    }
+    void setOverscanOf(const FloatRgb& other) { u0 = other.u0; uScale = other.uScale; vScale = other.vScale; }
 
     // Clamped bilinear footprint, shared by every channel lookup.
     struct Tap
     {
         int i00 = 0, i10 = 0, i01 = 0, i11 = 0;
         float fx = 0.0f, fy = 0.0f;
+        float gain = 1.0f; // Below 1 where an overscanned layer runs out.
         bool valid = false;
     };
 
@@ -95,6 +112,22 @@ struct FloatRgb {
     {
         Tap tap;
         if (w <= 0 || h <= 0 || r.empty()) return tap;
+        if (uScale != 1.0f)
+        {
+            // Past the extra columns there is nothing: the layer fades out
+            // over the last quarter of them, instead of its last column
+            // being drawn out sideways.
+            u = u0 + u * uScale;
+            tap.gain = std::clamp(std::min(u, 1.0f - u) / (u0 * 0.25f), 0.0f, 1.0f);
+            if (tap.gain <= 0.0f) return tap;
+        }
+        if (vScale != 1.0f)
+        {
+            // The same under the extra rows.
+            v *= vScale;
+            tap.gain *= std::clamp((1.0f - v) / ((1.0f - vScale) * 0.25f), 0.0f, 1.0f);
+            if (tap.gain <= 0.0f) return tap;
+        }
         u = std::clamp(u, 0.0f, 1.0f);
         v = std::clamp(v, 0.0f, 1.0f);
         float px = u * (float)(w - 1);
@@ -114,7 +147,7 @@ struct FloatRgb {
         if (!tap.valid) return 0.0f;
         const float x0 = c[tap.i00] + (c[tap.i10] - c[tap.i00]) * tap.fx;
         const float x1 = c[tap.i01] + (c[tap.i11] - c[tap.i01]) * tap.fx;
-        return x0 + (x1 - x0) * tap.fy;
+        return (x0 + (x1 - x0) * tap.fy) * tap.gain;
     }
 
     void sampleBilinear(float u, float v, float& outR, float& outG, float& outB) const
@@ -128,9 +161,10 @@ struct FloatRgb {
 };
 
 // Coloured artwork keeps its hue in any palette (see MaterialPalette::dyeFor).
-inline void keepArtworkHue(FloatRgb& layer, const MaterialPalette& palette)
+// (Pixels `first` up to `end`: each is on its own, so rows can share threads.)
+inline void keepArtworkHue(FloatRgb& layer, const MaterialPalette& palette, size_t first, size_t end)
 {
-    for (size_t i = 0; i < layer.r.size(); ++i)
+    for (size_t i = first; i < end; ++i)
     {
         if (layer.r[i] == layer.g[i] && layer.g[i] == layer.b[i]) continue; // Neutral: unchanged.
         const auto mapped = palette.coverageFor({ layer.r[i], layer.g[i], layer.b[i] });
@@ -138,10 +172,17 @@ inline void keepArtworkHue(FloatRgb& layer, const MaterialPalette& palette)
     }
 }
 
-inline void textImageToFloatRgb(const juce::Image& img, FloatRgb& out)
+// The image as a layer, with `pad` empty columns added on each side and
+// `below` empty rows under it (see FloatRgb's overscan; the caller says what
+// they are).
+inline void textImageToFloatRgb(const juce::Image& img, FloatRgb& out, int pad = 0, int below = 0)
 {
-    int w = img.getWidth(), h = img.getHeight();
-    out.resize(w, h);
+    const int w = img.getWidth(), h = img.getHeight(), ow = w + 2 * pad;
+    out.w = ow;
+    out.h = h + below;
+    out.setOverscan(0);
+    for (auto* channel : { &out.r, &out.g, &out.b })
+        channel->assign((size_t)ow * (size_t)out.h, 0.0f);
     // One bitmap lock and direct rows, instead of a lock per getPixelAt call.
     const juce::Image::BitmapData pixels(img, juce::Image::BitmapData::readOnly);
     jassert(pixels.pixelFormat == juce::Image::ARGB);
@@ -150,8 +191,10 @@ inline void textImageToFloatRgb(const juce::Image& img, FloatRgb& out)
         const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
         for (int x = 0; x < w; ++x)
         {
+            // Most of a light layer is dark: nothing to convert there.
+            if (row[x].getRed() == 0 && row[x].getGreen() == 0 && row[x].getBlue() == 0) continue;
             const auto c = row[x].getUnpremultiplied(); // As Colour/getPixelAt reports it.
-            int i = y * w + x;
+            int i = y * ow + x + pad;
             out.r[i] = (float)c.getRed() / 255.0f;
             out.g[i] = (float)c.getGreen() / 255.0f;
             out.b[i] = (float)c.getBlue() / 255.0f;
@@ -168,6 +211,7 @@ inline void downsampleBox(const FloatRgb& src, FloatRgb& dst, int factor)
     int dw = (src.w + factor - 1) / factor;
     int dh = (src.h + factor - 1) / factor;
     dst.resize(dw, dh);
+    dst.setOverscanOf(src);
     for (int y = 0; y < dh; ++y)
         for (int x = 0; x < dw; ++x)
         {
@@ -325,11 +369,13 @@ inline int blurHalfTaps(float reach, int size)
 }
 
 // Separable blur with `weight(x)` over x in [-1, 1] (the kernel's reach).
-// `reachX`/`reachY` are the kernel half-widths in normalized UV.
+// `frameReachX`/`frameReachY` are the kernel half-widths in the frame's
+// normalized UV (an overscanned layer is larger than the frame: see FloatRgb).
 template <typename Weight>
-void separableBlur(const FloatRgb& src, FloatRgb& dst, float reachX, float reachY,
+void separableBlur(const FloatRgb& src, FloatRgb& dst, float frameReachX, float frameReachY,
                           const Weight& weight, int numThreads)
 {
+    const float reachX = frameReachX * src.uScale, reachY = frameReachY * src.vScale;
     // A very soft blur loses nothing on a smaller copy; callers sample the
     // result in UV, so it may come back smaller than the source.
     const int factor = (int)std::floor(juce::jmax(std::abs(reachX) * (float)src.w,
@@ -338,11 +384,12 @@ void separableBlur(const FloatRgb& src, FloatRgb& dst, float reachX, float reach
     {
         FloatRgb small;
         downsampleBox(src, small, factor);
-        separableBlur(small, dst, reachX, reachY, weight, numThreads);
+        separableBlur(small, dst, frameReachX, frameReachY, weight, numThreads);
         return;
     }
     const int sw = src.w, sh = src.h;
     dst.resize(sw, sh);
+    dst.setOverscanOf(src);
     if (sw <= 0 || sh <= 0) return;
 
     struct Tap { int i0, i1; float f, w; };

@@ -8,6 +8,7 @@
 #include "../Source/LookModifiers.h"
 #include "../Source/LookAdvice.h"
 #include "../Source/RenderCost.h"
+#include "../Source/RenderKit.h"
 #include "../Source/PaletteTools.h"
 #include "../Source/FrameFormats.h"
 #include "../Source/AudioVisual.h"
@@ -841,6 +842,147 @@ void checkPreviewFrameRate()
     preview.removeFromDesktop();
 }
 
+// Curvature looks beyond the frame's edges (at 100% the frame fills only the
+// middle two thirds of the screen): what it finds there must be more of the
+// picture, not the edge column smeared sideways.
+void checkCurvatureOverscan(const juce::String& galleryDirectory)
+{
+    // Several seconds of music-like audio: bursts of a chord, so the skyline
+    // has towers and the aurora has light.
+    AudioVisualFeed feed;
+    feed.prepare(48000.0);
+    std::vector<float> music(48000 * 24);
+    for (size_t i = 0; i < music.size(); ++i)
+    {
+        const double time = (double)i / 48000.0;
+        const double beat = std::fmod(time, 0.5) < 0.3 ? 1.0 : 0.25;
+        music[i] = (float)(beat * (0.25 * std::sin(2.0 * juce::MathConstants<double>::pi * 110.0 * time)
+                                   + 0.15 * std::sin(2.0 * juce::MathConstants<double>::pi * 880.0 * time)
+                                   + 0.1 * std::sin(2.0 * juce::MathConstants<double>::pi * 3520.0 * time))
+                           * (0.6 + 0.4 * std::sin(time * 0.9)));
+    }
+    feed.process(music.data(), music.data(), (int)music.size());
+    LyricRenderContext context;
+    context.audio = feed.snapshot();
+
+    // A night city: skyline and aurora (both span the frame's width) behind
+    // the lyric, at full curvature.
+    auto look = cleanParams();
+    look.warp = 1.0f;
+    look.glow = 0.3f;
+    look.textSize = 60.0f;
+    look.effects.skAmount = 1.0f;
+    look.effects.skHeight = 0.8f;
+    look.effects.skSeconds = 20.0f;
+    look.effects.auAmount = 0.8f;
+    look.effects.auHeight = 1.0f;
+    look.effects.auGlow = 1.0f;
+    juce::Image image(juce::Image::ARGB, 960, 540, true);
+    {
+        juce::Graphics g(image);
+        FrameRenderer::render(g, 960, 540, 3.0, "im finding trash and\nmy pride on this\nfloor", look, 0.5f, 0.4f, 0.3f, 1.0f, 4, false, context);
+    }
+    if (galleryDirectory.isNotEmpty())
+    {
+        const auto file = juce::File(galleryDirectory).getChildFile("curvature-night-city.png");
+        file.deleteFile();
+        juce::FileOutputStream out(file);
+        juce::PNGImageFormat().writeImageToStream(image, out);
+        // What the wider layers cost, at Full HD.
+        for (const float warp : { 0.0f, 1.0f })
+        {
+            look.warp = warp;
+            double best = 1.0e9;
+            for (int run = 0; run < 3; ++run)
+            {
+                juce::Image frame(juce::Image::ARGB, 1920, 1080, true);
+                juce::Graphics g(frame);
+                const double start = juce::Time::getMillisecondCounterHiRes();
+                FrameRenderer::render(g, 1920, 1080, 3.0, "curvature", look, 0.5f, 0.4f, 0.3f, 1.0f, 0, false, context);
+                best = juce::jmin(best, juce::Time::getMillisecondCounterHiRes() - start);
+            }
+            std::cout << "Curvature " << warp << ": " << best << " ms a Full HD frame";
+            {
+                RenderCost cost;
+                RenderCost::sink() = &cost;
+                juce::Image frame(juce::Image::ARGB, 1920, 1080, true);
+                juce::Graphics g(frame);
+                FrameRenderer::render(g, 1920, 1080, 3.0, "curvature", look, 0.5f, 0.4f, 0.3f, 1.0f, 0, false, context);
+                RenderCost::sink() = nullptr;
+                for (int i = 0; i < RenderCost::partCount; ++i)
+                    std::cout << "  " << RenderCost::partName(i) << " " << cost.ms[(size_t)i];
+            }
+            std::cout << '\n';
+        }
+    }
+
+    // A layer with extra columns gives the same picture inside the frame, the
+    // extra picture just outside it, and nothing (not its last column) beyond.
+    {
+        RenderKit::FloatRgb plain, wide;
+        plain.resize(8, 2);
+        wide.resize(16, 2);
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 16; ++x)
+            {
+                if (x < 8) plain.r[(size_t)(y * 8 + x)] = (float)(x + 10);
+                wide.r[(size_t)(y * 16 + x)] = (float)(x - 4 + 10);
+            }
+        wide.setOverscan(4);
+        float a = 0.0f, b = 0.0f;
+        for (const float u : { 0.0f, 0.3f, 0.77f, 1.0f })
+        {
+            plain.sampleBilinearR(u, 0.5f, a);
+            wide.sampleBilinearR(u, 0.5f, b);
+            require(std::abs(a - b) < 1.0e-3f, "an overscanned layer shows the same picture inside the frame");
+        }
+        wide.sampleBilinearR(-0.3f, 0.5f, b);
+        require(std::abs(b - (10.0f - 0.3f * 7.0f)) < 1.0e-3f, "an overscanned layer has more picture past the frame's edge");
+        plain.sampleBilinearR(-2.0f, 0.5f, a);
+        wide.sampleBilinearR(-2.0f, 0.5f, b);
+        require(std::abs(a - 10.0f) < 1.0e-3f && b == 0.0f, "past its extra columns an overscanned layer is empty, not smeared");
+    }
+
+    // The skyline and the aurora carry on past the frame's left and right
+    // edges when asked to, and the skyline's towers under its bottom edge,
+    // with their windows (not as the bottom row repeated: plain stripes).
+    const auto litBeyond = [&](float overscan, float below)
+    {
+        constexpr int width = 320, height = 180, pad = 120;
+        juce::Image canvas(juce::Image::ARGB, width + pad * 2, height + pad, true);
+        {
+            juce::Graphics g(canvas);
+            g.fillAll(juce::Colours::black);
+            g.setOrigin(pad, 0);
+            AudioVisual::draw(g, width, height, look.effects, *context.audio, 1.0f, 3.0, AudioVisual::Layer::all, overscan, below);
+        }
+        std::array<int, 4> lit {}; // Left of the frame, right of it, under it, and rows under it that are not plain.
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < pad; ++x)
+            {
+                lit[0] += canvas.getPixelAt(x, y).getBrightness() > 0.03f;
+                lit[1] += canvas.getPixelAt(width + pad + x, y).getBrightness() > 0.03f;
+            }
+        for (int y = height + 8; y < height + pad - 8; ++y)
+        {
+            bool differs = false;
+            for (int x = pad; x < pad + width; ++x)
+            {
+                lit[2] += canvas.getPixelAt(x, y).getBrightness() > 0.03f;
+                differs = differs || canvas.getPixelAt(x, y) != canvas.getPixelAt(x, y + 1);
+            }
+            lit[3] += differs;
+        }
+        return lit;
+    };
+    const auto none = litBeyond(0.0f, 0.0f), extended = litBeyond(120.0f, 120.0f);
+    require(extended[0] > 2000 && extended[1] > 2000,
+            "with overscan the skyline and aurora carry on past both edges: " + std::to_string(extended[0]) + ", " + std::to_string(extended[1]));
+    require(none[2] == 0 && extended[2] > 2000 && extended[3] > 20,
+            "with overscan the towers go on under the frame, with their windows: " + std::to_string(extended[2]) + " lit, "
+                + std::to_string(extended[3]) + " rows with detail");
+}
+
 void checkGradeAndLut()
 {
     // An inverting 2-point .cube, with comments and a title.
@@ -1532,6 +1674,25 @@ void checkLetterEffects()
         require(counts[2] < counts[0] && counts[2] > 0, "petals fall one by one, not all at once");
         require(counts[4] == 0, "no petals are left near the end of the blend");
     }
+    // Swipe, tear and CRT show each look as it is: Living Letters on one side
+    // shrink away over the transition there too (they were cut off in full).
+    {
+        const auto vines = [&](const LookParams& look) { return differentPixels(frame(look, 3.0), frame(base, 3.0)); };
+        std::vector<int> sizes;
+        for (const float t : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+        {
+            auto leaving = living, entering = base;
+            PresetBlend::fadeLivingLetters(leaving, entering, t);
+            require(entering == base, "the look without Living Letters is left as it is");
+            sizes.push_back(vines(leaving));
+        }
+        require(sizes[0] == vines(living) && sizes[4] == 0, "Living Letters are whole before a transition and gone after it");
+        for (size_t k = 1; k < sizes.size(); ++k)
+            require(sizes[k] < sizes[k - 1], "Living Letters shrink through a swipe, tear or CRT transition");
+        auto first = base, second = living;
+        PresetBlend::fadeLivingLetters(first, second, 0.5f);
+        require(first == base && vines(second) > 0 && vines(second) < vines(living), "entering, they grow in with the transition");
+    }
     // The vines tremble with the bass.
     auto still = living; still.effects.livTremble = 0.0f;
     require(differentPixels(frame(still, 3.0, 0.0, 0.0f), frame(living, 3.0, 0.0, 0.0f)) == 0,
@@ -2108,6 +2269,7 @@ int main(int argc, char* argv[])
     checkPaletteToolsAndFormats();
     checkAutoWrapKeepsShortLines();
     checkPreviewFrameRate();
+    checkCurvatureOverscan(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkWatercolor(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();

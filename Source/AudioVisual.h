@@ -87,9 +87,14 @@ bool active(const CreativeEffects& e, Layer layer = Layer::all);
 // visualizers show there without the DAW playing. Built once.
 std::shared_ptr<const AudioVisualFrame> demoFrame();
 // Draws the visualizations into the lyric light layer (behind the text).
-// `time` animates the hologram shimmer (seconds, deterministic).
+// `time` animates the hologram shimmer (seconds, deterministic). With
+// `overscan`, the art that spans the frame's width (waveform band, skyline,
+// aurora, spectrum) carries on that many pixels past its left and right edges,
+// and with `below` what stands on its bottom edge (skyline, spectrum) carries
+// on that many pixels under it, for the tube's curvature to look into.
 void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,
-          const AudioVisualFrame& frame, float alpha, double time = 0.0, Layer layer = Layer::all);
+          const AudioVisualFrame& frame, float alpha, double time = 0.0, Layer layer = Layer::all,
+          float overscan = 0.0f, float below = 0.0f);
 
 // Spectrum in dB (0 dB = a full-scale sine) at `points` log-spaced
 // frequencies from 20 Hz to 20 kHz, averaged over recent windows by

@@ -141,6 +141,23 @@ inline LookParams interpolate(const LookParams& a, const LookParams& b, float t)
     return result;
 }
 
+// Swipe, tear and CRT show the two looks as they are, side by side or cut
+// from one to the other, so Living Letters on one side only were there in
+// full until the cut and gone after it. As in a blend, they shrink away over
+// the transition (or grow in, entering): `t` is how far it has got.
+inline void fadeLivingLetters(LookParams& first, LookParams& second, float t)
+{
+    auto from = first, to = second;
+    applyBypass(from);
+    applyBypass(to);
+    const bool leaving = from.effects.livAmount > 0.0f;
+    if (leaving == (to.effects.livAmount > 0.0f)) return;
+    auto& look = leaving ? first : second;
+    const float left = juce::jlimit(0.0f, 1.0f, leaving ? 1.0f - t : t);
+    look.effects.livAmount *= left;
+    look.effects.livFade = left;
+}
+
 struct Segment
 {
     LookParams first, second;

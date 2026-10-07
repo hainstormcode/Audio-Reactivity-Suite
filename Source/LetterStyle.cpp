@@ -473,7 +473,10 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
     // It opens (grows and fans out) as `open` goes 0 -> 1.
     const auto drawFlower = [&](juce::Point<float> base, float heading, int seed, float open)
     {
-        const float r = letterHeight * 0.034f * e.livFlowerSize * (0.75f + 0.5f * hash(seed, 310)) * open;
+        // (Blending out of Living Letters, the flower also shrinks as its
+        // petals fall: see `fade` below.)
+        const float r = letterHeight * 0.034f * e.livFlowerSize * (0.75f + 0.5f * hash(seed, 310)) * open
+                      * (0.4f + 0.6f * juce::jlimit(0.0f, 1.0f, e.livFade));
         if (r < 0.3f) return;
         // Any colour but the vines' green: blue, purple, pink, red, orange, yellow.
         const float hue = std::fmod(0.55f + 0.6f * hash(seed, 320), 1.0f), saturation = 0.45f + 0.35f * hash(seed, 330);
@@ -550,10 +553,12 @@ void drawGrowth(juce::Graphics& g, const std::vector<LetterShape>& shapes, float
             g.setColour(vineColour);
             g.drawLine({ tip + shiver, next + offset }, width);
             shiver = offset;
-            if (part >= 1.0f && (k % 2 == 1) && hash(seed, 40 + k) < e.livLeaves)
+            if ((k % 2 == 1) && hash(seed, 40 + k) < e.livLeaves)
             {
+                // A leaf grows with its stretch of the tendril (and shrinks
+                // with it when the tendril draws back): it never pops.
                 const float side = hash(seed, 60 + k) < 0.5f ? -1.0f : 1.0f;
-                const float size = letterHeight * 0.035f * (0.6f + hash(seed, 80 + k));
+                const float size = letterHeight * 0.035f * (0.6f + hash(seed, 80 + k)) * part;
                 juce::Path leaf;
                 leaf.addEllipse(-size, -size * 0.4f, size * 2.0f, size * 0.8f);
                 leaf.applyTransform(juce::AffineTransform::rotation(heading + side * 0.9f)

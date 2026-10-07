@@ -320,6 +320,16 @@ juce::Colour tint(float hue, float amount, float alpha)
         .withAlpha(juce::jlimit(0.0f, 1.0f, alpha));
 }
 
+// Past either end of a row of `count` things (bars, towers, spectrum points)
+// the row carries on as its mirror image, so it continues without a seam.
+int reflected(int index, int count)
+{
+    if (count < 2) return 0;
+    const int period = 2 * (count - 1);
+    index = ((index % period) + period) % period;
+    return index < count ? index : period - index;
+}
+
 void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
 {
     constexpr int points = 512;
@@ -376,7 +386,8 @@ void drawScope(juce::Graphics& g, float w, float h, const CreativeEffects& e, co
     }
 }
 
-void drawWaveform(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
+void drawWaveform(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
+                  float overscan)
 {
     const int wanted = juce::jlimit(10, (int)f.columns.size(), juce::roundToInt(e.wfSeconds * 100.0f));
     if ((int)f.columns.size() < 2) return;
@@ -388,9 +399,14 @@ void drawWaveform(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     const float ringLength = juce::jmin(w, h) * 0.3f * e.wfHeight;
     const bool mirror = e.wfMirror >= 0.5f;
     const float barWidth = juce::jmax(1.0f, w / (float)wanted * 0.9f);
-    for (int i = 0; i < wanted; ++i)
+    // The band continues past the frame's edges (not the ring, which is whole).
+    const int extra = e.wfRing < 0.999f ? (int)std::ceil(overscan / w * (float)(wanted - 1)) : 0;
+    for (int i = -extra; i < wanted + extra; ++i)
     {
-        const auto& column = f.columns[(size_t)(first + i)];
+        // Left of the frame is the sound before it, if there was any; the
+        // rest carries on as the band's mirror image.
+        const bool beyond = i < 0 || i >= wanted;
+        const auto& column = f.columns[(size_t)(i < 0 && first + i >= 0 ? first + i : first + reflected(i, wanted))];
         const float level = juce::jlimit(0.0f, 1.0f, column.peak * 1.2f);
         const float t = (float)i / (float)(wanted - 1);
         // Band bar and ring spoke; Ring morphs one into the other.
@@ -403,7 +419,8 @@ void drawWaveform(juce::Graphics& g, float w, float h, const CreativeEffects& e,
         const auto p0 = a0 + (b0 - a0) * e.wfRing, p1 = a1 + (b1 - a1) * e.wfRing;
         const float top = juce::jmax(column.low, juce::jmax(column.mid, column.high), 1.0e-6f);
         const auto coded = juce::Colour::fromFloatRGBA(column.low / top, column.mid / top, column.high / top, 1.0f);
-        g.setColour(juce::Colours::white.interpolatedWith(coded, e.wfColour).withAlpha(juce::jlimit(0.0f, 1.0f, alpha * e.wfAmount)));
+        g.setColour(juce::Colours::white.interpolatedWith(coded, e.wfColour)
+                        .withAlpha(juce::jlimit(0.0f, 1.0f, alpha * e.wfAmount * (beyond ? 1.0f - e.wfRing : 1.0f))));
         g.drawLine({ p0, p1 }, barWidth);
     }
 }
@@ -704,7 +721,7 @@ std::array<float, 3> bandLevels(const AudioVisualFrame& f)
 }
 
 void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
-                 double time)
+                 double time, float overscan, float below)
 {
     // A night skyline in the style of a stylised city screensaver: dark,
     // softly graded towers against a horizon glow, a dimmer row behind,
@@ -735,7 +752,7 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
         juce::ColourGradient sky(shade(0.55f, 0.9f, a * (0.22f + 0.18f * moment)), 0.0f, baseline,
                                  shade(0.55f, 0.9f, 0.0f), 0.0f, top, false);
         g.setGradientFill(sky);
-        g.fillRect(0.0f, top, w, baseline - top);
+        g.fillRect(-overscan, top, w + overscan * 2.0f, baseline - top + below);
     }
 
     // Back row: a slower, dimmer silhouette (parallax), breathing a little
@@ -744,22 +761,26 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
         const float shortLevel = loudnessLevel(f.shortTerm, e.luTarget);
         const float backWidth = buildingWidth * 1.35f;
         const float travelled = ((float)newest + scroll) * buildingWidth * 0.4f;
-        const int first = (int)std::floor(travelled / backWidth);
-        for (int k = 0; k <= (int)(w / backWidth) + 1; ++k)
+        const int first = (int)std::floor((travelled - overscan) / backWidth);
+        for (int k = 0; k <= (int)((w + overscan * 2.0f) / backWidth) + 1; ++k)
         {
             const int index = first + k;
             const float x = (float)index * backWidth - travelled;
             const float height = maxHeight * (0.35f + 0.55f * MaterialMath::hash(index, 211)) * (0.75f + 0.25f * shortLevel);
             const float inset = backWidth * 0.08f * MaterialMath::hash(index, 223);
-            const juce::Rectangle<float> body(x + inset, baseline - height, backWidth - inset * 2.0f, height);
+            const juce::Rectangle<float> body(x + inset, baseline - height, backWidth - inset * 2.0f, height + below);
             juce::ColourGradient fill(shade(0.45f, 0.26f, a * 0.9f), 0.0f, body.getY(), shade(0.5f, 0.14f, a * 0.9f), 0.0f, baseline, false);
             g.setGradientFill(fill);
             g.fillRect(body);
         }
     }
 
-    // Front row: one tower per half second of loudness.
-    for (int k = 0; k <= buildings; ++k)
+    // Front row: one tower per half second of loudness. Past the frame's
+    // left edge stand the towers of the loudness before that; its right edge
+    // is now, so nothing is built past it yet (the back row and the glow
+    // carry on there).
+    const int extra = (int)std::ceil(overscan / buildingWidth);
+    for (int k = 0; k <= buildings + extra; ++k)
     {
         const int building = newest - k;
         const int endBlock = building * blocksPerBuilding - 1 - (f.historyEnd - count);
@@ -770,8 +791,9 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
         if (level <= 0.01f) continue;
         const float right = w - ((float)k - 1.0f + scroll) * buildingWidth;
         const float gap = juce::jmax(1.0f, buildingWidth * 0.06f);
+        // (The tower goes on under the frame's bottom edge, with its windows.)
         const juce::Rectangle<float> body(right - buildingWidth + gap * 0.5f, baseline - level * maxHeight,
-                                          buildingWidth - gap, level * maxHeight);
+                                          buildingWidth - gap, level * maxHeight + below);
         const float kind = MaterialMath::hash(building, 7);
         // The tower, darkest at street level, with a faint rim of light on top.
         juce::ColourGradient fill(shade(0.5f, 0.2f, a), 0.0f, body.getY(), shade(0.55f, 0.07f, a), 0.0f, baseline, false);
@@ -779,10 +801,11 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
         g.fillRect(body);
         // Setback: a narrower crown on some towers.
         float roofY = body.getY();
-        if (kind < 0.35f && body.getHeight() > maxHeight * 0.3f)
+        const float towerHeight = level * maxHeight; // Above the street.
+        if (kind < 0.35f && towerHeight > maxHeight * 0.3f)
         {
-            const auto crown = juce::Rectangle<float>(body.getX() + body.getWidth() * 0.2f, body.getY() - body.getHeight() * 0.12f,
-                                                      body.getWidth() * 0.6f, body.getHeight() * 0.12f);
+            const auto crown = juce::Rectangle<float>(body.getX() + body.getWidth() * 0.2f, body.getY() - towerHeight * 0.12f,
+                                                      body.getWidth() * 0.6f, towerHeight * 0.12f);
             g.setGradientFill(juce::ColourGradient(shade(0.5f, 0.23f, a), 0.0f, crown.getY(), shade(0.5f, 0.2f, a), 0.0f, crown.getBottom(), false));
             g.fillRect(crown);
             roofY = crown.getY();
@@ -863,7 +886,7 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
 }
 
 void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
-                double time)
+                double time, float overscan)
 {
     const float a = alpha * e.auAmount;
     const float level = loudnessLevel(f.shortTerm, e.luTarget);
@@ -884,8 +907,11 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
     {
         const auto tone = hued(colour.getHue() * 360.0f + (float)(c - 1) * 16.0f, 1.0f, 0.7f);
         const float offset = (float)c * 1.7f;
-        for (float x = 0.0f; x < w; x += strip)
+        // The curtains carry on past the frame, in rays twice as wide there
+        // (the tube's curvature shows that part smaller).
+        for (float x = -overscan, step = strip; x < w + overscan; x += step)
         {
+            step = x < 0.0f || x >= w ? strip * 2.0f : strip;
             const float u = x / w;
             const float fold = 0.5f + 0.5f * std::sin(u * (4.0f + c * 1.5f) + t * 0.22f * (1.0f + c * 0.3f) + offset);
             const float ripple = 0.5f + 0.5f * std::sin(u * 38.0f * (0.6f + e.auShimmer) + t * speed * 3.0f + offset * 2.0f);
@@ -900,7 +926,7 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
             juce::ColourGradient curtain(tone.withAlpha(0.0f), x, top, tone.withAlpha(0.0f), x, bottom, false);
             curtain.addColour(0.85, tone.withAlpha(juce::jlimit(0.0f, 1.0f, brightness)));
             g.setGradientFill(curtain);
-            g.fillRect(x, top, strip, length);
+            g.fillRect(x, top, step, length);
         }
     }
     if (e.auGlow > 0.0f && pulse > 0.01f)
@@ -911,11 +937,12 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
         juce::ColourGradient band(colour.withAlpha(0.0f), 0.0f, edge - reach * 0.6f, colour.withAlpha(0.0f), 0.0f, edge + reach * 0.25f, false);
         band.addColour(0.7, colour.withAlpha(glowAlpha));
         g.setGradientFill(band);
-        g.fillRect(0.0f, edge - reach * 0.6f, w, reach * 0.85f);
+        g.fillRect(-overscan, edge - reach * 0.6f, w + overscan * 2.0f, reach * 0.85f);
     }
 }
 
-void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha)
+void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
+                  float overscan, float below)
 {
     const float a = alpha * e.spAmount;
     const int points = juce::jlimit(96, 400, (int)(w / 3.0f));
@@ -924,15 +951,18 @@ void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e,
     const float baseline = h; // always on the frame's bottom edge
     const float height = h * 0.8f * e.spHeight;
     juce::Path line, area;
-    for (int i = 0; i < points; ++i)
+    // Past the frame's edges the curve carries on as its mirror image.
+    const int extra = (int)std::ceil(overscan / w * (float)(points - 1));
+    float x = 0.0f;
+    for (int i = -extra; i < points + extra; ++i)
     {
-        const float x = w * (float)i / (float)(points - 1);
-        const float y = baseline - juce::jlimit(0.0f, 1.0f, (db[(size_t)i] + range) / range) * height;
-        if (i == 0) { line.startNewSubPath(x, y); area.startNewSubPath(x, baseline); }
+        x = w * (float)i / (float)(points - 1);
+        const float y = baseline - juce::jlimit(0.0f, 1.0f, (db[(size_t)reflected(i, points)] + range) / range) * height;
+        if (i == -extra) { line.startNewSubPath(x, y); area.startNewSubPath(x, baseline + below); }
         line.lineTo(x, y);
         area.lineTo(x, y);
     }
-    area.lineTo(w, baseline);
+    area.lineTo(x, baseline + below);
     area.closeSubPath();
     g.setColour(tint(e.spHue, e.spColour, a * 0.18f));
     g.fillPath(area);
@@ -1007,14 +1037,18 @@ void drawStereometer(juce::Graphics& g, float w, float h, const CreativeEffects&
 }
 
 void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,
-          const AudioVisualFrame& frame, float alpha, double time, Layer layer)
+          const AudioVisualFrame& frame, float alpha, double time, Layer layer, float overscan, float below)
 {
     const float w = (float)width, h = (float)height;
     const bool tube = layer != Layer::overlay, overlay = layer != Layer::tube;
-    if (overlay && e.auAmount > 0.0f) drawAurora(g, w, h, e, frame, alpha, time);
-    if (overlay && e.skAmount > 0.0f) drawSkyline(g, w, h, e, frame, alpha, time);
-    if (overlay && e.spAmount > 0.0f) drawSpectrum(g, w, h, e, frame, alpha);
-    if (tube && e.wfAmount > 0.0f) drawWaveform(g, w, h, e, frame, alpha);
+    // The art that spans the frame's width carries on past its left and right
+    // edges for `overscan` pixels, and what stands on its bottom edge for
+    // `below` pixels under it; the rest (sun, scope, meters...) sits in the
+    // frame as it is.
+    if (overlay && e.auAmount > 0.0f) drawAurora(g, w, h, e, frame, alpha, time, overscan);
+    if (overlay && e.skAmount > 0.0f) drawSkyline(g, w, h, e, frame, alpha, time, overscan, below);
+    if (overlay && e.spAmount > 0.0f) drawSpectrum(g, w, h, e, frame, alpha, overscan, below);
+    if (tube && e.wfAmount > 0.0f) drawWaveform(g, w, h, e, frame, alpha, overscan);
     if (tube && e.luAmount > 0.0f) drawLoudness(g, w, h, e, frame, alpha);
     if (overlay && e.stAmount > 0.0f) drawStereometer(g, w, h, e, frame, alpha);
     if (tube && e.scAmount > 0.0f) drawScope(g, w, h, e, frame, alpha);

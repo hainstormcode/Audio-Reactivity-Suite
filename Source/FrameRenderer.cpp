@@ -55,6 +55,8 @@ void render(juce::Graphics& g, int width, int height, double timeSeconds, const 
             firstLook.fontChoice = segment.first.fontChoice;
             secondLook.fontChoice = segment.second.fontChoice;
         }
+        else
+            PresetBlend::fadeLivingLetters(firstLook, secondLook, eased);
         const auto first = scene(firstLook);
         const auto second = scene(secondLook);
         const int threads = renderThreadCount(maxThreads);

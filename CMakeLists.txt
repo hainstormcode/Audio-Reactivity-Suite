@@ -263,6 +263,11 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_gui_extra
     )
     target_compile_features(LyricVSTEditorInteractions PRIVATE cxx_std_20)
+    if(WIN32)
+        # A console program like the other tests: START_JUCE_APPLICATION makes
+        # a WinMain on Windows otherwise, and the test does not link.
+        target_compile_definitions(LyricVSTEditorInteractions PRIVATE _CONSOLE)
+    endif()
 
     add_executable(LyricVSTCreativeEffectsChecks Tests/CreativeEffectsChecks.cpp)
     target_link_libraries(LyricVSTCreativeEffectsChecks PRIVATE LyricVST
@@ -318,6 +323,15 @@ if(LYRICVST_BUILD_TESTS)
     # looked for beside the test programs first.
     if(LYRICVST_FFMPEG_EXE)
         configure_file("${LYRICVST_FFMPEG_EXE}" "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg${CMAKE_EXECUTABLE_SUFFIX}" COPYONLY)
+        # Visual Studio builds the test programs into a folder for each
+        # configuration (Release, Debug): the ffmpeg goes beside them there.
+        get_property(lyricvst_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+        if(WIN32 AND lyricvst_multi_config)
+            add_custom_target(LyricVSTTestFfmpeg ALL
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LYRICVST_FFMPEG_EXE}"
+                        "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/ffmpeg.exe")
+        endif()
     endif()
 
     enable_testing()

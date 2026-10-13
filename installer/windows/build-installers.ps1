@@ -10,7 +10,7 @@
 #   ... -Products "Lyric Video Maker"
 #       only this product (default: Lyric Video Maker and Audio Playground)
 #
-# Needs NSIS 3.08 or later (free, zlib licence: commercial use included):
+# Needs NSIS 3.09 or later (free, zlib licence: commercial use included):
 # https://nsis.sourceforge.io/Download (or `winget install NSIS.NSIS`).
 #
 # WINDOWS_SIGN_COMMAND is the signing command for one file, with $f where the
@@ -32,8 +32,10 @@ $dist = "$root\dist\windows"
 $out = "$root\dist\installers"
 $stageRoot = "$root\build-windows\installer"
 
-$version = (Select-String -Path "$root\CMakeLists.txt" -Pattern '^project\(LyricVST VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-if (-not $version) { throw "No version found in CMakeLists.txt" }
+# Three numbers: the installer's version resource is "<version>.0".
+$versionLine = Select-String -Path "$root\CMakeLists.txt" -Pattern '^project\(LyricVST VERSION ([0-9]+\.[0-9]+\.[0-9]+)[ )]' | Select-Object -First 1
+if (-not $versionLine) { throw "No version (three numbers, as in 1.0.0) found in CMakeLists.txt" }
+$version = $versionLine.Matches[0].Groups[1].Value
 
 # NSIS's compiler: on the PATH, or where its installer puts it.
 $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
@@ -85,14 +87,18 @@ foreach ($product in $Products) {
         $signLine = $signCommand.Replace('$q', '"').Replace('$f', '"%1"')
         if ($signLine.Contains('`')) { throw "WINDOWS_SIGN_COMMAND may not contain a backtick" }
         $signFile = "$stage\sign.nsh"
-        Set-Content -Path $signFile -Encoding ASCII -Value @("!finalize ``$signLine``", "!uninstfinalize ``$signLine``")
+        # "= 0": a signing command that fails stops the build. NSIS ignores its
+        # result otherwise, and only the setup .exe is verified below: an
+        # unsigned uninstaller inside it would go unnoticed. (UTF8, with its
+        # byte order mark: a certificate's path may not be ASCII.)
+        Set-Content -Path $signFile -Encoding UTF8 -Value @("!finalize ``$signLine`` = 0", "!uninstfinalize ``$signLine`` = 0")
         $nsisArgs += "/DSIGN_INCLUDE=$signFile"
     }
     $nsisArgs += "$PSScriptRoot\installer.nsi"
     & $makensis @nsisArgs
     if ($LASTEXITCODE -ne 0) { throw "NSIS failed for $product" }
 
-    $installer = "$out\$($product -replace " ", "")-$version-windows-setup.exe"
+    $installer = "$out\$($product -replace ' ', '')-$version-windows-setup.exe"
     if ($Sign) {
         signtool verify /pa $installer | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "The installer's signature does not verify: $installer" }

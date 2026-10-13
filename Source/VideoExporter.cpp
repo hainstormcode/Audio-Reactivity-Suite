@@ -569,21 +569,35 @@ bool encoderWorks(const juce::String& name, const VideoExporter::ExportSettings&
 
 std::shared_future<juce::String>& hardwareProbe()
 {
-    static std::shared_future<juce::String> probe = std::async(std::launch::async, []
+    const auto start = []
     {
-        VideoExporter::ExportSettings small;
-        small.width = 640;
-        small.height = 360;
-        small.fps = 30;
-        small.bitrate = 2000000;
-        const auto log = juce::File::createTempFile(".log");
-        const std::atomic<bool> never { false };
-        juce::String found;
-        for (const auto& name : VideoExporter::hardwareEncoderCandidates())
-            if (encoderWorks(name, small, log, never)) { found = name; break; }
-        log.deleteFile();
-        return found;
-    }).share();
+        return std::async(std::launch::async, []
+        {
+            VideoExporter::ExportSettings small;
+            small.width = 640;
+            small.height = 360;
+            small.fps = 30;
+            small.bitrate = 2000000;
+            const auto log = juce::File::createTempFile(".log");
+            const std::atomic<bool> never { false };
+            juce::String found;
+            for (const auto& name : VideoExporter::hardwareEncoderCandidates())
+                if (encoderWorks(name, small, log, never)) { found = name; break; }
+            log.deleteFile();
+            return found;
+        }).share();
+    };
+   #if JUCE_WINDOWS
+    // Never destroyed: destroying it waits for the probe. When a host exits,
+    // Windows has stopped every other thread, the probe's too, before a
+    // plug-in's statics go: a probe still trying the GPU encoders (the first
+    // seconds after the editor opened) would be waited for forever, and the
+    // host would never exit. Unloading the plug-in meanwhile stays safe: the
+    // C++ runtime keeps it loaded until the probe has returned.
+    static auto& probe = *new std::shared_future<juce::String>(start());
+   #else
+    static std::shared_future<juce::String> probe = start();
+   #endif
     return probe;
 }
 }

@@ -42,8 +42,9 @@ three items above. Your presets, templates and projects stay in
 
 ## Windows
 
-Needs [NSIS 3.08 or later](https://nsis.sourceforge.io/Download)
+Needs [NSIS 3.09 or later](https://nsis.sourceforge.io/Download)
 (`winget install NSIS.NSIS`): free, zlib licence, commercial use included.
+(`installer.nsi` refuses an earlier one: its uninstallers have CVE-2023-37378.)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build-windows.ps1

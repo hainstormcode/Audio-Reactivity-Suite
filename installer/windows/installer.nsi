@@ -1,5 +1,5 @@
 ; The Windows installer for Lyric Video Maker or Audio Playground (one script for both), made
-; with NSIS 3.08 or later (https://nsis.sourceforge.io: free, zlib licence,
+; with NSIS 3.09 or later (https://nsis.sourceforge.io: free, zlib licence,
 ; commercial use included). build-installers.ps1 compiles it once per
 ; product, passing:
 ;   "/DPRODUCT=Lyric Video Maker" or "/DPRODUCT=Audio Playground"
@@ -17,6 +17,12 @@
 
 Unicode true
 ManifestDPIAware true
+
+; An earlier NSIS does not guard the folder its uninstallers run from
+; (CVE-2023-37378), and this one runs as administrator.
+!if ${NSIS_PACKEDVERSION} < 0x03009000
+  !error "NSIS 3.09 or later is needed (this is ${NSIS_VERSION}): the uninstallers of earlier versions have CVE-2023-37378"
+!endif
 
 !ifndef PRODUCT
   !error "Pass /DPRODUCT=Lyric Video Maker or /DPRODUCT=Audio Playground (build-installers.ps1 does)"
@@ -215,6 +221,9 @@ FunctionEnd
 
 Function FinishPageShow
     ${IfNot} ${SectionIsSelected} ${SecApp}
+        ; Unticked as well as hidden: a hidden box that is still ticked would
+        ; run OpenApp, and Explorer opens a folder window for a missing program.
+        ${NSD_Uncheck} $mui.FinishPage.Run
         ShowWindow $mui.FinishPage.Run 0
     ${EndIf}
 FunctionEnd

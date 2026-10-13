@@ -13,10 +13,17 @@
 #endif
 #include <windows.h>
 
+#include <algorithm>
+#include <cwchar>
+
 struct EncoderProcess::Native
 {
+    ~Native() { if (written != nullptr) CloseHandle(written); }
+
     HANDLE process = nullptr;
     HANDLE input = nullptr;
+    // Set when a write to `input` has ended (our end of the pipe is overlapped).
+    HANDLE written = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 };
 
 namespace
@@ -55,6 +62,35 @@ std::wstring quoted(const std::wstring& argument)
     result.push_back(L'"');
     return result;
 }
+
+// The pipe to the program's standard input, made the way CreatePipe makes one
+// (a named pipe with a single instance, which our end takes: nobody else can
+// open it), except that our end is overlapped. A write the program is not
+// taking can then be given up (EncoderProcess::write), which a write to
+// CreatePipe's end cannot. Only the program's end can be inherited: ours must
+// not reach any program, or this one would never see its input end.
+bool createInputPipe(HANDLE& readEnd, HANDLE& writeEnd)
+{
+    static std::atomic<unsigned long> pipesMade { 0 };
+    LARGE_INTEGER now {};
+    QueryPerformanceCounter(&now);
+    wchar_t name[96];
+    std::swprintf(name, sizeof(name) / sizeof(name[0]), L"\\\\.\\pipe\\hainstorm-encoder-%08lx-%08lx-%016llx",
+                  GetCurrentProcessId(), pipesMade.fetch_add(1), (unsigned long long)now.QuadPart);
+
+    SECURITY_ATTRIBUTES inherit { sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE };
+    // (FIRST_PIPE_INSTANCE: never a pipe another program made under this name.)
+    readEnd = CreateNamedPipeW(name, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                               PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 1 << 20, 0, &inherit);
+    if (readEnd == INVALID_HANDLE_VALUE) return false;
+    writeEnd = CreateFileW(name, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    if (writeEnd == INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(readEnd);
+        return false;
+    }
+    return true;
+}
 }
 
 EncoderProcess::EncoderProcess() : native(std::make_unique<Native>()) {}
@@ -63,25 +99,32 @@ EncoderProcess::~EncoderProcess() { kill(); }
 bool EncoderProcess::start(const std::vector<std::string>& arguments, const std::string& logFile)
 {
     kill();
-    if (arguments.empty()) return false;
+    if (arguments.empty() || native->written == nullptr) return false;
+
+    HANDLE readEnd = nullptr, writeEnd = nullptr;
+    if (!createInputPipe(readEnd, writeEnd)) return false;
 
     SECURITY_ATTRIBUTES inherit { sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE };
-    HANDLE readEnd = nullptr, writeEnd = nullptr;
-    if (!CreatePipe(&readEnd, &writeEnd, &inherit, 1 << 20)) return false;
-    // Our end must not reach the program, or it would never see its input end.
-    SetHandleInformation(writeEnd, HANDLE_FLAG_INHERIT, 0);
-
     HANDLE discard = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
                                  OPEN_EXISTING, 0, nullptr);
     HANDLE log = CreateFileW(widen(logFile).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
-    STARTUPINFOW startup {};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = readEnd;
-    startup.hStdOutput = discard != INVALID_HANDLE_VALUE ? discard : nullptr;
-    startup.hStdError = log != INVALID_HANDLE_VALUE ? log : startup.hStdOutput;
+    STARTUPINFOEXW startup {};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = readEnd;
+    startup.StartupInfo.hStdOutput = discard != INVALID_HANDLE_VALUE ? discard : nullptr;
+    startup.StartupInfo.hStdError = log != INVALID_HANDLE_VALUE ? log : startup.StartupInfo.hStdOutput;
+
+    // The program inherits its three standard streams and nothing else:
+    // without this list it would hold every inheritable handle that the host
+    // and its other plug-ins have open (files, pipes, sockets) for as long as
+    // it runs. (Each handle once: a list that names one twice is refused.)
+    std::vector<HANDLE> inherited;
+    for (HANDLE handle : { startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError })
+        if (handle != nullptr && std::find(inherited.begin(), inherited.end(), handle) == inherited.end())
+            inherited.push_back(handle);
 
     std::wstring commandLine;
     for (const auto& argument : arguments)
@@ -89,10 +132,28 @@ bool EncoderProcess::start(const std::vector<std::string>& arguments, const std:
         if (!commandLine.empty()) commandLine.push_back(L' ');
         commandLine += quoted(widen(argument));
     }
+    // A path is the program itself; only a bare name is looked up.
+    const auto program = widen(arguments.front());
+    const bool isPath = program.find_first_of(L"\\/:") != std::wstring::npos;
 
     PROCESS_INFORMATION information {};
-    const BOOL started = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
-                                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &information);
+    BOOL started = FALSE;
+    SIZE_T listSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &listSize);
+    std::vector<unsigned char> listStorage(listSize);
+    const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(listStorage.data());
+    if (listSize > 0 && InitializeProcThreadAttributeList(list, 1, 0, &listSize))
+    {
+        if (UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.data(),
+                                      inherited.size() * sizeof(HANDLE), nullptr, nullptr))
+        {
+            startup.lpAttributeList = list;
+            started = CreateProcessW(isPath ? program.c_str() : nullptr, commandLine.data(), nullptr, nullptr, TRUE,
+                                     CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+                                     &startup.StartupInfo, &information);
+        }
+        DeleteProcThreadAttributeList(list);
+    }
     CloseHandle(readEnd);
     if (discard != INVALID_HANDLE_VALUE) CloseHandle(discard);
     if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
@@ -114,11 +175,26 @@ bool EncoderProcess::write(const void* data, size_t numBytes, const std::atomic<
     while (numBytes > 0)
     {
         if (cancel.load()) return false;
-        // In pieces, so that a cancel is noticed between them.
         const DWORD piece = (DWORD)(numBytes < (size_t)(1 << 20) ? numBytes : (size_t)(1 << 20));
+        OVERLAPPED pending {};
+        pending.hEvent = native->written;
+        if (!WriteFile(native->input, bytes, piece, nullptr, &pending))
+        {
+            if (GetLastError() != ERROR_IO_PENDING) return false; // The program has gone.
+            // The program is busy with what it has: wait for room, unless a
+            // cancel comes first.
+            while (WaitForSingleObject(native->written, 50) == WAIT_TIMEOUT)
+                if (cancel.load())
+                {
+                    CancelIoEx(native->input, &pending);
+                    break;
+                }
+        }
+        // (Also waits for a write given up to have ended: `pending` is the
+        // system's until then.)
         DWORD written = 0;
-        if (!WriteFile(native->input, bytes, piece, &written, nullptr) || written == 0)
-            return false; // The program has gone.
+        if (!GetOverlappedResult(native->input, &pending, &written, TRUE) || written == 0)
+            return false; // The program has gone, or the write was given up.
         bytes += written;
         numBytes -= written;
     }

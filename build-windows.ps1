@@ -2,8 +2,9 @@
 # apps (the plug-in running on its own: play a song, time it, export, no DAW).
 #
 # Needs, once:
-#   - Visual Studio 2022 or its free Build Tools, with the "Desktop development
-#     with C++" workload (MSVC, the Windows SDK and CMake come with it).
+#   - Visual Studio 2022 or 2026, or the free Build Tools of either, with the
+#     "Desktop development with C++" workload (MSVC, the Windows SDK and CMake
+#     come with it). With several installed, the newest builds everything.
 #   - Git for Windows.
 #
 # Run from a normal PowerShell in this folder:
@@ -41,8 +42,15 @@ function Require($command, $hint) {
 # Put MSVC, CMake and the SDK on the PATH (Developer PowerShell environment).
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) { throw "Visual Studio (or its Build Tools) with 'Desktop development with C++' is not installed." }
-$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$newestWithCpp = @("-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64")
+$vs = & $vswhere @newestWithCpp -property installationPath
 if (-not $vs) { throw "Visual Studio is installed without the C++ tools: add 'Desktop development with C++'." }
+# The same Visual Studio for the developer shell and for CMake: its generator
+# is named after the version, and another version's would build with whichever
+# other Visual Studio is installed (or fail when there is none).
+$vsVersion = [int]((& $vswhere @newestWithCpp -property installationVersion) -split "\.")[0]
+$generator = @{ 17 = "Visual Studio 17 2022"; 18 = "Visual Studio 18 2026" }[$vsVersion]
+if (-not $generator) { throw "Visual Studio $vsVersion is not one this script knows (2022 and 2026): add its CMake generator here." }
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
 Require git "install Git for Windows"
@@ -54,9 +62,29 @@ $triplet = "x64-windows-static"
 # its bundled vcpkg, which only works with a vcpkg.json manifest.
 $vcpkg = "$PSScriptRoot\build-windows\vcpkg"
 $env:VCPKG_ROOT = $vcpkg
+# At one commit, never whatever is newest that day: FFmpeg's version, its
+# patches and the checksum of its source all follow from it, and so does the
+# vcpkg program, so the ffmpeg.exe that ships is the one that was tested, the
+# same from every machine. To move on, put a newer commit of
+# github.com/microsoft/vcpkg here, build, and check the exports (FFmpeg is
+# built again when this changes).
+$vcpkgCommit = "0699a19d0c6386247ce50d4dedbb8217d484d536" # 8 October 2026
+if (-not (Test-Path "$vcpkg\.git")) {
+    git init --quiet $vcpkg
+    if ($LASTEXITCODE -ne 0) { throw "Could not make $vcpkg" }
+    git -C $vcpkg remote add origin https://github.com/microsoft/vcpkg.git
+}
+if ((git -C $vcpkg rev-parse --verify --quiet HEAD) -ne $vcpkgCommit) {
+    git -C $vcpkg fetch --quiet --depth 1 origin $vcpkgCommit
+    if ($LASTEXITCODE -ne 0) { throw "Could not fetch vcpkg at $vcpkgCommit" }
+    git -C $vcpkg checkout --quiet --detach FETCH_HEAD
+    if ($LASTEXITCODE -ne 0) { throw "Could not check out vcpkg at $vcpkgCommit (remove build-windows\vcpkg and run again)" }
+    # What another vcpkg built is made again: its program and its FFmpeg.
+    Remove-Item "$vcpkg\vcpkg.exe", "$vcpkg\installed" -Recurse -Force -ErrorAction SilentlyContinue
+}
 if (-not (Test-Path "$vcpkg\vcpkg.exe")) {
-    if (-not (Test-Path $vcpkg)) { git clone --depth 1 https://github.com/microsoft/vcpkg.git $vcpkg }
     & "$vcpkg\bootstrap-vcpkg.bat" -disableMetrics
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$vcpkg\vcpkg.exe")) { throw "vcpkg could not be set up" }
 }
 # GPU encoders when this vcpkg can build them; each fallback drops one.
 $ffmpegFeatures = "core,avcodec,avformat,avfilter,swscale,swresample,ffmpeg"
@@ -87,7 +115,19 @@ if ($buildConfiguration -match "--enable-(gpl|nonfree|libx264)") {
 # Configure and build (static MSVC runtime: nothing else to install). The
 # products link nothing from vcpkg: they only carry its ffmpeg.exe.
 $build = "$PSScriptRoot\build-windows\plugin"
-cmake -S . -B $build -G "Visual Studio 17 2022" -A x64 `
+# A build folder made for another Visual Studio starts again: CMake does not
+# move one to another generator.
+$vsInstance = $vs.Replace("\", "/")
+if (Test-Path "$build\CMakeCache.txt") {
+    $made = @{}
+    Select-String -Path "$build\CMakeCache.txt" -Pattern '^(CMAKE_GENERATOR|CMAKE_GENERATOR_INSTANCE):[A-Z]+=(.*)$' |
+        ForEach-Object { $made[$_.Matches[0].Groups[1].Value] = $_.Matches[0].Groups[2].Value.Replace("\", "/") }
+    if ($made["CMAKE_GENERATOR"] -ne $generator -or $made["CMAKE_GENERATOR_INSTANCE"] -ne $vsInstance) {
+        Write-Host "The build folder was made for another Visual Studio: building everything again."
+        Remove-Item $build -Recurse -Force
+    }
+}
+cmake -S . -B $build -G $generator -A x64 "-DCMAKE_GENERATOR_INSTANCE=$vsInstance" `
     "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`$<`$<CONFIG:Debug>:Debug>" `
     -DLYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF `
     "-DLYRICVST_FFMPEG_EXE=$ffmpegExe"

@@ -12,6 +12,14 @@ float toLufs(double meanSquare)
 {
     return meanSquare > 1.0e-12 ? (float)(-0.691 + 10.0 * std::log10(meanSquare)) : -70.0f;
 }
+
+// A sample as the visualizations take it. A faulty plug-in before this one
+// can send NaN or infinity: left in, it would stay in the loudness filters
+// and the waveform's band splits until the next prepare.
+float shown(float sample)
+{
+    return std::isfinite(sample) ? juce::jlimit(-64.0f, 64.0f, sample) : 0.0f;
+}
 }
 
 void AudioVisualFeed::prepare(double rate)
@@ -70,7 +78,7 @@ void AudioVisualFeed::process(const float* left, const float* right, int numSamp
     const juce::SpinLock::ScopedLockType guard(lock);
     for (int i = 0; i < numSamples; ++i)
     {
-        const float l = left[i], r = right[i];
+        const float l = shown(left[i]), r = shown(right[i]);
         scopeLeft[(size_t)scopeWrite] = l;
         scopeRight[(size_t)scopeWrite] = r;
         scopeWrite = (scopeWrite + 1) % scopeSamples;
@@ -119,13 +127,16 @@ void AudioVisualFeed::process(const float* left, const float* right, int numSamp
 std::shared_ptr<const AudioVisualFrame> AudioVisualFeed::snapshot() const
 {
     auto frame = std::make_shared<AudioVisualFrame>();
+    // Everything is allocated before the lock: the audio thread waits on it.
+    frame->left.resize(scopeSamples);
+    frame->right.resize(scopeSamples);
+    frame->columns.resize(maxColumns);
     std::vector<double> energies;
+    energies.reserve(blocks.size());
     {
         const juce::SpinLock::ScopedLockType guard(lock);
         frame->sampleRate = sampleRate;
         // Oldest first: the part after the write position, then the part before.
-        frame->left.resize(scopeSamples);
-        frame->right.resize(scopeSamples);
         const size_t tail = (size_t)(scopeSamples - scopeWrite);
         std::copy(scopeLeft.begin() + scopeWrite, scopeLeft.end(), frame->left.begin());
         std::copy(scopeLeft.begin(), scopeLeft.begin() + scopeWrite, frame->left.begin() + (long)tail);

@@ -934,7 +934,8 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             if (confirmed && saveMode)
             {
                 if (confirmationPending) return;
-                const auto name = nameEditor.getText().trim();
+                // The name is the look's file name too: as it will be saved.
+                const auto name = PresetManager::legalName(nameEditor.getText());
                 if (name.isEmpty()) { nameEditor.grabKeyboardFocus(); return; }
                 // Look files share one folder on a case-insensitive disk:
                 // "my look" would replace "My Look" too.
@@ -1091,6 +1092,11 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             const auto look = editor->processor.getRawLook();
             // (A factory look's name gives "name (2)": those cannot be changed.)
             const auto name = editor->presetManager.savePreset(PresetBlend::toPreset(look, wanted));
+            if (name.isEmpty())
+            {
+                editor->hoverHelp.showNotice("Could not save that look: is your Looks library folder writable?");
+                return;
+            }
             // The snapshot that was saved takes the look's name, as when a look is applied.
             auto bank = *editor->processor.getBlendBank();
             if (bank.activeSlot >= 0 && bank.activeSlot < (int)bank.slots.size())

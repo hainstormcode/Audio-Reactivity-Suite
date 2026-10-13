@@ -46,7 +46,10 @@ ExportLayout makeExportLayout(juce::Rectangle<int> bounds)
 // to replace. Only known video extensions go: "Song v1.2" keeps its ".2".
 juce::String withoutVideoExtension(const juce::String& path)
 {
-    const auto extension = juce::File(path).getFileExtension();
+    // (From the text itself: what is typed is not always a full path.)
+    const int dot = path.lastIndexOfChar('.');
+    const auto extension = dot > juce::jmax(path.lastIndexOfChar('/'), path.lastIndexOfChar('\\'))
+                               ? path.substring(dot) : juce::String();
     for (const auto* video : { ".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".wmv", ".mpg", ".mpeg" })
         if (extension.equalsIgnoreCase(video))
             return path.dropLastCharacters(extension.length());
@@ -717,6 +720,9 @@ void ExportPanel::chooseDestination()
     if (initialPath.isEmpty())
         initialPath = createTimestampedOutputPath(extension);
 
+    if (!juce::File::isAbsolutePath(initialPath))
+        initialPath = createTimestampedOutputPath(extension);
+
     fileChooser = std::make_unique<juce::FileChooser>(
         "Choose video destination", juce::File(initialPath), "*" + juce::String(extension));
 
@@ -971,6 +977,15 @@ juce::String ExportPanel::getOutputPath() const
     auto path = outputPath.getText().trim();
     if (path.isEmpty())
         path = createTimestampedOutputPath(wantedExtension);
+    // A typed name without a folder ("my video") goes on the Desktop: it
+    // would otherwise land wherever the host happens to be running from. A
+    // typed folder gets a named file inside it.
+    if (!juce::File::isAbsolutePath(path))
+        path = juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+                   .getChildFile(juce::File::createLegalFileName(path)).getFullPathName();
+    if (juce::File(path).isDirectory())
+        path = juce::File(path).getChildFile(juce::File(createTimestampedOutputPath(wantedExtension)).getFileName())
+                   .getFullPathName();
 
     auto candidate = juce::File(withoutVideoExtension(path) + wantedExtension);
     if (candidate.exists())

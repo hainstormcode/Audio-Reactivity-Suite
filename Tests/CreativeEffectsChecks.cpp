@@ -17,6 +17,7 @@
 #include <functional>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -1034,6 +1035,133 @@ void checkGradeAndLut()
         graded.effects.*member = 0.8f;
         require(differentPixels(plain, render(graded)) > 100, "each grade control changes the picture");
     }
+}
+
+// What a damaged project, a file from somewhere else or a host can hand over:
+// values that are not numbers, and files that are not what their path says.
+void checkHostileInput()
+{
+    juce::String error;
+    // A LUT whose numbers are not numbers is refused: its table is indexed
+    // from them.
+    for (const auto* text : { "LUT_1D_SIZE 2\nDOMAIN_MIN nan nan nan\n0 0 0\n1 1 1\n",
+                              "LUT_1D_SIZE 2\nDOMAIN_MAX inf inf inf\n0 0 0\n1 1 1\n",
+                              "LUT_1D_SIZE 2\nDOMAIN_MIN -inf 0 0\n0 0 0\n1 1 1\n",
+                              "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1e999 1 1\n",
+                              "LUT_1D_SIZE 2\n0 0 0\n1 inf 1\n" })
+    {
+        error.clear();
+        require(ColourLut::parse(text, error) == nullptr && error.isNotEmpty(),
+                std::string("a LUT with a value that is not a number is rejected: ") + text);
+    }
+    // A colour that is not a number reads inside the table.
+    const auto curve = ColourLut::parse("LUT_1D_SIZE 3\n0 0 0\n0.25 0.25 0.25\n1 1 1\n", error);
+    const auto cube = ColourLut::parse("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n", error);
+    require(curve != nullptr && cube != nullptr, "the test LUTs parse");
+    const float nan = std::numeric_limits<float>::quiet_NaN(), infinity = std::numeric_limits<float>::infinity();
+    if (curve != nullptr && cube != nullptr)
+        for (const auto* lut : { curve.get(), cube.get() })
+            for (const float bad : { nan, infinity, -infinity })
+            {
+                const auto out = lut->apply(bad, 0.5f, bad);
+                require(std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]),
+                        "a colour that is not a number reads inside the LUT");
+            }
+
+    // A project names its font and its LUT by path. A file there that is far
+    // larger than either is not read into memory (here 300 MB, sparse).
+    const auto huge = juce::File::createTempFile(".cube");
+    {
+        juce::FileOutputStream out(huge);
+        out.setPosition((juce::int64)300 * 1024 * 1024);
+        out.writeByte(0);
+    }
+    require(huge.getSize() > ColourLut::maximumFileBytes, "the oversized test file was made");
+    error.clear();
+    require(ColourLut::load(huge, error) == nullptr && error.contains("too large"), "an oversized file is not read as a LUT");
+    const auto font = LyricText::loadCustomFont(huge);
+    require(font != nullptr && font->typeface == nullptr, "an oversized file is not read as a font");
+    huge.deleteFile();
+
+    // Levels, times and positions that are not numbers draw the frame that
+    // zeros draw, instead of positions computed from NaN.
+    auto params = cleanParams();
+    params.glow = 0.4f;
+    params.warp = 0.3f;
+    params.effects.scAmount = 1.0f;
+    const auto frame = [&](float level, double time, double beat, double elapsed)
+    {
+        LyricRenderContext context;
+        context.timed = true;
+        context.elapsed = elapsed;
+        context.timelineTime = time;
+        context.duration = elapsed;
+        context.previousDuration = elapsed;
+        context.beat = beat;
+        context.beatValid = true;
+        context.sinceDrop = std::isfinite(elapsed) ? -1.0 : elapsed;
+        context.audio = AudioVisual::demoFrame();
+        juce::Image image(juce::Image::ARGB, frameWidth, frameHeight, true);
+        juce::Graphics graphics(image);
+        FrameRenderer::render(graphics, frameWidth, frameHeight, time, "LYRIC", params, level, level, level,
+                              std::isfinite(level) ? 1.0f : level, 2, false, context);
+        return image;
+    };
+    // (The beat is not known when it is not a number: as with no beat at all.)
+    LyricRenderContext zeros;
+    zeros.timed = true;
+    zeros.audio = AudioVisual::demoFrame();
+    juce::Image expected(juce::Image::ARGB, frameWidth, frameHeight, true);
+    {
+        juce::Graphics graphics(expected);
+        FrameRenderer::render(graphics, frameWidth, frameHeight, 0.0, "LYRIC", params, 0.0f, 0.0f, 0.0f, 1.0f, 2, false, zeros);
+    }
+    const double nanTime = std::numeric_limits<double>::quiet_NaN(), endless = std::numeric_limits<double>::infinity();
+    require(differentPixels(frame(nan, nanTime, nanTime, nanTime), expected) == 0, "NaN levels and times draw the frame of zeros");
+    require(differentPixels(frame(infinity, endless, -endless, endless), expected) == 0,
+            "infinite levels and times draw the frame of zeros");
+
+    // The render workers stop with the last thing that renders (a plug-in
+    // instance) and start again for the next: the same frame either side.
+    const auto before = render(params, false, 4);
+    {
+        const RenderKit::RowThreadPool::User first;
+        const RenderKit::RowThreadPool::User second;
+        require(differentPixels(render(params, false, 4), before) == 0, "rendering with the workers held");
+    }
+    require(differentPixels(render(params, false, 4), before) == 0, "the render workers start again after they were stopped");
+    {
+        const RenderKit::RowThreadPool::User again;
+        require(differentPixels(render(params, false, 4), before) == 0, "and stop and start any number of times");
+    }
+    require(differentPixels(render(params, false, 4), before) == 0, "the render workers start again a second time");
+
+    // A script from a damaged project: times that are not numbers are no
+    // times, and a Blend key is a Blend position.
+    LyricManager script;
+    juce::ValueTree state(LyricManager::StateId);
+    const auto add = [&](const char* type, std::initializer_list<std::pair<const char*, juce::var>> properties)
+    {
+        juce::ValueTree child(type);
+        for (const auto& [name, value] : properties) child.setProperty(name, value, nullptr);
+        state.appendChild(child, nullptr);
+    };
+    add("LyricEvent", { { "text", "one" }, { "startTime", "nan" }, { "duration", "inf" } });
+    add("LyricEvent", { { "text", "two" } });
+    add("LyricEvent", { { "text", "three" }, { "startTime", 2.5 }, { "duration", 1.0 } });
+    add("Drop", { { "time", "inf" }, { "kind", 1 } });
+    add("BlendKey", { { "time", "nan" }, { "blend", "nan" } });
+    add("BlendKey", { { "time", 4.0 }, { "blend", 7.0 } });
+    script.state = state;
+    script.syncFromState();
+    const auto& events = script.getEvents();
+    require(events.size() == 3 && events[0].startTime == -1.0 && events[0].duration == 0.0
+                && events[1].startTime == -1.0 && events[2].startTime == 2.5,
+            "script times that are not numbers are untimed lines");
+    require(script.getDrops().size() == 1 && std::isfinite(script.getDrops()[0].time), "a drop's time is a number");
+    require(script.getBlendLane().size() == 2 && script.getBlendLane()[0].blend == 0.0f
+                && std::isfinite(script.getBlendLane()[0].time) && script.getBlendLane()[1].blend == 1.0f,
+            "Blend keys are Blend positions at times that are numbers");
 }
 
 void checkRenderCost()
@@ -2286,6 +2414,7 @@ int main(int argc, char* argv[])
     checkParameterState();
     checkRenderCost();
     checkGradeAndLut();
+    checkHostileInput();
     checkScriptHelpers();
     checkPaletteToolsAndFormats();
     checkAutoWrapKeepsShortLines();

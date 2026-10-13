@@ -295,6 +295,121 @@ int main()
                     "the tour ends by handing over to the quick start");
         }
 
+        // What a name or a file from somewhere else can ask for: nothing
+        // outside the library, and nothing without end.
+        {
+            const auto outside = juce::File::createTempFile("lyricvst-outside");
+            outside.createDirectory();
+            const auto safeLibrary = outside.getChildFile("deep").getChildFile("library");
+            PresetManager::setLibraryDirectoryForTesting(safeLibrary);
+            const auto presetFolder = PresetManager::getPresetDirectory();
+            const auto filesOutside = [&]
+            {
+                int count = 0;
+                for (const auto& file : outside.findChildFiles(juce::File::findFiles, true))
+                    if (!file.isAChildOf(presetFolder) && !file.isAChildOf(safeLibrary.getChildFile("Templates"))) ++count;
+                return count;
+            };
+            {
+                PresetManager safePresets;
+                // A look's name is its file's name: never a path, never a
+                // name Windows cannot store.
+                const std::pair<const char*, const char*> names[] {
+                    { "../../escape", "escape" }, { "a/b:c*d", "abcd" }, { "  .hidden. ", "hidden" }, { "CON", "CON_" },
+                    { "Verse #2, warm", "Verse #2, warm" } };
+                for (const auto& [typed, expected] : names)
+                {
+                    const auto saved = safePresets.savePreset(PresetBlend::toPreset(LookParams {}, typed));
+                    require(saved == expected && PresetManager::legalName(typed) == expected,
+                            juce::String("a look named \"") + typed + "\" is saved as \"" + expected + "\", not \"" + saved + "\"");
+                    require(presetFolder.getChildFile(saved + ".xml").existsAsFile(), "a look's file is in the Presets folder");
+                }
+                require(safePresets.savePreset(PresetBlend::toPreset(LookParams {}, "///")).isEmpty()
+                            && safePresets.savePreset(PresetBlend::toPreset(LookParams {}, " .. ")).isEmpty(),
+                        "a name with nothing in it saves nothing");
+                require(filesOutside() == 0, "no look name writes a file outside the Presets folder");
+            }
+            // A look file whose name says it is somewhere else (a file from
+            // someone else, copied into the folder): deleting the look
+            // deletes that file, and nothing where its name points.
+            const auto victim = outside.getChildFile("victim.xml");
+            victim.replaceWithText("keep me");
+            auto hostile = PresetManager::toXml(PresetBlend::toPreset(LookParams {}, "../../../victim"));
+            require(hostile->writeTo(presetFolder.getChildFile("innocent.xml")), "the hostile look file is written");
+            // Two files that say the same name (a copy made in the folder).
+            auto twin = PresetManager::toXml(PresetBlend::toPreset(LookParams {}, "escape"));
+            require(twin->writeTo(presetFolder.getChildFile("escape copy.xml")), "the copied look file is written");
+            {
+                PresetManager safePresets;
+                require(safePresets.getPresetFile("victim") == presetFolder.getChildFile("innocent.xml"),
+                        "a look is stored in the file it was read from, whatever name is inside it");
+                require(safePresets.getPresetFile("escape copy") == presetFolder.getChildFile("escape copy.xml")
+                            && safePresets.getPresetFile("escape") == presetFolder.getChildFile("escape.xml"),
+                        "two files with one look name are two looks, the second named after its file");
+                safePresets.deletePreset("victim");
+                require(victim.loadFileAsString() == "keep me" && !presetFolder.getChildFile("innocent.xml").existsAsFile(),
+                        "deleting a look deletes its own file only");
+                safePresets.deletePreset("escape");
+                require(!presetFolder.getChildFile("escape.xml").existsAsFile()
+                            && presetFolder.getChildFile("escape copy.xml").existsAsFile(),
+                        "deleting one of two looks with the same name leaves the other's file");
+            }
+
+            // A bank is shared: it says nothing about this computer's folders.
+            PresetManager safePresets;
+            TemplateManager safeTemplates(safePresets);
+            const auto bankText = [](const juce::File& file)
+            {
+                juce::FileInputStream in(file);
+                in.setPosition(16);
+                juce::GZIPDecompressorInputStream decompressed(&in, false);
+                return decompressed.readEntireStreamAsString();
+            };
+            const auto writeBank = [](const juce::File& file, const void* data, size_t size)
+            {
+                file.deleteFile();
+                juce::FileOutputStream out(file);
+                out.write("LYRICVSTBANK", 12);
+                out.writeInt(2);
+                juce::GZIPCompressorOutputStream compressed(out, 9);
+                compressed.write(data, size);
+                compressed.flush();
+            };
+            {
+                LyricVSTAudioProcessor fontProject;
+                fontProject.setCustomFontPath("/Users/somebody/Fonts/Private Font.ttf");
+                require(safeTemplates.saveTemplate(fontProject, "With a font"), "the template with a font is saved");
+            }
+            const auto sharedBank = outside.getChildFile("shared.lyricbank");
+            require(safeTemplates.exportBank(sharedBank), "the bank is exported");
+            const auto shared = bankText(sharedBank);
+            require(shared.contains("With a font") && !shared.contains("somebody") && !shared.contains("custom_font_path"),
+                    "an exported bank carries no font path of this computer");
+            // A bank made elsewhere (or by an older version) that names a font
+            // file: the imported template opens no file of its choosing.
+            const auto withPath = shared.replace("name=\"With a font\"",
+                                                 "name=\"With a path\" custom_font_path=\"/etc/hosts\"");
+            require(withPath != shared, "the test bank names a file");
+            const auto pathBank = outside.getChildFile("path.lyricbank");
+            writeBank(pathBank, withPath.toRawUTF8(), withPath.getNumBytesAsUTF8());
+            require(safeTemplates.importBank(pathBank).startsWith("Imported"), "the bank with a path is imported");
+            const auto imported = safeTemplates.findTemplate("With a path");
+            require(imported.isValid() && !imported.hasProperty("custom_font_path"),
+                    "an imported template names no font file");
+
+            // A few kilobytes that unpack to more than any bank holds.
+            const auto bombBank = outside.getChildFile("bomb.lyricbank");
+            {
+                const juce::MemoryBlock zeros((size_t)80 * 1024 * 1024, true);
+                writeBank(bombBank, zeros.getData(), zeros.getSize());
+            }
+            require(bombBank.getSize() < 1024 * 1024, "the oversized bank is small on disk");
+            require(safeTemplates.importBank(bombBank).contains("too large"), "an oversized bank is refused, not unpacked whole");
+
+            PresetManager::setLibraryDirectoryForTesting(scratch);
+            outside.deleteRecursively();
+        }
+
         scratch.deleteRecursively();
         otherLibrary.deleteRecursively();
         std::cout << "Templates, preset references, preset banks, the newcomer demo and tour passed\n";

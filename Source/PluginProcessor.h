@@ -7,6 +7,7 @@
 #include "PresetBlend.h"
 #include "AudioVisual.h"
 #include "AppHost.h"
+#include "RenderKit.h"
 #include <array>
 #include <map>
 
@@ -150,6 +151,9 @@ public:
     void setCustomFontPath(const juce::String& path);
 
 private:
+    // First, so it goes last: after the exporter's thread has stopped, the
+    // last instance stops the render workers (see RowThreadPool::User).
+    RenderKit::RowThreadPool::User renderWorkers;
     LyricManager lyricManager;
     AudioAnalyzer analyzer;
     AudioVisualFeed visualFeed;

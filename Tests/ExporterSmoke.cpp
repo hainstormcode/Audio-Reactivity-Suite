@@ -14,10 +14,14 @@ int main(int argc, char* argv[])
     const bool blendTest = argc > 1 && juce::String(argv[1]).startsWith("--blend");
     // Transparent background: asked for an MP4, it must write a MOV with alpha.
     const bool alphaTest = argc > 1 && juce::String(argv[1]) == "--alpha";
+    // A DAW that bounces at another rate than it plays at: armed at 44.1 kHz,
+    // rendered at 48 kHz.
+    const bool rateTest = argc > 1 && juce::String(argv[1]) == "--rate";
     LyricVSTAudioProcessor processor;
-    constexpr double sampleRate = 44100.0;
+    const double sampleRate = rateTest ? 48000.0 : 44100.0;
     constexpr int blockSize = 512;
-    processor.prepareToPlay(sampleRate, blockSize);
+    if (rateTest) processor.setRateAndBufferSizeDetails(44100.0, blockSize);
+    processor.prepareToPlay(44100.0, blockSize);
 
     auto& lyrics = processor.getLyricManager();
     lyrics.addEvent(-1, "OFFLINE EXPORT");
@@ -91,6 +95,11 @@ int main(int argc, char* argv[])
 
     juce::AudioBuffer<float> audio(2, blockSize);
     juce::MidiBuffer midi;
+    if (rateTest)
+    {
+        processor.setRateAndBufferSizeDetails(sampleRate, blockSize);
+        processor.prepareToPlay(sampleRate, blockSize);
+    }
     processor.setNonRealtime(true);
 
     double phase = 0.0;
@@ -143,6 +152,23 @@ int main(int argc, char* argv[])
 
     std::cout << "Rendered " << progress.renderedFrames << " frames to "
               << output.getSize() << " bytes\n";
+
+    if (rateTest)
+    {
+        // The audio is the bounce's: at its rate and its length (44 blocks of
+        // 512 samples at 48 kHz), not stretched to the rate the export was
+        // armed at.
+        const auto video = VideoProbe::read(output);
+        const double expected = 44.0 * blockSize / sampleRate;
+        std::cout << "Audio stream: " << video.audioSampleRate << " Hz, " << video.seconds << " s\n";
+        output.deleteFile();
+        if (video.audioSampleRate != 48000 || std::abs(video.seconds - expected) > 0.035)
+        {
+            std::cerr << "A bounce at 48 kHz, armed at 44.1 kHz, should give 48 kHz audio of " << expected << " s\n";
+            return 6;
+        }
+        return 0;
+    }
 
     if (alphaTest)
     {

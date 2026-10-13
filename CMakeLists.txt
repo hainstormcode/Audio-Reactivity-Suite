@@ -177,6 +177,10 @@ function(lyricvst_setup_plugin target)
             endif()
         endif()
     endforeach()
+    # A product that ships its ffmpeg runs that one only (VideoExporter::ffmpegPath).
+    if(LYRICVST_FFMPEG_EXE)
+        target_compile_definitions(${target} PUBLIC LYRICVST_SHIPS_FFMPEG=1)
+    endif()
     target_compile_definitions(${target} PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
@@ -277,6 +281,13 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
     target_compile_features(LyricVSTCompatMatrix PRIVATE cxx_std_20)
 
+    # Random looks, sizes and scripts through the renderer (a short run is a
+    # test; a long one under the sanitizers is a review tool).
+    add_executable(LyricVSTRenderFuzz Tests/RenderFuzz.cpp)
+    target_link_libraries(LyricVSTRenderFuzz PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+    target_compile_features(LyricVSTRenderFuzz PRIVATE cxx_std_20)
+
     # The app (Standalone): audio track, playback, export, projects, undo.
     set(LYRICVST_APP_CHECKS LyricVST)
     if(LYRICVST_BUILD_AUDIOLAB)
@@ -347,6 +358,9 @@ if(LYRICVST_BUILD_TESTS)
     add_test(NAME LyricVSTSwipeExportSmoke COMMAND LyricVSTExporterSmoke --blend-swipe)
     add_test(NAME LyricVSTChannelExportSmoke COMMAND LyricVSTExporterSmoke --blend-crt)
     add_test(NAME LyricVSTAlphaExportSmoke COMMAND LyricVSTExporterSmoke --alpha)
+    add_test(NAME LyricVSTRateExportSmoke COMMAND LyricVSTExporterSmoke --rate)
+    add_test(NAME LyricVSTRenderFuzz COMMAND LyricVSTRenderFuzz 120 1)
+    set_tests_properties(LyricVSTRateExportSmoke LyricVSTRenderFuzz PROPERTIES TIMEOUT 60)
     set_tests_properties(LyricVSTAlphaExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTBlendExportSmoke LyricVSTSwipeExportSmoke LyricVSTChannelExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTPaperExportSmoke LyricVSTDarkPaperExportSmoke PROPERTIES TIMEOUT 40)

@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -16,6 +17,7 @@ struct ColourLut
     bool is3D = true;
     std::array<float, 3> domainMin { 0.0f, 0.0f, 0.0f }, domainMax { 1.0f, 1.0f, 1.0f };
     std::vector<float> data;    // RGB triples; 3D: red changes fastest.
+    static constexpr juce::int64 maximumFileBytes = 256 * 1024 * 1024;
 
     // Parses Adobe/Resolve .cube text. Returns nullptr (and a reason) on failure.
     static std::shared_ptr<const ColourLut> parse(const juce::String& text, juce::String& error)
@@ -36,7 +38,8 @@ struct ColourLut
                 lut->size = tokens[1].getIntValue();
                 if (lut->size < 2 || lut->size > (lut->is3D ? 256 : 65536)) { error = "unsupported LUT size"; return nullptr; }
                 expected = lut->is3D ? lut->size * lut->size * lut->size : lut->size;
-                lut->data.reserve((size_t)expected * 3);
+                // (No more than the text can hold: a size line alone reserves nothing.)
+                lut->data.reserve(juce::jmin((size_t)expected * 3, (size_t)text.length() / 2));
                 continue;
             }
             if (key == "DOMAIN_MIN" || key == "DOMAIN_MAX")
@@ -58,21 +61,32 @@ struct ColourLut
             if (juce::CharacterFunctions::isDigit(first) || first == '-' || first == '+' || first == '.')
             {
                 if (tokens.size() < 3) { error = "a data line needs three numbers"; return nullptr; }
-                for (int c = 0; c < 3; ++c) lut->data.push_back(tokens[c].getFloatValue());
+                for (int c = 0; c < 3; ++c)
+                {
+                    const float value = tokens[c].getFloatValue();
+                    if (!std::isfinite(value)) { error = "the table has a value that is not a number"; return nullptr; }
+                    lut->data.push_back(value);
+                }
                 continue;
             }
             // Other keywords (e.g. LUT_IN_VIDEO_RANGE) are ignored.
         }
         if (lut->size == 0) { error = "no LUT_3D_SIZE or LUT_1D_SIZE line"; return nullptr; }
         if ((int)lut->data.size() != expected * 3) { error = "the table has the wrong number of entries"; return nullptr; }
+        // (Written so that NaN, which compares false with everything, fails too.)
         for (int c = 0; c < 3; ++c)
-            if (lut->domainMax[(size_t)c] <= lut->domainMin[(size_t)c]) { error = "invalid domain"; return nullptr; }
+            if (!std::isfinite(lut->domainMin[(size_t)c]) || !std::isfinite(lut->domainMax[(size_t)c])
+                || !(lut->domainMax[(size_t)c] > lut->domainMin[(size_t)c])) { error = "invalid domain"; return nullptr; }
         return lut;
     }
 
     static std::shared_ptr<const ColourLut> load(const juce::File& file, juce::String& error)
     {
         if (!file.existsAsFile()) { error = "file not found"; return nullptr; }
+        // A project names its LUT by path: whatever is at that path is not
+        // read into memory whole unless it has the size of a LUT (the largest
+        // in use, 129 points a side, is about 60 MB of text).
+        if (file.getSize() > maximumFileBytes) { error = "the file is too large to be a LUT"; return nullptr; }
         auto parsed = parse(file.loadFileAsString(), error);
         if (parsed == nullptr) return nullptr;
         auto lut = std::make_shared<ColourLut>(*parsed);
@@ -87,8 +101,12 @@ struct ColourLut
         const float in[3] { r, g, b };
         float t[3];
         for (int c = 0; c < 3; ++c)
-            t[c] = juce::jlimit(0.0f, 1.0f, (in[c] - domainMin[(size_t)c]) / (domainMax[(size_t)c] - domainMin[(size_t)c]))
-                 * (float)(size - 1);
+        {
+            const float position = (in[c] - domainMin[(size_t)c]) / (domainMax[(size_t)c] - domainMin[(size_t)c]);
+            // (A colour that is not a number reads the table's first entry,
+            // never outside the table.)
+            t[c] = (position > 0.0f ? juce::jmin(1.0f, position) : 0.0f) * (float)(size - 1);
+        }
         if (!is3D)
         {
             std::array<float, 3> out {};

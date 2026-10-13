@@ -13,6 +13,7 @@ struct Info
     int width = 0, height = 0;
     juce::String codec;      // The video's: "h264", "prores", "qtrle".
     juce::String audioCodec; // "aac".
+    int audioSampleRate = 0;
     bool alpha = false;      // The video's pixel format has an alpha channel.
 };
 
@@ -29,7 +30,7 @@ inline Info read(const juce::File& file)
     Info info;
     juce::ChildProcess process;
     if (!process.start(juce::StringArray { tool("ffprobe"), "-v", "error", "-show_entries",
-                                           "stream=codec_type,codec_name,width,height,pix_fmt:format=duration",
+                                           "stream=codec_type,codec_name,width,height,pix_fmt,sample_rate:format=duration",
                                            "-of", "json", file.getFullPathName() },
                        juce::ChildProcess::wantStdOut))
         return info;
@@ -42,6 +43,7 @@ inline Info read(const juce::File& file)
             {
                 info.audio = true;
                 info.audioCodec = stream["codec_name"].toString();
+                info.audioSampleRate = stream["sample_rate"].toString().getIntValue();
             }
             if (stream["codec_type"].toString() != "video") continue;
             info.video = true;

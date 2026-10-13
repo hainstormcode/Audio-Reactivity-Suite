@@ -1,6 +1,7 @@
 #include "AppEngine.h"
 #include "PluginProcessor.h"
 #include "Edition.h"
+#include <cmath>
 
 AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     : processor(p), thumbnail(512, formats, thumbnailCache)
@@ -130,6 +131,7 @@ double AppEngine::getPlayPosition() const
 void AppEngine::setPlayPosition(double seconds)
 {
     if (exporting.load()) return;
+    if (!std::isfinite(seconds)) seconds = 0.0; // (A damaged project's playhead.)
     seconds = juce::jlimit(0.0, juce::jmax(0.0, audioLength.load()), seconds);
     transport.setPosition(seconds);
     playheadSeconds.store(seconds); // Seen at once, also without an audio device.
@@ -374,7 +376,9 @@ juce::File AppEngine::findSong(const juce::ValueTree& state, const juce::File& p
 
 juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::File& projectFile)
 {
-    tempo.store(juce::jmax(0.0, (double)state.getProperty("tempo", 0.0)));
+    // (As setTempo keeps it: 0 for none, else 20 to 400.)
+    const double savedTempo = state.getProperty("tempo", 0.0);
+    tempo.store(savedTempo > 0.0 ? juce::jlimit(20.0, 400.0, savedTempo) : 0.0);
     if (state.getProperty("audio").toString().isEmpty() && state.getProperty("audioRelative").toString().isEmpty())
     {
         removeAudio();

@@ -1,5 +1,6 @@
 #include "LyricManager.h"
 #include <algorithm>
+#include <cmath>
 
 LyricManager::LyricManager() : state(StateId)
 {
@@ -274,24 +275,32 @@ void LyricManager::syncFromState()
     events.clear();
     drops.clear();
     blendLane.clear();
+    // The state comes from a saved project, which may be damaged or made by
+    // hand: a time that is not a number ("nan", "inf") is no time.
+    const auto number = [](const juce::var& value, double fallback)
+    {
+        const double read = value.isVoid() ? fallback : (double)value;
+        return std::isfinite(read) ? read : fallback;
+    };
     for (int i = 0; i < state.getNumChildren(); ++i)
     {
         auto child = state.getChild(i);
         if (child.hasType("Drop"))
         {
-            drops.push_back({ (double)child.getProperty("time", 0.0), (int)child.getProperty("kind", 0) });
+            drops.push_back({ number(child.getProperty("time"), 0.0), (int)child.getProperty("kind", 0) });
             continue;
         }
         if (child.hasType("BlendKey"))
         {
-            blendLane.push_back({ (double)child.getProperty("time", 0.0), (float)child.getProperty("blend", 0.0f) });
+            blendLane.push_back({ number(child.getProperty("time"), 0.0),
+                                  juce::jlimit(0.0f, 1.0f, (float)number(child.getProperty("blend"), 0.0)) });
             continue;
         }
         if (!child.hasType(EventId)) continue;
         LyricEvent ev;
         ev.text = child.getProperty("text");
-        ev.startTime = child.getProperty("startTime");
-        ev.duration = child.getProperty("duration");
+        ev.startTime = number(child.getProperty("startTime"), -1.0); // (Untimed.)
+        ev.duration = number(child.getProperty("duration"), 0.0);
         ev.index = (int)events.size();
         ev.section = child.getProperty("section").toString();
         ev.marks = child.getProperty("marks").toString();

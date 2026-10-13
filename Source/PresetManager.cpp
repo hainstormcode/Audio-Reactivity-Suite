@@ -2,6 +2,7 @@
 #include "PresetBlend.h"
 #include "LookControls.h"
 #include "StartupDefaults.h"
+#include <algorithm>
 #include <map>
 
 PresetManager::PresetManager()
@@ -18,6 +19,7 @@ void PresetManager::loadPresets()
     presets = getBuiltInPresets();
     for (auto& p : presets)
         p.isFactory = true;
+    userFiles.clear();
 
     // Load user presets from disk. A factory look's name is its own: a file
     // of the user's with that name (saved before the look was a factory one)
@@ -25,26 +27,84 @@ void PresetManager::loadPresets()
     auto dir = getPresetDirectory();
     if (dir.isDirectory())
     {
-        for (auto& file : dir.findChildFiles(juce::File::findFiles, false, "*.xml"))
+        struct Stored { juce::File file; juce::String fileName; VisualPreset preset; };
+        std::vector<Stored> stored;
+        auto files = dir.findChildFiles(juce::File::findFiles, false, "*.xml");
+        files.sort();
+        for (auto& file : files)
         {
             auto xml = juce::XmlDocument::parse(file);
             if (xml == nullptr || !xml->hasTagName("VisualPreset")) continue;
             auto preset = fromXml(*xml);
+            // The name inside the file is only a name: it never says where a
+            // file is (the look is deleted and replaced in the file it came from).
+            const auto fileName = legalName(file.getFileNameWithoutExtension());
+            preset.name = legalName(preset.name);
+            if (preset.name.isEmpty()) preset.name = fileName;
+            if (preset.name.isNotEmpty()) stored.push_back({ file, fileName, preset });
+        }
+        // Files named after their look first: of two files with the same look
+        // name (a copy made in the folder), the copy is the one renamed.
+        std::stable_partition(stored.begin(), stored.end(),
+                              [](const Stored& look) { return look.preset.name.equalsIgnoreCase(look.fileName); });
+        for (auto& [file, fileName, preset] : stored)
+        {
+            auto kept = file;
             if (isFactoryName(preset.name))
             {
                 preset.name = nameForUserLook(preset.name);
-                if (toXml(preset)->writeTo(dir.getChildFile(preset.name + ".xml")))
+                const auto renamed = dir.getChildFile(preset.name + ".xml");
+                if (toXml(preset)->writeTo(renamed))
+                {
                     file.deleteFile();
+                    kept = renamed;
+                }
+            }
+            else if (isUserName(preset.name))
+            {
+                // It goes by its file's name.
+                auto name = fileName.isNotEmpty() ? fileName : preset.name;
+                for (int number = 2; isFactoryName(name) || isUserName(name); ++number)
+                    name = preset.name + " (" + juce::String(number) + ")";
+                preset.name = name;
             }
             presets.push_back(preset);
+            userFiles[preset.name] = kept;
         }
     }
+}
+
+juce::String PresetManager::legalName(const juce::String& name)
+{
+    juce::String legal;
+    for (const auto character : name)
+        if (character >= 32 && character != 127 && juce::String("\\/:*?\"<>|").indexOfChar(character) < 0)
+            legal << juce::String::charToString(character);
+    // Windows drops dots and spaces at a name's end, a dot at its start hides
+    // the file, and ".." is the folder above.
+    legal = legal.trim();
+    while (legal.startsWithChar('.')) legal = legal.substring(1).trimStart();
+    while (legal.endsWithChar('.')) legal = legal.dropLastCharacters(1).trimEnd();
+    legal = legal.substring(0, 120).trimEnd();
+    // Windows keeps these names for devices, with any extension.
+    static const juce::StringArray devices { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
+                                             "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
+                                             "LPT7", "LPT8", "LPT9" };
+    if (devices.contains(legal, true)) legal << "_";
+    return legal;
 }
 
 bool PresetManager::isFactoryName(const juce::String& name) const
 {
     for (const auto& p : presets)
         if (p.isFactory && p.name.equalsIgnoreCase(name)) return true;
+    return false;
+}
+
+bool PresetManager::isUserName(const juce::String& name) const
+{
+    for (const auto& p : presets)
+        if (!p.isFactory && p.name.equalsIgnoreCase(name)) return true;
     return false;
 }
 
@@ -56,7 +116,8 @@ juce::String PresetManager::nameForUserLook(const juce::String& name) const
     for (int number = 2;; ++number)
     {
         const auto candidate = name + " (" + juce::String(number) + ")";
-        if (!isFactoryName(candidate) && !dir.getChildFile(candidate + ".xml").existsAsFile()) return candidate;
+        if (!isFactoryName(candidate) && !isUserName(candidate) && !dir.getChildFile(candidate + ".xml").existsAsFile())
+            return candidate;
     }
 }
 
@@ -66,30 +127,31 @@ juce::String PresetManager::savePreset(const VisualPreset& look)
     // a name of its own.
     auto preset = look;
     preset.isFactory = false;
+    preset.name = legalName(preset.name);
+    if (preset.name.isEmpty()) return {};
     if (isFactoryName(preset.name))
         preset.name = nameForUserLook(preset.name);
 
     auto dir = getPresetDirectory();
     dir.createDirectory();
 
-    auto file = dir.getChildFile(preset.name + ".xml");
-
-    toXml(preset)->writeTo(file);
-
-    // Add to list if not already there. The file system ignores case, so a
-    // differently-cased user preset was just replaced on disk too.
-    bool found = false;
-    for (auto& p : presets)
+    // A look of the user's with that name, whatever its case (the file system
+    // ignores case), is replaced, in the file it has.
+    const auto existing = std::find_if(presets.begin(), presets.end(), [&](const VisualPreset& p)
     {
-        if (!p.isFactory && p.name.equalsIgnoreCase(preset.name))
-        {
-            p = preset;
-            found = true;
-            break;
-        }
+        return !p.isFactory && p.name.equalsIgnoreCase(preset.name);
+    });
+    const auto file = existing != presets.end() ? getPresetFile(existing->name) : dir.getChildFile(preset.name + ".xml");
+    if (!toXml(preset)->writeTo(file)) return {};
+
+    if (existing != presets.end())
+    {
+        userFiles.erase(existing->name);
+        *existing = preset;
     }
-    if (!found)
+    else
         presets.push_back(preset);
+    userFiles[preset.name] = file;
     return preset.name;
 }
 
@@ -100,6 +162,7 @@ void PresetManager::deletePreset(const juce::String& name)
     auto file = getPresetFile(name);
     if (file.existsAsFile())
         file.deleteFile();
+    userFiles.erase(name);
 
     presets.erase(
         std::remove_if(presets.begin(), presets.end(),
@@ -501,7 +564,8 @@ juce::File PresetManager::getPresetDirectory()
     return getLibraryDirectory().getChildFile("Presets");
 }
 
-juce::File PresetManager::getPresetFile(const juce::String& name)
+juce::File PresetManager::getPresetFile(const juce::String& name) const
 {
-    return getPresetDirectory().getChildFile(name + ".xml");
+    if (const auto stored = userFiles.find(name); stored != userFiles.end()) return stored->second;
+    return getPresetDirectory().getChildFile(legalName(name) + ".xml");
 }

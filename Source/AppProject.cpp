@@ -52,15 +52,16 @@ juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, con
     processor.getStateInformation(state);
     root.createNewChildElement("PluginState")->addTextElement(state.toBase64Encoding());
 
-    // Written beside the project first, then moved over it: a failed save
-    // never leaves a half-written project.
+    // Written beside the project first, then put in its place in one step
+    // (never by deleting the saved project first): a save that fails at any
+    // point leaves the project as it was last saved.
     const auto temporary = file.getSiblingFile(file.getFileName() + ".saving");
     if (!root.writeTo(temporary))
     {
         temporary.deleteFile();
         return juce::Result::fail("Could not write " + file.getFullPathName() + ". Is the folder writable?");
     }
-    if (!temporary.moveFileTo(file))
+    if (!temporary.replaceFileIn(file))
     {
         temporary.deleteFile();
         return juce::Result::fail("Could not replace " + file.getFullPathName() + ".");

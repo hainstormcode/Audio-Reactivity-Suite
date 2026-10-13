@@ -87,7 +87,9 @@ public:
                            float bass, float mid, float treble,
                            const LookParams& params,
                            double ppqStart = std::numeric_limits<double>::quiet_NaN(),
-                           double bpm = 0.0);
+                           double bpm = 0.0,
+                           // The rate of these blocks (0: the rate the export was armed at).
+                           double sampleRate = 0.0);
 
     // The app's render has sent its last block: finish now instead of
     // waiting to see whether a DAW bounce continues.
@@ -114,8 +116,9 @@ public:
     static juce::String findAlphaEncoder();
     static juce::String alphaFormatName();
     static bool alphaEncoderAvailable();
-    // The ffmpeg program: the one shipped beside the plug-in or app, then the
-    // usual install locations, then whatever the PATH finds.
+    // The ffmpeg program: the one shipped beside the plug-in or app, and no
+    // other. A development build without one (no LYRICVST_FFMPEG_EXE) runs the
+    // ffmpeg installed on the machine instead.
     static juce::String ffmpegPath();
     // The export must carry alpha: MOV, never MP4 (settings.alpha, and the
     // output path's extension, follow).
@@ -172,6 +175,8 @@ private:
     // The ffmpeg program taking this export's frames, and what it reported.
     EncoderProcess encoder;
     juce::File encoderLog;
+    // ffmpeg has started writing the finished video (export thread only).
+    bool outputBegun = false;
 
     void exportThreadEntry();
     bool beginLiveExport(const AudioChunk& firstChunk,

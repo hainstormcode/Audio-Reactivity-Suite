@@ -114,6 +114,9 @@ struct FloatRgb {
     {
         Tap tap;
         if (w <= 0 || h <= 0 || r.empty()) return tap;
+        // A position that is not a number samples nothing (as an index it
+        // would be anywhere in memory).
+        if (!std::isfinite(u) || !std::isfinite(v)) return tap;
         if (uScale != 1.0f)
         {
             // Past the extra columns there is nothing: the layer fades out
@@ -248,6 +251,41 @@ public:
         return pool;
     }
 
+    // Held by everything that outlives its renders (each plug-in instance).
+    // When the last one goes, the workers are stopped and joined there and
+    // then: a Windows host unloads the plug-in next, and threads cannot be
+    // joined from the static destructors that run during the unload (a thread
+    // needs the loader's lock to finish, and the unload holds it), so the
+    // host would hang. The workers start again if a render needs them.
+    struct User
+    {
+        User() { ++users(); }
+        ~User() { if (--users() == 0) instance().shutdown(); }
+        User(const User&) = delete;
+        User& operator=(const User&) = delete;
+
+    private:
+        static std::atomic<int>& users()
+        {
+            static std::atomic<int> count { 0 };
+            return count;
+        }
+    };
+
+    void shutdown()
+    {
+        std::vector<std::thread> stopping;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            ++generation; // Every worker of the old generation leaves.
+            stopping.swap(workers);
+            queue.clear(); // (Each caller finishes its own batch.)
+        }
+        wake.notify_all();
+        for (auto& worker : stopping)
+            worker.join();
+    }
+
     void run(const std::function<void(int)>& fn, int height, int numThreads)
     {
         auto batch = std::make_shared<Batch>();
@@ -259,7 +297,7 @@ public:
         {
             const std::lock_guard<std::mutex> lock(mutex);
             while ((int)workers.size() < helpers)
-                workers.emplace_back([this] { workerLoop(); });
+                workers.emplace_back([this, mine = generation] { workerLoop(mine); });
             for (int i = 0; i < helpers; ++i)
                 queue.push_back(batch);
         }
@@ -269,16 +307,7 @@ public:
         batch->finished.wait(lock, [&] { return batch->completed == batch->chunks; });
     }
 
-    ~RowThreadPool()
-    {
-        {
-            const std::lock_guard<std::mutex> lock(mutex);
-            quit = true;
-        }
-        wake.notify_all();
-        for (auto& worker : workers)
-            worker.join();
-    }
+    ~RowThreadPool() { shutdown(); }
 
 private:
     struct Batch
@@ -314,15 +343,15 @@ private:
         }
     }
 
-    void workerLoop()
+    void workerLoop(int mine)
     {
         for (;;)
         {
             std::shared_ptr<Batch> batch;
             {
                 std::unique_lock<std::mutex> lock(mutex);
-                wake.wait(lock, [this] { return quit || !queue.empty(); });
-                if (quit) return;
+                wake.wait(lock, [&] { return generation != mine || !queue.empty(); });
+                if (generation != mine) return;
                 batch = std::move(queue.front());
                 queue.pop_front();
             }
@@ -334,7 +363,7 @@ private:
     std::condition_variable wake;
     std::deque<std::shared_ptr<Batch>> queue;
     std::vector<std::thread> workers;
-    bool quit = false;
+    int generation = 0; // Guarded by mutex (see shutdown).
 };
 
 inline int renderThreadCount(int maxThreads)
@@ -397,7 +426,8 @@ void separableBlur(const FloatRgb& src, FloatRgb& dst, float frameReachX, float 
     struct Tap { int i0, i1; float f, w; };
     const auto makeTap = [](float coordinate, int size, float w)
     {
-        const float p = std::clamp(coordinate, 0.0f, 1.0f) * (float)(size - 1);
+        // (Not std::clamp: a coordinate that is not a number must give 0.)
+        const float p = (coordinate > 0.0f ? std::min(coordinate, 1.0f) : 0.0f) * (float)(size - 1);
         const int i0 = (int)p;
         return Tap { i0, std::min(i0 + 1, size - 1), p - (float)i0, w };
     };

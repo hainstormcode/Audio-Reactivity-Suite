@@ -4,10 +4,13 @@
 #include "StartupDefaults.h"
 #include "LookControls.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace
 {
+float numberOr(float value, float fallback = 0.0f) { return std::isfinite(value) ? value : fallback; }
+
 juce::ValueTree restoreParameterTree(const juce::XmlElement& xml)
 {
     auto state = juce::ValueTree::fromXml(xml);
@@ -288,7 +291,7 @@ float LyricVSTAudioProcessor::getEffectiveBlendAt(double time) const
     const auto current = getArrangement();
     if (current->followBlendLane && !current->blendLane.empty())
         return juce::jlimit(0.0f, 1.0f, blendLaneValueAt(current->blendLane, time));
-    return rawBlend->load();
+    return numberOr(rawBlend->load());
 }
 
 float LyricVSTAudioProcessor::getEffectiveBlend() const
@@ -508,7 +511,7 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         const auto renderParams = offline ? getCurrentLook() : LookParams{};
         exporter.processAudioBlock(buffer, timelineStart, offline,
                                    analyzer.getBassLevel(), analyzer.getMidLevel(),
-                                   analyzer.getTrebleLevel(), renderParams, ppqStart, bpm);
+                                   analyzer.getTrebleLevel(), renderParams, ppqStart, bpm, getSampleRate());
     }
 }
 
@@ -679,8 +682,12 @@ LookParams LyricVSTAudioProcessor::getRawLook() const
 {
     LookParams result;
     for (const auto& layer : layerControls)
-        layer.control->ref(result) = layer.value->load();
-    result.fontChoice = (int)std::lround(layerFontChoice.load());
+    {
+        // (A host can set a parameter to NaN: the control's default then.)
+        const float value = layer.value->load();
+        layer.control->ref(result) = std::isfinite(value) ? value : layer.control->defaultValue;
+    }
+    result.fontChoice = juce::jlimit(0, 7, (int)std::lround(numberOr(layerFontChoice.load()))); // (As a snapshot stores it.)
     result.customFont = getCustomFont();
     result.lut = getLut();
     return result;
@@ -690,9 +697,12 @@ LookParams LyricVSTAudioProcessor::readHostLook() const
 {
     LookParams result;
     for (const auto& [control, value] : rawControls)
-        control->ref(result) = value->load();
+    {
+        const float read = value->load();
+        control->ref(result) = std::isfinite(read) ? read : control->defaultValue;
+    }
     // Audio Playground has no typeface parameter (no text).
-    result.fontChoice = rawFontChoice != nullptr ? (int)std::lround(rawFontChoice->load()) : 0;
+    result.fontChoice = rawFontChoice != nullptr ? juce::jlimit(0, 7, (int)std::lround(numberOr(rawFontChoice->load()))) : 0;
     result.customFont = getCustomFont();
     result.lut = getLut();
     return result;

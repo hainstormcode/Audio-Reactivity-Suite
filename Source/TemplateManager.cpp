@@ -7,6 +7,7 @@ namespace
 constexpr const char* bankMagic = "LYRICVSTBANK";
 constexpr int bankMagicLength = 12;
 constexpr int bankVersion = 2;
+constexpr juce::int64 maximumBankBytes = 64 * 1024 * 1024;
 
 bool sameLook(const LookParams& a, const LookParams& b)
 {
@@ -79,8 +80,11 @@ const VisualPreset* TemplateManager::findPreset(const juce::String& name, bool f
     const VisualPreset* fallback = nullptr;
     // The factory "Ink Bloom" preset is now "Watercolor"; old templates link the old name.
     const auto wanted = factory && name == "Ink Bloom" ? juce::String("Watercolor") : name;
+    // (A look saved before names were made legal file names is found by the
+    // name it has now.)
+    const auto legal = PresetManager::legalName(wanted);
     for (const auto& preset : presets.getPresets())
-        if (preset.name == wanted)
+        if (preset.name == wanted || preset.name == legal)
         {
             if (preset.isFactory == factory) return &preset;
             fallback = &preset;
@@ -351,8 +355,10 @@ ImportCount importInto(bool audioLabEdition, const BankContents& contents)
                 if (const auto found = presetNames.find(slot.getProperty("preset").toString()); found != presetNames.end())
                     slot.setProperty("preset", found->second, nullptr);
         }
-        // The song is a path on the exporter's computer.
+        // The song and the custom font are paths on the exporter's computer:
+        // a bank from somewhere else never says which files this one opens.
         tree.removeChild(tree.getChildWithName("Session"), nullptr);
+        tree.removeProperty("custom_font_path", nullptr);
         const auto original = juce::File::createLegalFileName(tree.getProperty("name").toString());
         const auto name = uniqueName(original.isNotEmpty() ? original : "Imported template", [&](const juce::String& n)
         {
@@ -396,9 +402,10 @@ bool TemplateManager::exportBank(const juce::File& file) const
             if (auto xml = juce::XmlDocument::parse(templateFile); xml != nullptr && xml->hasTagName("LyricVSTTemplate"))
             {
                 xml->setAttribute("name", templateFile.getFileNameWithoutExtension());
-                // The song is a path on this computer (with its user name): a
-                // shared bank carries the looks only.
+                // The song and the custom font are paths on this computer
+                // (with its user name): a shared bank carries the looks only.
                 while (auto* session = xml->getChildByName("Session")) xml->removeChildElement(session, true);
+                xml->removeAttribute("custom_font_path");
                 templateList->addChildElement(xml.release());
             }
     }
@@ -427,8 +434,14 @@ juce::String TemplateManager::importBank(const juce::File& file)
     if (in.read(magic, bankMagicLength) != bankMagicLength || std::memcmp(magic, bankMagic, bankMagicLength) != 0)
         return "That file is not a preset bank";
     if (in.readInt() > bankVersion) return juce::String("That preset bank needs a newer ") + Edition::productName;
+    // A bank comes from someone else. A few kilobytes of it can unpack to
+    // gigabytes, so only as much is unpacked as a real bank could hold
+    // (thousands of looks are a few megabytes).
     juce::GZIPDecompressorInputStream decompressed(&in, false);
-    const auto xml = juce::XmlDocument::parse(decompressed.readEntireStreamAsString());
+    juce::MemoryOutputStream text;
+    if (text.writeFromInputStream(decompressed, maximumBankBytes + 1) > maximumBankBytes)
+        return "That preset bank is too large to be a bank of looks";
+    const auto xml = juce::XmlDocument::parse(text.toString());
     if (xml == nullptr || !xml->hasTagName("LyricVSTBank")) return "That preset bank is damaged";
 
     // Sort the bank by product: [0] Lyric Video Maker, [1] Audio Playground.

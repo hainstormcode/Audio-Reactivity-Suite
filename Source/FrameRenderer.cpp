@@ -3,17 +3,49 @@
 #include "PresetBlend.h"
 #include "RenderKit.h"
 #include "Transitions.h"
+#include <cmath>
 
 using namespace RenderKit;
 
 namespace FrameRenderer
 {
+namespace
+{
+// A number a frame can be drawn from: not NaN or infinity, and not so large
+// (thirty years of seconds) that arithmetic on it stops being exact.
+template <typename Number>
+bool usable(Number value) { return std::isfinite(value) && std::abs(value) < (Number)1.0e9; }
+template <typename Number>
+Number numberOr(Number value, Number fallback) { return usable(value) ? value : fallback; }
+}
+
 void render(juce::Graphics& g, int width, int height, double timeSeconds, const juce::String& text,
             const LookParams& params, float bass, float mid, float treble, float previewQuality,
             int maxThreads, bool useTextCache, const LyricRenderContext& context)
 {
     juce::Rectangle<int> bounds(0, 0, width, height);
     if (bounds.isEmpty()) return;
+
+    // What a host hands over is not always a number (a transport position of
+    // NaN, a tempo of infinity, levels from a NaN sample). Positions and
+    // sizes in the frame are computed from these, so such a value is
+    // replaced before anything is drawn from it.
+    if (!(usable(timeSeconds) && usable(bass) && usable(mid) && usable(treble) && usable(previewQuality)
+          && usable(context.elapsed) && usable(context.timelineTime) && usable(context.duration)
+          && usable(context.previousDuration) && usable(context.beat) && usable(context.sinceDrop)))
+    {
+        auto numbers = context;
+        numbers.elapsed = numberOr(context.elapsed, 0.0);
+        numbers.timelineTime = numberOr(context.timelineTime, 0.0);
+        numbers.duration = numberOr(context.duration, 0.0);
+        numbers.previousDuration = numberOr(context.previousDuration, 0.0);
+        numbers.beatValid = context.beatValid && usable(context.beat);
+        numbers.beat = numberOr(context.beat, 0.0);
+        numbers.sinceDrop = numberOr(context.sinceDrop, -1.0);
+        render(g, width, height, numberOr(timeSeconds, 0.0), text, params, numberOr(bass, 0.0f), numberOr(mid, 0.0f),
+               numberOr(treble, 0.0f), numberOr(previewQuality, 1.0f), maxThreads, useTextCache, numbers);
+        return;
+    }
 
     if (params.blendBank != nullptr)
     {

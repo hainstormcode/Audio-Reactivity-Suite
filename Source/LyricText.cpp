@@ -35,13 +35,19 @@ std::shared_ptr<const CustomFontState> loadCustomFont(const juce::File& file)
     state->file = file;
     state->key = file.getFullPathName() + ":"
                + juce::String(file.getLastModificationTime().toMilliseconds());
+    // A project names its font by path: whatever is at that path is only
+    // read if it has the size of a font file (the largest collections, CJK
+    // families in one file, are under 200 MB), and only used if all of it
+    // was read.
+    constexpr juce::int64 maximumFontBytes = 256 * 1024 * 1024;
     juce::FileInputStream stream(file);
-    const auto size = stream.getTotalLength();
-    if (size > 0)
+    const auto size = stream.openedOk() ? stream.getTotalLength() : 0;
+    if (size > 0 && size <= maximumFontBytes)
     {
-        juce::HeapBlock<char> data((size_t)size);
-        stream.read(data, (int)size);
-        state->typeface = juce::Typeface::createSystemTypefaceFor(data, (int)size);
+        juce::HeapBlock<char> data;
+        data.malloc((size_t)size);
+        if (data.get() != nullptr && stream.read(data.get(), (int)size) == (int)size)
+            state->typeface = juce::Typeface::createSystemTypefaceFor(data.get(), (size_t)size);
     }
     return state;
 }

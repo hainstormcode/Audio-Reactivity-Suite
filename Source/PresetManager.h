@@ -2,6 +2,7 @@
 #include "LookParams.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <map>
 #include <vector>
 
 // A saved look: every look control (see LookControls.h). The typeface and
@@ -20,10 +21,16 @@ public:
     ~PresetManager();
 
     void loadPresets();
-    // Saves one of the user's looks, and says under which name: a factory
-    // look cannot be changed, so a look saved with a factory look's name is
-    // saved beside it as "name (2)".
+    // Saves one of the user's looks, and says under which name ("" if it
+    // could not be written). The name is made legal first (legalName), and a
+    // factory look cannot be changed, so a look saved with a factory look's
+    // name is saved beside it as "name (2)".
     juce::String savePreset(const VisualPreset& preset);
+    // A look's name as it can be a file's name on the Mac and on Windows: no
+    // path separators or characters a file name cannot have, no dots or
+    // spaces at its ends ("" if nothing is left). A look's file is always
+    // inside the Presets folder, whatever its name says.
+    static juce::String legalName(const juce::String& name);
     // Deletes one of the user's looks (never a factory look).
     void deletePreset(const juce::String& name);
     bool isFactoryName(const juce::String& name) const;
@@ -49,11 +56,15 @@ public:
     // the other product's library is then a folder inside it.
     static void setLibraryDirectoryForTesting(const juce::File& directory);
     // Where a look of yours with this name is stored.
-    juce::File getPresetFile(const juce::String& name);
+    juce::File getPresetFile(const juce::String& name) const;
 
 private:
     juce::String nameForUserLook(const juce::String& name) const;
+    bool isUserName(const juce::String& name) const;
     std::vector<VisualPreset> presets;
+    // The file each of the user's looks was read from or saved to (a file is
+    // not always named after the look inside it).
+    std::map<juce::String, juce::File> userFiles;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PresetManager)
 };

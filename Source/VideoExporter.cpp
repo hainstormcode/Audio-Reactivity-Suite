@@ -42,7 +42,6 @@ bool VideoExporter::armExport(const ExportSettings& settings,
     {
         return armedEvents[(size_t)a].startTime < armedEvents[(size_t)b].startTime;
     });
-    visualFeed.prepare(armedSampleRate);
     eventCursor = 0;
     eligibleMaximum = -1;
     lastActiveQueryTime = -std::numeric_limits<double>::infinity();
@@ -51,6 +50,7 @@ bool VideoExporter::armExport(const ExportSettings& settings,
     armedSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
 
     clearQueue();
+    outputBegun = false;
     cancelRequested.store(false);
     inputEnded.store(false);
     progressValue.store(-1.0f);
@@ -78,7 +78,7 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
                                       bool isOfflineRender,
                                       float bass, float mid, float treble,
                                       const LookParams& params,
-                                      double ppqStart, double bpm)
+                                      double ppqStart, double bpm, double sampleRate)
 {
     if (!active.load())
         return;
@@ -107,7 +107,9 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
         }
     }
     chunk.numSamples = buffer.getNumSamples();
-    chunk.sampleRate = (int)std::lround(armedSampleRate);
+    // The rate of this bounce: a DAW may render at another rate than the one
+    // it played at when the export was armed.
+    chunk.sampleRate = (int)std::lround(sampleRate > 0.0 ? sampleRate : armedSampleRate);
     chunk.timelineStart = timelineStartSeconds;
     chunk.bass = bass;
     chunk.mid = mid;
@@ -300,12 +302,22 @@ void VideoExporter::exportThreadEntry()
     {
         wavStream.reset();
         closeEncoder();
+        // What ffmpeg had written of the video when it stopped is not a video.
+        if (outputBegun)
+            juce::File(armedSettings.outputPath).deleteFile();
     }
 
     tempVideo.deleteFile();
     tempWav.deleteFile();
     clearQueue();
     active.store(false);
+    if (cancelRequested.load() && !succeeded)
+    {
+        // Cancelled while the video was being finished.
+        progressValue.store(0.0f);
+        setStatus(State::idle, "Export disarmed");
+        return;
+    }
 
     if (succeeded && started)
     {
@@ -351,6 +363,7 @@ bool VideoExporter::beginLiveExport(const AudioChunk& firstChunk,
     }
 
     writeWavHeader(*wavStream, firstChunk.sampleRate, 2, 0);
+    visualFeed.prepare((double)firstChunk.sampleRate);
     setStatus(State::capturing, armedSettings.fromApp ? "Rendering video" : "DAW bounce detected - rendering video from live audio");
     return true;
 }
@@ -429,7 +442,8 @@ bool VideoExporter::finishLiveExport(int64_t capturedAudioFrames,
 {
     if (!finishEncoder())
     {
-        fail("Could not flush the final video frames" + encoderComplaint());
+        if (!cancelRequested.load()) // (A cancel also ends the wait.)
+            fail("Could not flush the final video frames" + encoderComplaint());
         closeEncoder();
         return false;
     }
@@ -441,8 +455,9 @@ bool VideoExporter::finishLiveExport(int64_t capturedAudioFrames,
     if (!bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
                              armedSettings.outputPath, duration, captureSampleRate))
     {
-        fail(armedSettings.fromApp ? "Video rendered, but FFmpeg could not attach the audio"
-                                   : "Video rendered, but FFmpeg could not attach the bounced audio");
+        if (!cancelRequested.load())
+            fail(armedSettings.fromApp ? "Video rendered, but FFmpeg could not attach the audio"
+                                       : "Video rendered, but FFmpeg could not attach the bounced audio");
         return false;
     }
 
@@ -532,11 +547,11 @@ std::vector<std::string> encoderCommand(const juce::String& name, const VideoExp
 // Whether this machine can encode with it at this size (a GPU encoder fails
 // without its hardware or driver, or at a size it does not take): two blank
 // frames into a scratch file. What ffmpeg reported is left in `log`.
-bool encoderWorks(const juce::String& name, const VideoExporter::ExportSettings& settings, const juce::File& log)
+bool encoderWorks(const juce::String& name, const VideoExporter::ExportSettings& settings, const juce::File& log,
+                  const std::atomic<bool>& cancel)
 {
     if (ffmpegEncoders().count(name) == 0) return false;
     const auto scratch = juce::File::createTempFile(settings.alpha ? ".mov" : ".mp4");
-    const std::atomic<bool> never { false };
     EncoderProcess process;
     bool worked = process.start(encoderCommand(name, settings, scratch.getFullPathName()),
                                 log.getFullPathName().toStdString());
@@ -544,8 +559,8 @@ bool encoderWorks(const juce::String& name, const VideoExporter::ExportSettings&
     {
         const std::vector<uint8_t> blank((size_t)settings.width * (size_t)settings.height * 4, 0);
         for (int frame = 0; frame < 2 && worked; ++frame)
-            worked = process.write(blank.data(), blank.size(), never);
-        const bool finished = process.finish(never) == 0;
+            worked = process.write(blank.data(), blank.size(), cancel);
+        const bool finished = process.finish(cancel) == 0;
         worked = worked && finished && scratch.getSize() > 0;
     }
     scratch.deleteFile();
@@ -562,9 +577,10 @@ std::shared_future<juce::String>& hardwareProbe()
         small.fps = 30;
         small.bitrate = 2000000;
         const auto log = juce::File::createTempFile(".log");
+        const std::atomic<bool> never { false };
         juce::String found;
         for (const auto& name : VideoExporter::hardwareEncoderCandidates())
-            if (encoderWorks(name, small, log)) { found = name; break; }
+            if (encoderWorks(name, small, log, never)) { found = name; break; }
         log.deleteFile();
         return found;
     }).share();
@@ -670,15 +686,23 @@ juce::String VideoExporter::ffmpegPath()
    #endif
     const auto pluginFolder = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
     // Beside the binary (Windows), or in the bundle's Contents/Helpers (Mac).
-    const juce::StringArray candidates = { pluginFolder.getChildFile(executableName).getFullPathName(),
-                                           pluginFolder.getSiblingFile("Helpers").getChildFile(executableName).getFullPathName(),
-                                           "/opt/homebrew/bin/ffmpeg",
-                                           "/usr/local/bin/ffmpeg",
-                                           "/usr/bin/ffmpeg" };
-    for (const auto& candidate : candidates)
-        if (juce::File(candidate).existsAsFile())
-            return candidate;
+    const auto beside = pluginFolder.getChildFile(executableName);
+    const auto inBundle = pluginFolder.getSiblingFile("Helpers").getChildFile(executableName);
+    for (const auto& shipped : { beside, inBundle })
+        if (shipped.existsAsFile())
+            return shipped.getFullPathName();
+   #if LYRICVST_SHIPS_FFMPEG
+    // Never another program of that name: a bare "ffmpeg" would be looked for
+    // on the PATH and, on Windows, in the current folder first, which is
+    // wherever the last project or song was opened from.
+    return beside.getFullPathName();
+   #else
+    // A development build without one: the ffmpeg installed on this machine.
+    for (const auto* installed : { "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg" })
+        if (juce::File(installed).existsAsFile())
+            return installed;
     return executableName;
+   #endif
 }
 
 bool VideoExporter::openEncoder(const ExportSettings& settings)
@@ -707,7 +731,7 @@ bool VideoExporter::openEncoder(const ExportSettings& settings)
     encoderLog = juce::File::createTempFile(".log");
     for (const auto& name : names)
     {
-        if (!encoderWorks(name, settings, encoderLog))
+        if (!encoderWorks(name, settings, encoderLog, cancelRequested))
             continue;
         if (!encoder.start(encoderCommand(name, settings, settings.outputPath), encoderLog.getFullPathName().toStdString()))
             continue;
@@ -791,7 +815,8 @@ bool VideoExporter::writeAudioChunk(juce::OutputStream& out, const AudioChunk& c
     pcm.resize(chunk.stereoSamples.size());
     for (size_t i = 0; i < chunk.stereoSamples.size(); ++i)
     {
-        const float sample = juce::jlimit(-1.0f, 1.0f, chunk.stereoSamples[i]);
+        // (NaN, which a faulty plug-in before this one can send, is silence.)
+        const float sample = std::isfinite(chunk.stereoSamples[i]) ? juce::jlimit(-1.0f, 1.0f, chunk.stereoSamples[i]) : 0.0f;
         pcm[i] = (int16_t)std::lround(sample * 32767.0f);
     }
     return out.write(pcm.data(), pcm.size() * sizeof(int16_t));
@@ -826,6 +851,7 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
     args.addArray({ "-shortest", "-progress", "pipe:1", "-nostats", outputPath });
 
     juce::ChildProcess process;
+    outputBegun = true; // From here ffmpeg writes the video file itself.
     if (!process.start(args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
         return false;
 

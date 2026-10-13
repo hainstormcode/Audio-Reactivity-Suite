@@ -1,5 +1,15 @@
 #include "AudioAnalyzer.h"
 
+namespace
+{
+// A sample as it is analysed. A faulty plug-in before this one can send NaN or
+// infinity: left in, it would stay in the smoothed levels for good.
+float analysed(float sample)
+{
+    return std::isfinite(sample) ? juce::jlimit(-64.0f, 64.0f, sample) : 0.0f;
+}
+}
+
 AudioAnalyzer::AudioAnalyzer() 
     : fft(std::make_unique<juce::dsp::FFT>(fftOrder)),
       window(fftSize, juce::dsp::WindowingFunction<float>::hann)
@@ -30,7 +40,7 @@ AudioAnalyzer::~AudioAnalyzer()
 
 void AudioAnalyzer::prepare(const juce::dsp::ProcessSpec& spec)
 {
-    sampleRate = (float)spec.sampleRate;
+    sampleRate = spec.sampleRate > 0.0 ? (float)spec.sampleRate : 44100.0f;
     attackTime = 0.01f;
     releaseTime = 0.15f;
     updateCoefficients();
@@ -52,7 +62,7 @@ void AudioAnalyzer::process(const juce::AudioBuffer<float>& buffer)
 
     for (int i = 0; i < numSamples; ++i)
     {
-        fifo[fifoIndex] = channelData[i];
+        fifo[fifoIndex] = analysed(channelData[i]);
         fifoIndex++;
 
         if (fifoIndex == fftSize)
@@ -69,7 +79,7 @@ void AudioAnalyzer::process(const juce::AudioBuffer<float>& buffer)
         }
     }
     
-    rmsLevel.store(buffer.getRMSLevel(0, 0, numSamples));
+    rmsLevel.store(analysed(buffer.getRMSLevel(0, 0, numSamples)));
     
     smoothedBass.store(smooth(smoothedBass.load(), bassLevel.load(), attackCoeff, releaseCoeff));
     smoothedMid.store(smooth(smoothedMid.load(), midLevel.load(), attackCoeff, releaseCoeff));
@@ -90,9 +100,9 @@ void AudioAnalyzer::processMeters(const juce::AudioBuffer<float>& buffer)
     const auto* right = channels > 1 ? buffer.getReadPointer(1) : nullptr;
     for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
     {
-        meterFifo[0][meterFifoIndex] = left[sample];
+        meterFifo[0][meterFifoIndex] = analysed(left[sample]);
         if (right != nullptr)
-            meterFifo[1][meterFifoIndex] = right[sample];
+            meterFifo[1][meterFifoIndex] = analysed(right[sample]);
 
         if (++meterFifoIndex == meterFftSize)
         {

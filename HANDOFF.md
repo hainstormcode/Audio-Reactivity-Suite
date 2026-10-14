@@ -165,12 +165,20 @@ bitrate and GPU encoding do not apply), and `VideoExporter::armExport` enforces
 it for every caller (DAW or app): `requireAlpha` makes the output a `.mov`, and
 the exporter encodes unpremultiplied BGRA with the first of
 `alphaEncoderCandidates` that works: `prores_videotoolbox` (Apple's own ProRes
-4444 encoder, Mac only; FFmpeg's `prores_ks` is not used or built), then
+4444 encoder, Mac only, run as Apple's software encoder with `-require_sw 1`:
+the Mac's ProRes engine gives up with "Error encoding frame: -12912"
+(VideoToolbox's encoder malfunction) on frames of fine detail in colour and
+alpha, such as CRT scanlines and noise over a transparent watercolor look
+(the project kirky.lyricvideo failed at frame 310, and random noise fails at
+640x360), after compressing the frames before to several times ProRes 4444's
+usual size; the software encoder keeps to that size and is far faster than
+rendering; FFmpeg's `prores_ks` is not used or built), then
 `qtrle` (QuickTime Animation, lossless, ARGB). Then the ffmpeg program attaches
 the AAC audio as usual. Factory looks made for it: "Clean Overlay" (Lyric Video Maker) and
 "Waveform Surfer", "Master Overlay" and "Refreshing Phase" (Audio Playground). Tests: CreativeEffectsChecks
 (`checkTransparentBackground`), `LyricVSTAlphaExportSmoke` (a DAW bounce asked
-for MP4 writes a MOV with alpha) and the AppChecks (the app's export page and
+for MP4 writes a MOV with alpha, and frames of random noise encode through
+`VideoExporter::encoderArguments` with the alpha encoder) and the AppChecks (the app's export page and
 a whole-song alpha export).
 
 Each stage is wrapped in a `RenderCost::Scope`; the preview's render thread
@@ -492,6 +500,7 @@ Known and left: `VideoExporter::bindAudioWithFfmpeg` (both systems) reads ffmpeg
 
 Configure with `LYRICVST_BUILD_TESTS=ON` and `LYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF` for local checks without installing a plugin.
 
+- `LyricVSTProjectExport <project> <output video> [width] [height] [fps] [bitrate Mbps]` exports a saved project as the app does (its song through the plug-in, offline), without a window, printing the progress and the exporter's error: for reproducing a failed export.
 - `LyricVSTLookFilm <look.xml> <output directory> [text] [seconds] [fps] [font] [width] [height]` renders one cue's arrival in a saved look, frame by frame (PNGs, with the demo music and a previous cue): for timing problems a still cannot show, such as Watercolor's soak.
 - `LyricVSTEditorSnapshot <output.png> [width] [height] [scenario]` renders the actual JUCE editor with seeded lyric cues. Scenarios include `editor`, `empty`, `stack` (look stack), any page name (`design`, `palette`, `light`, `crt`, `beat`, ...), `looks` (the library window), `script-tools`, `arrangement`, `blend`, `blend-transition`, `vertical`, `vertical-export`, `focus`, `export`, `export-custom`, `export-armed`, `timing-armed`, `tour-N`, and look names (`minimal`, `neon`, `ink`, `paper`, ...)
 - `LyricVSTEditorInteractions` (also registered with CTest) checks non-animated progress painting and direct value updates, clean UI text/branding, export navigation, saved preview quality, legacy font automation mapping and silent restoration, multiline lyric paste, linked selection, responsive timeline fitting, Command-Backspace, outside-click commits and native focus release, timing glow/transport-stop disarming, and safe teardown with preset overlays. Native focus checks require a macOS desktop session and window-services access; the command-line test registers itself as a UI process

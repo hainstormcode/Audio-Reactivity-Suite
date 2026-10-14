@@ -183,6 +183,40 @@ int main(int argc, char* argv[])
             output.deleteFile();
             return 5;
         }
+
+        // Frames of pure detail, in colour and alpha (as CRT scanlines and
+        // noise over a transparent watercolor look make them): the Mac's
+        // ProRes engine gave up on these ("Error encoding frame: -12912");
+        // the alpha encoder as the exporter runs it takes them.
+        VideoExporter::ExportSettings noisy;
+        noisy.width = 640;
+        noisy.height = 360;
+        noisy.alpha = true;
+        const auto noiseVideo = tempDirectory.getNonexistentChildFile("lyricvst_noise_smoke", ".mov", false);
+        const auto noiseLog = juce::File::createTempFile(".log");
+        EncoderProcess encoder;
+        const std::atomic<bool> never { false };
+        bool encoded = encoder.start(VideoExporter::encoderArguments(VideoExporter::findAlphaEncoder(), noisy,
+                                                                     noiseVideo.getFullPathName()),
+                                     noiseLog.getFullPathName().toStdString());
+        juce::Random random(12912);
+        std::vector<uint8_t> noise((size_t)noisy.width * (size_t)noisy.height * 4);
+        for (int frame = 0; frame < 4 && encoded; ++frame)
+        {
+            for (auto& byte : noise) byte = (uint8_t)random.nextInt(256);
+            encoded = encoder.write(noise.data(), noise.size(), never);
+        }
+        encoded = encoded && encoder.finish(never) == 0 && noiseVideo.getSize() > 0;
+        const auto complaint = noiseLog.loadFileAsString().trim();
+        noiseVideo.deleteFile();
+        noiseLog.deleteFile();
+        if (!encoded)
+        {
+            std::cerr << "The alpha encoder gave up on frames of pure detail: " << complaint << "\n";
+            output.deleteFile();
+            return 7;
+        }
+        std::cout << "Frames of pure detail encode with alpha\n";
     }
 
     // Check the actual encoded frame, not just the shared render function.

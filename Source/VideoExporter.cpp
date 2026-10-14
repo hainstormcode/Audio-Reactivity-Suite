@@ -516,9 +516,17 @@ std::vector<std::string> encoderCommand(const juce::String& name, const VideoExp
     if (settings.alpha)
     {
         // Full colour and straight alpha. ProRes 4444 is intra-only and sized
-        // by its profile, not a bitrate; Animation is lossless.
+        // by its profile, not a bitrate; Animation is lossless. ProRes is
+        // encoded by Apple's software encoder, never the Mac's ProRes engine:
+        // the engine gives up ("Error encoding frame: -12912", VideoToolbox's
+        // encoder malfunction) on frames full of fine detail in both colour
+        // and alpha (CRT scanlines and noise over a transparent watercolor
+        // look, whose nearly clear pixels keep their full colour), after
+        // compressing the frames before them to several times ProRes 4444's
+        // usual size. The software encoder keeps to that size, takes those
+        // frames and encodes far faster than a frame is rendered.
         if (name == "prores_videotoolbox")
-            command.addArray({ "-profile:v", "4444", "-allow_sw", "1", "-pix_fmt", "bgra" });
+            command.addArray({ "-profile:v", "4444", "-require_sw", "1", "-pix_fmt", "bgra" });
         else
             command.addArray({ "-pix_fmt", "argb" });
     }
@@ -600,6 +608,12 @@ std::shared_future<juce::String>& hardwareProbe()
    #endif
     return probe;
 }
+}
+
+std::vector<std::string> VideoExporter::encoderArguments(const juce::String& encoder, const ExportSettings& settings,
+                                                         const juce::String& output)
+{
+    return encoderCommand(encoder, settings, output);
 }
 
 juce::StringArray VideoExporter::hardwareEncoderCandidates()

@@ -286,6 +286,12 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
     target_compile_features(LyricVSTLookFilm PRIVATE cxx_std_20)
 
+    # Review tool (not a test): a saved project exported as the app does it.
+    add_executable(LyricVSTProjectExport Tests/ProjectExport.cpp)
+    target_link_libraries(LyricVSTProjectExport PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+    target_compile_features(LyricVSTProjectExport PRIVATE cxx_std_20)
+
     # Review tool (not a test): pairwise parameter compatibility report.
     add_executable(LyricVSTCompatMatrix Tests/CompatMatrix.cpp)
     target_link_libraries(LyricVSTCompatMatrix PRIVATE LyricVST

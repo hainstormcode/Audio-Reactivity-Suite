@@ -120,6 +120,10 @@ public:
     // other. A development build without one (no LYRICVST_FFMPEG_EXE) runs the
     // ffmpeg installed on the machine instead.
     static juce::String ffmpegPath();
+    // The ffmpeg program and arguments that encode raw BGRA frames, read from
+    // its standard input, with this encoder into `output` (for EncoderProcess).
+    static std::vector<std::string> encoderArguments(const juce::String& encoder, const ExportSettings& settings,
+                                                     const juce::String& output);
     // The export must carry alpha: MOV, never MP4 (settings.alpha, and the
     // output path's extension, follow).
     static void requireAlpha(ExportSettings& settings);

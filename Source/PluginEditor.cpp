@@ -2717,9 +2717,11 @@ bool LyricVSTAudioProcessorEditor::stepFrames(int frames)
     if (app == nullptr || !app->hasAudio() || app->isRenderingExport()) return false;
     if (app->isPlaying()) app->setPlaying(false);
     // From the frame the playhead is on, to the frame `frames` away: the
-    // frames the video will have, so a step shows exactly the next one.
+    // frames the video will have, so a step shows exactly the next one. A
+    // position a hair before a frame's start (a hundredth of a frame: a
+    // position rounded to whole samples) counts as that frame.
     const double fps = (double)exportPanel.getFrameRate();
-    const double frame = std::floor(app->getPlayPosition() * fps + 1.0e-6) + (double)frames;
+    const double frame = std::floor(app->getPlayPosition() * fps + 0.01) + (double)frames;
     app->setPlayPosition(juce::jlimit(0.0, app->getAudioLength(), frame / fps));
     return true;
 }

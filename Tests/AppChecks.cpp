@@ -405,6 +405,60 @@ int main()
             require(editor.stepFrames(1) && std::abs(engine->getPlayPosition() - engine->getAudioLength()) < 1.0e-6,
                     "the end holds the playhead");
             engine->setPlayPosition(0.0);
+            {
+                // Stepping goes on through the whole song, frame after frame,
+                // with the audio device running between the steps: a 44.1 kHz
+                // song on a 48 kHz output, at 30 and at 24 frames a second.
+                // (The transport keeps positions in whole samples: a frame's
+                // start read back from it could fall a fraction of a sample
+                // early, inside the frame before, and the next step went to
+                // the same frame again. At 30 fps that stopped stepping at
+                // 2.3 s; at 24 fps at the first frame.)
+                const auto stepped = writeSong(songFolder.getChildFile("Stepped.wav"), 6.0, 44100.0);
+                require(engine->loadAudioFile(stepped), "the song for stepping loads");
+                std::vector<float> l(512), r(512);
+                float* outs[] = { l.data(), r.data() };
+                auto* fpsMenu = find<juce::ComboBox>(editor, [](juce::ComboBox& c) { return c.getTitle() == "Video frame rate"; });
+                require(fpsMenu != nullptr, "the export page has its frame rate menu");
+                for (const auto& [menuId, fps] : { std::pair { 2, 30 }, std::pair { 1, 24 } })
+                {
+                    fpsMenu->setSelectedId(menuId, juce::sendNotificationSync);
+                    engine->setPlaying(true); // Played a little first, then stepped from there.
+                    for (int b = 0; b < 20; ++b) engine->renderBlock(outs, 2, 512);
+                    engine->setPlaying(false);
+                    engine->renderBlock(outs, 2, 512);
+                    engine->setPlayPosition(0.0);
+                    engine->renderBlock(outs, 2, 512);
+                    int reached = 0;
+                    for (int frame = 1; frame <= 6 * fps; ++frame)
+                    {
+                        editor.stepFrames(1);
+                        for (int b = 0; b < 2; ++b) engine->renderBlock(outs, 2, 512);
+                        if (juce::roundToInt(engine->getPlayPosition() * fps) != frame) break;
+                        reached = frame;
+                    }
+                    require(reached == 6 * fps, "Right steps through the whole song at " + juce::String(fps) + " fps (stopped at frame "
+                                                    + juce::String(reached) + ")");
+                    for (int frame = 6 * fps - 1; frame >= 0; --frame)
+                    {
+                        editor.stepFrames(-1);
+                        engine->renderBlock(outs, 2, 512);
+                        if (juce::roundToInt(engine->getPlayPosition() * fps) != frame) break;
+                        reached = frame;
+                    }
+                    require(reached == 0, "Left steps back through the whole song at " + juce::String(fps) + " fps (stopped at frame "
+                                              + juce::String(reached) + ")");
+                    // The plug-in sees the frame's own time, not a sample before it.
+                    const auto shown = processor->getPlayHead()->getPosition()->getTimeInSeconds();
+                    editor.stepFrames(69);
+                    engine->renderBlock(outs, 2, 512);
+                    require(std::abs(*processor->getPlayHead()->getPosition()->getTimeInSeconds() - 69.0 / fps) < 1.0e-9
+                                && shown.hasValue(),
+                            "the plug-in's play head is at the stepped frame's exact time");
+                }
+                fpsMenu->setSelectedId(2, juce::sendNotificationSync);
+                require(engine->loadAudioFile(song2), "the second song loads again");
+            }
             editor.openExportPanel();
             auto* exportPage = find<ExportPanel>(editor);
             require(exportPage != nullptr && exportPage->isVisible()

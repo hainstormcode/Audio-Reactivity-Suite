@@ -117,7 +117,14 @@ bool AppEngine::isPlaying() const
 void AppEngine::setPlaying(bool playing)
 {
     if (exporting.load()) return;
-    if (!playing) { transport.stop(); return; }
+    if (!playing)
+    {
+        // (stop() returns once the audio device has stopped the transport.)
+        transport.stop();
+        transportMoving.store(false);
+        playheadSeconds.store(transport.getCurrentPosition());
+        return;
+    }
     if (!hasAudio()) return;
     if (transport.getCurrentPosition() >= audioLength.load() - 0.05) transport.setPosition(0.0);
     transport.start();
@@ -134,7 +141,8 @@ void AppEngine::setPlayPosition(double seconds)
     if (!std::isfinite(seconds)) seconds = 0.0; // (A damaged project's playhead.)
     seconds = juce::jlimit(0.0, juce::jmax(0.0, audioLength.load()), seconds);
     transport.setPosition(seconds);
-    playheadSeconds.store(seconds); // Seen at once, also without an audio device.
+    transportMoving.store(false);
+    playheadSeconds.store(seconds); // Exactly this, and seen at once (also without an audio device).
 }
 
 void AppEngine::setTempo(double bpm)
@@ -228,7 +236,15 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
 
     juce::AudioBuffer<float> block(buffer.getArrayOfWritePointers(), 2, numSamples);
     const bool playing = transport.isPlaying();
-    playheadSeconds.store(transport.getCurrentPosition());
+    // While the song plays the play head is the transport's position (and
+    // once more after the song ends, for where it ended). Stopped, it stays
+    // exactly where it was put: the transport keeps positions in whole
+    // samples, converted between the song's and the device's rates, and a
+    // frame's start read back from it could fall a fraction of a sample
+    // early, inside the frame before. Stepping a frame on from there went to
+    // the same frame again, so the arrow keys stopped at such frames.
+    if (const bool wasMoving = transportMoving.exchange(playing); playing || wasMoving)
+        playheadSeconds.store(transport.getCurrentPosition());
     playheadPlaying.store(playing);
     transport.getNextAudioBlock(juce::AudioSourceChannelInfo(block));
     midi.clear();

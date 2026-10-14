@@ -112,6 +112,9 @@ private:
     // plug-in (the audio device, or the export worker).
     std::atomic<double> playheadSeconds { 0.0 };
     std::atomic<bool> playheadPlaying { false };
+    // The transport moved the play head in the last audio block (it was
+    // playing): see renderBlock.
+    std::atomic<bool> transportMoving { false };
 
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;

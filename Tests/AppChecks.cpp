@@ -154,13 +154,19 @@ int main()
         float loudest = 0.0f;
         for (int block = 0; block < 60; ++block)
         {
+            // At the pace an audio device asks for blocks (512 samples at
+            // 48 kHz): asked for faster, the song's read-ahead thread can fall
+            // behind, and the transport then waits (a test of the machine's
+            // load, not of the play head).
+            juce::Thread::sleep(10);
             engine->renderBlock(outputs, 2, 512);
             loudest = juce::jmax(loudest, juce::FloatVectorOperations::findMaximum(left.data(), 512));
         }
         require(engine->isPlaying() && loudest > 0.1f, "playing: the song is heard");
         const auto position = processor->getPlayHead()->getPosition();
         require(position.hasValue() && position->getIsPlaying() && *position->getTimeInSeconds() > 0.4
-                    && *position->getTimeInSeconds() < 0.8, "the plug-in's play head follows the song");
+                    && *position->getTimeInSeconds() < 0.8, "the plug-in's play head follows the song (at "
+                    + juce::String(position.hasValue() ? position->getTimeInSeconds().orFallback(-1.0) : -1.0, 3) + " s)");
         engine->setPlaying(false);
         engine->setPlayPosition(2.0);
         require(std::abs(*processor->getPlayHead()->getPosition()->getTimeInSeconds() - 2.0) < 1.0e-6, "seeking moves the play head");

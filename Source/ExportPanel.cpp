@@ -938,8 +938,7 @@ void ExportPanel::setControlsEnabled(bool enabled)
 VideoExporter::ExportSettings ExportPanel::collectSettings() const
 {
     VideoExporter::ExportSettings settings;
-    settings.fps = fpsBox.getSelectedId() == 1 ? 24
-                 : fpsBox.getSelectedId() == 3 ? 60 : 30;
+    settings.fps = getFrameRate();
     settings.bitrate = (int)std::lround(bitrateSlider.getValue() * 1000000.0);
 
     const auto sizes = FrameFormats::exportSizes(frameFormat);

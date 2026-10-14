@@ -591,18 +591,30 @@ void LookFrame::buildMaterials()
         downsampleBox(sharp, small, juce::jmax(1, height / 240));
         computeGlowFloat(small, soft, radius, numThreads);
     };
+    // The materials are seen through the tube's curvature too, which looks
+    // past the frame's edges: their layers carry on there as the CRT's do
+    // (see `overscan`), so a visualization that reaches an edge is not drawn
+    // out sideways into flat lines.
+    const bool curved = params.warp > 0.02f && effects.signalOverMaterials > 0.0f;
+    const int pad = curved ? juce::roundToInt(0.5f * juce::jlimit(0.0f, 1.0f, params.warp) * (float)width) : 0;
+    const int rows = curved ? juce::roundToInt(0.5f * juce::jlimit(0.0f, 1.0f, params.warp) * (float)height) : 0;
     const auto layer = [&](const std::function<void(juce::Graphics&)>& draw, FloatRgb& out)
     {
-        juce::Image image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        juce::Image image(juce::Image::ARGB, width + 2 * pad, height + 2 * rows, true, juce::SoftwareImageType());
         juce::Graphics lg(image);
         lg.fillAll(juce::Colours::black);
+        lg.setOrigin(pad, rows);
         draw(lg);
         textImageToFloatRgb(image, out);
+        out.setOverscan(pad, rows);
     };
     if (visualize)
     {
-        layer([&](juce::Graphics& lg) { AudioVisual::draw(lg, width, height, effects, *context.audio, 1.0f, t); },
-              materialUnder);
+        layer([&](juce::Graphics& lg)
+        {
+            AudioVisual::draw(lg, width, height, effects, *context.audio, 1.0f, t, AudioVisual::Layer::all,
+                              (float)pad, (float)rows);
+        }, materialUnder);
         if (ink) soften(materialUnder, materialUnderSoft, 0.004f + 0.006f * effects.inkBleed);
     }
     if (effects.livAmount > 0.0f)

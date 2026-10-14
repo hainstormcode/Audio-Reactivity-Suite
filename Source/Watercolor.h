@@ -51,4 +51,5 @@ private:
     // MaterialGlyphField::seep), starting a little after the one before.
     bool seeping = false;
     std::vector<float> letterDelay; // Per letter, as a share of the absorb time.
+    float meanDelay = 0.0f;
 };

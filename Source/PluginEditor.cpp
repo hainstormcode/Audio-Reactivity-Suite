@@ -569,7 +569,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         addAndMakeVisible(transportPlayButton);
         transportPlayButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
         transportPlayButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
-        transportPlayButton.setTooltip("Play or pause the song (Space). Click the ruler or the audio track to move the playhead.");
+        transportPlayButton.setTooltip("Play or pause the song (Space). Left and Right arrows step one frame (Shift: ten). Click the ruler or the audio track to move the playhead.");
         transportPlayButton.onClick = [this]
         {
             if (auto* app = processor.getAppHost())
@@ -2709,6 +2709,19 @@ void LyricVSTAudioProcessorEditor::chooseLut()
 void LyricVSTAudioProcessorEditor::openExportPanel()
 {
     if (!showExportPanel && exportButton.onClick) exportButton.onClick();
+}
+
+bool LyricVSTAudioProcessorEditor::stepFrames(int frames)
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr || !app->hasAudio() || app->isRenderingExport()) return false;
+    if (app->isPlaying()) app->setPlaying(false);
+    // From the frame the playhead is on, to the frame `frames` away: the
+    // frames the video will have, so a step shows exactly the next one.
+    const double fps = (double)exportPanel.getFrameRate();
+    const double frame = std::floor(app->getPlayPosition() * fps + 1.0e-6) + (double)frames;
+    app->setPlayPosition(juce::jlimit(0.0, app->getAudioLength(), frame / fps));
+    return true;
 }
 
 void LyricVSTAudioProcessorEditor::setTransportVisible(bool visible)

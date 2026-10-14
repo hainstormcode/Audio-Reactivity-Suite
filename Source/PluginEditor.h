@@ -85,6 +85,9 @@ public:
 
     // The app: shows the export page (File > Export Video).
     void openExportPanel();
+    // The app: moves the playhead by whole frames of the export's frame rate
+    // (Left and Right arrows), pausing playback first. False without a song.
+    bool stepFrames(int frames);
     // The app: drop a song anywhere on the window (or a project to open it).
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void fileDragEnter(const juce::StringArray& files, int x, int y) override;

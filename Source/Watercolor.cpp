@@ -88,6 +88,7 @@ WatercolorFrame::WatercolorFrame(const juce::String& text, const LookParams& par
                                + (seeds[k].y - (current->top + current->bottom) * 0.5f) * directionY) / (2.0f * range) + 0.5f;
             letterDelay[k] = juce::jlimit(0.0f, 0.45f, juce::jlimit(0.0f, 1.0f, along) * 0.3f
                                                       + MaterialMath::hash((int)k * 7 + 3, (int)seed) * 0.12f);
+            meanDelay += letterDelay[k] / (float)seeds.size();
         }
     }
 }
@@ -135,11 +136,13 @@ std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, flo
     // along the paper's fibres (an uneven, fibrous front), then out into the
     // paper. `arrival` is when it reaches here, as a share of the absorb time.
     float fill = 1.0f, delay = 0.0f;
+    bool labelled = false;
     if (seeping)
     {
         fill = current->seepAt(u, v);
         const int label = current->seepLabel(u, v);
-        delay = label >= 0 && label < (int)letterDelay.size() ? letterDelay[(size_t)label] : 0.45f;
+        labelled = label >= 0 && label < (int)letterDelay.size();
+        delay = labelled ? letterDelay[(size_t)label] : 0.45f;
     }
     const float letterTime = timed ? juce::jlimit(0.0f, 1.0f, (progress - delay) / (1.0f - delay)) : 1.0f;
     // Capillary flow: quick at first, slowing as the letter fills.
@@ -153,15 +156,36 @@ std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, flo
     // Pigment crowds just behind the moving edge (a darker rim), then evens out.
     const float rim = (seepFront - 0.08f) / 0.1f;
     const float wetRim = progress >= 1.0f ? 0.0f : std::exp(-rim * rim) * (1.0f - letterTime * 0.8f) * water;
-    const float arrival = delay + (1.0f - delay) * juce::jmin(fill, 1.4f) / 1.7f;
     juce::ignoreUnused(projection);
+    // Around the letters, the water and colour come once the ink has reached
+    // the letter's edge, and then all round it, softly: the seep's front is
+    // only followed inside the letters. (Followed out into the paper, it
+    // stopped where the seep's narrow ring ends: a hard-edged bubble round
+    // each letter, and everything past it at once a moment later.) Time here
+    // is in the letter's own absorb time (`delay` on): the ink starts to
+    // reach its edge almost at once, it is full at 1, and the halo is out at
+    // full reach by about 2. Each letter's delay holds next to it and gives
+    // way to the average further out (the seep only knows which letter is
+    // nearest within its ring), so nothing changes at the ring's edge.
+    float around = delay;
+    if (seeping && rawDistance > 0.0f)
+        around = labelled ? delay + (meanDelay - delay) * smooth(6.0f, 26.0f, rawDistance) : meanDelay;
+    const float letterClock = timed ? (elapsed / absorb - around) / juce::jmax(0.05f, 1.0f - around) : 10.0f;
+    // When the wash starts to spread from here (as a share of the absorb time):
+    // out in the paper, the same for every point, as the seep's ring gives way.
+    const float reached = juce::jmin(fill, 1.4f);
+    const float paperFill = rawDistance > 0.0f ? reached + (1.4f - reached) * smooth(0.0f, 26.0f, rawDistance) : reached;
+    const float arrival = around + (1.0f - around) * paperFill / 1.7f;
+    const float outside = smooth(0.08f, 0.95f, letterClock);
+    const float outReveal = rawDistance > 0.0f ? outside : reveal;
+    const float outWater = rawDistance > 0.0f ? outside : water;
     // Vines are the last, finer strokes, with a small wet halo.
     const auto finish = [&]
     {
-        if (layers != nullptr && layers->hasOver && reveal > 0.0f)
+        if (layers != nullptr && layers->hasOver && outReveal > 0.0f)
         {
-            palette.paint(colour, layers->overSoft, (0.6f + 0.8f * effects.inkBleed) * opacity * reveal);
-            palette.paint(colour, layers->over, 0.9f * opacity * reveal);
+            palette.paint(colour, layers->overSoft, (0.6f + 0.8f * effects.inkBleed) * opacity * outReveal);
+            palette.paint(colour, layers->over, 0.9f * opacity * outReveal);
         }
         return colour;
     };
@@ -169,7 +193,7 @@ std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, flo
     // Prism & echo: the plate slips. A second pigment prints off-register
     // and faint washes repeat the word, like a lifted or doubled print.
     // Ghosts follow the arrival front, like the letters they copy.
-    const float settled = reveal;
+    const float settled = outReveal;
     const auto ghost = [&](float du, float dv, float softness)
     {
         return 1.0f - smooth(-softness, softness * 2.0f, current->sample(u + du, v + dv));
@@ -186,10 +210,18 @@ std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, flo
 
     // Typography Glow and Bloom: pigment halos hugging the letters, soaking
     // in with them. Glow in the main pigment, bloom wider in the accent.
-    if (light.any() && reveal > 0.0f)
+    // Outside the letters the halo grows outward with the water, quickly at
+    // first and then slowing (as the wash spreads), with a soft front.
+    if (light.any() && outReveal > 0.0f)
     {
-        deposit(accent, light.bloom(rawDistance) * reveal * 0.8f);
-        deposit(pigment, light.glow(rawDistance) * reveal);
+        float lit = outReveal;
+        if (rawDistance > 0.0f)
+        {
+            const float front = light.reach() * std::sqrt(juce::jlimit(0.0f, 1.0f, (letterClock - 0.08f) / 1.8f));
+            lit *= 1.0f - smooth(front * 0.3f, front + 0.001f, rawDistance);
+        }
+        deposit(accent, light.bloom(rawDistance) * lit * 0.8f);
+        deposit(pigment, light.glow(rawDistance) * lit);
     }
     if (rawDistance > 190.0f * typeScale) return finish();
     const float fine = noise(gx * 0.37f + seed, gy * 0.37f);
@@ -220,11 +252,11 @@ std::array<float, 3> WatercolorFrame::sample(float u, float v, float paperU, flo
     const float tide = (washDistance - radius * (0.55f + pools * 0.18f)) / (radius * 0.22f);
     const float tideLine = std::exp(-tide * tide) * soaked * effects.inkBleed;
     const float pooledEdge = 1.0f - smooth(0.0f, 1.8f * typeScale, std::abs(distance));
-    deposit(accent, water * effects.inkSeparation
+    deposit(accent, outWater * effects.inkSeparation
                     * (wash * effects.inkBleed * (0.12f + pools * 0.12f)
                        + halo * 0.14f + tideLine * 0.055f));
-    deposit(pigment, (water * (wash * effects.inkBleed * (0.075f + pools * 0.06f) + halo * (0.16f + wet * 0.07f))
-                      + reveal * (core * (0.68f + pools * 0.12f) + pooledEdge * effects.inkBleed * 0.12f)
+    deposit(pigment, (outWater * (wash * effects.inkBleed * (0.075f + pools * 0.06f) + halo * (0.16f + wet * 0.07f))
+                      + outReveal * (core * (0.68f + pools * 0.12f) + pooledEdge * effects.inkBleed * 0.12f)
                       + wetRim * core * 0.22f) * absorption);
     return finish();
 }

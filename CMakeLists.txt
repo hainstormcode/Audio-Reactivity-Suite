@@ -280,6 +280,12 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
     target_compile_features(LyricVSTEffectGallery PRIVATE cxx_std_20)
 
+    # Review tool (not a test): a look's cue arrival, frame by frame.
+    add_executable(LyricVSTLookFilm Tests/LookFilm.cpp)
+    target_link_libraries(LyricVSTLookFilm PRIVATE LyricVST
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+    target_compile_features(LyricVSTLookFilm PRIVATE cxx_std_20)
+
     # Review tool (not a test): pairwise parameter compatibility report.
     add_executable(LyricVSTCompatMatrix Tests/CompatMatrix.cpp)
     target_link_libraries(LyricVSTCompatMatrix PRIVATE LyricVST

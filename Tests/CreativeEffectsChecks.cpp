@@ -12,6 +12,7 @@
 #include "../Source/PaletteTools.h"
 #include "../Source/FrameFormats.h"
 #include "../Source/AudioVisual.h"
+#include "../Source/Watercolor.h"
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -1162,6 +1163,100 @@ void checkHostileInput()
     require(script.getBlendLane().size() == 2 && script.getBlendLane()[0].blend == 0.0f
                 && std::isfinite(script.getBlendLane()[0].time) && script.getBlendLane()[1].blend == 1.0f,
             "Blend keys are Blend positions at times that are numbers");
+}
+
+// Watercolor's soak with a halo (Typography Glow and Bloom): the water and the
+// halo round the letters come on gradually and spread out softly. They used
+// to stop at the edge of the seep's narrow ring round each letter (a hard
+// "bubble") until everything past it appeared at once.
+void checkWatercolorSoakIsSoft()
+{
+    LookParams params;
+    params.textSize = 183.0f;
+    params.tracking = 50.0f;
+    params.fontChoice = 1;
+    params.glow = 0.6f;
+    params.bloom = 0.4f;
+    params.effects.inkAmount = 1.0f;
+    params.effects.inkAbsorb = 1.5f;
+    params.effects.inkBleed = 0.93f;
+    params.effects.inkSeparation = 0.65f;
+    const juce::String text = "oo Lord";
+    constexpr int width = 1000, height = 500;
+    const MaterialGlyphField field(text, params, WatercolorFrame::referenceWidth(width, height), {}, 512);
+    float hardest = 0.0f, hardestAt = 0.0f;
+    for (const float share : { 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.75f, 0.9f })
+    {
+        LyricRenderContext context;
+        context.timed = true;
+        context.cueIndex = 1;
+        context.elapsed = share * params.effects.inkAbsorb;
+        context.duration = 4.0;
+        const WatercolorFrame ink(text, params, context, width, height, 0.4f, 0.2f, {});
+        // Across the line of words, a field pixel at a time: outside the
+        // letters, neighbouring points differ by a little.
+        for (float v = 0.40f; v <= 0.60f; v += 0.02f)
+        {
+            float previous = -1.0f;
+            for (float u = 0.02f; u < 0.98f; u += 1.0f / (float)field.width)
+            {
+                const float distance = field.sample(u, v);
+                const auto colour = ink.sample(u, v, u, v);
+                const float brightness = (colour[0] + colour[1] + colour[2]) / 3.0f;
+                if (distance > 12.0f && distance < 150.0f && previous >= 0.0f
+                    && std::abs(brightness - previous) > hardest)
+                {
+                    hardest = std::abs(brightness - previous);
+                    hardestAt = share;
+                }
+                previous = distance > 12.0f ? brightness : -1.0f;
+            }
+        }
+    }
+    std::cout << "Watercolor soak: hardest step outside the letters " << hardest << " (at " << hardestAt << " of the absorb time)\n";
+    require(hardest < 0.05f, "the soak's water and halo spread softly round the letters, with no hard edge");
+}
+
+// Watercolor and Cut-Paper paint the visualizations into their own layers.
+// Seen through the tube's curvature, those carry on past the frame's edges
+// as the CRT's do, instead of their edge columns being drawn out sideways
+// into flat lines.
+void checkMaterialsCurveAtEdges()
+{
+    constexpr int width = 500, height = 250;
+    for (const bool paper : { false, true })
+    {
+        LookParams params;
+        params.warp = 0.45f;
+        params.glow = params.bloom = 0.0f;
+        (paper ? params.effects.cutAmount : params.effects.inkAmount) = 1.0f;
+        params.effects.scAmount = 0.8f;
+        params.effects.scSize = 1.0f;
+        params.effects.wfAmount = 0.7f;
+        params.effects.spAmount = 0.6f;
+        LyricRenderContext context;
+        context.audio = AudioVisual::demoFrame();
+        juce::Image image(juce::Image::ARGB, width, height, true);
+        {
+            juce::Graphics g(image);
+            FrameRenderer::render(g, width, height, 1.0, "", params, 0.4f, 0.3f, 0.2f, 1.0f, 2, false, context);
+        }
+        // A smear: bright pixels that repeat their neighbour, along the left
+        // and right edges.
+        int flat = 0, total = 0;
+        for (int y = height * 3 / 10; y < height * 95 / 100; ++y)
+            for (const int start : { 0, width - width / 25 - 1 })
+                for (int x = start; x < start + width / 25; ++x)
+                {
+                    const float a = image.getPixelAt(x, y).getBrightness(), b = image.getPixelAt(x + 1, y).getBrightness();
+                    ++total;
+                    if (a > 0.16f && std::abs(a - b) <= 0.008f) ++flat;
+                }
+        const float share = (float)flat / (float)total;
+        std::cout << (paper ? "Cut-Paper" : "Watercolor") << " edges under curvature: " << share << " smeared\n";
+        require(share < 0.03f, std::string(paper ? "Cut-Paper" : "Watercolor")
+                                   + "'s visualizations carry on past the curved frame's edges, not drawn out into lines");
+    }
 }
 
 void checkRenderCost()
@@ -2415,6 +2510,8 @@ int main(int argc, char* argv[])
     checkRenderCost();
     checkGradeAndLut();
     checkHostileInput();
+    checkWatercolorSoakIsSoft();
+    checkMaterialsCurveAtEdges();
     checkScriptHelpers();
     checkPaletteToolsAndFormats();
     checkAutoWrapKeepsShortLines();

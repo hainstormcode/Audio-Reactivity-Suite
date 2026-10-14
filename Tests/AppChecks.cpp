@@ -388,6 +388,23 @@ int main()
             require(engine->isPlaying(), "Play plays");
             play->onClick();
             require(!engine->isPlaying(), "and pauses");
+            // Left and Right step one video frame at the export's frame rate
+            // (30 by default), from the frame the playhead is on; playing,
+            // a step pauses first. The song's ends hold the playhead.
+            engine->setPlayPosition(1.01);
+            require(editor.stepFrames(1) && std::abs(engine->getPlayPosition() - 31.0 / 30.0) < 1.0e-6,
+                    "Right steps to the next frame");
+            require(editor.stepFrames(-1) && editor.stepFrames(-1) && std::abs(engine->getPlayPosition() - 29.0 / 30.0) < 1.0e-6,
+                    "Left steps back a frame at a time");
+            require(editor.stepFrames(10) && std::abs(engine->getPlayPosition() - 39.0 / 30.0) < 1.0e-6, "Shift steps ten frames");
+            play->onClick();
+            require(engine->isPlaying() && editor.stepFrames(1) && !engine->isPlaying(), "a step while playing pauses");
+            engine->setPlayPosition(0.0);
+            require(editor.stepFrames(-1) && engine->getPlayPosition() == 0.0, "the start holds the playhead");
+            engine->setPlayPosition(engine->getAudioLength());
+            require(editor.stepFrames(1) && std::abs(engine->getPlayPosition() - engine->getAudioLength()) < 1.0e-6,
+                    "the end holds the playhead");
+            engine->setPlayPosition(0.0);
             editor.openExportPanel();
             auto* exportPage = find<ExportPanel>(editor);
             require(exportPage != nullptr && exportPage->isVisible()

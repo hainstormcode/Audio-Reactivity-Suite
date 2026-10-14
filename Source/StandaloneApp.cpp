@@ -53,7 +53,8 @@ struct AppSession
 };
 
 // The window's content: the plug-in's editor, filling it. Space plays and
-// pauses and Home returns to the start when no text field takes the key.
+// pauses, Home returns to the start and Left / Right step one video frame
+// (Shift: ten) when no text field takes the key.
 class MainContent final : public juce::Component
 {
 public:
@@ -79,6 +80,15 @@ public:
         {
             host.setPlayPosition(0.0);
             return true;
+        }
+        // Left and Right step the playhead one video frame (Shift: ten),
+        // when no text field, menu or slider takes the arrows.
+        if (key.isKeyCode(juce::KeyPress::leftKey) || key.isKeyCode(juce::KeyPress::rightKey))
+        {
+            const int frames = (key.isKeyCode(juce::KeyPress::leftKey) ? -1 : 1) * (key.getModifiers().isShiftDown() ? 10 : 1);
+            if (auto* lyricEditor = getEditor(); lyricEditor != nullptr && !key.getModifiers().isCommandDown()
+                                                 && !key.getModifiers().isAltDown())
+                return lyricEditor->stepFrames(frames);
         }
         return false;
     }

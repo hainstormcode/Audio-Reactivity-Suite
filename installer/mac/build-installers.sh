@@ -85,10 +85,17 @@ make_component() # root identifier output.pkg [scripts folder]
     # Always install where the installer says. By default the Installer "updates"
     # a bundle with the same ID wherever it finds one (a build in ~/Applications,
     # an old copy on another disk) instead of installing it in /Applications.
+    # And always install what it carries: by default the Installer skips a
+    # bundle when the one already there has a higher version ("Skipping
+    # component ... because the version 2.0.0 is already installed" in
+    # /var/log/install.log), so going back to an earlier version, or numbering
+    # down (2.0.0 to 1.0.0), installed nothing while saying it had succeeded.
     local index=0
     while /usr/libexec/PlistBuddy -c "Print :$index" "$plist" > /dev/null 2>&1; do
-        /usr/libexec/PlistBuddy -c "Delete :$index:BundleIsRelocatable" "$plist" > /dev/null 2>&1 || true
-        /usr/libexec/PlistBuddy -c "Add :$index:BundleIsRelocatable bool false" "$plist"
+        for key in BundleIsRelocatable BundleIsVersionChecked; do
+            /usr/libexec/PlistBuddy -c "Delete :$index:$key" "$plist" > /dev/null 2>&1 || true
+            /usr/libexec/PlistBuddy -c "Add :$index:$key bool false" "$plist"
+        done
         index=$((index + 1))
     done
     pkgbuild --root "$root" --component-plist "$plist" --identifier "$identifier" --version "$VERSION" \

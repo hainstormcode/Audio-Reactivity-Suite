@@ -270,13 +270,14 @@ DesignPanel::DesignPanel()
 
     for (const auto& stage : lookStages)
     {
+        if (stage.stage == LookStage::quick) continue; // Its knobs are in the toolbar (QuickMacros).
         auto header = std::make_unique<StageHeader>(stage);
         addChildComponent(*header);
         stageHeaders.push_back(std::move(header));
     }
     for (const auto& info : lookPages)
     {
-        if (info.page == LookPage::quick) continue; // Its knobs sit right on the stack.
+        if (info.page == LookPage::quick) continue; // Its knobs are in the toolbar (QuickMacros).
         auto row = std::make_unique<StackRow>(info, *this);
         row->onClick = [this, page = info.page] { showPage(pageId(page)); };
         addChildComponent(*row);
@@ -710,8 +711,8 @@ void DesignPanel::showPage(int id)
 bool DesignPanel::rowVisible(const ControlRow& row) const
 {
     if (row.control != nullptr && row.control->hidden) return false;
-    if (onStack()) return search.getText().isEmpty() && row.page() == LookPage::quick;
-    return row.page() == page();
+    if (onStack()) return false;
+    return row.page() == page(); // (No page shows the quick macros: they are in the toolbar.)
 }
 
 void DesignPanel::updateVisibility()
@@ -813,16 +814,6 @@ int DesignPanel::walk(const Layout& layout) const
         {
             if (layout.stage) layout.stage(*header, full(stageHeight).reduced(4, 0));
             y += stageHeight;
-            if (header->info.stage == LookStage::quick)
-            {
-                for (const auto& row : rows)
-                    if (row->page() == LookPage::quick)
-                    {
-                        if (layout.control) layout.control(*row, full(rowHeight), {});
-                        y += rowHeight;
-                    }
-                continue;
-            }
             for (const auto& row : stackRows)
                 if (row->info.stage == header->info.stage)
                 {
@@ -1189,8 +1180,13 @@ void DesignPanel::revealControl(const juce::String& paramId)
 {
     const auto* row = rowFor(paramId);
     if (row == nullptr) return;
-    if (row->page() == LookPage::quick) showPage(stackPageId);
-    else showPage(pageId(row->page()));
+    if (row->page() == LookPage::quick)
+    {
+        // The quick macros are in the toolbar: the editor shows it there.
+        if (onRevealToolbarControl) onRevealToolbarControl(paramId);
+        return;
+    }
+    showPage(pageId(row->page()));
     highlightedControl = paramId;
     highlightStart = juce::Time::getMillisecondCounterHiRes() / 1000.0;
     startTimerHz(30);

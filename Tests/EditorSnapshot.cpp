@@ -136,11 +136,11 @@ int main(int argc, char* argv[])
     editor.resized();
     editor.timerCallback();
 
-    // "tour", "tour-3", ...: start the newcomer demo from the empty-project
-    // welcome and advance the tour that many steps.
+    // "tour", "tour-3", ...: start the newcomer demo (Project > Newcomer
+    // Demo) and advance the tour that many steps.
     if (scenario.startsWith("tour"))
     {
-        if (auto* demo = findButton(editor, "Newcomer Demo")) demo->onClick();
+        editor.startNewcomerDemo();
         const int steps = scenario.fromFirstOccurrenceOf("-", false, false).getIntValue();
         for (int i = 0; i < steps; ++i)
             if (auto* next = findButton(editor, "Next")) next->onClick();

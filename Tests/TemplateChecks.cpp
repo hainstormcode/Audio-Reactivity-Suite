@@ -256,7 +256,7 @@ int main()
         freshTemplates.loadTemplate(fourth, TemplateManager::newcomerDemoName);
         require(fourth.getAPVTS().getParameter("content_revision")->getValue() != before, "loading a template is undoable");
 
-        // The welcome panel's demo button loads the demo, adds demo lines to
+        // Project > Newcomer Demo loads the demo, adds demo lines to
         // an empty script and starts the 11-step tour.
         {
             LyricVSTAudioProcessor fresh;
@@ -275,14 +275,17 @@ int main()
                 return dynamic_cast<juce::TextButton*>(find(editor, [&](juce::Component& c)
                 {
                     auto* b = dynamic_cast<juce::TextButton*>(&c);
-                    return b != nullptr && b->isVisible() && b->getButtonText() == text;
+                    bool shown = true; // (Its own flag and every parent's, up to the editor.)
+                    for (juce::Component* p = &c; p != nullptr && p != &editor; p = p->getParentComponent())
+                        shown = shown && p->isVisible();
+                    return b != nullptr && shown && b->getButtonText() == text;
                 }));
             };
-            auto* demo = button("Newcomer Demo");
-            require(demo != nullptr, "the empty-project welcome offers the demo");
+            require(button("Newcomer Demo") == nullptr && button("Add lyrics") == nullptr,
+                    "an empty project shows no welcome panel (the demo is in the Project menu)");
             require(button("Quick start") == nullptr && button("Take the tour") == nullptr,
                     "the quick start and the tour are only part of the Newcomer Demo");
-            demo->onClick();
+            editor.startNewcomerDemo();
             auto* tour = dynamic_cast<NewcomerTour*>(find(editor, [](juce::Component& c) { return dynamic_cast<NewcomerTour*>(&c) != nullptr; }));
             require(tour != nullptr && tour->getNumSteps() == 11 && tour->getStepIndex() == 0, "the demo starts the tour");
             require(fresh.getLyricManager().getNumEvents() == (int)TemplateManager::newcomerDemoLyrics().size()
@@ -293,6 +296,47 @@ int main()
             require(tour->getStepIndex() == 10 && button("Open the quick start") != nullptr
                         && button("Skip to quick start") == nullptr,
                     "the tour ends by handing over to the quick start");
+        }
+
+        // The first time Lyric Video Maker opens (an empty project), the
+        // Newcomer Demo starts by itself, once per library; never on a
+        // project with lyrics, and never in a test program unless allowed.
+        {
+            const auto firstLibrary = juce::File::createTempFile("lyricvst-first-launch");
+            PresetManager::setLibraryDirectoryForTesting(firstLibrary);
+            {
+                LyricVSTAudioProcessor untested;
+                LyricVSTAudioProcessorEditor editor(untested);
+                require(!editor.runFirstLaunchDemoIfDue(), "a test program never starts the first-launch demo by itself");
+            }
+            LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(1);
+            {
+                LyricVSTAudioProcessor withLyrics;
+                withLyrics.getLyricManager().addEvent(-1, "already here");
+                LyricVSTAudioProcessorEditor editor(withLyrics);
+                require(!editor.runFirstLaunchDemoIfDue() && !LyricVSTAudioProcessorEditor::firstLaunchMarker().exists(),
+                        "a project with lyrics never gets the first-launch demo");
+            }
+            {
+                LyricVSTAudioProcessor first;
+                LyricVSTAudioProcessorEditor editor(first);
+                editor.setSize(1280, 820);
+                require(editor.runFirstLaunchDemoIfDue(), "the first launch starts the Newcomer Demo");
+                require(first.getLyricManager().getNumEvents() == (int)TemplateManager::newcomerDemoLyrics().size()
+                            && first.getBlendBank()->slots.size() == 3
+                            && LyricVSTAudioProcessorEditor::firstLaunchMarker().existsAsFile(),
+                        "the first-launch demo loads its looks and lines, and is remembered");
+                require(!editor.runFirstLaunchDemoIfDue(), "the first-launch demo starts once");
+            }
+            {
+                LyricVSTAudioProcessor second;
+                LyricVSTAudioProcessorEditor editor(second);
+                require(!editor.runFirstLaunchDemoIfDue() && second.getLyricManager().getNumEvents() == 0,
+                        "later launches open an empty project as it is");
+            }
+            LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(-1);
+            PresetManager::setLibraryDirectoryForTesting(scratch);
+            firstLibrary.deleteRecursively();
         }
 
         // What a name or a file from somewhere else can ask for: nothing

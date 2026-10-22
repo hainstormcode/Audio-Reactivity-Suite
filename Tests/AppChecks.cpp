@@ -117,6 +117,9 @@ int main()
     scratch.deleteRecursively();
     scratch.createDirectory();
     PresetManager::setLibraryDirectoryForTesting(scratch.getChildFile("library"));
+    // These checks open editors on empty projects as the app: never the
+    // first-launch demo (TemplateChecks checks it).
+    LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(0);
     try
     {
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;

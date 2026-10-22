@@ -9,7 +9,7 @@
 #include "PresetManager.h"
 #include "LyricLineEditor.h"
 #include "LyricLookAndFeel.h"
-#include "PreviewWelcome.h"
+#include "QuickMacros.h"
 #include "HoverHelp.h"
 #include "TemplateManager.h"
 #include "NewcomerTour.h"
@@ -85,6 +85,19 @@ public:
 
     // The app: shows the export page (File > Export Video).
     void openExportPanel();
+    // Project > Newcomer Demo: three example looks, demo lines in an empty
+    // script, then the guided tour and the quick start.
+    void startNewcomerDemo();
+    // The first time Lyric Video Maker is opened on a computer (the app, or
+    // the plug-in in a host), on an empty project, the Newcomer Demo starts
+    // by itself, once: a file in the user's library remembers it. Called a
+    // moment after the editor opens. True if it started the demo.
+    bool runFirstLaunchDemoIfDue();
+    // Tests: 1 always allows the first-launch demo, 0 never; -1 (the
+    // default) allows it in the products only (a plug-in format or the app),
+    // never in a test program.
+    static void setFirstLaunchDemoForTesting(int allowed);
+    static juce::File firstLaunchMarker();
     // The app: moves the playhead by whole frames of the export's frame rate
     // (Left and Right arrows), pausing playback first. False without a song.
     bool stepFrames(int frames);
@@ -102,7 +115,6 @@ private:
     // Top panel: CRT preview + lyrics input
     LyricLineEditorComponent lyricEditor;
     LyricPreview lyricPreview;
-    PreviewWelcome previewWelcome;
     
     // Bottom panel: Timeline + Inspector
     TimelineComponent timeline;
@@ -156,6 +168,8 @@ private:
     juce::TextButton projectButton { "Project" };
     // Control search, beside Project and Looks: results show on the look stack.
     ClickToFocusEditor controlSearch;
+    // Energy, Grit and Chaos, beside the search (Lyric Video Maker only).
+    QuickMacros quickMacros;
     std::unique_ptr<NewcomerTour> tour;
     std::unique_ptr<juce::FileChooser> bankChooser;
     void showProjectMenu();
@@ -165,8 +179,10 @@ private:
     void chooseProjectAsTemplate();
     void exportPresetBank();
     void importPresetBank();
-    void startNewcomerDemo();
     void startTour();
+    // Selects the Script's new-line row, with the script shown, for typing or
+    // pasting the first lyric (the quick start's Add lyrics).
+    void focusScriptForNewLine();
 
     juce::Label statusLabel;
     

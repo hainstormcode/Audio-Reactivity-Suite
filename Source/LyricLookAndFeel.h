@@ -313,6 +313,19 @@ public:
             g.setGradientFill(rainbow);
             g.fillRoundedRectangle(track, 1.25f);
         }
+        else if ((bool)slider.getProperties().getWithDefault("bipolar", false))
+        {
+            // A control whose middle is "as set" (-100% to +100%): filled
+            // from the middle to the thumb, with a tick at the middle.
+            g.setColour(LyricTheme::border.withAlpha(0.9f * enabledAlpha));
+            g.fillRoundedRectangle(track, 1.25f);
+            const float middle = track.getCentreX();
+            const float thumb = juce::jlimit(track.getX(), track.getRight(), sliderPos);
+            g.setColour(slider.findColour(juce::Slider::trackColourId).withMultipliedAlpha(enabledAlpha));
+            g.fillRoundedRectangle(track.withLeft(juce::jmin(middle, thumb)).withRight(juce::jmax(middle, thumb)), 1.25f);
+            g.setColour(LyricTheme::muted.withMultipliedAlpha(enabledAlpha));
+            g.fillRect(juce::Rectangle<float>(1.0f, 7.0f).withCentre({ middle, centreY }));
+        }
         else
         {
             g.setColour(LyricTheme::border.withAlpha(0.9f * enabledAlpha));

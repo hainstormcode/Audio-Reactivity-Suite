@@ -7,7 +7,6 @@
 #include "../Source/TemplateManager.h"
 #include "../Source/LyricLineEditor.h"
 #include "../Source/TimelineComponent.h"
-#include "../Source/PreviewWelcome.h"
 #include <cmath>
 #include <iostream>
 #include <set>
@@ -314,14 +313,14 @@ int main()
                     "the moon's halo adds no bloom at its centre");
         }
 
-        // The editor: no script, timeline, timing or welcome; the preview and Design.
+        // The editor: no script, timeline, timing or quick macros; the preview and Design.
         {
             LyricVSTAudioProcessorEditor editor(processor);
             editor.setSize(1400, 900);
             editor.setVisible(true);
             editor.resized();
             for (auto* component : std::initializer_list<juce::Component*> {
-                     find<LyricLineEditorComponent>(editor), find<TimelineComponent>(editor), find<PreviewWelcome>(editor) })
+                     find<LyricLineEditorComponent>(editor), find<TimelineComponent>(editor), find<QuickMacros>(editor) })
                 require(component == nullptr || !visibleIn(*component, editor), "no lyric UI in Audio Playground");
             auto* preview = find<LyricPreview>(editor);
             require(preview != nullptr && visibleIn(*preview, editor) && preview->getWidth() > 400, "the preview is shown");

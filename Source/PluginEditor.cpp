@@ -212,17 +212,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     setSize(juce::jlimit(760, 3280, savedWidth), juce::jlimit(620, 2340, savedHeight));
 
     // CRT preview - added directly, no viewport wrapper
+    // An empty project shows the preview too (the wordmark in the look).
     addAndMakeVisible(lyricPreview);
-    addAndMakeVisible(previewWelcome);
-    previewWelcome.onAddLyrics = [this]
-    {
-        previewFullscreen = false;
-        fullscreenButton.setButtonText("Focus");
-        compactDesignPage = false;
-        resized();
-        lyricEditor.selectRow(lyricEditor.getNumEventRows());
-        repaint();
-    };
 
     // Lyric line editor
     addAndMakeVisible(lyricEditor);
@@ -283,6 +274,15 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addAndMakeVisible(settingsViewport);
     inspector.attachToParameters(processor.getAPVTS());
     inspector.onEdit = [this](const juce::String& id, float value) { processor.setLayerValue(id, value); };
+    // The quick macros in the toolbar edit like the Design panel's controls.
+    if (quickMacros.hasMacros())
+    {
+        addAndMakeVisible(quickMacros);
+        quickMacros.attach(processor.getAPVTS());
+        quickMacros.onEdit = [this](const juce::String& id, float value) { processor.setLayerValue(id, value); };
+        quickMacros.onMenu = [this](const juce::String& id) { inspector.showMenuFor(id); };
+        inspector.onRevealToolbarControl = [this](const juce::String& id) { quickMacros.reveal(id); };
+    }
     inspector.onLayoutChanged = [this]
     {
         const int contentWidth = juce::jmax(100, settingsViewport.getMaximumVisibleWidth());
@@ -367,7 +367,6 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     projectButton.onClick = [this] { showProjectMenu(); };
     looksButton.setTooltip("Looks: browse the library with a preview of each look, apply one to the snapshot you are editing, or save yours.");
     looksButton.onClick = [this] { openLooksLibrary(false); };
-    previewWelcome.onTryDemo = [this] { startNewcomerDemo(); };
 
     addAndMakeVisible(controlSearch);
     controlSearch.setTextToShowWhenEmpty("Search controls...", LyricTheme::muted);
@@ -405,7 +404,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     quickStart.setSteps({
         { "Add your lyrics", "Paste the whole song into Script: each line becomes a cue, and repeated lines are tagged as the chorus.",
           "Add lyrics", [this] { return !processor.getLyricManager().getEvents().empty(); },
-          [this] { if (previewWelcome.onAddLyrics) previewWelcome.onAddLyrics(); } },
+          [this] { focusScriptForNewLine(); } },
         { "Tap the timing", AppMode::pick("Play your DAW and press Down Arrow as each line starts.",
                                           "Add the song, press Space to play and press Down Arrow as each line starts."),
           "Arm timing", [this]
@@ -624,6 +623,42 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     lyricPreview.onFrame = [this] { feedPreview(); };
     setWantsKeyboardFocus(true);
     addMouseListener(this, true);
+    // Once the window is up (a host may show it a moment after creating it).
+    juce::Timer::callAfterDelay(600, [safe = juce::Component::SafePointer<LyricVSTAudioProcessorEditor>(this)]
+    {
+        if (safe != nullptr && safe->isShowing()) safe->runFirstLaunchDemoIfDue();
+    });
+}
+
+namespace { int firstLaunchDemoAllowed = -1; }
+
+void LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(int allowed)
+{
+    firstLaunchDemoAllowed = allowed;
+}
+
+juce::File LyricVSTAudioProcessorEditor::firstLaunchMarker()
+{
+    return PresetManager::getLibraryDirectory().getChildFile(".newcomer-demo-shown");
+}
+
+bool LyricVSTAudioProcessorEditor::runFirstLaunchDemoIfDue()
+{
+    if constexpr (!Edition::lyrics) return false; // Audio Playground has no demo.
+    const bool allowed = firstLaunchDemoAllowed >= 0 ? firstLaunchDemoAllowed > 0
+                                                     : processor.wrapperType != juce::AudioProcessor::wrapperType_Undefined;
+    // Only on an empty project, with nothing else open over the editor.
+    if (!allowed || !processor.getLyricManager().getEvents().empty() || processor.isExporting()
+        || showExportPanel || presetOverlay != nullptr || tour != nullptr || colourPicker != nullptr)
+        return false;
+    const auto marker = firstLaunchMarker();
+    if (marker.exists()) return false;
+    // Recorded first: if the library cannot be written, the demo does not
+    // start (it would otherwise start every time).
+    if (!marker.getParentDirectory().createDirectory() || !marker.replaceWithText("The Newcomer Demo has been shown.\n"))
+        return false;
+    startNewcomerDemo();
+    return true;
 }
 
 LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
@@ -636,6 +671,7 @@ LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
     apvts.removeParameterListener("render_scale", this);
 
     inspector.detachFromParameters();
+    quickMacros.detach();
     setLookAndFeel(nullptr);
 }
 
@@ -1251,7 +1287,6 @@ void LyricVSTAudioProcessorEditor::resized()
         lyricPreview.setBounds(FrameFormats::fit(bounds.reduced(24, 54), frameFormat()));
         safeArea.setBounds(lyricPreview.getBounds());
         safeArea.setVisible(showSafeAreas());
-        previewWelcome.setBounds(lyricPreview.getBounds());
         hoverHelp.setBounds(24, getHeight() - 50, getWidth() - 48, 44);
         fullscreenButton.setBounds(bounds.getWidth() - 112, 14, 96, 32);
         lyricEditor.setVisible(false);
@@ -1260,6 +1295,7 @@ void LyricVSTAudioProcessorEditor::resized()
         for (auto* button : { &projectButton, &looksButton, &autoQualityButton })
             button->setVisible(false);
         controlSearch.setVisible(false);
+        quickMacros.setVisible(false);
         costMeter.setVisible(false);
         formatButton.setVisible(false);
         quickStartViewport.setVisible(false);
@@ -1280,7 +1316,6 @@ void LyricVSTAudioProcessorEditor::resized()
 
     if (showExportPanel)
     {
-        previewWelcome.setVisible(false);
         lyricPreview.setVisible(false);
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
@@ -1288,6 +1323,7 @@ void LyricVSTAudioProcessorEditor::resized()
         for (auto* button : { &projectButton, &looksButton, &autoQualityButton })
             button->setVisible(false);
         controlSearch.setVisible(false);
+        quickMacros.setVisible(false);
         costMeter.setVisible(false);
         formatButton.setVisible(false);
         quickStartViewport.setVisible(false);
@@ -1350,7 +1386,22 @@ void LyricVSTAudioProcessorEditor::resized()
     toolbar.removeFromLeft(8);
     looksButton.setBounds(toolbar.removeFromLeft(88));
     toolbar.removeFromLeft(12);
-    controlSearch.setBounds(toolbar.removeFromLeft(juce::jmin(280, juce::jmax(120, toolbar.getWidth()))));
+    if (quickMacros.hasMacros())
+    {
+        // The search, then Energy, Grit and Chaos side by side; with too
+        // little room for them, a Quick button that opens them (and the
+        // search gives way first).
+        constexpr int gap = 18, quickButtonWidth = 76;
+        const bool inRow = toolbar.getWidth() >= 120 + gap + QuickMacros::rowWidth;
+        const int macrosWidth = inRow ? QuickMacros::rowWidth : quickButtonWidth;
+        controlSearch.setBounds(toolbar.removeFromLeft(juce::jlimit(90, 280, toolbar.getWidth() - gap - macrosWidth)));
+        toolbar.removeFromLeft(gap);
+        const auto macrosArea = toolbar.removeFromLeft(juce::jmin(macrosWidth, toolbar.getWidth()));
+        quickMacros.setBounds(macrosArea.withSizeKeepingCentre(macrosArea.getWidth(), 36));
+        quickMacros.setVisible(!quickMacros.getBounds().isEmpty());
+    }
+    else
+        controlSearch.setBounds(toolbar.removeFromLeft(juce::jmin(280, juce::jmax(120, toolbar.getWidth()))));
     if (tour != nullptr)
     {
         tour->setBounds(getLocalBounds());
@@ -1417,7 +1468,6 @@ void LyricVSTAudioProcessorEditor::resized()
     previewContent.removeFromBottom(7);
     const auto stageBounds = FrameFormats::fit(previewContent, frameFormat());
     lyricPreview.setBounds(stageBounds);
-    previewWelcome.setBounds(stageBounds);
     safeArea.format = frameFormat();
     safeArea.setBounds(stageBounds);
     safeArea.setVisible(showSafeAreas() && lyricPreview.isVisible());
@@ -1462,14 +1512,12 @@ juce::String LyricVSTAudioProcessorEditor::previewPlaceholder()
 
 void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
 {
-    // Audio Playground has no lyrics: the preview always shows the visualizers.
-    const bool empty = Edition::lyrics && processor.getLyricManager().getEvents().empty();
-    // Native preview surfaces must stay hidden for the entire overlay lifetime,
-    // including timer refreshes and its deferred dismissal.
+    // The preview is always shown (an empty project's shows the wordmark in
+    // the look). Native preview surfaces must stay hidden for the entire
+    // overlay lifetime, including timer refreshes and its deferred dismissal.
     const bool unobstructed = !showExportPanel && presetOverlay == nullptr;
-    lyricPreview.setVisible(unobstructed && !empty);
-    previewWelcome.setVisible(unobstructed && empty);
-    safeArea.setVisible(unobstructed && !empty && showSafeAreas() && !showExportPanel);
+    lyricPreview.setVisible(unobstructed);
+    safeArea.setVisible(unobstructed && showSafeAreas() && !showExportPanel);
     hoverHelp.setVisible(unobstructed);
 }
 
@@ -1595,6 +1643,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         // A snapshot was entered silently: show its values without telling the host.
         lastLayerVersion = layerVersion;
         inspector.showValues([this](const juce::String& id) { return processor.getLayerValue(id); });
+        quickMacros.showValues([this](const juce::String& id) { return processor.getLayerValue(id); });
     }
     inspector.refreshCreativeList();
     // Check if LyricManager state changed (e.g. from setStateInformation)
@@ -2175,6 +2224,16 @@ void LyricVSTAudioProcessorEditor::importPresetBank()
             if (safe == nullptr || !file.existsAsFile()) return;
             safe->hoverHelp.showNotice(safe->templates.importBank(file));
         });
+}
+
+void LyricVSTAudioProcessorEditor::focusScriptForNewLine()
+{
+    previewFullscreen = false;
+    fullscreenButton.setButtonText("Focus");
+    compactDesignPage = false;
+    resized();
+    lyricEditor.selectRow(lyricEditor.getNumEventRows());
+    repaint();
 }
 
 void LyricVSTAudioProcessorEditor::startNewcomerDemo()

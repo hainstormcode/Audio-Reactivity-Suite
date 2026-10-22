@@ -2,7 +2,6 @@
 #include "../Source/PresetBlendBar.h"
 #include "../Source/NewcomerTour.h"
 #include "../Source/QuickStart.h"
-#include "../Source/PreviewWelcome.h"
 #include "../Source/StartupDefaults.h"
 
 #include <array>
@@ -346,6 +345,27 @@ void checkTimelineLanes()
     std::cout << "Passed: section band, Blend lane points and drops\n";
 }
 
+// The editor (and then its processor) can go while the Quick call-out is
+// still open: the call-out lets go of the parameters first (under the
+// sanitizers this would otherwise be a use after free).
+void checkQuickCallOutTeardown()
+{
+    auto processor = std::make_unique<LyricVSTAudioProcessor>();
+    auto editor = std::make_unique<LyricVSTAudioProcessorEditor>(*processor);
+    editor->setSize(800, 700);
+    auto* macros = findComponent<QuickMacros>(*editor, [](auto&) { return true; });
+    auto* quick = macros != nullptr ? findComponent<juce::TextButton>(*macros, [](auto& b) { return b.getButtonText() == "Quick"; })
+                                    : nullptr;
+    require(quick != nullptr && quick->isVisible(), "A narrow editor has the Quick button");
+    quick->onClick();
+    require(findComponent<juce::CallOutBox>(*editor, [](auto&) { return true; }) != nullptr, "Quick opens its call-out");
+    // The editor goes, then the processor, before the dismissed call-out is
+    // deleted (on a later message).
+    editor.reset();
+    processor.reset();
+    std::cout << "Passed: closing the editor with the Quick call-out open\n";
+}
+
 void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
 {
     LyricLookAndFeel lookAndFeel;
@@ -382,11 +402,10 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
         return controls;
     };
 
-    // The look stack: every stage, every page, the quick macros.
+    // The look stack: every stage and every page; no controls (the quick
+    // macros are in the toolbar).
     inspector.showPage(DesignPanel::stackPageId);
-    int macros = 0;
-    for (const auto& control : lookControls) macros += control.page == LookPage::quick ? 1 : 0;
-    require(checkLayout("look stack") == macros, "The look stack shows the quick macros");
+    require(checkLayout("look stack") == 0, "The look stack shows no controls of its own (the quick macros are in the toolbar)");
     for (const auto& info : lookPages)
     {
         if (info.page == LookPage::quick) continue;
@@ -560,21 +579,26 @@ private:
         processor.prepareToPlay(48000.0, 512);
         checkPublishedParameters(processor);
         checkInspectorLayoutAndUnits(processor);
+        checkQuickCallOutTeardown();
         checkTimelineLanes();
         auto* previewQuality = processor.getAPVTS().getParameter("render_scale");
         require(previewQuality != nullptr, "Preview quality parameter was not found");
         previewQuality->setValueNotifyingHost(previewQuality->convertTo0to1(0.75f));
         createEditor();
 
-        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
-        require(welcome != nullptr && welcome->isVisible() && !welcome->getBounds().isEmpty(),
-                "An empty project does not show its first-use preview guidance");
-        auto* addLyrics = findComponent<juce::TextButton>(*welcome, [](auto& button)
-        {
-            return button.getButtonText() == "Add lyrics";
-        });
-        require(addLyrics != nullptr && addLyrics->isVisible() && (bool)addLyrics->onClick,
-                "First-use preview guidance has no actionable Add lyrics button");
+        // An empty project shows the preview itself (no welcome panel over it).
+        auto* emptyPreview = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
+        require(emptyPreview != nullptr && emptyPreview->isVisible() && !emptyPreview->getBounds().isEmpty(),
+                "An empty project does not show the preview");
+        require(findComponent<juce::TextButton>(*editor, [this](auto& button)
+                {
+                    bool shown = true; // (Its own flag and every parent's, up to the editor.)
+                    for (juce::Component* c = &button; c != nullptr && c != editor.get(); c = c->getParentComponent())
+                        shown = shown && c->isVisible();
+                    return shown && (button.getButtonText() == "Newcomer Demo" || button.getButtonText() == "Add lyrics");
+                }) == nullptr,
+                "An empty project still shows a welcome panel's buttons");
+        checkQuickMacros();
 
         auto* qualitySlider = findComponent<juce::Slider>(*editor, [](auto& slider)
         {
@@ -790,11 +814,8 @@ private:
             LyricManager::ScopedEdit edit(lyrics);
             while (lyrics.getNumEvents() > 0) lyrics.removeEvent(0);
         }
-        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
         editor->timerCallback();
-        auto* demo = findComponent<juce::TextButton>(*welcome, [](auto& b) { return b.getButtonText() == "Newcomer Demo"; });
-        require(demo != nullptr && (bool)demo->onClick, "The welcome offers the Newcomer Demo");
-        demo->onClick();
+        editor->startNewcomerDemo(); // Project > Newcomer Demo.
         auto* tour = findComponent<NewcomerTour>(*editor, [](auto&) { return true; });
         require(tour != nullptr, "The Newcomer Demo starts its tour");
         tour->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
@@ -898,6 +919,83 @@ private:
         schedule([this] { checkPasteAndSelection(); });
     }
 
+    // Energy, Grit and Chaos: in the toolbar, beside the search, not on
+    // the Design panel; they edit the look like any control, follow the
+    // entered snapshot, and fold into a Quick button when the window is narrow.
+    void checkQuickMacros()
+    {
+        auto* macros = findComponent<QuickMacros>(*editor, [](auto&) { return true; });
+        require(macros != nullptr && macros->isVisible() && macros->hasMacros(), "The toolbar has the quick macros");
+        auto* search = findComponent<juce::TextEditor>(*editor, [](auto& e) { return e.getTextToShowWhenEmpty().startsWith("Search controls"); });
+        auto* exportVideo = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Export video"; });
+        require(search != nullptr && exportVideo != nullptr, "The toolbar has the search and Export video");
+        const auto inEditor = [this](juce::Component& c) { return editor->getLocalArea(&c, c.getLocalBounds()); };
+        require(inEditor(*macros).getBottom() <= 64 && !inEditor(*macros).intersects(inEditor(*search))
+                    && !inEditor(*macros).intersects(inEditor(*exportVideo)),
+                "The quick macros sit in the toolbar between the search and Export video");
+        juce::StringArray names;
+        for (const auto* id : { "macro_energy", "macro_grit", "macro_chaos" })
+        {
+            auto* slider = findComponent<juce::Slider>(*macros, [id](auto& s) { return s.getComponentID() == juce::String("quick_") + id; });
+            require(slider != nullptr && slider->isVisible() && slider->getWidth() >= 80,
+                    juce::String("The toolbar shows the ") + id + " slider (macros at " + macros->getBounds().toString()
+                        + (slider != nullptr ? ", slider at " + slider->getBounds().toString() + (slider->isVisible() ? "" : " hidden") : juce::String(", no slider")) + ")");
+            names.add(slider->getTitle());
+        }
+        require(names == juce::StringArray { "Energy", "Grit", "Chaos" }, "The macros are Energy, Grit and Chaos");
+        auto* design = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        require(design != nullptr, "The Design panel is there");
+        design->showPage(DesignPanel::stackPageId);
+        require(findComponent<juce::Slider>(*design, [](auto& s) { return s.isVisible() && s.getTitle() == "Energy"; }) == nullptr,
+                "The Design panel no longer shows the quick macros");
+
+        // An edit: the host parameter and the entered snapshot's look.
+        auto* energy = findComponent<juce::Slider>(*macros, [](auto& s) { return s.getComponentID() == "quick_macro_energy"; });
+        energy->setValue(0.4, juce::sendNotificationSync);
+        require(std::abs(processor.getAPVTS().getRawParameterValue("macro_energy")->load() - 0.4f) < 1.0e-4f
+                    && std::abs(processor.getLayerValue("macro_energy") - 0.4f) < 1.0e-4f,
+                "Moving Energy sets its parameter and the entered snapshot's look");
+        // Entering a snapshot (a silent layer change) shows its value.
+        auto look = processor.getRawLook();
+        look.effects.macroEnergy = -0.25f;
+        processor.loadLayer(look);
+        editor->timerCallback();
+        require(std::abs(energy->getValue() + 0.25) < 1.0e-4, "The macros follow the entered snapshot");
+        energy->setValue(0.0, juce::sendNotificationSync);
+        // Chosen from the search: shown where it is (no crash, nothing opened on the Design panel).
+        design->revealControl("macro_grit");
+        require(design->getPageId() == DesignPanel::stackPageId, "Revealing a macro leaves the Design panel on the look stack");
+
+        // A narrow window folds them into a Quick button.
+        const auto size = editor->getBounds();
+        editor->setSize(800, size.getHeight());
+        auto* quick = findComponent<juce::TextButton>(*macros, [](auto& b) { return b.getButtonText() == "Quick"; });
+        require(quick != nullptr && quick->isVisible() && !energy->isVisible() && macros->compact(),
+                "A narrow window shows a Quick button for the macros");
+        require(!inEditor(*macros).intersects(inEditor(*search)) && !inEditor(*macros).intersects(inEditor(*exportVideo))
+                    && search->getWidth() >= 90,
+                "In a narrow window the Quick button fits beside the search");
+        // The Quick button opens the three in a call-out, inside the editor,
+        // editing the same parameters.
+        quick->onClick();
+        auto* callOut = findComponent<juce::CallOutBox>(*editor, [](auto&) { return true; });
+        require(callOut != nullptr, "Quick opens a call-out inside the editor");
+        auto* popup = findComponent<QuickMacros>(*callOut, [](auto&) { return true; });
+        auto* popupGrit = popup != nullptr ? findComponent<juce::Slider>(*popup, [](auto& s) { return s.getComponentID() == "quick_macro_grit"; })
+                                           : nullptr;
+        require(popupGrit != nullptr && popupGrit->isVisible() && popupGrit->getWidth() >= 120,
+                "The call-out shows the macros");
+        popupGrit->setValue(-0.3, juce::sendNotificationSync);
+        require(std::abs(processor.getAPVTS().getRawParameterValue("macro_grit")->load() + 0.3f) < 1.0e-4f
+                    && std::abs(processor.getLayerValue("macro_grit") + 0.3f) < 1.0e-4f,
+                "The call-out's Grit sets its parameter and the entered snapshot's look");
+        popupGrit->setValue(0.0, juce::sendNotificationSync);
+        callOut->dismiss();
+        editor->setBounds(size);
+        require(!macros->compact() && energy->isVisible(), "A wide window shows the three macros again");
+        std::cout << "Passed: the quick macros are in the toolbar, edit the look, follow snapshots and fold when narrow\n";
+    }
+
     void checkPasteAndSelection()
     {
         const auto& events = processor.getLyricManager().getEvents();
@@ -905,10 +1003,9 @@ private:
         require(events[0].text == "First lyric" && events[1].text == "Second lyric"
                     && events[2].text == "Third lyric",
                 "Multiline paste changed the lyric order or retained blank lines");
-        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
-        require(welcome != nullptr && !welcome->isVisible(),
-                "First-use guidance still covers the preview after lyrics were added");
-        std::cout << "Passed: empty-project guidance yields to the lyric preview after paste\n";
+        auto* shownPreview = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
+        require(shownPreview != nullptr && shownPreview->isVisible(), "The preview is shown after lyrics were added");
+        std::cout << "Passed: the preview shows the pasted lyrics\n";
 
         auto* lyricEditor = findComponent<LyricLineEditorComponent>(*editor,
                                                                    [](auto&) { return true; });
@@ -1206,13 +1303,12 @@ private:
                 "Preset library is not owned by an editor overlay");
         checkComponentUiText(*overlay);
         auto* renderer = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
-        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
-        require(renderer != nullptr && welcome != nullptr, "Preview components are missing");
+        require(renderer != nullptr, "Preview components are missing");
         for (int refresh = 0; refresh < 3; ++refresh)
         {
             editor->timerCallback();
             editor->resized();
-            require(!renderer->isVisible() && !welcome->isVisible(),
+            require(!renderer->isVisible(),
                     "Editor refresh restored the native preview over the preset dialog");
         }
         require(overlay->getBounds() == editor->getLocalBounds(),

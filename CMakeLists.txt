@@ -97,7 +97,7 @@ set(LYRICVST_SOURCES
     Source/LyricLineEditor.h
     Source/LyricLookAndFeel.h
     Source/LyricTextEditor.h
-    Source/PreviewWelcome.h
+    Source/QuickMacros.h
     Source/CreativeEffects.h
     Source/LyricRenderContext.h
     Source/Watercolor.cpp

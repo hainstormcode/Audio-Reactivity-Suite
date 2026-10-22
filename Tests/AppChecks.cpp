@@ -654,6 +654,34 @@ int main()
         engine.reset();
         require(processor->getAppHost() == nullptr, "the engine lets go of the plug-in");
         processor.reset();
+
+        // The app's own processor is a Standalone plug-in (JUCE 8 takes the
+        // type from setTypeOfNextNewPlugin): with nothing forced, a first
+        // launch on an empty project starts the Newcomer Demo, once (Lyric
+        // Video Maker; Audio Playground has none).
+        {
+            LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(-1);
+            const auto firstLibrary = scratch.getChildFile("first launch library");
+            PresetManager::setLibraryDirectoryForTesting(firstLibrary);
+            auto app = LyricVSTAudioProcessor::createForApp();
+            require(app->wrapperType == juce::AudioProcessor::wrapperType_Standalone, "the app's processor is the Standalone plug-in");
+            {
+                LyricVSTAudioProcessor plain;
+                require(plain.wrapperType == juce::AudioProcessor::wrapperType_Undefined,
+                        "a processor made after the app's is not marked Standalone");
+            }
+            AppEngine firstEngine(*app);
+            {
+                LyricVSTAudioProcessorEditor editor(*app);
+                editor.setSize(1280, 820);
+                const bool started = editor.runFirstLaunchDemoIfDue();
+                require(started == Edition::lyrics, "the app's first launch starts the Newcomer Demo (Lyric Video Maker only)");
+                require(LyricVSTAudioProcessorEditor::firstLaunchMarker().existsAsFile() == Edition::lyrics,
+                        "the first launch is remembered in the library");
+                require(!editor.runFirstLaunchDemoIfDue(), "and the demo starts once");
+            }
+            LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(0);
+        }
         scratch.deleteRecursively();
         std::cout << Edition::productName << " app: audio track, playback, export (CPU and GPU), projects, templates, undo and editor passed\n";
         return 0;

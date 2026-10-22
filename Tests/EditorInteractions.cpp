@@ -521,7 +521,9 @@ class EditorInteractionChecks final : private juce::Timer
 public:
     void start()
     {
-        startTimer(10000);
+        // (Under the thread sanitizer everything takes several times as long:
+        // EDITOR_CHECKS_TIMEOUT_MS gives it longer.)
+        startTimer(juce::jmax(10000, juce::SystemStats::getEnvironmentVariable("EDITOR_CHECKS_TIMEOUT_MS", "0").getIntValue()));
         schedule([this] { checkRestoredFontValues(); });
     }
 

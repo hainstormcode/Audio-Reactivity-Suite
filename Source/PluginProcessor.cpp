@@ -708,6 +708,15 @@ LookParams LyricVSTAudioProcessor::readHostLook() const
     return result;
 }
 
+std::unique_ptr<LyricVSTAudioProcessor> LyricVSTAudioProcessor::createForApp()
+{
+    juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
+    juce::AudioProcessor::setTypeOfNextNewPlugin(juce::AudioProcessor::wrapperType_Standalone);
+    auto processor = std::make_unique<LyricVSTAudioProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin(juce::AudioProcessor::wrapperType_Undefined);
+    return processor;
+}
+
 // Static instantiation for JUCE
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {

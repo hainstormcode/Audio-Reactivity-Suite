@@ -155,8 +155,49 @@ exit 0
 SCRIPT
     chmod +x "$work/au-scripts/postinstall"
 
+    # This product's plug-ins under its earlier names ("lyricVST", "audioLAB",
+    # version 2.0.0 before the products were renamed and numbered 1.0.0) have
+    # the same plug-in IDs: left installed, hosts load them instead, since
+    # macOS takes the higher version of an Audio Unit. They are removed before
+    # installing, from /Library and the user's own Library, but only bundles
+    # whose identifier says they are this product.
+    if [ "$product" = "Lyric Video Maker" ]; then
+        legacy_names="lyricVST LyricVSTv2"; legacy_ids="com.hainstorm.LyricVSTv2 com.hainstorm.lyricVST com.hainstorm.LyricVST"
+    else
+        legacy_names="audioLAB"; legacy_ids="com.hainstorm.audioLAB"
+    fi
+    mkdir -p "$work/plugin-scripts"
+    cat > "$work/plugin-scripts/preinstall" << SCRIPT
+#!/bin/sh
+# (Paths are quoted throughout: a home folder can have spaces in its name.)
+clean() # folder
+{
+    for name in $legacy_names; do
+        for extension in component vst3; do
+            bundle="\$1/\$name.\$extension"
+            [ -d "\$bundle" ] || continue
+            identifier=\$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "\$bundle/Contents/Info.plist" 2>/dev/null)
+            for ours in $legacy_ids; do
+                if [ "\$identifier" = "\$ours" ]; then rm -rf "\$bundle"; fi
+            done
+        done
+    done
+}
+clean "/Library/Audio/Plug-Ins/Components"
+clean "/Library/Audio/Plug-Ins/VST3"
+user=\$(stat -f %Su /dev/console 2>/dev/null)
+home=\$(dscl . -read "/Users/\$user" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //')
+if [ -n "\$user" ] && [ -n "\$home" ] && [ -d "\$home/Library/Audio/Plug-Ins" ]; then
+    clean "\$home/Library/Audio/Plug-Ins/Components"
+    clean "\$home/Library/Audio/Plug-Ins/VST3"
+fi
+exit 0
+SCRIPT
+    chmod +x "$work/plugin-scripts/preinstall"
+    cp "$work/plugin-scripts/preinstall" "$work/au-scripts/preinstall"
+
     make_component "$work/root-app" "com.hainstorm.$id.app" "$work/components/$slug-app.pkg"
-    make_component "$work/root-vst3" "com.hainstorm.$id.vst3" "$work/components/$slug-vst3.pkg"
+    make_component "$work/root-vst3" "com.hainstorm.$id.vst3" "$work/components/$slug-vst3.pkg" "$work/plugin-scripts"
     make_component "$work/root-au" "com.hainstorm.$id.au" "$work/components/$slug-au.pkg" "$work/au-scripts"
 
     if [ "$product" = "Lyric Video Maker" ]; then

@@ -1,7 +1,8 @@
 // Exports a saved project the way the app does (its song through the
 // plug-in, offline), without the window, for reproducing export problems:
 //   LyricVSTProjectExport <project> <output video> [width] [height] [fps] [bitrate Mbps]
-// Prints the progress and what the exporter reported. Not a test.
+// Prints the progress and what the exporter reported. A project without its
+// song can be given one: PROJECT_EXPORT_SONG=<audio file>. Not a test.
 #include "../Source/PluginProcessor.h"
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
@@ -28,6 +29,14 @@ int main(int argc, char* argv[])
     };
     juce::File missingAudio;
     const auto loaded = AppProject::load(project, processor, engine, missingAudio);
+    // A project without a song (or whose song is gone) can be given one:
+    // PROJECT_EXPORT_SONG=<audio file>.
+    if (const auto song = juce::SystemStats::getEnvironmentVariable("PROJECT_EXPORT_SONG", {}); song.isNotEmpty()
+        && (!engine.hasAudio() || missingAudio != juce::File()))
+    {
+        missingAudio = juce::File();
+        engine.loadAudioFile(cwd.getChildFile(song));
+    }
     if (loaded.failed() || missingAudio != juce::File() || !engine.hasAudio())
     {
         std::cerr << "Could not load " << project.getFullPathName() << ": " << loaded.getErrorMessage()

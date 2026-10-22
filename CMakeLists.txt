@@ -286,6 +286,16 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
     target_compile_features(LyricVSTLookFilm PRIVATE cxx_std_20)
 
+    # Review tool (not a test): a host that loads a built VST3 from its file
+    # and works it hard (its own JUCE, as a DAW is).
+    add_executable(LyricVSTPluginStress Tests/PluginStress.cpp)
+    target_link_libraries(LyricVSTPluginStress PRIVATE
+        juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+    target_compile_definitions(LyricVSTPluginStress PRIVATE
+        JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JUCE_STANDALONE_APPLICATION=1)
+    target_compile_features(LyricVSTPluginStress PRIVATE cxx_std_20)
+
     # Review tool (not a test): a saved project exported as the app does it.
     add_executable(LyricVSTProjectExport Tests/ProjectExport.cpp)
     target_link_libraries(LyricVSTProjectExport PRIVATE LyricVST
@@ -318,10 +328,12 @@ if(LYRICVST_BUILD_TESTS)
     endforeach()
 
     if(LYRICVST_BUILD_AUDIOLAB)
-        # Audio Playground: its own checks and screenshot tool, linked to its shared code.
-        foreach(tool AudioLabChecks AudioLabEditorSnapshot)
+        # Audio Playground: its own checks, screenshot tool and render fuzz, linked to its shared code.
+        foreach(tool AudioLabChecks AudioLabEditorSnapshot AudioLabRenderFuzz)
             if(tool STREQUAL "AudioLabChecks")
                 add_executable(${tool} Tests/AudioLabChecks.cpp)
+            elseif(tool STREQUAL "AudioLabRenderFuzz")
+                add_executable(${tool} Tests/RenderFuzz.cpp)
             else()
                 add_executable(${tool} Tests/EditorSnapshot.cpp)
             endif()
@@ -386,6 +398,10 @@ if(LYRICVST_BUILD_TESTS)
     add_test(NAME LyricVSTAlphaExportSmoke COMMAND LyricVSTExporterSmoke --alpha)
     add_test(NAME LyricVSTRateExportSmoke COMMAND LyricVSTExporterSmoke --rate)
     add_test(NAME LyricVSTRenderFuzz COMMAND LyricVSTRenderFuzz 120 1)
+    if(LYRICVST_BUILD_AUDIOLAB)
+        add_test(NAME AudioLabRenderFuzz COMMAND AudioLabRenderFuzz 120 1)
+        set_tests_properties(AudioLabRenderFuzz PROPERTIES TIMEOUT 60)
+    endif()
     set_tests_properties(LyricVSTRateExportSmoke LyricVSTRenderFuzz PROPERTIES TIMEOUT 60)
     set_tests_properties(LyricVSTAlphaExportSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTBlendExportSmoke LyricVSTSwipeExportSmoke LyricVSTChannelExportSmoke PROPERTIES TIMEOUT 40)

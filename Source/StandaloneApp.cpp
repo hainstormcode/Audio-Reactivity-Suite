@@ -41,8 +41,7 @@ struct AppSession
 {
     AppSession()
     {
-        juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
-        processor = std::make_unique<LyricVSTAudioProcessor>();
+        processor = LyricVSTAudioProcessor::createForApp();
         engine = std::make_unique<AppEngine>(*processor);
         undo = std::make_unique<AppUndo>(*processor);
     }

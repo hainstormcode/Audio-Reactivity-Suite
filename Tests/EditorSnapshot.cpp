@@ -1,4 +1,6 @@
 #include "../Source/PluginEditor.h"
+#include "../Source/AppEngine.h"
+#include "../Source/AppProject.h"
 
 #include <iostream>
 
@@ -58,8 +60,28 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // SNAPSHOT_PROJECT=<saved project>: the app's editor on that project (its
+    // script, looks, song and playhead).
+    const auto projectPath = juce::SystemStats::getEnvironmentVariable("SNAPSHOT_PROJECT", {});
+    if (projectPath.isNotEmpty()) AppMode::setStandalone(true);
     LyricVSTAudioProcessor processor;
     processor.prepareToPlay(48000.0, 512);
+    std::unique_ptr<AppEngine> engine;
+    if (projectPath.isNotEmpty())
+    {
+        engine = std::make_unique<AppEngine>(processor);
+        juce::File missingAudio;
+        const auto loaded = AppProject::load(juce::File::getCurrentWorkingDirectory().getChildFile(projectPath), processor,
+                                             *engine, missingAudio);
+        if (loaded.failed())
+        {
+            std::cerr << "Could not load the project: " << loaded.getErrorMessage() << '\n';
+            return 5;
+        }
+        std::cout << "Loaded " << projectPath << ": " << processor.getLyricManager().getNumEvents() << " lines, "
+                  << processor.getBlendBank()->slots.size() << " snapshots"
+                  << (missingAudio != juce::File() ? ", song missing" : engine->hasAudio() ? ", with its song" : ", no song") << '\n';
+    }
 
     auto& lyrics = processor.getLyricManager();
     if (scenario.startsWith("quality-"))

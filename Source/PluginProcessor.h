@@ -18,6 +18,10 @@ class LyricVSTAudioProcessor : public juce::AudioProcessor,
 public:
     LyricVSTAudioProcessor();
     ~LyricVSTAudioProcessor() override;
+    // The app's processor: a plug-in of type Standalone (wrapperType). JUCE 8
+    // gives a new processor the type set by setTypeOfNextNewPlugin, not
+    // PluginHostType's global, so this sets it around the construction.
+    static std::unique_ptr<LyricVSTAudioProcessor> createForApp();
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;

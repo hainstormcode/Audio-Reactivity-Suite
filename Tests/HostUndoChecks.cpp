@@ -405,7 +405,17 @@ void checkGuiCommitsAndParameters()
     looks->onClick();
     auto* library = find<juce::ListBox>(editor, [](auto& list) { return list.getTitle() == "Looks"; });
     require(library != nullptr, "Looks library was not found");
-    library->selectRow(1); // The first look, under the Hainstorm heading.
+    // The first factory look (under the Hainstorm heading, from row 1) whose
+    // Glow differs from the current one, so applying it changes Glow.
+    int lookRow = -1;
+    {
+        const auto factory = PresetManager::getBuiltInPresets();
+        const float current = glow->convertFrom0to1(glow->getValue());
+        for (size_t i = 0; i < factory.size() && lookRow < 0; ++i)
+            if (std::abs(factory[i].look.glow - current) > 0.01f) lookRow = (int)i + 1;
+    }
+    require(lookRow > 0, "No factory look changes Glow");
+    library->selectRow(lookRow);
     auto* apply = find<juce::TextButton>(editor, [](auto& b) { return b.getButtonText() == "Apply look"; });
     require(apply != nullptr, "Apply look was not found");
     apply->onClick();

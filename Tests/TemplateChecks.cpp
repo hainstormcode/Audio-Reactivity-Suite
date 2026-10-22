@@ -67,9 +67,9 @@ int main()
         LyricVSTAudioProcessor processor;
         const auto message = templates.loadTemplate(processor, TemplateManager::newcomerDemoName);
         const auto bank = processor.getBlendBank();
-        require(bank->slots.size() == 3 && bank->slots[0].name == "Tuff" && bank->slots[1].name == "Minimalist CRT"
+        require(bank->slots.size() == 3 && bank->slots[0].name == "Tuff" && bank->slots[1].name == "CRT 1"
                     && bank->slots[2].name == "Night Signal" && !message.contains("missing"),
-                "the newcomer demo loads Tuff, Minimalist CRT and Night Signal");
+                "the newcomer demo loads Tuff, CRT 1 and Night Signal");
         require(bank->slots[0].look.textSize == presets.getPresetByName("Tuff").look.textSize
                     && processor.getRawLook().textSize == presets.getPresetByName("Tuff").look.textSize,
                 "the entered demo snapshot is loaded into the edited look");
@@ -94,7 +94,7 @@ int main()
         require(sameLooks(*other.getBlendBank(), expected), "a saved template restores every snapshot");
 
         // A user-preset reference follows the preset; a missing one is flagged.
-        VisualPreset mine = presets.getPresetByName("Soft Minimal");
+        VisualPreset mine = presets.getPresetByName("Simple Impact");
         mine.name = "Mine"; mine.isFactory = false; mine.look.glow = 0.42f;
         presets.savePreset(mine);
         // Factory looks cannot be changed from the app: saving under one's
@@ -286,7 +286,7 @@ int main()
             auto* tour = dynamic_cast<NewcomerTour*>(find(editor, [](juce::Component& c) { return dynamic_cast<NewcomerTour*>(&c) != nullptr; }));
             require(tour != nullptr && tour->getNumSteps() == 11 && tour->getStepIndex() == 0, "the demo starts the tour");
             require(fresh.getLyricManager().getNumEvents() == (int)TemplateManager::newcomerDemoLyrics().size()
-                        && fresh.getBlendBank()->slots[1].name == "Minimalist CRT",
+                        && fresh.getBlendBank()->slots[1].name == "CRT 1",
                     "the demo loads its looks and fills an empty script");
             for (int i = 1; i < tour->getNumSteps(); ++i)
                 button("Next")->onClick();
@@ -408,6 +408,38 @@ int main()
 
             PresetManager::setLibraryDirectoryForTesting(scratch);
             outside.deleteRecursively();
+        }
+
+        // Lyric Video Maker's factory looks: Tuff and Night Signal, then the
+        // files of FactoryLooks/LyricVideoMaker/ in name order.
+        require(PresetManager::getFactoryPresetNames(false)
+                    == juce::StringArray { "Tuff", "Night Signal", "CRT 1", "Driven Sound", "Falling Paper", "Future Caligraphy",
+                                           "Ransom CRT", "Simple Impact", "TV City", "Watercolor 1", "Watercolor Garden" },
+                "Lyric Video Maker's factory looks are Tuff, Night Signal and the nine from FactoryLooks/: "
+                    + PresetManager::getFactoryPresetNames(false).joinIntoString(", "));
+        // A look of the user's that became a factory look as it was (copied
+        // into FactoryLooks/) is listed once, as the factory look; its file
+        // stays. A copy that differs is still the user's, under a name of its own.
+        {
+            const auto ownLibrary = juce::File::createTempFile("lyricvst-own-looks");
+            PresetManager::setLibraryDirectoryForTesting(ownLibrary);
+            const auto folder = PresetManager::getPresetDirectory();
+            folder.createDirectory();
+            const auto factoryCopy = PresetManager().getPresetByName("CRT 1");
+            require(factoryCopy.isFactory, "CRT 1 is a factory look");
+            require(PresetManager::toXml(factoryCopy)->writeTo(folder.getChildFile("CRT 1.xml")), "the user's copy is written");
+            auto changed = PresetManager().getPresetByName("TV City");
+            changed.look.glow += 0.25f;
+            require(PresetManager::toXml(changed)->writeTo(folder.getChildFile("TV City.xml")), "the user's changed copy is written");
+            PresetManager own;
+            int crtLooks = 0;
+            for (const auto& preset : own.getPresets()) crtLooks += preset.name.startsWith("CRT 1") ? 1 : 0;
+            require(crtLooks == 1 && own.getPresetByName("CRT 1").isFactory && folder.getChildFile("CRT 1.xml").existsAsFile(),
+                    "the user's identical copy of a factory look is not listed twice, and its file stays");
+            require(own.getPresetByName("TV City (2)").look.glow == changed.look.glow && !own.getPresetByName("TV City (2)").isFactory,
+                    "a changed copy of a factory look stays the user's, under a name of its own");
+            PresetManager::setLibraryDirectoryForTesting(scratch);
+            ownLibrary.deleteRecursively();
         }
 
         scratch.deleteRecursively();

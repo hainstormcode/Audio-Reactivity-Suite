@@ -85,12 +85,17 @@ int main(int argc, char* argv[])
         }
     }
 
-    const juce::StringArray styleScenarios { "minimal", "afterhours", "neon", "silver", "golden", "ink", "paper", "palette" };
-    const juce::StringArray styleNames { "Soft Minimal", "Afterhours", "Neon Pulse", "Silver Screen", "Golden Hour", "Watercolor", "Cut-Paper Stage", "Cut-Paper Stage" };
-    if (const int style = styleScenarios.indexOf(scenario); style >= 0)
+    // A factory look by name (any case), or by one of these short names.
+    const juce::StringArray styleScenarios { "minimal", "ink", "garden", "paper", "palette", "city", "ransom", "driven" };
+    const juce::StringArray styleNames { "Simple Impact", "Watercolor 1", "Watercolor Garden", "Falling Paper", "Falling Paper",
+                                         "TV City", "Ransom CRT", "Driven Sound" };
+    juce::String styleName = styleNames[styleScenarios.indexOf(scenario)];
+    for (const auto& name : PresetManager::getFactoryPresetNames(Edition::audioLab))
+        if (name.equalsIgnoreCase(scenario)) styleName = name;
+    if (styleName.isNotEmpty())
     {
         PresetManager presets;
-        const auto preset = presets.getPresetByName(styleNames[style]);
+        const auto preset = presets.getPresetByName(styleName);
         for (const auto& control : lookControls)
             if (auto* parameter = processor.getAPVTS().getParameter(control.id))
                 parameter->setValueNotifyingHost(parameter->convertTo0to1(control.get(preset.look)));
@@ -109,7 +114,7 @@ int main(int argc, char* argv[])
     {
         PresetBlendBank bank;
         const auto factory = PresetManager::getBuiltInPresets();
-        const juce::StringArray names { "Soft Minimal", "Neon Pulse", "Watercolor" };
+        const juce::StringArray names { "Simple Impact", "Driven Sound", "Watercolor 1" };
         for (size_t i = 0; i < bank.slots.size(); ++i)
             for (const auto& preset : factory)
                 if (preset.name == names[(int)i])

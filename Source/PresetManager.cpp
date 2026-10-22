@@ -50,6 +50,15 @@ void PresetManager::loadPresets()
         for (auto& [file, fileName, preset] : stored)
         {
             auto kept = file;
+            // A look of the user's that became a factory look as it is (a
+            // look of theirs added to FactoryLooks/) is that factory look: it
+            // is not listed twice. The file stays where it is.
+            const auto sameFactory = std::find_if(presets.begin(), presets.end(), [&](const VisualPreset& p)
+            {
+                return p.isFactory && p.name.equalsIgnoreCase(preset.name);
+            });
+            if (sameFactory != presets.end() && sameFactory->look == preset.look)
+                continue;
             if (isFactoryName(preset.name))
             {
                 preset.name = nameForUserLook(preset.name);
@@ -303,122 +312,9 @@ namespace
 {
 std::vector<VisualPreset> lyricBuiltInPresets()
 {
+    // The two written here; the rest of Lyric Video Maker's factory looks are
+    // the files in FactoryLooks/LyricVideoMaker/.
     std::vector<VisualPreset> builtins;
-
-    // Classic CRT
-    {
-        VisualPreset p;
-        p.name = "Classic CRT";
-        p.look.glow = 0.6f; p.look.bloom = 0.4f; p.look.scanlines = 0.3f; p.look.warp = 0.15f;
-        p.look.noise = 0.05f; p.look.chromatic = 0.12f;
-        p.look.textSize = 64.0f; p.look.opacity = 1.0f; p.look.sensitivity = 1.0f;
-        builtins.push_back(p);
-    }
-
-    // Dreamy Glow
-    {
-        VisualPreset p;
-        p.name = "Dreamy Glow";
-        p.look.glow = 0.9f; p.look.bloom = 0.8f; p.look.scanlines = 0.0f; p.look.warp = 0.05f;
-        p.look.noise = 0.0f; p.look.chromatic = 0.2f;
-        p.look.textSize = 58.0f; p.look.opacity = 0.9f; p.look.sensitivity = 0.7f;
-        builtins.push_back(p);
-    }
-
-    // Retro Terminal
-    {
-        VisualPreset p;
-        p.name = "Retro Terminal";
-        p.look.glow = 0.4f; p.look.bloom = 0.2f; p.look.scanlines = 0.5f; p.look.warp = 0.0f;
-        p.look.noise = 0.1f; p.look.chromatic = 0.0f;
-        p.look.textSize = 50.0f; p.look.opacity = 1.0f; p.look.sensitivity = 1.2f;
-        builtins.push_back(p);
-    }
-
-    // Glitch Wave
-    {
-        VisualPreset p;
-        p.name = "Glitch Wave";
-        p.look.glow = 0.3f; p.look.bloom = 0.2f; p.look.scanlines = 0.1f; p.look.warp = 0.3f;
-        p.look.noise = 0.15f; p.look.chromatic = 0.35f;
-        p.look.textSize = 72.0f; p.look.opacity = 1.0f; p.look.sensitivity = 1.5f;
-        builtins.push_back(p);
-    }
-
-    // Soft Minimal
-    {
-        VisualPreset p;
-        p.name = "Soft Minimal";
-        p.look.glow = 0.2f; p.look.bloom = 0.1f; p.look.scanlines = 0.0f; p.look.warp = 0.0f;
-        p.look.noise = 0.0f; p.look.chromatic = 0.03f;
-        p.look.textSize = 60.0f; p.look.opacity = 0.85f; p.look.sensitivity = 0.5f;
-        builtins.push_back(p);
-    }
-
-    // New starting points keep the words readable; the additional effects
-    // supply the palette and framing instead of excessive glow.
-    auto creativeBase = [](const juce::String& name)
-    {
-        VisualPreset p;
-        p.name = name;
-        p.look.glow = 0.08f; p.look.bloom = 0.03f; p.look.scanlines = 0.0f; p.look.warp = 0.0f;
-        p.look.noise = 0.0f; p.look.chromatic = 0.0f;
-        p.look.textSize = 86.0f; p.look.textBrightness = 1.0f;
-        p.look.sensitivity = 0.35f; p.look.shadowBrightness = 0.0f;
-        return p;
-    };
-    {
-        auto p = creativeBase("Afterhours");
-        p.look.effects.gradientAmount = 0.8f; p.look.effects.gradientHue = 230.0f;
-        p.look.effects.gradientAngle = 120.0f; p.look.effects.vignetteAmount = 0.6f;
-        p.look.effects.gradeSaturation = 0.7f; p.look.effects.gradeWarmth = -0.15f;
-        p.look.effects.echoAmount = 0.16f; p.look.effects.echoSpread = 0.12f;
-        builtins.push_back(p);
-    }
-    {
-        auto p = creativeBase("Neon Pulse");
-        p.look.glow = 0.15f; p.look.bloom = 0.1f;
-        p.look.textHue = 175.0f; p.look.textSaturation = 0.25f;
-        p.look.effects.gradientAmount = 0.55f; p.look.effects.gradientHue = 290.0f;
-        p.look.effects.gradeContrast = 1.15f; p.look.effects.gradeSaturation = 1.3f;
-        p.look.effects.prismAmount = 0.08f; p.look.effects.prismAngle = 15.0f;
-        p.look.effects.echoAmount = 0.24f; p.look.effects.echoSpread = 0.12f;
-        p.look.effects.vignetteAmount = 0.35f;
-        builtins.push_back(p);
-    }
-    {
-        auto p = creativeBase("Silver Screen");
-        p.look.glow = 0.02f; p.look.bloom = 0.0f; p.look.filmGrain = 0.045f;
-        p.look.effects.gradientAmount = 0.35f; p.look.effects.gradeSaturation = 0.0f;
-        p.look.effects.gradeContrast = 1.12f; p.look.effects.vignetteAmount = 0.65f;
-        p.look.effects.letterboxAmount = 0.12f;
-        builtins.push_back(p);
-    }
-    {
-        auto p = creativeBase("Golden Hour");
-        p.look.effects.gradientAmount = 0.75f; p.look.effects.gradientHue = 350.0f;
-        p.look.effects.gradientAngle = 65.0f; p.look.effects.gradeWarmth = 0.45f;
-        p.look.effects.gradeSaturation = 0.7f; p.look.effects.vignetteAmount = 0.35f;
-        p.look.filmGrain = 0.035f;
-        builtins.push_back(p);
-    }
-
-    {
-        auto p = creativeBase("Watercolor");
-        p.look.glow = p.look.bloom = 0.0f;
-        p.look.textSize = 112.0f;
-        p.look.sensitivity = 1.0f;
-        p.look.effects.inkAmount = 1.0f;
-        p.look.effects.inkBleed = 0.55f;
-        p.look.effects.inkSeparation = 0.65f;
-        p.look.textHue = 218.0f; p.look.textSaturation = 0.76f;
-        p.look.effects.foregroundValue = 0.3f;
-        p.look.effects.backgroundHue = 40.0f;
-        p.look.effects.backgroundSaturation = 0.065f;
-        p.look.effects.backgroundValue = 0.96f;
-        builtins.push_back(p);
-    }
-    // The newcomer demo's three looks.
     {
         // A heavy, bold CRT: big type, deep curvature, blurred backdrop, letterbox.
         VisualPreset p;
@@ -435,20 +331,7 @@ std::vector<VisualPreset> lyricBuiltInPresets()
         builtins.push_back(p);
     }
     {
-        // Clean and quiet: a readable line on a gently curved, lightly scanned screen.
-        VisualPreset p;
-        p.name = "Minimalist CRT";
-        p.look.glow = 0.15f; p.look.bloom = 0.1f; p.look.scanlines = 0.35f; p.look.warp = 0.35f; p.look.noise = 0.0f;
-        p.look.chromatic = 0.02f; p.look.textSize = 128.0f; p.look.opacity = 1.0f;
-        p.look.sensitivity = 0.6f; p.look.textBrightness = 0.55f; p.look.tracking = 1.5f;
-        p.look.crtStatic = 0.08f; p.look.staticBrightness = 0.25f; p.look.cameraZoom = 1.1f;
-        p.look.shadowOffsetX = 0.0f; p.look.shadowOffsetY = 3.0f; p.look.shadowBlur = 10.0f; p.look.shadowBrightness = 0.25f;
-        p.look.lineSpacing = 1.5f;
-        p.look.effects.vignetteAmount = 0.6f;
-        builtins.push_back(p);
-    }
-    {
-        // Between the two: Tuff's curvature and echo with a cooler, cleaner signal.
+        // Tuff's curvature and echo with a cooler, cleaner signal.
         VisualPreset p;
         p.name = "Night Signal";
         p.look.glow = 0.06f; p.look.bloom = 0.15f; p.look.scanlines = 0.5f; p.look.warp = 0.6f; p.look.noise = 0.0f;
@@ -462,27 +345,6 @@ std::vector<VisualPreset> lyricBuiltInPresets()
         p.look.effects.vignetteAmount = 0.85f; p.look.effects.letterboxAmount = 0.1f;
         builtins.push_back(p);
     }
-    {
-        auto p = creativeBase("Cut-Paper Stage");
-        p.look.glow = p.look.bloom = 0.0f;
-        p.look.textSize = 142.0f;
-        p.look.effects.cutAmount = 1.0f;
-        p.look.effects.foregroundValue = 0.06f;
-        p.look.effects.backgroundHue = 42.0f;
-        p.look.effects.backgroundSaturation = 0.1f;
-        p.look.effects.backgroundValue = 0.98f;
-        builtins.push_back(p);
-    }
-    {
-        // Made for laying over footage: clean white words with a soft halo on
-        // a transparent background (exported as a MOV with alpha).
-        auto p = creativeBase("Clean Overlay");
-        p.look.glow = 0.3f; p.look.bloom = 0.12f;
-        p.look.textSize = 96.0f;
-        p.look.effects.bgTransparent = 1.0f;
-        builtins.push_back(p);
-    }
-
     return builtins;
 }
 }

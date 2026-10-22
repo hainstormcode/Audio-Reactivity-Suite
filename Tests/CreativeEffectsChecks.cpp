@@ -2356,7 +2356,19 @@ void checkTransparentBackground()
             int strongest = 0;
             for (int y = 0; y < frameHeight; ++y)
                 for (int x = 0; x < frameWidth; ++x) strongest = juce::jmax(strongest, (int)keyed.getPixelAt(x, y).getAlpha());
-            require(strongest > 120, "the words stay visible: " + name + " (" + std::to_string(strongest) + ")");
+            int opaqueStrongest = 0;
+            for (int y = 0; y < frameHeight; ++y)
+                for (int x = 0; x < frameWidth; ++x)
+                {
+                    const auto c = opaque.getPixelAt(x, y);
+                    opaqueStrongest = juce::jmax(opaqueStrongest, (int)juce::jmax(c.getRed(), c.getGreen(), c.getBlue()));
+                }
+            // As strong as the look itself has them (a look can be dim by
+            // design: Ransom CRT's words are at a quarter brightness under a
+            // full vignette), and clearly visible wherever the look's are.
+            require(strongest >= juce::jmin(120, opaqueStrongest - 4),
+                    "the words stay visible: " + name + " (" + std::to_string(strongest) + ", the look's own "
+                        + std::to_string(opaqueStrongest) + ")");
         }
         // An export without alpha ignores the switch entirely.
         require(differentPixels(opaque, renderTransparencyCase(transparentLook, true)) == 0,

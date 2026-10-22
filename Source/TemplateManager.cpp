@@ -78,8 +78,7 @@ std::vector<TemplateManager::Entry> TemplateManager::getTemplates() const
 const VisualPreset* TemplateManager::findPreset(const juce::String& name, bool factory) const
 {
     const VisualPreset* fallback = nullptr;
-    // The factory "Ink Bloom" preset is now "Watercolor"; old templates link the old name.
-    const auto wanted = factory && name == "Ink Bloom" ? juce::String("Watercolor") : name;
+    const auto& wanted = name;
     // (A look saved before names were made legal file names is found by the
     // name it has now.)
     const auto legal = PresetManager::legalName(wanted);
@@ -235,7 +234,7 @@ juce::ValueTree TemplateManager::newcomerDemo()
     juce::ValueTree blendState("PresetBlend");
     blendState.setProperty("active", 0, nullptr);
     const struct { const char* preset; PresetTransition transition; } looks[] {
-        { "Tuff", PresetTransition::crt }, { "Minimalist CRT", PresetTransition::blend }, { "Night Signal", PresetTransition::blend } };
+        { "Tuff", PresetTransition::crt }, { "CRT 1", PresetTransition::blend }, { "Night Signal", PresetTransition::blend } };
     for (const auto& look : looks)
     {
         juce::ValueTree reference("Slot");

@@ -105,8 +105,8 @@ int main(int argc, char* argv[])
     LookParams base = processor.getRawLook();
     if (baseName != "default")
     {
-        // "minimal" or any factory preset name.
-        const auto wanted = baseName == "minimal" ? juce::String("Minimalist CRT") : baseName;
+        // "minimal" (CRT 1) or any factory preset name.
+        const auto wanted = baseName == "minimal" ? juce::String("CRT 1") : baseName;
         PresetManager presets;
         for (const auto& preset : presets.getPresets())
             if (preset.name == wanted) base = PresetBlend::fromPreset(preset, base.fontChoice);
@@ -133,7 +133,7 @@ int main(int argc, char* argv[])
         context.audio = audio;
         return context;
     };
-    // "transition:N:amount[:from:to]": Minimalist CRT (or `from`) to Watercolor
+    // "transition:N:amount[:from:to]": CRT 1 (or `from`) to Watercolor 1
     // (or `to`) through transition N.
     if (only.startsWith("transition:"))
     {
@@ -143,8 +143,8 @@ int main(int argc, char* argv[])
         bank.slots.resize(2);
         for (const auto& preset : presets.getPresets())
         {
-            if (preset.name == (parts.size() > 3 ? parts[3] : "Minimalist CRT")) bank.slots[0].look = PresetBlend::fromPreset(preset, base.fontChoice);
-            if (preset.name == (parts.size() > 4 ? parts[4] : "Watercolor")) bank.slots[1].look = PresetBlend::fromPreset(preset, base.fontChoice);
+            if (preset.name == (parts.size() > 3 ? parts[3] : "CRT 1")) bank.slots[0].look = PresetBlend::fromPreset(preset, base.fontChoice);
+            if (preset.name == (parts.size() > 4 ? parts[4] : "Watercolor 1")) bank.slots[1].look = PresetBlend::fromPreset(preset, base.fontChoice);
         }
         bank.slots[0].transition = (PresetTransition)parts[1].getIntValue();
         bank.slots[0].transitionAmount = parts.size() > 2 ? parts[2].getFloatValue() : 1.0f;

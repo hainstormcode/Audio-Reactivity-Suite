@@ -2221,7 +2221,7 @@ void LyricVSTAudioProcessorEditor::startTour()
     };
     std::vector<NewcomerTour::Step> steps {
         { "Welcome to Lyric Video Maker",
-          "The demo loaded three looks into snapshots: Tuff, Minimalist CRT and Night Signal. In a few steps you will see "
+          "The demo loaded three looks into snapshots: Tuff, CRT 1 and Night Signal. In a few steps you will see "
           "how lyrics, timing, looks and export fit together. Use the arrow keys or Next.",
           {}, {} },
         { "1. Write the script",

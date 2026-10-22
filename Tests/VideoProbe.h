@@ -25,6 +25,33 @@ inline juce::String tool(const juce::String& name)
     return name;
 }
 
+// The loudest sample of the file's audio, in dB (ffmpeg's volumedetect);
+// -1000 when it has none.
+inline double peakDecibels(const juce::File& file)
+{
+    juce::ChildProcess process;
+    if (!process.start(juce::StringArray { tool("ffmpeg"), "-hide_banner", "-nostats", "-i", file.getFullPathName(), "-vn",
+                                           "-af", "volumedetect", "-f", "null", "-" },
+                       juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+        return -1000.0;
+    const auto report = process.readAllProcessOutput();
+    if (!report.contains("max_volume:")) return -1000.0;
+    return report.fromFirstOccurrenceOf("max_volume:", false, false).upToFirstOccurrenceOf("dB", false, false).trim().getDoubleValue();
+}
+
+// Converts a song with ffmpeg (for songs in other formats, such as M4A).
+inline bool convertSong(const juce::File& source, const juce::File& destination, const juce::StringArray& codecArguments)
+{
+    destination.deleteFile();
+    juce::StringArray arguments { tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y", "-i", source.getFullPathName() };
+    arguments.addArray(codecArguments);
+    arguments.add(destination.getFullPathName());
+    juce::ChildProcess process;
+    if (!process.start(arguments, juce::ChildProcess::wantStdErr)) return false;
+    process.readAllProcessOutput();
+    return process.getExitCode() == 0 && destination.getSize() > 0;
+}
+
 inline Info read(const juce::File& file)
 {
     Info info;

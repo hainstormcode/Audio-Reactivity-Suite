@@ -36,6 +36,11 @@ public:
     // Tempo for beat effects; 0 = none (beat effects assume 120 BPM).
     virtual double getTempo() const = 0;
     virtual void setTempo(double bpm) = 0;
+    // How loud the song plays through the speakers, 0 to 1 (a slider's
+    // position; 1 = as the file is). Only what is heard: the plug-in, its
+    // lyrics and visualizers, and exports always take the song as it is.
+    virtual float getMonitorVolume() const { return 1.0f; }
+    virtual void setMonitorVolume(float) {}
 
     // Renders the whole song through the plug-in into a video.
     virtual bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) = 0;

@@ -1,12 +1,15 @@
 #include "AppEngine.h"
 #include "PluginProcessor.h"
 #include "Edition.h"
+#include "SongDecoder.h"
 #include <cmath>
+#include <utility>
 
 AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     : processor(p), thumbnail(512, formats, thumbnailCache)
 {
     formats.registerBasicFormats();
+    SongDecoder::removeStaleFiles();
     readAheadThread.startThread(juce::Thread::Priority::normal);
     thumbnail.addChangeListener(this);
     processor.setPlayHead(&playHead);
@@ -19,6 +22,8 @@ AppEngine::~AppEngine()
     thumbnail.removeChangeListener(this);
     transport.setSource(nullptr);
     readerSource.reset();
+    thumbnail.clear();
+    decodedSong.deleteFile(); // Once nothing reads it.
     processor.setAppHost(nullptr);
     processor.setPlayHead(nullptr);
     readAheadThread.stopThread(2000);
@@ -29,7 +34,23 @@ AppEngine::~AppEngine()
 bool AppEngine::canLoadAudioFile(const juce::String& path) const
 {
     const juce::File file(path);
-    return file.existsAsFile() && const_cast<juce::AudioFormatManager&>(formats).findFormatForFileExtension(file.getFileExtension()) != nullptr;
+    return file.existsAsFile() && (readsDirectly(file) || SongDecoder::canDecode(file));
+}
+
+bool AppEngine::readsDirectly(const juce::File& file) const
+{
+    return const_cast<juce::AudioFormatManager&>(formats).findFormatForFileExtension(file.getFileExtension()) != nullptr;
+}
+
+juce::String AppEngine::songWildcard() const
+{
+    juce::StringArray patterns;
+    patterns.addTokens(const_cast<juce::AudioFormatManager&>(formats).getWildcardForAllFormats(), ";", {});
+    for (const auto& extension : SongDecoder::extensions()) patterns.add("*" + extension);
+    patterns.trim();
+    patterns.removeEmptyStrings();
+    patterns.removeDuplicates(true);
+    return patterns.joinIntoString(";");
 }
 
 bool AppEngine::loadAudioFile(const juce::File& file)
@@ -39,12 +60,30 @@ bool AppEngine::loadAudioFile(const juce::File& file)
         showError("Export in progress", "The song can be changed when the export has finished.");
         return false;
     }
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    // A song the system decodes (M4A on Windows) plays, draws and exports
+    // from a temporary WAV decoded from it.
+    juce::File decoded;
+    juce::String decodeProblem;
+    std::unique_ptr<juce::AudioFormatReader> reader;
+    if (file.existsAsFile() && !readsDirectly(file) && SongDecoder::canDecode(file))
+    {
+        decoded = SongDecoder::newTemporaryFile();
+        juce::MouseCursor::showWaitCursor(); // A few seconds for a long song.
+        const auto result = SongDecoder::decodeToWav(file, decoded);
+        juce::MouseCursor::hideWaitCursor();
+        if (result.wasOk()) reader.reset(formats.createReaderFor(decoded));
+        else decodeProblem = result.getErrorMessage();
+    }
+    else
+        reader.reset(formats.createReaderFor(file));
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
     {
+        reader.reset();
+        decoded.deleteFile();
         showError("Could not open the audio file",
-                  file.getFileName() + " is not an audio file " + Edition::productName + " can read.\n\nSupported: "
-                      + formats.getWildcardForAllFormats().replace("*", "").replace(";", ", "));
+                  file.getFileName() + " is not an audio file " + Edition::productName + " can read."
+                      + (decodeProblem.isNotEmpty() ? " " + decodeProblem : juce::String())
+                      + "\n\nSupported: " + songWildcard().replace("*", "").replace(";", ", "));
         return false;
     }
 
@@ -56,7 +95,9 @@ bool AppEngine::loadAudioFile(const juce::File& file)
     readerSource = std::move(source); // After the transport lets go of the previous one.
     audioFile = file;
     audioLength.store(length);
-    thumbnail.setSource(new juce::FileInputSource(file));
+    thumbnail.setSource(new juce::FileInputSource(decoded != juce::File() ? decoded : file));
+    // The previous song's decoded copy, now that nothing reads it.
+    std::exchange(decodedSong, decoded).deleteFile();
     transport.setPosition(0.0);
     playheadSeconds.store(0.0);
     ++audioVersion;
@@ -74,7 +115,7 @@ void AppEngine::chooseAudioFile()
 {
     const auto start = audioFile.existsAsFile() ? audioFile.getParentDirectory()
                                                 : juce::File::getSpecialLocation(juce::File::userMusicDirectory);
-    chooser = std::make_unique<juce::FileChooser>("Choose the song", start, formats.getWildcardForAllFormats());
+    chooser = std::make_unique<juce::FileChooser>("Choose the song", start, songWildcard());
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                          [this](const juce::FileChooser& fc)
                          {
@@ -89,6 +130,7 @@ void AppEngine::removeAudio()
     transport.setSource(nullptr);
     readerSource.reset();
     thumbnail.clear();
+    std::exchange(decodedSong, juce::File()).deleteFile();
     audioFile = juce::File();
     audioLength.store(0.0);
     playheadSeconds.store(0.0);
@@ -143,6 +185,13 @@ void AppEngine::setPlayPosition(double seconds)
     transport.setPosition(seconds);
     transportMoving.store(false);
     playheadSeconds.store(seconds); // Exactly this, and seen at once (also without an audio device).
+}
+
+void AppEngine::setMonitorVolume(float volume)
+{
+    volume = std::isfinite(volume) ? juce::jlimit(0.0f, 1.0f, volume) : 1.0f;
+    if (monitorVolume.exchange(volume) == volume) return;
+    if (onMonitorVolumeChanged) onMonitorVolumeChanged(volume);
 }
 
 void AppEngine::setTempo(double bpm)
@@ -253,9 +302,22 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         if (processor.isSuspended()) block.clear();
         else processor.processBlock(block, midi);
     }
+    // The monitor volume: on what goes to the speakers only, after the
+    // plug-in has taken the song as it is (its analysis drives the lyrics'
+    // audio response and the visualizers). It glides over the block, so a
+    // slider move never clicks.
+    const float gain = monitorGainFor(monitorVolume.load());
     for (int channel = 0; channel < numOutputs; ++channel)
         if (outputs[channel] != nullptr)
-            juce::FloatVectorOperations::copy(outputs[channel], block.getReadPointer(juce::jmin(channel, 1)), numSamples);
+        {
+            const float* source = block.getReadPointer(juce::jmin(channel, 1));
+            if (gain == lastMonitorGain)
+                juce::FloatVectorOperations::copyWithMultiply(outputs[channel], source, gain, numSamples);
+            else
+                for (int i = 0; i < numSamples; ++i)
+                    outputs[channel][i] = source[i] * (lastMonitorGain + (gain - lastMonitorGain) * (float)(i + 1) / (float)numSamples);
+        }
+    lastMonitorGain = gain;
 }
 
 // --- Export: the whole song through the plug-in, offline --------------------------
@@ -273,7 +335,7 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         error = "Add a song first: drop an audio file on the timeline's audio track, or click it to choose one.";
         return false;
     }
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(audioFile));
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(decodedSong != juce::File() ? decodedSong : audioFile));
     if (reader == nullptr)
     {
         error = "Could not read " + audioFile.getFileName() + ". Is it still there?";

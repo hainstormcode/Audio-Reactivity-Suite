@@ -329,6 +329,9 @@ private:
         session->undo->clear();
         session->undo->onChange = [this] { sessionChanged.store(true); };
         session->engine->onSessionChanged = [this] { sessionChanged.store(true); };
+        // The monitor volume is the user's, kept across projects and launches.
+        session->engine->setMonitorVolume((float)settings().getDoubleValue("monitorVolume", 1.0));
+        session->engine->onMonitorVolumeChanged = [this](float volume) { settings().setValue("monitorVolume", (double)volume); };
         session->engine->onOpenProject = [this](const juce::File& file) { openProjectAfterAsking(file); };
         // Saved projects load as templates (Project > Load template).
         session->engine->recentProjects = [this]

@@ -132,6 +132,9 @@ set(LYRICVST_SOURCES
     Source/AppHost.h
     Source/AppEngine.cpp
     Source/AppEngine.h
+    Source/SongDecoder.cpp
+    Source/SongDecoder.h
+    Source/MonitorVolume.h
     Source/AppUndo.h
     Source/AppProject.cpp
     Source/AppProject.h
@@ -187,11 +190,17 @@ function(lyricvst_setup_plugin target)
         JUCE_VST3_CAN_REPLACE_VST2=0
         # The app's own window, menus and transport (Source/StandaloneApp.cpp).
         JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
-        # Songs in MP3 everywhere, and M4A / AAC / WMA through Windows Media
-        # Foundation (the Mac reads those through Core Audio).
+        # Songs in MP3 everywhere, and WMA through Windows Media on Windows.
+        # M4A / AAC: Core Audio reads them on the Mac; on Windows the app
+        # decodes them with Media Foundation (Source/SongDecoder.cpp).
         JUCE_USE_MP3AUDIOFORMAT=1
         JUCE_USE_WINDOWS_MEDIA_FORMAT=1
     )
+    if(WIN32)
+        # Media Foundation's GUIDs (a static library); its DLLs load when a
+        # song needs them, so the app starts without them (Windows N).
+        target_link_libraries(${target} PRIVATE mfuuid ole32)
+    endif()
     target_link_libraries(${target} PRIVATE
         juce::juce_audio_utils
         juce::juce_audio_processors

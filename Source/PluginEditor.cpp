@@ -601,6 +601,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         tempoEditor.setText(host->getTempo() > 0.0 ? juce::String(host->getTempo(), 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
         tempoEditor.onReturnKey = [this] { applyTempo(); grabKeyboardFocus(); };
         tempoEditor.onFocusLost = [this] { applyTempo(); };
+        monitorVolume = std::make_unique<MonitorVolume>(*host);
+        addAndMakeVisible(*monitorVolume);
         updateTransportDisplay();
     }
 
@@ -1251,9 +1253,18 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
         drawSectionTitle(g, regions.inspectorCard, showQuickStart ? "Quick start" : "Design");
     if (!regions.timelineCard.isEmpty())
     {
-        const bool roomForDetail = Edition::lyrics && (!AppMode::isStandalone() || regions.timelineCard.getWidth() >= 940);
-        drawSectionTitle(g, regions.timelineCard, "Timeline",
-                         roomForDetail ? juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED" : juce::String(), 358);
+        // The count of timed lines, right of the transport where it clears it.
+        const auto detail = juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED";
+        bool roomForDetail = Edition::lyrics;
+        if (processor.getAppHost() != nullptr)
+        {
+            int transportRight = tempoEditor.getRight();
+            if (monitorVolume != nullptr && monitorVolume->isVisible()) transportRight = monitorVolume->getRight();
+            const int detailLeft = regions.timelineCard.getRight() - 12 - 358
+                                 - juce::GlyphArrangement::getStringWidthInt(juce::FontOptions(11.0f), detail);
+            roomForDetail = roomForDetail && detailLeft >= transportRight + 16;
+        }
+        drawSectionTitle(g, regions.timelineCard, "Timeline", roomForDetail ? detail : juce::String(), 358);
     }
     // Quiet status strip
     g.setColour(LyricTheme::panel);
@@ -1436,18 +1447,46 @@ void LyricVSTAudioProcessorEditor::resized()
     costMeter.setBounds(previewHeader.removeFromRight(90));
 
     auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
+    // The header: the app's transport after the card's title, and the timing
+    // and zoom buttons on the right. In a narrow window the transport tightens
+    // up first, then the zoom buttons go (the mouse wheel still zooms).
+    bool showZoom = true, showFit = true;
     if (processor.getAppHost() != nullptr)
     {
-        // Transport controls follow the card's title.
+        int start = 142, timeWidth = 124, volumeWidth = 90;
+        const auto transportWidth = [&]
+        {
+            return start + 64 + 10 + timeWidth + 4 + 34 + 5 + 54
+                 + (monitorVolume != nullptr ? 12 + MonitorVolume::iconWidth + MonitorVolume::iconGap + volumeWidth : 0);
+        };
+        const auto buttonsWidth = [&]
+        {
+            const int zoom = showZoom ? 30 + 4 + 42 + 4 + 30 : showFit ? 42 : 0;
+            return (Edition::lyrics ? 100 + 7 + 104 : 0) + (Edition::lyrics && zoom > 0 ? 12 : 0) + zoom;
+        };
+        const auto fits = [&] { return transportWidth() + 8 + buttonsWidth() <= timelineHeader.getWidth(); };
+        if (!fits()) start = 84;
+        if (!fits()) volumeWidth = 60;
+        if (!fits()) timeWidth = 106;
+        if (!fits()) showZoom = false;
+        if (!fits()) showFit = false;
+
         auto transport = timelineHeader;
-        transport.removeFromLeft(142);
+        transport.removeFromLeft(start);
         transportPlayButton.setBounds(transport.removeFromLeft(64));
         transport.removeFromLeft(10);
-        transportTimeLabel.setBounds(transport.removeFromLeft(124));
+        transportTimeLabel.setBounds(transport.removeFromLeft(timeWidth));
         transport.removeFromLeft(4);
         tempoLabel.setBounds(transport.removeFromLeft(34));
         transport.removeFromLeft(5);
         tempoEditor.setBounds(transport.removeFromLeft(54));
+        if (monitorVolume != nullptr)
+        {
+            transport.removeFromLeft(12);
+            monitorVolume->setBounds(transport.removeFromLeft(MonitorVolume::iconWidth + MonitorVolume::iconGap + volumeWidth));
+            // Narrower still than the app allows: no room left for it.
+            if (!fits()) monitorVolume->setVisible(false);
+        }
     }
     if constexpr (Edition::lyrics)
     {
@@ -1456,8 +1495,17 @@ void LyricVSTAudioProcessorEditor::resized()
         timingModeButton.setBounds(timelineHeader.removeFromRight(104));
         timelineHeader.removeFromRight(12);
     }
-    timelineZoomInButton.setBounds(timelineHeader.removeFromRight(30));
-    timelineHeader.removeFromRight(4);
+    if (!showZoom)
+    {
+        timelineZoomInButton.setVisible(false);
+        timelineZoomOutButton.setVisible(false);
+    }
+    if (!showFit) timelineFitButton.setVisible(false);
+    if (showZoom)
+    {
+        timelineZoomInButton.setBounds(timelineHeader.removeFromRight(30));
+        timelineHeader.removeFromRight(4);
+    }
     timelineFitButton.setBounds(timelineHeader.removeFromRight(42));
     timelineHeader.removeFromRight(4);
     timelineZoomOutButton.setBounds(timelineHeader.removeFromRight(30));
@@ -2790,6 +2838,7 @@ void LyricVSTAudioProcessorEditor::setTransportVisible(bool visible)
     const bool app = visible && processor.getAppHost() != nullptr;
     for (auto* control : std::initializer_list<juce::Component*> { &transportPlayButton, &transportTimeLabel, &tempoLabel, &tempoEditor })
         control->setVisible(app);
+    if (monitorVolume != nullptr) monitorVolume->setVisible(app);
 }
 
 void LyricVSTAudioProcessorEditor::updateTransportDisplay()
@@ -2811,6 +2860,7 @@ void LyricVSTAudioProcessorEditor::updateTransportDisplay()
     const auto time = app->hasAudio() ? clock(app->getPlayPosition(), true) + "  /  " + clock(app->getAudioLength(), false)
                                       : juce::String("No song yet");
     if (transportTimeLabel.getText() != time) transportTimeLabel.setText(time, juce::dontSendNotification);
+    if (monitorVolume != nullptr) monitorVolume->refresh();
 }
 
 void LyricVSTAudioProcessorEditor::applyTempo()

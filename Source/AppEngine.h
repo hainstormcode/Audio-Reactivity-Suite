@@ -38,6 +38,11 @@ public:
     void setPlayPosition(double seconds) override;
     double getTempo() const override { return tempo.load(); }
     void setTempo(double bpm) override;
+    float getMonitorVolume() const override { return monitorVolume.load(); }
+    void setMonitorVolume(float volume) override;
+    // The gain a monitor volume plays at: the slider's position squared, so
+    // that it moves evenly to the ear (50% is about -12 dB).
+    static float monitorGainFor(float volume) { return juce::jlimit(0.0f, 1.0f, volume) * juce::jlimit(0.0f, 1.0f, volume); }
     bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) override;
     bool isRenderingExport() const override { return exporting.load(); }
 
@@ -67,6 +72,8 @@ public:
     std::function<juce::Array<juce::File>()> recentProjects;
     // The project changed (the song or the tempo).
     std::function<void()> onSessionChanged;
+    // The monitor volume changed (the app remembers it for the user, not the project).
+    std::function<void(float)> onMonitorVolumeChanged;
     // Problems to show the user (an unreadable file); an alert when unset.
     std::function<void(const juce::String& title, const juce::String& message)> onError;
 
@@ -103,9 +110,16 @@ private:
     std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
     juce::AudioTransportSource transport;
     juce::File audioFile;
+    // The song decoded to a temporary WAV, for a song JUCE cannot read
+    // (SongDecoder: M4A on Windows); empty when the song is read directly.
+    juce::File decodedSong;
+    bool readsDirectly(const juce::File& file) const;
+    juce::String songWildcard() const;
     std::atomic<double> audioLength { 0.0 };
     std::atomic<int> audioVersion { 0 };
     std::atomic<double> tempo { 0.0 };
+    std::atomic<float> monitorVolume { 1.0f };
+    float lastMonitorGain = 1.0f; // Audio thread: where the last block's gain ended.
     std::unique_ptr<juce::FileChooser> chooser;
 
     // What the play head reports, written by whichever thread drives the

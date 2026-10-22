@@ -61,12 +61,20 @@ int main(int argc, char* argv[])
     }
 
     // SNAPSHOT_PROJECT=<saved project>: the app's editor on that project (its
-    // script, looks, song and playhead).
+    // script, looks, song and playhead). SNAPSHOT_SONG=<audio file>: the
+    // app's editor on a new project with that song.
     const auto projectPath = juce::SystemStats::getEnvironmentVariable("SNAPSHOT_PROJECT", {});
-    if (projectPath.isNotEmpty()) AppMode::setStandalone(true);
+    const auto songPath = juce::SystemStats::getEnvironmentVariable("SNAPSHOT_SONG", {});
+    if (projectPath.isNotEmpty() || songPath.isNotEmpty()) AppMode::setStandalone(true);
     LyricVSTAudioProcessor processor;
     processor.prepareToPlay(48000.0, 512);
     std::unique_ptr<AppEngine> engine;
+    if (projectPath.isEmpty() && songPath.isNotEmpty())
+    {
+        engine = std::make_unique<AppEngine>(processor);
+        engine->loadAudioFile(juce::File::getCurrentWorkingDirectory().getChildFile(songPath));
+        std::cout << (engine->hasAudio() ? "Loaded " : "Could not load ") << songPath << '\n';
+    }
     if (projectPath.isNotEmpty())
     {
         engine = std::make_unique<AppEngine>(processor);

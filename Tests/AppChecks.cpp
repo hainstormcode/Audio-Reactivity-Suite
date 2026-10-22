@@ -9,8 +9,10 @@
 #include "../Source/AppUndo.h"
 #include "../Source/AboutNotices.h"
 #include "../Source/PresetBlendBar.h"
+#include "../Source/SongDecoder.h"
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 #include "VideoProbe.h"
@@ -113,7 +115,10 @@ int main()
     }
     // A GPU encoder this Mac has, standing in for NVENC / AMF (Windows).
     VideoExporter::setHardwareEncoderCandidatesForTesting({ "h264_videotoolbox" });
-    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(juce::String("app-checks-") + Edition::productName);
+    // Each run's own folder: a sanitizer build's run beside the normal one
+    // deleted the other's songs when they shared it.
+    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile(juce::String("app-checks-") + Edition::productName + "-" + juce::Uuid().toString().substring(0, 8));
     scratch.deleteRecursively();
     scratch.createDirectory();
     PresetManager::setLibraryDirectoryForTesting(scratch.getChildFile("library"));
@@ -170,6 +175,73 @@ int main()
         require(position.hasValue() && position->getIsPlaying() && *position->getTimeInSeconds() > 0.4
                     && *position->getTimeInSeconds() < 0.8, "the plug-in's play head follows the song (at "
                     + juce::String(position.hasValue() ? position->getTimeInSeconds().orFallback(-1.0) : -1.0, 3) + " s)");
+        {
+            // The monitor volume sets how loud the speakers play the song and
+            // nothing else: the plug-in (the lyrics' audio response, the
+            // visualizers) takes the song as it is.
+            require(AppEngine::monitorGainFor(1.0f) == 1.0f && AppEngine::monitorGainFor(0.5f) == 0.25f
+                        && AppEngine::monitorGainFor(0.0f) == 0.0f && AppEngine::monitorGainFor(3.0f) == 1.0f,
+                    "the monitor volume's gain is the slider's position squared");
+            float announced = -1.0f;
+            engine->onMonitorVolumeChanged = [&](float volume) { announced = volume; };
+            engine->setMonitorVolume(std::numeric_limits<float>::quiet_NaN());
+            require(engine->getMonitorVolume() == 1.0f, "a broken volume plays at full volume");
+            const auto playSection = [&](float volume, float& analysed)
+            {
+                engine->setPlaying(false);
+                engine->setMonitorVolume(volume);
+                engine->setPlayPosition(1.0);
+                engine->renderBlock(outputs, 2, 512); // Stopped: the gain settles on the new volume.
+                juce::Thread::sleep(80);              // The read-ahead fetches the section.
+                engine->setPlaying(true);
+                double level = 0.0;
+                analysed = 0.0f;
+                for (int block = 0; block < 30; ++block)
+                {
+                    juce::Thread::sleep(10);
+                    engine->renderBlock(outputs, 2, 512);
+                    for (size_t i = 0; i < 512; ++i) level += std::abs(left[i]) + std::abs(right[i]);
+                    analysed = juce::jmax(analysed, processor->getAnalyzer().getRMS());
+                }
+                engine->setPlaying(false);
+                return level;
+            };
+            float analysedFull = 0.0f, analysedHalf = 0.0f, analysedMuted = 0.0f;
+            const double full = playSection(1.0f, analysedFull);
+            const double half = playSection(0.5f, analysedHalf);
+            const double muted = playSection(0.0f, analysedMuted);
+            require(announced == 0.0f && engine->getMonitorVolume() == 0.0f, "volume changes are announced, for the app to remember");
+            require(full > 100.0 && std::abs(half / full - 0.25) < 0.01 && muted == 0.0,
+                    "the speakers play the song at the volume (half: " + juce::String(half / full, 4) + " of full; muted: "
+                        + juce::String(muted) + ")");
+            require(analysedFull > 0.01f && std::abs(analysedHalf - analysedFull) <= 0.03f * analysedFull
+                        && std::abs(analysedMuted - analysedFull) <= 0.03f * analysedFull,
+                    "the plug-in hears the song as it is at any volume (" + juce::String(analysedFull, 4) + ", "
+                        + juce::String(analysedHalf, 4) + ", " + juce::String(analysedMuted, 4) + ")");
+
+            // A change while playing glides over one block, without a click.
+            engine->setMonitorVolume(1.0f);
+            engine->setPlayPosition(1.0);
+            engine->renderBlock(outputs, 2, 512);
+            juce::Thread::sleep(80);
+            engine->setPlaying(true);
+            for (int block = 0; block < 4; ++block)
+            {
+                juce::Thread::sleep(10);
+                engine->renderBlock(outputs, 2, 512);
+            }
+            engine->setMonitorVolume(0.0f);
+            juce::Thread::sleep(10);
+            engine->renderBlock(outputs, 2, 512);
+            const auto glide = juce::FloatVectorOperations::findMinAndMax(left.data(), 512);
+            require(left[511] == 0.0f && juce::jmax(-glide.getStart(), glide.getEnd()) > 0.01f, "a volume change glides over a block");
+            juce::Thread::sleep(10);
+            engine->renderBlock(outputs, 2, 512);
+            const auto held = juce::FloatVectorOperations::findMinAndMax(left.data(), 512);
+            require(held.getStart() == 0.0f && held.getEnd() == 0.0f, "and then holds the new volume");
+            engine->onMonitorVolumeChanged = nullptr;
+            // Left muted for the exports below: they still have the song at full level.
+        }
         engine->setPlaying(false);
         engine->setPlayPosition(2.0);
         require(std::abs(*processor->getPlayHead()->getPosition()->getTimeInSeconds() - 2.0) < 1.0e-6, "seeking moves the play head");
@@ -185,6 +257,10 @@ int main()
         const auto cpuVideo = scratch.getChildFile("cpu.mp4");
         const auto cpu = exportSong(*processor, *engine, cpuVideo, false);
         auto info = VideoProbe::read(cpuVideo);
+        require(engine->getMonitorVolume() == 0.0f && VideoProbe::peakDecibels(cpuVideo) > -6.0,
+                "the monitor volume never reaches an export (muted, the video has the song at "
+                    + juce::String(VideoProbe::peakDecibels(cpuVideo), 1) + " dB)");
+        engine->setMonitorVolume(1.0f);
         require(info.video && info.audio && info.width == 320 && std::abs(info.seconds - 3.0) < 0.15,
                 "the exported video has the whole song, with its audio (" + juce::String(info.seconds) + " s)");
         require(cpu.encoder.isEmpty() || cpu.encoder == VideoExporter::describeEncoder(VideoExporter::systemEncoderName()),
@@ -347,6 +423,35 @@ int main()
                     "the app shows the timeline (also Audio Playground, for Blend and the song)");
             auto* play = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Play" || b.getButtonText() == "Add song"; });
             require(play != nullptr && play->isVisible(), "the transport's Play button is shown");
+            {
+                // The monitor volume, after the tempo: its slider and the
+                // speaker that mutes and unmutes.
+                auto* volume = find<MonitorVolume>(editor);
+                require(volume != nullptr && volume->isVisible() && volume->getWidth() >= 80
+                            && volume->getX() > find<juce::TextEditor>(editor, [](juce::TextEditor& t) { return t.getTitle() == "Tempo in beats per minute"; })->getRight(),
+                        "the monitor volume is in the transport, after the tempo");
+                require(volume->getSlider().getValue() == engine->getMonitorVolume(), "it shows the volume");
+                volume->getSlider().setValue(0.6, juce::sendNotificationSync);
+                require(std::abs(engine->getMonitorVolume() - 0.6f) < 1.0e-6f, "the slider sets the volume");
+                volume->getMuteButton().onClick();
+                require(engine->getMonitorVolume() == 0.0f && volume->getSlider().getValue() == 0.0, "the speaker mutes");
+                volume->getMuteButton().onClick();
+                require(std::abs(engine->getMonitorVolume() - 0.6f) < 1.0e-6f && std::abs(volume->getSlider().getValue() - 0.6) < 1.0e-6,
+                        "and unmutes to the volume before");
+                engine->setMonitorVolume(0.3f);
+                editor.timerCallback();
+                require(std::abs(volume->getSlider().getValue() - 0.3) < 1.0e-6, "the slider follows the volume");
+                engine->setMonitorVolume(1.0f);
+                // The narrowest window the app allows keeps it, beside the timing buttons.
+                editor.setSize(760, 620);
+                const auto* clear = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Clear timing" && b.isVisible(); });
+                const auto* zoomOut = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getTooltip() == "Zoom timeline out"; });
+                require(volume->isVisible() && (clear == nullptr || volume->getRight() < find<juce::TextButton>(editor, [](juce::TextButton& b)
+                                                       { return b.getButtonText() == "Start timing"; })->getX())
+                            && (zoomOut == nullptr || !zoomOut->isVisible() || zoomOut->getX() > volume->getRight()),
+                        "a narrow window keeps the volume clear of the header's buttons");
+                editor.setSize(1400, 900);
+            }
             require(editor.isInterestedInFileDrag({ song2.getFullPathName() }) && editor.isInterestedInFileDrag({ projectFile.getFullPathName() })
                         && !editor.isInterestedInFileDrag({ scratch.getChildFile("notes.txt").getFullPathName() }),
                     "songs and projects can be dropped on the window");
@@ -648,6 +753,71 @@ int main()
             auto* again = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Export" && b.isVisible(); });
             require(again != nullptr, "the page is ready to export again");
             require(engine->loadAudioFile(song2), "the short song loads again");
+        }
+
+        // Songs in M4A (AAC and Apple Lossless): read by Core Audio on the
+        // Mac, decoded by Media Foundation on Windows. Both play, draw their
+        // waveform and export.
+        {
+            const auto wavSong = writeSong(scratch.getChildFile("For M4A.wav"), 2.0);
+            for (const auto& [name, codec] : { std::pair<const char*, juce::StringArray> { "AAC.m4a", { "-c:a", "aac", "-b:a", "192k" } },
+                                               std::pair<const char*, juce::StringArray> { "Lossless.m4a", { "-c:a", "alac" } } })
+            {
+                const auto m4a = scratch.getChildFile(name);
+                require(VideoProbe::convertSong(wavSong, m4a, codec), juce::String("ffmpeg writes the test song as ") + name);
+                require(engine->canLoadAudioFile(m4a.getFullPathName()), juce::String(name) + " songs can be added");
+                errors.clear();
+                require(engine->loadAudioFile(m4a), juce::String("an ") + name + " song loads: " + errors.joinIntoString(", "));
+                require(engine->getAudioFile() == m4a && std::abs(engine->getAudioLength() - 2.0) < 0.1,
+                        juce::String("the ") + name + " song keeps its file and length (" + juce::String(engine->getAudioLength(), 3) + " s)");
+                for (int i = 0; i < 200 && !engine->getThumbnail().isFullyLoaded(); ++i)
+                    juce::Thread::sleep(10);
+                require(engine->getThumbnail().getTotalLength() > 1.9, juce::String("the ") + name + " song draws its waveform");
+                const auto video = scratch.getChildFile(juce::File(name).getFileNameWithoutExtension() + ".mp4");
+                exportSong(*processor, *engine, video, false);
+                const auto m4aInfo = VideoProbe::read(video);
+                require(m4aInfo.audio && std::abs(m4aInfo.seconds - 2.0) < 0.15 && VideoProbe::peakDecibels(video) > -6.0,
+                        juce::String("the ") + name + " song exports with its audio");
+            }
+            {
+                // The decoder's WAV: interleaved float in, every sample kept
+                // (also past full scale, as decoded AAC can be).
+                SongDecoder::FloatWavWriter writer;
+                const auto decoded = SongDecoder::newTemporaryFile();
+                require(decoded.getParentDirectory() == juce::File::getSpecialLocation(juce::File::tempDirectory)
+                            && !decoded.existsAsFile() && decoded.hasFileExtension(".wav"),
+                        "a decoded song goes to a new temporary WAV");
+                require(writer.open(decoded, 44100.0, 0).failed() && writer.open(decoded, 1000.0, 2).failed()
+                            && !writer.isOpen() && !writer.write(nullptr, 4),
+                        "the decoder's WAV refuses layouts it cannot use");
+                require(writer.open(decoded, 44100.0, 2).wasOk(), "the decoder's WAV opens");
+                std::vector<float> interleaved(2 * 1000);
+                for (size_t i = 0; i < 1000; ++i)
+                {
+                    interleaved[2 * i] = 1.5f * std::sin((float)i * 0.05f);
+                    interleaved[2 * i + 1] = -0.25f;
+                }
+                require(writer.write(interleaved.data(), 600) && writer.write(interleaved.data() + 1200, 400) && writer.write(interleaved.data(), 0)
+                            && writer.getFramesWritten() == 1000, "the decoder's WAV takes the audio");
+                writer.close();
+                std::unique_ptr<juce::AudioFormatReader> back(juce::WavAudioFormat().createReaderFor(new juce::FileInputStream(decoded), true));
+                require(back != nullptr && back->lengthInSamples == 1000 && back->numChannels == 2 && back->usesFloatingPointData,
+                        "the decoder's WAV is a float WAV of the song");
+                juce::AudioBuffer<float> read(2, 1000);
+                back->read(&read, 0, 1000, 0, true, true);
+                bool same = true;
+                for (int i = 0; i < 1000; ++i)
+                    same = same && read.getSample(0, i) == interleaved[2 * (size_t)i] && read.getSample(1, i) == -0.25f;
+                require(same && read.getMagnitude(0, 0, 1000) > 1.4f, "every decoded sample is kept, past full scale too");
+                back.reset();
+                decoded.deleteFile();
+            }
+           #if JUCE_WINDOWS
+            require(SongDecoder::canDecode(juce::File("a.m4a")), "Windows decodes M4A songs itself");
+           #else
+            require(SongDecoder::extensions().isEmpty(), "only Windows decodes songs itself");
+           #endif
+            require(engine->loadAudioFile(song2), "a WAV song loads after them");
         }
 
         engine->release();

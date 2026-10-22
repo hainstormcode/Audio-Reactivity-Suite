@@ -97,7 +97,8 @@ int differentPixels(const juce::Image& a, const juce::Image& b)
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Audio Playground-checks");
+    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("Audio Playground-checks-" + juce::Uuid().toString().substring(0, 8)); // Each run's own.
     scratch.deleteRecursively();
     PresetManager::setLibraryDirectoryForTesting(scratch);
     try

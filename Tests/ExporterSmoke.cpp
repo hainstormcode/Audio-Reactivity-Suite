@@ -75,8 +75,11 @@ int main(int argc, char* argv[])
     LookParams expectedBlend;
 
     // /private/tmp is writable in the sandbox used by the automated smoke run.
+    // Each run's own names: CTest runs the variants side by side, and two
+    // asking for the first free name at once got the same file.
     juce::File tempDirectory("/private/tmp");
-    auto output = tempDirectory.getNonexistentChildFile("lyricvst_export_smoke", ".mp4", false);
+    const auto runId = juce::Uuid().toString().substring(0, 12);
+    auto output = tempDirectory.getNonexistentChildFile("lyricvst_export_smoke_" + runId, ".mp4", false);
 
     VideoExporter::ExportSettings settings;
     settings.width = 160;
@@ -192,7 +195,7 @@ int main(int argc, char* argv[])
         noisy.width = 640;
         noisy.height = 360;
         noisy.alpha = true;
-        const auto noiseVideo = tempDirectory.getNonexistentChildFile("lyricvst_noise_smoke", ".mov", false);
+        const auto noiseVideo = tempDirectory.getNonexistentChildFile("lyricvst_noise_smoke_" + runId, ".mov", false);
         const auto noiseLog = juce::File::createTempFile(".log");
         EncoderProcess encoder;
         const std::atomic<bool> never { false };

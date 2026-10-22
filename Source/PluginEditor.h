@@ -10,6 +10,7 @@
 #include "LyricLineEditor.h"
 #include "LyricLookAndFeel.h"
 #include "QuickMacros.h"
+#include "MonitorVolume.h"
 #include "HoverHelp.h"
 #include "TemplateManager.h"
 #include "NewcomerTour.h"
@@ -230,10 +231,12 @@ private:
 
     bool transportPlaying = false;
     double transportTime = 0.0;
-    // The app's transport, in the timeline's header: play, the time, the tempo.
+    // The app's transport, in the timeline's header: play, the time, the
+    // tempo and the monitor volume.
     juce::TextButton transportPlayButton { "Play" };
     juce::Label transportTimeLabel, tempoLabel;
     LyricTextEditor tempoEditor;
+    std::unique_ptr<MonitorVolume> monitorVolume;
     void setTransportVisible(bool visible);
     void updateTransportDisplay();
     void applyTempo();

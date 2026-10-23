@@ -324,16 +324,20 @@ if(LYRICVST_BUILD_TESTS)
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
     target_compile_features(LyricVSTRenderFuzz PRIVATE cxx_std_20)
 
-    # The app (Standalone): audio track, playback, export, projects, undo.
+    # The app (Standalone): audio track, playback, export, projects, undo;
+    # and damaged projects (a short run is a test; a long one under the
+    # sanitizers is a review tool).
     set(LYRICVST_APP_CHECKS LyricVST)
     if(LYRICVST_BUILD_AUDIOLAB)
         list(APPEND LYRICVST_APP_CHECKS AudioLab)
     endif()
     foreach(edition ${LYRICVST_APP_CHECKS})
-        add_executable(${edition}AppChecks Tests/AppChecks.cpp)
-        target_link_libraries(${edition}AppChecks PRIVATE ${edition}
-            juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
-        target_compile_features(${edition}AppChecks PRIVATE cxx_std_20)
+        foreach(tool AppChecks ProjectFuzz)
+            add_executable(${edition}${tool} Tests/${tool}.cpp)
+            target_link_libraries(${edition}${tool} PRIVATE ${edition}
+                juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
+            target_compile_features(${edition}${tool} PRIVATE cxx_std_20)
+        endforeach()
     endforeach()
 
     if(LYRICVST_BUILD_AUDIOLAB)
@@ -377,6 +381,8 @@ if(LYRICVST_BUILD_TESTS)
     foreach(edition ${LYRICVST_APP_CHECKS})
         add_test(NAME ${edition}AppChecks COMMAND ${edition}AppChecks)
         set_tests_properties(${edition}AppChecks PROPERTIES TIMEOUT 120)
+        add_test(NAME ${edition}ProjectFuzz COMMAND ${edition}ProjectFuzz 30 1)
+        set_tests_properties(${edition}ProjectFuzz PROPERTIES TIMEOUT 120)
     endforeach()
     if(LYRICVST_BUILD_AUDIOLAB)
         add_test(NAME AudioLabChecks COMMAND AudioLabChecks)

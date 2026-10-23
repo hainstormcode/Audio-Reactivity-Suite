@@ -30,8 +30,17 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
         error = file.getFileName() + " was saved by a newer version of " + Edition::productName + ". Update the app to open it.";
         return {};
     }
-    if (const auto* stateXml = root->getChildByName("PluginState"); stateXml == nullptr
-        || !state.fromBase64Encoding(stateXml->getAllSubText().trim()))
+    // The plug-in's state must be readable: the plug-in ignores state it
+    // cannot read, so a damaged project opened as an empty one, and saving
+    // it then replaced the project with that.
+    const auto* stateXml = root->getChildByName("PluginState");
+    const auto readable = [&]
+    {
+        if (stateXml == nullptr || !state.fromBase64Encoding(stateXml->getAllSubText().trim())) return false;
+        const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
+        return wrapper != nullptr && (wrapper->hasTagName("LyricVSTWrapper") || wrapper->hasTagName("PARAMETERS"));
+    };
+    if (!readable())
     {
         error = file.getFileName() + " is damaged: its project data could not be read.";
         return {};

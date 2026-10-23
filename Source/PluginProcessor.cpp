@@ -11,9 +11,17 @@ namespace
 {
 float numberOr(float value, float fallback = 0.0f) { return std::isfinite(value) ? value : fallback; }
 
-juce::ValueTree restoreParameterTree(const juce::XmlElement& xml)
+juce::ValueTree restoreParameterTree(const juce::XmlElement& xml, juce::AudioProcessorValueTreeState& parameters)
 {
     auto state = juce::ValueTree::fromXml(xml);
+    // A value that is not a number (a damaged or hand-made project: "nan",
+    // "inf") is the parameter's default. JUCE would set the parameter to it:
+    // the host was shown NaN, the next save wrote it back, and Blend and the
+    // content revisions were rounded from it.
+    for (auto child : state)
+        if (child.hasType("PARAM") && child.hasProperty("value") && !std::isfinite((double)child.getProperty("value")))
+            if (auto* parameter = parameters.getParameter(child.getProperty("id").toString()))
+                child.setProperty("value", parameter->convertFrom0to1(parameter->getDefaultValue()), nullptr);
     // JUCE retains the current value when a parameter is absent from a saved
     // tree. A project must not inherit a look loaded previously.
     for (const auto& control : lookControls)
@@ -586,7 +594,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
         // Legacy format: try old approach where APVTS state was the root
         if (wrapper != nullptr && wrapper->hasTagName(parameters.state.getType()))
         {
-            parameters.replaceState(restoreParameterTree(*wrapper));
+            parameters.replaceState(restoreParameterTree(*wrapper, parameters));
             loadLayer(readHostLook());
             restoreBlendBank({});
             auto lyricsState = parameters.state.getChildWithName(LyricManager::StateId);
@@ -602,7 +610,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
 
     auto* apvtsXml = wrapper->getChildByName(parameters.state.getType());
     if (apvtsXml != nullptr)
-        parameters.replaceState(restoreParameterTree(*apvtsXml));
+        parameters.replaceState(restoreParameterTree(*apvtsXml, parameters));
 
     auto* lyricsXml = wrapper->getChildByName(LyricManager::StateId.toString());
     if (lyricsXml != nullptr)

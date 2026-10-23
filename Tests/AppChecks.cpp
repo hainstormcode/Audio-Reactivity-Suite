@@ -408,6 +408,17 @@ int main()
             require(engine->isProjectFile("/x/y" + AppProject::formerFileExtension()), "projects with the former extension are recognised");
             other.replaceWithText("junk");
             require(AppProject::load(other, *fresh, freshEngine, missing).failed(), "junk is refused");
+            // Project data that is there but cannot be read is refused, not
+            // opened as an empty project (which a save then wrote over it).
+            auto damagedXml = juce::XmlDocument::parse(scratch.getChildFile("Moved folder").getChildFile(projectFile.getFileName()));
+            require(damagedXml != nullptr && damagedXml->getChildByName("PluginState") != nullptr, "the saved project is XML");
+            juce::MemoryBlock garbage;
+            garbage.append("VC2!\x10\x00\x00\x00not xml at all, honest", 26);
+            damagedXml->getChildByName("PluginState")->deleteAllTextElements();
+            damagedXml->getChildByName("PluginState")->addTextElement(garbage.toBase64Encoding());
+            require(damagedXml->writeTo(other), "the damaged project is written");
+            const auto damagedLoad = AppProject::load(other, *fresh, freshEngine, missing);
+            require(damagedLoad.failed() && damagedLoad.getErrorMessage().contains("damaged"), "unreadable project data is refused as damaged");
         }
 
         // The editor in the app: the audio track, the transport, the export.

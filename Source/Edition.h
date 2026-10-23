@@ -16,7 +16,7 @@ namespace Edition
 inline constexpr bool audioLab = LYRICVST_AUDIOLAB != 0;
 inline constexpr bool lyrics = !audioLab;
 // Either product's name, which is also its library folder under Hainstorm/
-// (presets, templates, LUTs): preset banks carry both products' looks.
+// (looks in Presets/): preset banks carry both products' looks.
 constexpr const char* productNameOf(bool audioLabEdition) { return audioLabEdition ? "Audio Playground" : "Lyric Video Maker"; }
 constexpr const char* libraryFolderOf(bool audioLabEdition) { return productNameOf(audioLabEdition); }
 // The short title: the editor's wordmark, the app window's title and the

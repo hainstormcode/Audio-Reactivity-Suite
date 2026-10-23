@@ -25,7 +25,7 @@ public:
     virtual bool isProjectFile(const juce::String& path) const = 0;
     virtual void openProject(const juce::File& file) = 0;
     // The app's recently opened or saved projects, newest first (Project > Load recent saves
-    // opens them; Load template uses their looks).
+    // opens them; Import snapshots from a recent save takes their snapshots).
     virtual juce::Array<juce::File> getRecentProjects() const { return {}; }
 
     // The transport.

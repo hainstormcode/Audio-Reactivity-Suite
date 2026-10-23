@@ -110,8 +110,8 @@ set(LYRICVST_SOURCES
     Source/LetterStyle.h
     Source/AudioVisual.cpp
     Source/AudioVisual.h
-    Source/TemplateManager.cpp
-    Source/TemplateManager.h
+    Source/LookLibrary.cpp
+    Source/LookLibrary.h
     Source/NewcomerTour.h
     Source/LookModifiers.h
     Source/MaterialPalette.h
@@ -390,12 +390,12 @@ if(LYRICVST_BUILD_TESTS)
     endif()
     set_tests_properties(LyricVSTPresetBlendChecks PROPERTIES TIMEOUT 40)
 
-    add_executable(LyricVSTTemplateChecks Tests/TemplateChecks.cpp)
-    target_link_libraries(LyricVSTTemplateChecks PRIVATE LyricVST
+    add_executable(LyricVSTLibraryChecks Tests/LibraryChecks.cpp)
+    target_link_libraries(LyricVSTLibraryChecks PRIVATE LyricVST
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
-    target_compile_features(LyricVSTTemplateChecks PRIVATE cxx_std_20)
-    add_test(NAME LyricVSTTemplateChecks COMMAND LyricVSTTemplateChecks)
-    set_tests_properties(LyricVSTTemplateChecks PROPERTIES TIMEOUT 40)
+    target_compile_features(LyricVSTLibraryChecks PRIVATE cxx_std_20)
+    add_test(NAME LyricVSTLibraryChecks COMMAND LyricVSTLibraryChecks)
+    set_tests_properties(LyricVSTLibraryChecks PROPERTIES TIMEOUT 40)
     add_executable(LyricVSTHostUndoChecks Tests/HostUndoChecks.cpp)
     target_link_libraries(LyricVSTHostUndoChecks PRIVATE LyricVST
         juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)

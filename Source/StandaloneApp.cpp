@@ -333,7 +333,7 @@ private:
         session->engine->setMonitorVolume((float)settings().getDoubleValue("monitorVolume", 1.0));
         session->engine->onMonitorVolumeChanged = [this](float volume) { settings().setValue("monitorVolume", (double)volume); };
         session->engine->onOpenProject = [this](const juce::File& file) { openProjectAfterAsking(file); };
-        // Saved projects load as templates (Project > Load template).
+        // Recent projects: Project > Load recent saves, and Import snapshots from a recent save.
         session->engine->recentProjects = [this]
         {
             juce::Array<juce::File> files;

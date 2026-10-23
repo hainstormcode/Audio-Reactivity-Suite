@@ -353,7 +353,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         repaint();
     };
 
-    // Toolbar: Project (every snapshot, templates, banks, the demo) and
+    // Toolbar: Project (projects' snapshots, looks, banks, the demo) and
     // Looks (the library of single looks: browse, apply, save).
     for (auto* button : { &projectButton, &looksButton })
     {
@@ -363,7 +363,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
         button->setColour(juce::TextButton::textColourOnId, LyricTheme::text);
     }
-    projectButton.setTooltip("Project: load or save a template (every snapshot at once), share your library as a preset bank, or start the Newcomer Demo.");
+    projectButton.setTooltip(AppMode::pick("Project: import every snapshot of a project at once, save this one as a project file, import looks, share your library as a preset bank, or start the Newcomer Demo.",
+                                           "Project: open a recent save, import every snapshot of another project at once, import looks, share your library as a preset bank, or start the Newcomer Demo."));
     projectButton.onClick = [this] { showProjectMenu(); };
     looksButton.setTooltip("Looks: browse the library with a preview of each look, apply one to the snapshot you are editing, or save yours.");
     looksButton.onClick = [this] { openLooksLibrary(false); };
@@ -742,10 +743,13 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                         juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->openLooksLibrary(true); });
                     }
                 };
-                setUpButton(openInFinderBtn, "Show in Finder", false);
+                // The look's file, to copy or share (a factory look is
+                // written out first: LookLibrary::fileToShow).
+                setUpButton(openInFinderBtn, showLookLabel(), false);
+                openInFinderBtn.setTooltip("Shows this look's file, to copy or share. Add look files with Project > Import look file.");
                 openInFinderBtn.onClick = [this]
                 {
-                    const auto file = editor->presetManager.getPresetFile(selectedName());
+                    const auto file = LookLibrary::fileToShow(editor->presetManager.getPresetByName(selectedName()), editor->presetManager);
                     if (file.existsAsFile()) file.revealToUser();
                 };
                 setUpButton(deleteBtn, "Delete", false);
@@ -852,7 +856,6 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             const bool yours = !preset.isFactory && file.existsAsFile();
             createdLabel.setText(yours ? "Saved " + file.getLastModificationTime().formatted("%b %d, %Y")
                                        : "Included with " + juce::String(Edition::productName), juce::dontSendNotification);
-            openInFinderBtn.setVisible(yours);
             deleteBtn.setVisible(yours);
             renderPreview(&preset);
             repaint();
@@ -954,8 +957,9 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                 createdLabel.setBounds(detail.getX(), previewBounds.getBottom() + 34, detail.getWidth(), 22);
                 saveBtn.setBounds(panel.getX() + 26, actionY, 150, 34);
                 loadPresetBtn.setBounds(panel.getRight() - 154, actionY, 128, 34);
-                openInFinderBtn.setBounds(panel.getRight() - 288, actionY, 124, 34);
-                deleteBtn.setBounds(panel.getRight() - 372, actionY, 74, 34);
+                const int showWidth = juce::GlyphArrangement::getStringWidthInt(juce::FontOptions(14.0f), showLookLabel()) + 34;
+                openInFinderBtn.setBounds(panel.getRight() - 164 - showWidth, actionY, showWidth, 34);
+                deleteBtn.setBounds(openInFinderBtn.getX() - 84, actionY, 74, 34);
                 placeholderLabel.setBounds(detail);
             }
         }
@@ -1011,6 +1015,15 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
         juce::Label presetNameLabel, presetSourceLabel, createdLabel, placeholderLabel;
         juce::ListBox listBox;
         juce::Component::SafePointer<LyricVSTAudioProcessorEditor> editor;
+
+        static juce::String showLookLabel()
+        {
+           #if JUCE_WINDOWS
+            return "Show Look in File Explorer";
+           #else
+            return "Show Look in Finder";
+           #endif
+        }
 
         void setUpButton(juce::TextButton& button, const juce::String& text, bool primary)
         {
@@ -2068,36 +2081,16 @@ void LyricVSTAudioProcessorEditor::updatePreviewQuality()
 
 void LyricVSTAudioProcessorEditor::showProjectMenu()
 {
-    juce::PopupMenu menu, load, remove;
+    juce::PopupMenu menu;
     menu.setLookAndFeel(&lookAndFeel);
-    const auto entries = templates.getTemplates();
-    // Menu ids: fixed items 1-9, projects (at most maxProjects) from 20 and 40,
-    // then one id per template to load and, after those, one per template to
-    // delete, so no range can run into another however large the library is.
-    enum { maxProjects = 12, projectTemplateId = 20, recentProjectId = 40, loadTemplateId = 100 };
-    const int deleteTemplateId = loadTemplateId + (int)entries.size();
-    for (size_t i = 0; i < entries.size(); ++i)
-    {
-        load.addItem(loadTemplateId + (int)i, entries[i].name + (entries[i].isFactory ? "  (factory)" : ""));
-        if (!entries[i].isFactory) remove.addItem(deleteTemplateId + (int)i, entries[i].name);
-    }
-    // Saved projects are templates too (their looks; in the app, their song and playhead).
+    // Menu ids: fixed items below 20; recent projects (at most maxProjects)
+    // to open from 20, to import snapshots from at 40.
+    enum { maxProjects = 12, recentProjectId = 20, importRecentId = 40 };
+    enum { importProjectId = 1, saveProjectId = 2, importLookId = 3, exportBankId = 4, importBankId = 5, libraryId = 6, demoId = 7 };
     juce::Array<juce::File> projects;
     if (const auto* host = processor.getAppHost())
         for (const auto& file : host->getRecentProjects())
             if (file.existsAsFile() && projects.size() < maxProjects) projects.add(file);
-    load.addSeparator();
-    if (!projects.isEmpty())
-    {
-        load.addSectionHeader("Your projects");
-        for (int i = 0; i < projects.size(); ++i)
-            load.addItem(projectTemplateId + i, projects[i].getFileNameWithoutExtension());
-    }
-    load.addItem(9, "From a project file...");
-    // The template this project was last loaded from or saved as.
-    const auto current = processor.getAPVTS().state.getProperty("template_name").toString();
-    bool currentIsYours = false;
-    for (const auto& entry : entries) currentIsYours = currentIsYours || (!entry.isFactory && entry.name == current);
     if (processor.getAppHost() != nullptr)
     {
         // The app: open a recent project itself (script, looks, song), newest first.
@@ -2107,143 +2100,113 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
         menu.addSubMenu("Load recent saves", recent, !projects.isEmpty());
         menu.addSeparator();
     }
-    menu.addSectionHeader("Templates: every snapshot at once");
-    menu.addSubMenu("Load template", load);
-    menu.addItem(8, currentIsYours ? "Save template  (" + current + ")" : juce::String("Save template..."));
-    menu.addItem(3, "Save as template...");
-    menu.addSubMenu("Delete template", remove, remove.getNumItems() > 0);
+    // Another project's snapshots and settings, without its script, Blend lane or song.
+    menu.addSectionHeader("Snapshots from a project");
+    menu.addItem(importProjectId, "Import snapshots from a project...");
+    if (!projects.isEmpty())
+    {
+        juce::PopupMenu fromRecent;
+        for (int i = 0; i < projects.size(); ++i)
+            fromRecent.addItem(importRecentId + i, projects[i].getFileNameWithoutExtension());
+        menu.addSubMenu("Import snapshots from a recent save", fromRecent);
+    }
+    // In a DAW the host saves the project: this writes it as a project file too.
+    if (processor.getAppHost() == nullptr) menu.addItem(saveProjectId, "Save as project file...");
     menu.addSeparator();
-    menu.addSectionHeader("Your library");
-    menu.addItem(4, "Export preset bank...");
-    menu.addItem(5, "Import preset bank...");
-    menu.addItem(6, "Show library folder");
-    menu.addSeparator();
-    if (Edition::lyrics) menu.addItem(1, "Newcomer Demo");
+    menu.addSectionHeader("Your looks");
+    menu.addItem(importLookId, "Import look file...");
+    menu.addItem(exportBankId, "Export preset bank...");
+    menu.addItem(importBankId, "Import preset bank...");
+    menu.addItem(libraryId, "Show library folder");
+    if (Edition::lyrics)
+    {
+        menu.addSeparator();
+        menu.addItem(demoId, LookLibrary::newcomerDemoName);
+    }
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectButton),
-        [safe, entries, projects, current, currentIsYours, deleteTemplateId](int choice)
+        [safe, projects](int choice)
         {
             if (safe == nullptr || choice == 0) return;
-            if (choice == 9) { safe->chooseProjectAsTemplate(); return; }
             if (choice >= recentProjectId && choice < recentProjectId + projects.size())
             {
                 // Asks to save changes first; the new project gets a new editor.
                 if (auto* host = safe->processor.getAppHost()) host->openProject(projects[choice - recentProjectId]);
                 return;
             }
-            if (choice >= projectTemplateId && choice < projectTemplateId + projects.size())
+            if (choice >= importRecentId && choice < importRecentId + projects.size())
             {
-                safe->loadProjectAsTemplate(projects[choice - projectTemplateId]);
+                safe->importProjectSnapshots(projects[choice - importRecentId]);
                 return;
             }
-            if (choice == 8)
+            switch (choice)
             {
-                // Overwrite the current template with the project's snapshots as they are now.
-                if (!currentIsYours) { safe->promptSaveTemplate(); return; }
-                safe->hoverHelp.showNotice(safe->templates.saveTemplate(safe->processor, current)
-                                               ? "Saved your changes to the template \"" + current + "\""
-                                               : "Could not save that template");
-                return;
-            }
-            if (choice == 1) safe->startNewcomerDemo();
-            else if (choice == 3) safe->promptSaveTemplate();
-            else if (choice == 4) safe->exportPresetBank();
-            else if (choice == 5) safe->importPresetBank();
-            else if (choice == 6)
-            {
-                auto folder = PresetManager::getLibraryDirectory();
-                folder.createDirectory();
-                folder.revealToUser();
-            }
-            else if (choice >= loadTemplateId && choice < loadTemplateId + (int)entries.size())
-            {
-                const auto name = entries[(size_t)(choice - loadTemplateId)].name;
-                safe->hoverHelp.showNotice(safe->templates.loadTemplate(safe->processor, name));
-                safe->processor.getAPVTS().state.setProperty("template_name", name, nullptr);
-            }
-            else if (choice >= deleteTemplateId && choice < deleteTemplateId + (int)entries.size())
-            {
-                const auto name = entries[(size_t)(choice - deleteTemplateId)].name;
-                safe->hoverHelp.showNotice(safe->templates.deleteTemplate(name) ? "Deleted template \"" + name + "\""
-                                                                               : "Could not delete that template");
+                case importProjectId: safe->chooseProjectToImport(); break;
+                case saveProjectId: safe->chooseProjectFileToSave(); break;
+                case importLookId: safe->chooseLookFilesToImport(); break;
+                case exportBankId: safe->exportPresetBank(); break;
+                case importBankId: safe->importPresetBank(); break;
+                case libraryId:
+                {
+                    auto folder = PresetManager::getLibraryDirectory();
+                    folder.createDirectory();
+                    folder.revealToUser();
+                    break;
+                }
+                case demoId: safe->startNewcomerDemo(); break;
+                default: break;
             }
         });
 }
 
-void LyricVSTAudioProcessorEditor::loadProjectAsTemplate(const juce::File& project)
+void LyricVSTAudioProcessorEditor::importProjectSnapshots(const juce::File& project)
 {
     juce::String error;
-    const auto tree = AppProject::readAsTemplate(project, error);
-    if (!tree.isValid())
+    const auto snapshots = AppProject::readSnapshots(project, error);
+    if (!snapshots.isValid())
     {
         hoverHelp.showNotice(error);
         return;
     }
-    hoverHelp.showNotice(templates.applyTemplate(processor, tree));
-    // Not one of your templates: Save template asks for a name.
-    processor.getAPVTS().state.removeProperty("template_name", nullptr);
+    hoverHelp.showNotice(AppProject::importSnapshots(processor, snapshots));
+    // Its settings: the frame, safe areas and preview quality.
+    autoQualityButton.setToggleState((bool)processor.getAPVTS().state.getProperty("auto_quality", false), juce::dontSendNotification);
+    lastImportFolder = project.getParentDirectory();
+    resized();
+    repaint();
 }
 
-void LyricVSTAudioProcessorEditor::chooseProjectAsTemplate()
+namespace
 {
-    auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+// Where a file chooser for projects starts: the last folder used, the app's
+// recent projects, or Documents.
+juce::File projectFolderFor(const LyricVSTAudioProcessor& processor, const juce::File& lastFolder)
+{
+    if (lastFolder.isDirectory()) return lastFolder;
     if (const auto* host = processor.getAppHost(); host != nullptr && !host->getRecentProjects().isEmpty())
-        start = host->getRecentProjects().getFirst().getParentDirectory();
-    bankChooser = std::make_unique<juce::FileChooser>("Load a project as a template", start, AppProject::fileWildcard());
+        return host->getRecentProjects().getFirst().getParentDirectory();
+    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+}
+}
+
+void LyricVSTAudioProcessorEditor::chooseProjectToImport()
+{
+    bankChooser = std::make_unique<juce::FileChooser>("Import the snapshots of a project", projectFolderFor(processor, lastImportFolder),
+                                                      AppProject::fileWildcard());
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     bankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe](const juce::FileChooser& chooser)
         {
             const auto file = chooser.getResult();
-            if (safe != nullptr && file.existsAsFile()) safe->loadProjectAsTemplate(file);
+            if (safe != nullptr && file.existsAsFile()) safe->importProjectSnapshots(file);
         });
 }
 
-void LyricVSTAudioProcessorEditor::promptSaveTemplate()
+void LyricVSTAudioProcessorEditor::chooseProjectFileToSave()
 {
-    const bool withSong = processor.getAppHost() != nullptr && processor.getAppHost()->hasAudio();
-    auto* window = new juce::AlertWindow("Save template",
-        juce::String("Saves every snapshot, their transitions, Blend and the custom font")
-            + (withSong ? ", and the song with the playhead position" : "") + ". Lyrics are not included. "
-            "Snapshots that match a saved preset are stored as a link to it.",
-        juce::MessageBoxIconType::NoIcon, this);
-    window->setLookAndFeel(&lookAndFeel);
-    window->addTextEditor("name", "My template", "Template name");
-    window->addButton("Save template", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
-    {
-        if (safe == nullptr || result != 1) return;
-        const auto name = window->getTextEditorContents("name").trim();
-        if (name.isEmpty()) return;
-        const auto save = [safe, name]
-        {
-            if (safe == nullptr) return;
-            const bool saved = safe->templates.saveTemplate(safe->processor, name);
-            if (saved)
-            {
-                const auto stored = safe->templates.findSavedTemplateName(name);
-                safe->processor.getAPVTS().state.setProperty("template_name", stored.isNotEmpty() ? stored : name, nullptr);
-            }
-            safe->hoverHelp.showNotice(saved ? "Saved template \"" + juce::File::createLegalFileName(name) + "\""
-                                             : "Could not save that template");
-        };
-        const auto existing = safe->templates.findSavedTemplateName(name);
-        if (existing.isEmpty()) { save(); return; }
-        juce::NativeMessageBox::showOkCancelBox(
-            juce::AlertWindow::WarningIcon, "Overwrite Template?",
-            "A template named \"" + existing + "\" already exists.\nDo you want to overwrite it?",
-            safe.getComponent(),
-            juce::ModalCallbackFunction::create([save](int choice) { if (choice == 1) save(); }));
-    }), true);
-}
-
-void LyricVSTAudioProcessorEditor::exportPresetBank()
-{
-    const auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-                           .getChildFile(juce::String("My Hainstorm bank") + TemplateManager::bankExtension);
-    bankChooser = std::make_unique<juce::FileChooser>("Export preset bank", start, juce::String("*") + TemplateManager::bankExtension);
+    const auto start = projectFolderFor(processor, lastImportFolder)
+                           .getChildFile(juce::String("My ") + Edition::productName + " project" + AppProject::fileExtension());
+    bankChooser = std::make_unique<juce::FileChooser>("Save as project file", start, AppProject::fileWildcard());
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     bankChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                  | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -2251,11 +2214,45 @@ void LyricVSTAudioProcessorEditor::exportPresetBank()
         {
             auto file = chooser.getResult();
             if (safe == nullptr || file == juce::File()) return;
-            if (!file.hasFileExtension(TemplateManager::bankExtension))
-                file = file.withFileExtension(TemplateManager::bankExtension);
-            safe->hoverHelp.showNotice(safe->templates.exportBank(file)
+            if (!AppProject::isProjectFile(file)) file = file.withFileExtension(AppProject::fileExtension());
+            const auto saved = AppProject::save(file, safe->processor);
+            safe->lastImportFolder = file.getParentDirectory();
+            safe->hoverHelp.showNotice(saved.wasOk() ? "Saved " + file.getFileName() + " (without the song)" : saved.getErrorMessage());
+        });
+}
+
+void LyricVSTAudioProcessorEditor::chooseLookFilesToImport()
+{
+    bankChooser = std::make_unique<juce::FileChooser>("Import look files", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                      juce::String("*") + LookLibrary::lookExtension);
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    bankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::canSelectMultipleItems,
+        [safe](const juce::FileChooser& chooser)
+        {
+            const auto files = chooser.getResults();
+            if (safe == nullptr || files.isEmpty()) return;
+            safe->hoverHelp.showNotice(LookLibrary::importLookFiles(files, safe->presetManager));
+        });
+}
+
+void LyricVSTAudioProcessorEditor::exportPresetBank()
+{
+    const auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                           .getChildFile(juce::String("My Hainstorm bank") + LookLibrary::bankExtension);
+    bankChooser = std::make_unique<juce::FileChooser>("Export preset bank", start, juce::String("*") + LookLibrary::bankExtension);
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    bankChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safe](const juce::FileChooser& chooser)
+        {
+            auto file = chooser.getResult();
+            if (safe == nullptr || file == juce::File()) return;
+            if (!file.hasFileExtension(LookLibrary::bankExtension))
+                file = file.withFileExtension(LookLibrary::bankExtension);
+            safe->hoverHelp.showNotice(LookLibrary::exportBank(file)
                                            ? juce::String("Exported your ") + Edition::productNameOf(false) + " and " + Edition::productNameOf(true)
-                                                 + " presets and templates to " + file.getFileName()
+                                                 + " looks to " + file.getFileName()
                                            : "Could not write that preset bank");
         });
 }
@@ -2263,14 +2260,14 @@ void LyricVSTAudioProcessorEditor::exportPresetBank()
 void LyricVSTAudioProcessorEditor::importPresetBank()
 {
     bankChooser = std::make_unique<juce::FileChooser>("Import preset bank",
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), juce::String("*") + TemplateManager::bankExtension);
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), juce::String("*") + LookLibrary::bankExtension);
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     bankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe](const juce::FileChooser& chooser)
         {
             const auto file = chooser.getResult();
             if (safe == nullptr || !file.existsAsFile()) return;
-            safe->hoverHelp.showNotice(safe->templates.importBank(file));
+            safe->hoverHelp.showNotice(LookLibrary::importBank(file, safe->presetManager));
         });
 }
 
@@ -2286,13 +2283,13 @@ void LyricVSTAudioProcessorEditor::focusScriptForNewLine()
 
 void LyricVSTAudioProcessorEditor::startNewcomerDemo()
 {
-    hoverHelp.showNotice(templates.loadTemplate(processor, TemplateManager::newcomerDemoName));
+    hoverHelp.showNotice(LookLibrary::loadNewcomerDemo(processor, presetManager));
     auto& manager = processor.getLyricManager();
     if (manager.getNumEvents() == 0)
     {
         // Give an empty project something to look at.
         LyricManager::ScopedEdit edit(manager);
-        for (const auto& line : TemplateManager::newcomerDemoLyrics())
+        for (const auto& line : LookLibrary::newcomerDemoLyrics())
             manager.addEvent(manager.getNumEvents() - 1, line);
     }
     lyricEditor.rebuild();
@@ -2375,7 +2372,7 @@ void LyricVSTAudioProcessorEditor::startTour()
           [this] { return exportButton.getBounds(); }, {} },
         { "Now make it yours",
           "Next, the quick start on the right walks through a whole video in six steps, each with a button that does it for "
-          "you. Save single looks from Looks, and every snapshot at once with Project > Save as template.",
+          "you. Save single looks from Looks; Project > Import snapshots brings every snapshot of another project at once.",
           {}, [this] { inspector.showPage(DesignPanel::stackPageId); } },
     };
     tour = std::make_unique<NewcomerTour>(std::move(steps));
@@ -2875,9 +2872,14 @@ void LyricVSTAudioProcessorEditor::applyTempo()
 
 bool LyricVSTAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
 {
-    if (auto* app = processor.getAppHost())
-        for (const auto& file : files)
-            if (app->canLoadAudioFile(file) || app->isProjectFile(file)) return true;
+    auto* app = processor.getAppHost();
+    for (const auto& file : files)
+    {
+        // Look files (both); projects (the app opens them, a DAW's plug-in
+        // imports their snapshots); songs (the app).
+        if (juce::File(file).hasFileExtension(LookLibrary::lookExtension) || AppProject::isProjectFile(juce::File(file))) return true;
+        if (app != nullptr && app->canLoadAudioFile(file)) return true;
+    }
     return false;
 }
 
@@ -2896,8 +2898,21 @@ void LyricVSTAudioProcessorEditor::fileDragExit(const juce::StringArray&)
 void LyricVSTAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
 {
     timeline.setAudioDropHighlight(false);
+    juce::Array<juce::File> looks;
+    for (const auto& file : files)
+        if (juce::File(file).hasFileExtension(LookLibrary::lookExtension)) looks.add(juce::File(file));
+    if (!looks.isEmpty())
+    {
+        hoverHelp.showNotice(LookLibrary::importLookFiles(looks, presetManager));
+        return;
+    }
     auto* app = processor.getAppHost();
-    if (app == nullptr) return;
+    if (app == nullptr)
+    {
+        for (const auto& file : files)
+            if (AppProject::isProjectFile(juce::File(file))) { importProjectSnapshots(juce::File(file)); return; }
+        return;
+    }
     for (const auto& file : files)
     {
         if (app->isProjectFile(file)) { app->openProject(juce::File(file)); return; }

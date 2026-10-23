@@ -4,7 +4,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/FrameRenderer.h"
-#include "../Source/TemplateManager.h"
+#include "../Source/LookLibrary.h"
 #include "../Source/LyricLineEditor.h"
 #include "../Source/TimelineComponent.h"
 #include <cmath>
@@ -137,20 +137,18 @@ int main()
                 require(gone.count(withId->paramID) == 0, "no lyric host parameter: " + withId->paramID);
         require(processor.getName() == "Audio Playground", "the plug-in is called Audio Playground");
 
-        // Its own library and factory looks; no Lyric Video Maker demo template.
+        // Its own library and factory looks.
         require(PresetManager::getLibraryDirectory() == scratch, "tests use a scratch library");
         PresetManager presets;
         require(presets.getPresets().size() >= 9 && presets.getPresets().front().name == "Neon Scope",
                 "Audio Playground ships its own factory looks");
         for (const auto& preset : presets.getPresets())
             require(preset.name != "Spectrum Line", "Spectrum Line is gone");
-        TemplateManager templates(presets);
-        for (const auto& entry : templates.getTemplates())
-            require(entry.name != TemplateManager::newcomerDemoName, "no Newcomer Demo template in Audio Playground");
         {
             // A preset bank from Lyric Video Maker (here an older one, which does not
             // name its product): its looks do nothing in Audio Playground, so they go
             // to Lyric Video Maker's library and Audio Playground's stays as it was.
+            // Its template (banks used to carry them) is left out.
             juce::XmlElement bank("LyricVSTBank");
             auto* look = bank.createNewChildElement("Presets")->createNewChildElement("VisualPreset");
             look->setAttribute("name", "Big Words");
@@ -175,29 +173,28 @@ int main()
                 compressed.flush();
             }
             const auto looksBefore = presets.getPresets().size();
-            const auto templatesBefore = templates.getTemplates().size();
-            const auto summary = templates.importBank(bankFile);
+            const auto summary = LookLibrary::importBank(bankFile, presets);
             const auto lyricLibrary = PresetManager::getLibraryDirectory(false);
-            require(summary.contains("0 presets and 0 templates for Audio Playground") && summary.contains("1 preset and 1 template for Lyric Video Maker"),
+            require(summary.contains("0 looks for Audio Playground") && summary.contains("1 look for Lyric Video Maker")
+                        && summary.contains("left out 1 template"),
                     "a Lyric Video Maker bank imports nothing into Audio Playground: " + summary);
-            require(presets.getPresets().size() == looksBefore && templates.getTemplates().size() == templatesBefore
-                        && !scratch.getChildFile("Presets").getChildFile("Big Words.xml").existsAsFile(),
+            require(presets.getPresets().size() == looksBefore && !scratch.getChildFile("Presets").getChildFile("Big Words.xml").existsAsFile(),
                     "Audio Playground's library is unchanged by a Lyric Video Maker bank");
             require(lyricLibrary.isAChildOf(scratch) && lyricLibrary.getChildFile("Presets").getChildFile("Big Words.xml").existsAsFile()
-                        && lyricLibrary.getChildFile("Templates").getChildFile("Words set.lyrictemplate").existsAsFile(),
-                    "the Lyric Video Maker looks and templates go to Lyric Video Maker's library");
+                        && !lyricLibrary.getChildFile("Templates").exists(),
+                    "the Lyric Video Maker looks go to Lyric Video Maker's library, without the template");
             // Exported from Audio Playground, the bank carries both libraries.
             const auto exported = scratch.getChildFile("from-audiolab.lyricbank");
             VisualPreset own = presets.getPresets().front();
             own.name = "My Scope"; own.isFactory = false;
             presets.savePreset(own);
-            require(templates.exportBank(exported), "Audio Playground exports a bank");
+            require(LookLibrary::exportBank(exported), "Audio Playground exports a bank");
             juce::FileInputStream in(exported);
             in.setPosition(16);
             juce::GZIPDecompressorInputStream decompressed(&in, false);
             const auto text = decompressed.readEntireStreamAsString();
-            require(text.contains("My Scope") && text.contains("Big Words") && text.contains("Words set"),
-                    "a bank exported from Audio Playground includes Lyric Video Maker's looks and templates");
+            require(text.contains("My Scope") && text.contains("Big Words") && !text.contains("Words set"),
+                    "a bank exported from Audio Playground includes Lyric Video Maker's looks");
             presets.deletePreset("My Scope");
         }
 

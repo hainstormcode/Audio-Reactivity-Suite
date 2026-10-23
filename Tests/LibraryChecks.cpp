@@ -2,22 +2,13 @@
 #include <iostream>
 #include <stdexcept>
 
-// Templates, preset references, preset banks and the newcomer demo. Runs
-// against a scratch library folder, never the user's real one.
+// The look library: factory looks, look files (import, Show Look in Finder),
+// preset banks (looks only), the Newcomer Demo and its first launch. Runs
+// against scratch library folders, never the user's real one.
 namespace
 {
 void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
 void require(bool ok, const juce::String& message) { if (!ok) throw std::runtime_error(message.toStdString()); }
-
-bool sameLooks(const PresetBlendBank& a, const PresetBlendBank& b)
-{
-    if (a.slots.size() != b.slots.size()) return false;
-    for (size_t i = 0; i < a.slots.size(); ++i)
-        if (!PresetBlend::toState(a).getChild((int)i).isEquivalentTo(PresetBlend::toState(b).getChild((int)i)))
-            return false;
-    return true;
-}
-}
 
 // An older preset bank (version 1): one unnamed list of looks and templates.
 void writeOlderBank(const juce::File& file, const juce::XmlElement& root)
@@ -31,6 +22,43 @@ void writeOlderBank(const juce::File& file, const juce::XmlElement& root)
     juce::GZIPCompressorOutputStream compressed(out, 9);
     compressed.write(text.getData(), text.getDataSize());
     compressed.flush();
+}
+
+void writeBank(const juce::File& file, const void* data, size_t size)
+{
+    file.deleteFile();
+    juce::FileOutputStream out(file);
+    out.write("LYRICVSTBANK", 12);
+    out.writeInt(2);
+    juce::GZIPCompressorOutputStream compressed(out, 9);
+    compressed.write(data, size);
+    compressed.flush();
+}
+
+juce::String bankText(const juce::File& file)
+{
+    juce::FileInputStream in(file);
+    in.setPosition(16);
+    juce::GZIPDecompressorInputStream decompressed(&in, false);
+    return decompressed.readEntireStreamAsString();
+}
+
+bool hasLook(const PresetManager& presets, const juce::String& name)
+{
+    for (const auto& preset : presets.getPresets())
+        if (preset.name == name) return true;
+    return false;
+}
+
+// What Audio Playground saves: no type controls.
+juce::XmlElement audioLabLook(const juce::String& name)
+{
+    juce::XmlElement look("VisualPreset");
+    look.setAttribute("name", name);
+    look.setAttribute("sc_amount", 1.0);
+    look.setAttribute("glow", 0.3);
+    return look;
+}
 }
 
 int main()
@@ -58,56 +86,28 @@ int main()
     {
         PresetManager::setLibraryDirectoryForTesting(scratch);
         PresetManager presets;
-        TemplateManager templates(presets);
 
-        // The newcomer demo: three factory looks, referenced rather than stored.
-        const auto demo = TemplateManager::newcomerDemo();
-        for (const auto& slot : demo.getChildWithName("PresetBlend"))
-            require(slot.hasProperty("preset") && !slot.hasProperty("glow"), "demo snapshots should be preset references");
-        LyricVSTAudioProcessor processor;
-        const auto message = templates.loadTemplate(processor, TemplateManager::newcomerDemoName);
-        const auto bank = processor.getBlendBank();
-        require(bank->slots.size() == 3 && bank->slots[0].name == "Tuff" && bank->slots[1].name == "CRT 1"
-                    && bank->slots[2].name == "Night Signal" && !message.contains("missing"),
-                "the newcomer demo loads Tuff, CRT 1 and Night Signal");
-        require(bank->slots[0].look.textSize == presets.getPresetByName("Tuff").look.textSize
-                    && processor.getRawLook().textSize == presets.getPresetByName("Tuff").look.textSize,
-                "the entered demo snapshot is loaded into the edited look");
-
-        // Unmodified snapshots are stored as references; edited ones in full.
-        auto captured = templates.capture(processor, "Check");
-        require(captured.getChildWithName("PresetBlend").getChild(1).hasProperty("preset"), "unmodified snapshots are references");
-        processor.enterBlendSlot(1);
-        processor.getAPVTS().getParameter("glow")->setValueNotifyingHost(0.77f);
-        captured = templates.capture(processor, "Check");
-        const auto edited = captured.getChildWithName("PresetBlend").getChild(1);
-        require(!edited.hasProperty("preset") && edited.hasProperty("glow"), "an edited snapshot is stored in full");
-        require(captured.getChildWithName("PresetBlend").getChild(0).hasProperty("preset"), "other snapshots stay references");
-
-        // A template's Blend that is not a number (a template from someone
-        // else) is 0, not NaN.
+        // The Newcomer Demo: three factory looks as snapshots, the first entered.
         {
-            auto broken = templates.capture(processor, "Broken");
-            broken.setProperty("blend", "nan", nullptr);
-            LyricVSTAudioProcessor fresh;
-            templates.applyTemplate(fresh, broken);
-            const float blend = fresh.getAPVTS().getParameter("preset_blend")->getValue();
-            require(blend == 0.0f, "a template's Blend that is not a number loads as 0 (" + juce::String(blend) + ")");
+            LyricVSTAudioProcessor processor;
+            const float revision = processor.getAPVTS().getParameter("content_revision")->getValue();
+            const auto message = LookLibrary::loadNewcomerDemo(processor, presets);
+            const auto bank = processor.getBlendBank();
+            require(bank->slots.size() == 3 && bank->slots[0].name == "Tuff" && bank->slots[1].name == "CRT 1"
+                        && bank->slots[2].name == "Night Signal" && !message.contains("missing"),
+                    "the Newcomer Demo loads Tuff, CRT 1 and Night Signal: " + message + " (" + [&]
+                    {
+                        juce::StringArray names;
+                        for (const auto& slot : bank->slots) names.add(slot.name);
+                        return names.joinIntoString(", ");
+                    }() + ")");
+            require(bank->slots[0].look.textSize == presets.getPresetByName("Tuff").look.textSize
+                        && processor.getRawLook().textSize == presets.getPresetByName("Tuff").look.textSize,
+                    "the entered demo snapshot is loaded into the edited look");
+            require(bank->slots[0].transition == PresetTransition::crt, "the demo's first transition is the CRT one");
+            require(processor.getAPVTS().getParameter("content_revision")->getValue() != revision, "loading the demo is undoable");
         }
 
-        // Save and load in another instance.
-        require(templates.saveTemplate(processor, "My set"), "saving a template");
-        LyricVSTAudioProcessor other;
-        templates.loadTemplate(other, "My set");
-        auto expected = *processor.getBlendBank();
-        expected.slots[(size_t)expected.activeSlot].look = processor.getRawLook();
-        expected.slots[(size_t)expected.activeSlot].look.customFont.reset();
-        require(sameLooks(*other.getBlendBank(), expected), "a saved template restores every snapshot");
-
-        // A user-preset reference follows the preset; a missing one is flagged.
-        VisualPreset mine = presets.getPresetByName("Simple Impact");
-        mine.name = "Mine"; mine.isFactory = false; mine.look.glow = 0.42f;
-        presets.savePreset(mine);
         // Factory looks cannot be changed from the app: saving under one's
         // name saves beside it, deleting one does nothing, and a file of the
         // user's with its name becomes a look of their own.
@@ -126,7 +126,6 @@ int main()
             require(presets.getPresetByName(factory.name).look == factory.look && presets.isFactoryName(factory.name),
                     "a factory look cannot be deleted");
             presets.deletePreset(savedAs);
-            // A file with the factory look's name, put in the user's folder.
             changed.name = factory.name;
             const auto folder = PresetManager::getLibraryDirectory().getChildFile("Presets");
             require(PresetManager::toXml(changed)->writeTo(folder.getChildFile(factory.name + ".xml")), "a file is written");
@@ -137,135 +136,178 @@ int main()
                     "the user's file with a factory name becomes a look of their own");
             reloaded.deletePreset(factory.name + " (2)");
         }
-        PresetBlendBank referenceBank;
-        referenceBank.slots.resize(2);
-        referenceBank.slots[0].look = PresetBlend::fromPreset(mine, 0);
-        referenceBank.slots[0].name = "Mine";
-        referenceBank.slots[1].look = processor.getDefaultLook();
-        for (auto& slot : referenceBank.slots) slot.pendingDefault = false;
-        LyricVSTAudioProcessor third;
-        third.applyTemplateBank(referenceBank, 0.0f);
-        auto withReference = templates.capture(third, "Linked");
-        require(withReference.getChildWithName("PresetBlend").getChild(0).getProperty("preset").toString() == "Mine",
-                "a snapshot matching a user preset references it");
-        require(templates.saveTemplate(third, "Linked"), "saving the linked template");
+
+        // A look of yours, to share.
+        VisualPreset mine = presets.getPresetByName("Simple Impact");
+        mine.name = "Mine";
+        mine.isFactory = false;
+        mine.look.glow = 0.42f;
+        require(presets.savePreset(mine) == "Mine", "a look of yours is saved");
+        presets.loadPresets();
+
+        // Show Look in Finder: your look is its own file; a factory look is
+        // written out to "Factory looks", which the library does not read.
+        const auto mineFile = LookLibrary::fileToShow(presets.getPresetByName("Mine"), presets);
+        require(mineFile == presets.getPresetFile("Mine") && mineFile.existsAsFile(), "your look is shown as its own file");
+        const auto factoryFile = LookLibrary::fileToShow(presets.getPresetByName("TV City"), presets);
+        require(factoryFile.existsAsFile() && factoryFile.getParentDirectory().getFileName() == "Factory looks"
+                    && factoryFile.getFileName() == "TV City.xml",
+                "a factory look is written out to show: " + factoryFile.getFullPathName());
+        {
+            const auto written = juce::XmlDocument::parse(factoryFile);
+            require(written != nullptr && PresetManager::fromXml(*written).look == presets.getPresetByName("TV City").look,
+                    "the written factory look is the look");
+            const auto before = presets.getPresets().size();
+            PresetManager reloaded;
+            require(reloaded.getPresets().size() == before, "the written factory look does not join the library");
+        }
+
+        // Look files: imported into the library, once.
+        {
+            PresetManager::setLibraryDirectoryForTesting(otherLibrary);
+            PresetManager fresh;
+            const auto looksBefore = fresh.getPresets().size();
+            auto message = LookLibrary::importLookFiles({ mineFile }, fresh);
+            require(message == "Imported the look \"Mine\"" && hasLook(fresh, "Mine")
+                        && std::abs(fresh.getPresetByName("Mine").look.glow - 0.42f) < 1.0e-6f,
+                    "a look file is imported: " + message);
+            message = LookLibrary::importLookFiles({ mineFile }, fresh);
+            require(message == "That look is already in your library" && fresh.getPresets().size() == looksBefore + 1,
+                    "the same look again is not imported twice: " + message);
+            message = LookLibrary::importLookFiles({ factoryFile }, fresh);
+            require(message.contains("already in your library") && !hasLook(fresh, "TV City (2)"),
+                    "a factory look shared back is already there: " + message);
+            // A look with a name of yours and other values: renamed.
+            auto clash = mine;
+            clash.look.glow = 0.1f;
+            const auto clashFile = scratch.getChildFile("clash.xml");
+            require(PresetManager::toXml(clash)->writeTo(clashFile), "the clashing look is written");
+            message = LookLibrary::importLookFiles({ clashFile }, fresh);
+            require(hasLook(fresh, "Mine (2)") && std::abs(fresh.getPresetByName("Mine (2)").look.glow - 0.1f) < 1.0e-6f,
+                    "a look whose name is taken is imported under a new name: " + message);
+            // Several at once, one of them not a look.
+            const auto notLook = scratch.getChildFile("notes.xml");
+            notLook.replaceWithText("<Notes/>");
+            auto unnamed = PresetManager::toXml(clash);
+            unnamed->removeAttribute("name");
+            unnamed->setAttribute("glow", 0.77);
+            const auto unnamedFile = scratch.getChildFile("Named by its file.xml");
+            require(unnamed->writeTo(unnamedFile), "the unnamed look is written");
+            message = LookLibrary::importLookFiles({ unnamedFile, notLook, scratch.getChildFile("gone.xml") }, fresh);
+            require(hasLook(fresh, "Named by its file") && message.contains("2 files are not look files"),
+                    "a look without a name takes its file's, and files that are not looks are said: " + message);
+            // Audio Playground's look goes to Audio Playground's library.
+            const auto labFile = scratch.getChildFile("Lab Look.xml");
+            require(audioLabLook("Lab Look").writeTo(labFile), "the Audio Playground look is written");
+            message = LookLibrary::importLookFiles({ labFile }, fresh);
+            require(!hasLook(fresh, "Lab Look")
+                        && PresetManager::getLibraryDirectory(true).getChildFile("Presets").getChildFile("Lab Look.xml").existsAsFile()
+                        && message.contains(Edition::productNameOf(true)),
+                    "an Audio Playground look goes to Audio Playground's library: " + message);
+            // Too large to be one look.
+            const auto huge = scratch.getChildFile("huge.xml");
+            {
+                juce::FileOutputStream out(huge);
+                out << "<VisualPreset name=\"huge\" note=\"" << juce::String::repeatedString("x", 5 * 1024 * 1024) << "\"/>";
+            }
+            require(LookLibrary::importLookFiles({ huge }, fresh).contains("is not a look file") && !hasLook(fresh, "huge"),
+                    "a file too large to be a look is refused");
+            PresetManager::setLibraryDirectoryForTesting(scratch);
+            otherLibrary.deleteRecursively();
+        }
 
         // Preset bank: export, then import into an empty library.
         const auto bankFile = scratch.getChildFile("shared.lyricbank");
-        require(templates.exportBank(bankFile), "exporting a preset bank");
+        // A template folder from before templates were removed: not exported.
+        PresetManager::getLibraryDirectory().getChildFile("Templates").createDirectory();
+        require(PresetManager::getLibraryDirectory().getChildFile("Templates").getChildFile("Old set.lyrictemplate")
+                    .replaceWithText("<LyricVSTTemplate name=\"Old set\"/>"), "an old template is written");
+        require(LookLibrary::exportBank(bankFile), "exporting a preset bank");
         {
             juce::FileInputStream in(bankFile);
             char magic[12] {};
             in.read(magic, 12);
-            require(std::memcmp(magic, "LYRICVSTBANK", 12) == 0, "preset banks carry the Lyric Video Maker header");
+            require(std::memcmp(magic, "LYRICVSTBANK", 12) == 0, "preset banks carry the bank header");
+            const auto text = bankText(bankFile);
+            require(text.contains("name=\"Mine\"") && !text.contains("Templates") && !text.contains("Old set"),
+                    "a bank carries looks only");
         }
         PresetManager::setLibraryDirectoryForTesting(otherLibrary);
-        PresetManager freshPresets;
-        TemplateManager freshTemplates(freshPresets);
-        // A clashing preset with different values forces a rename.
-        VisualPreset clash = mine; clash.look.glow = 0.1f;
-        freshPresets.savePreset(clash);
-        const auto summary = freshTemplates.importBank(bankFile);
-        require(summary.contains("Imported 1 preset") && summary.contains("2 templates") && summary.contains("renamed"),
-                "importing adds presets and templates and reports renames");
-        bool hasRenamed = false;
-        for (const auto& preset : freshPresets.getPresets()) hasRenamed = hasRenamed || preset.name == "Mine (2)";
-        require(hasRenamed, "a clashing preset is imported under a new name");
-        const auto linked = freshTemplates.findTemplate("Linked");
-        require(linked.getChildWithName("PresetBlend").getChild(0).getProperty("preset").toString() == "Mine (2)",
-                "imported templates follow renamed presets");
-        LyricVSTAudioProcessor fourth;
-        const auto loaded = freshTemplates.loadTemplate(fourth, "Linked");
-        require(!loaded.contains("missing") && std::abs(fourth.getBlendBank()->slots[0].look.glow - 0.42f) < 1e-6f,
-                "an imported template resolves its presets");
-        require(freshTemplates.importBank(scratch.getChildFile("missing.lyricbank")).contains("Could not"),
-                "a missing bank file is reported");
+        {
+            PresetManager freshPresets;
+            // A clashing look with different values forces a rename.
+            VisualPreset clash = mine;
+            clash.look.glow = 0.1f;
+            freshPresets.savePreset(clash);
+            const auto summary = LookLibrary::importBank(bankFile, freshPresets);
+            require(summary.startsWith("Imported 1 look for Lyric Video Maker") && summary.contains("1 renamed look"),
+                    "importing adds looks and reports renames: " + summary);
+            require(hasLook(freshPresets, "Mine (2)"), "a clashing look is imported under a new name");
+            require(LookLibrary::importBank(bankFile, freshPresets).startsWith("Imported 0 looks for Lyric Video Maker"),
+                    "looks already in the library are not imported again");
+            require(LookLibrary::importBank(scratch.getChildFile("missing.lyricbank"), freshPresets).contains("Could not"),
+                    "a missing bank file is reported");
+        }
 
-        // A bank carries both products' libraries, and an import puts each
-        // product's looks and templates into that product's library.
+        // A bank carries both products' looks, and an import puts each
+        // product's looks into that product's library.
         {
             const auto audioLabLibrary = PresetManager::getLibraryDirectory(true);
-            require(audioLabLibrary != PresetManager::getLibraryDirectory() && otherLibrary.isAChildOf(juce::File::getSpecialLocation(juce::File::tempDirectory))
-                        && audioLabLibrary.isAChildOf(otherLibrary), "tests keep both libraries in the scratch folder");
-            // What Audio Playground saves: no type controls.
-            juce::XmlElement scope("VisualPreset");
-            scope.setAttribute("name", "Lab Scope");
-            scope.setAttribute("sc_amount", 1.0);
-            scope.setAttribute("glow", 0.3);
+            require(audioLabLibrary != PresetManager::getLibraryDirectory() && audioLabLibrary.isAChildOf(otherLibrary),
+                    "tests keep both libraries in the scratch folder");
             audioLabLibrary.getChildFile("Presets").createDirectory();
-            require(scope.writeTo(audioLabLibrary.getChildFile("Presets").getChildFile("Lab Scope.xml")), "an Audio Playground look");
-            juce::XmlElement labSet("LyricVSTTemplate");
-            labSet.setAttribute("name", "Lab set");
-            auto* labBlend = labSet.createNewChildElement("PresetBlend");
-            labBlend->setAttribute("active", 0);
-            auto* labSlot = labBlend->createNewChildElement("Slot");
-            labSlot->setAttribute("name", "Lab Scope");
-            labSlot->setAttribute("preset", "Lab Scope");
-            labSlot->setAttribute("preset_factory", false);
-            labSet.createNewChildElement("Session")->setAttribute("audio", "/Users/someone/song.wav");
-            audioLabLibrary.getChildFile("Templates").createDirectory();
-            require(labSet.writeTo(audioLabLibrary.getChildFile("Templates").getChildFile("Lab set.lyrictemplate")), "an Audio Playground template");
-
+            require(audioLabLook("Lab Scope").writeTo(audioLabLibrary.getChildFile("Presets").getChildFile("Lab Scope.xml")),
+                    "an Audio Playground look");
             const auto bothFile = scratch.getChildFile("both.lyricbank");
-            require(freshTemplates.exportBank(bothFile), "exporting both products' libraries");
+            require(LookLibrary::exportBank(bothFile), "exporting both products' looks");
             const auto thirdLibrary = juce::File::createTempFile("lyricvst-library-3");
             PresetManager::setLibraryDirectoryForTesting(thirdLibrary);
             PresetManager thirdPresets;
-            TemplateManager thirdTemplates(thirdPresets);
-            const auto both = thirdTemplates.importBank(bothFile);
-            require(both.contains("2 presets and 2 templates for Lyric Video Maker") && both.contains("1 preset and 1 template for Audio Playground"),
+            const auto both = LookLibrary::importBank(bothFile, thirdPresets);
+            require(both.contains("2 looks for Lyric Video Maker") && both.contains("1 look for Audio Playground"),
                     "the import says what went to each product: " + both);
-            bool hasLabLook = false, hasMine = false;
-            for (const auto& preset : thirdPresets.getPresets())
-            {
-                hasLabLook = hasLabLook || preset.name == "Lab Scope";
-                hasMine = hasMine || preset.name == "Mine (2)";
-            }
-            require(hasMine && !hasLabLook, "Lyric Video Maker takes its own looks and none of Audio Playground's");
+            require(hasLook(thirdPresets, "Mine (2)") && !hasLook(thirdPresets, "Lab Scope"),
+                    "Lyric Video Maker takes its own looks and none of Audio Playground's");
             const auto thirdLab = PresetManager::getLibraryDirectory(true);
             require(thirdLab.getChildFile("Presets").getChildFile("Lab Scope.xml").existsAsFile()
-                        && !thirdLab.getChildFile("Presets").getChildFile("Mine.xml").existsAsFile()
-                        && !thirdTemplates.findTemplate("Lab set").isValid(),
+                        && !thirdLab.getChildFile("Presets").getChildFile("Mine.xml").existsAsFile(),
                     "Audio Playground's looks go to Audio Playground's library");
-            const auto importedLabSet = thirdLab.getChildFile("Templates").getChildFile("Lab set.lyrictemplate").loadFileAsString();
-            require(importedLabSet.contains("Lab Scope") && !importedLabSet.contains("someone"),
-                    "Audio Playground's templates go there too, without the exporter's song");
-            require(thirdTemplates.importBank(bothFile).startsWith("Imported 0 presets and 2 templates")
-                        && thirdLab.getChildFile("Presets").getNumberOfChildFiles(juce::File::findFiles) == 1,
-                    "looks already in either library are not imported again");
 
-            // An older bank does not say which product it is from: its looks tell.
+            // An older bank does not say which product it is from: its looks
+            // tell. Its templates are left out, and said so.
             juce::XmlElement older("LyricVSTBank");
-            auto* olderPresets = older.createNewChildElement("Presets");
-            auto* labLook = new juce::XmlElement(scope);
-            labLook->setAttribute("name", "Older Lab Look");
-            olderPresets->addChildElement(labLook);
+            auto* olderLooks = older.createNewChildElement("Presets");
+            olderLooks->addChildElement(new juce::XmlElement(audioLabLook("Older Lab Look")));
             VisualPreset words = mine;
             words.name = "Older Words";
-            olderPresets->addChildElement(PresetManager::toXml(words).release());
+            olderLooks->addChildElement(PresetManager::toXml(words).release());
             auto* olderTemplates = older.createNewChildElement("Templates");
-            auto* olderSet = new juce::XmlElement(labSet);
-            olderSet->setAttribute("name", "Older lab set");
-            olderSet->getChildByName("PresetBlend")->getFirstChildElement()->setAttribute("preset", "Older Lab Look");
-            olderTemplates->addChildElement(olderSet);
+            olderTemplates->createNewChildElement("LyricVSTTemplate")->setAttribute("name", "Older set");
+            olderTemplates->createNewChildElement("LyricVSTTemplate")->setAttribute("name", "Older set 2");
             const auto olderFile = scratch.getChildFile("older.lyricbank");
             writeOlderBank(olderFile, older);
-            const auto olderSummary = thirdTemplates.importBank(olderFile);
-            require(olderSummary.contains("1 preset and 0 templates for Lyric Video Maker")
-                        && olderSummary.contains("1 preset and 1 template for Audio Playground")
+            const auto olderSummary = LookLibrary::importBank(olderFile, thirdPresets);
+            require(olderSummary.contains("1 look for Lyric Video Maker") && olderSummary.contains("1 look for Audio Playground")
+                        && olderSummary.contains("left out 2 templates")
                         && thirdLab.getChildFile("Presets").getChildFile("Older Lab Look.xml").existsAsFile()
-                        && thirdLab.getChildFile("Templates").getChildFile("Older lab set.lyrictemplate").existsAsFile()
                         && thirdLibrary.getChildFile("Presets").getChildFile("Older Words.xml").existsAsFile()
-                        && !thirdLibrary.getChildFile("Presets").getChildFile("Older Lab Look.xml").existsAsFile(),
-                    "an older bank's looks are sorted by product: " + olderSummary);
+                        && !thirdLibrary.getChildFile("Presets").getChildFile("Older Lab Look.xml").existsAsFile()
+                        && !thirdLibrary.getChildFile("Templates").exists() && !thirdLab.getChildFile("Templates").exists(),
+                    "an older bank's looks are sorted by product and its templates left out: " + olderSummary);
             thirdLibrary.deleteRecursively();
             PresetManager::setLibraryDirectoryForTesting(otherLibrary);
         }
 
-        // Templates load as one undo step.
-        const float before = fourth.getAPVTS().getParameter("content_revision")->getValue();
-        freshTemplates.loadTemplate(fourth, TemplateManager::newcomerDemoName);
-        require(fourth.getAPVTS().getParameter("content_revision")->getValue() != before, "loading a template is undoable");
+        // A few kilobytes that unpack to more than any bank holds.
+        {
+            const auto bombBank = scratch.getChildFile("bomb.lyricbank");
+            const juce::MemoryBlock zeros((size_t)80 * 1024 * 1024, true);
+            writeBank(bombBank, zeros.getData(), zeros.getSize());
+            require(bombBank.getSize() < 1024 * 1024, "the oversized bank is small on disk");
+            PresetManager bombPresets;
+            require(LookLibrary::importBank(bombBank, bombPresets).contains("too large"), "an oversized bank is refused, not unpacked whole");
+        }
+        PresetManager::setLibraryDirectoryForTesting(scratch);
 
         // Project > Newcomer Demo loads the demo, adds demo lines to
         // an empty script and starts the 11-step tour.
@@ -299,7 +341,7 @@ int main()
             editor.startNewcomerDemo();
             auto* tour = dynamic_cast<NewcomerTour*>(find(editor, [](juce::Component& c) { return dynamic_cast<NewcomerTour*>(&c) != nullptr; }));
             require(tour != nullptr && tour->getNumSteps() == 11 && tour->getStepIndex() == 0, "the demo starts the tour");
-            require(fresh.getLyricManager().getNumEvents() == (int)TemplateManager::newcomerDemoLyrics().size()
+            require(fresh.getLyricManager().getNumEvents() == (int)LookLibrary::newcomerDemoLyrics().size()
                         && fresh.getBlendBank()->slots[1].name == "CRT 1",
                     "the demo loads its looks and fills an empty script");
             for (int i = 1; i < tour->getNumSteps(); ++i)
@@ -307,6 +349,32 @@ int main()
             require(tour->getStepIndex() == 10 && button("Open the quick start") != nullptr
                         && button("Skip to quick start") == nullptr,
                     "the tour ends by handing over to the quick start");
+        }
+
+        // The Looks window shows every look's file (a factory look's too).
+        {
+            LyricVSTAudioProcessor fresh;
+            LyricVSTAudioProcessorEditor editor(fresh);
+            editor.setSize(1280, 820);
+            const std::function<juce::TextButton*(juce::Component&, const std::function<bool(const juce::String&)>&)> findButton =
+                [&](juce::Component& root, const std::function<bool(const juce::String&)>& matches) -> juce::TextButton*
+            {
+                if (auto* b = dynamic_cast<juce::TextButton*>(&root); b != nullptr && matches(b->getButtonText())) return b;
+                for (auto* child : root.getChildren())
+                    if (auto* found = findButton(*child, matches)) return found;
+                return nullptr;
+            };
+            auto* looks = findButton(editor, [](const juce::String& text) { return text == "Looks"; });
+            require(looks != nullptr, "the toolbar has Looks");
+            looks->onClick();
+            auto* show = findButton(editor, [](const juce::String& text) { return text.startsWith("Show Look in"); });
+           #if JUCE_WINDOWS
+            const juce::String label = "Show Look in File Explorer";
+           #else
+            const juce::String label = "Show Look in Finder";
+           #endif
+            require(show != nullptr && show->getButtonText() == label && show->isVisible() && show->getWidth() > 100,
+                    "the Looks window has " + label + " for the selected look (a factory look)");
         }
 
         // The first time Lyric Video Maker opens (an empty project), the
@@ -333,7 +401,7 @@ int main()
                 LyricVSTAudioProcessorEditor editor(first);
                 editor.setSize(1280, 820);
                 require(editor.runFirstLaunchDemoIfDue(), "the first launch starts the Newcomer Demo");
-                require(first.getLyricManager().getNumEvents() == (int)TemplateManager::newcomerDemoLyrics().size()
+                require(first.getLyricManager().getNumEvents() == (int)LookLibrary::newcomerDemoLyrics().size()
                             && first.getBlendBank()->slots.size() == 3
                             && LyricVSTAudioProcessorEditor::firstLaunchMarker().existsAsFile(),
                         "the first-launch demo loads its looks and lines, and is remembered");
@@ -362,7 +430,7 @@ int main()
             {
                 int count = 0;
                 for (const auto& file : outside.findChildFiles(juce::File::findFiles, true))
-                    if (!file.isAChildOf(presetFolder) && !file.isAChildOf(safeLibrary.getChildFile("Templates"))) ++count;
+                    if (!file.isAChildOf(presetFolder)) ++count;
                 return count;
             };
             {
@@ -383,6 +451,14 @@ int main()
                             && safePresets.savePreset(PresetBlend::toPreset(LookParams {}, " .. ")).isEmpty(),
                         "a name with nothing in it saves nothing");
                 require(filesOutside() == 0, "no look name writes a file outside the Presets folder");
+                // An imported look file says a name that is a path: it stays in the folder.
+                const auto escaping = outside.getChildFile("escaping.xml");
+                require(PresetManager::toXml(PresetBlend::toPreset(LookParams {}, "../../../escaped"))->writeTo(escaping),
+                        "the escaping look file is written");
+                const auto message = LookLibrary::importLookFiles({ escaping }, safePresets);
+                require(presetFolder.getChildFile("escaped.xml").existsAsFile() && !outside.getChildFile("escaped.xml").exists(),
+                        "an imported look named like a path is stored in the Presets folder: " + message);
+                escaping.deleteFile();
             }
             // A look file whose name says it is somewhere else (a file from
             // someone else, copied into the folder): deleting the look
@@ -409,58 +485,6 @@ int main()
                             && presetFolder.getChildFile("escape copy.xml").existsAsFile(),
                         "deleting one of two looks with the same name leaves the other's file");
             }
-
-            // A bank is shared: it says nothing about this computer's folders.
-            PresetManager safePresets;
-            TemplateManager safeTemplates(safePresets);
-            const auto bankText = [](const juce::File& file)
-            {
-                juce::FileInputStream in(file);
-                in.setPosition(16);
-                juce::GZIPDecompressorInputStream decompressed(&in, false);
-                return decompressed.readEntireStreamAsString();
-            };
-            const auto writeBank = [](const juce::File& file, const void* data, size_t size)
-            {
-                file.deleteFile();
-                juce::FileOutputStream out(file);
-                out.write("LYRICVSTBANK", 12);
-                out.writeInt(2);
-                juce::GZIPCompressorOutputStream compressed(out, 9);
-                compressed.write(data, size);
-                compressed.flush();
-            };
-            {
-                LyricVSTAudioProcessor fontProject;
-                fontProject.setCustomFontPath("/Users/somebody/Fonts/Private Font.ttf");
-                require(safeTemplates.saveTemplate(fontProject, "With a font"), "the template with a font is saved");
-            }
-            const auto sharedBank = outside.getChildFile("shared.lyricbank");
-            require(safeTemplates.exportBank(sharedBank), "the bank is exported");
-            const auto shared = bankText(sharedBank);
-            require(shared.contains("With a font") && !shared.contains("somebody") && !shared.contains("custom_font_path"),
-                    "an exported bank carries no font path of this computer");
-            // A bank made elsewhere (or by an older version) that names a font
-            // file: the imported template opens no file of its choosing.
-            const auto withPath = shared.replace("name=\"With a font\"",
-                                                 "name=\"With a path\" custom_font_path=\"/etc/hosts\"");
-            require(withPath != shared, "the test bank names a file");
-            const auto pathBank = outside.getChildFile("path.lyricbank");
-            writeBank(pathBank, withPath.toRawUTF8(), withPath.getNumBytesAsUTF8());
-            require(safeTemplates.importBank(pathBank).startsWith("Imported"), "the bank with a path is imported");
-            const auto imported = safeTemplates.findTemplate("With a path");
-            require(imported.isValid() && !imported.hasProperty("custom_font_path"),
-                    "an imported template names no font file");
-
-            // A few kilobytes that unpack to more than any bank holds.
-            const auto bombBank = outside.getChildFile("bomb.lyricbank");
-            {
-                const juce::MemoryBlock zeros((size_t)80 * 1024 * 1024, true);
-                writeBank(bombBank, zeros.getData(), zeros.getSize());
-            }
-            require(bombBank.getSize() < 1024 * 1024, "the oversized bank is small on disk");
-            require(safeTemplates.importBank(bombBank).contains("too large"), "an oversized bank is refused, not unpacked whole");
-
             PresetManager::setLibraryDirectoryForTesting(scratch);
             outside.deleteRecursively();
         }
@@ -499,7 +523,7 @@ int main()
 
         scratch.deleteRecursively();
         otherLibrary.deleteRecursively();
-        std::cout << "Templates, preset references, preset banks, the newcomer demo and tour passed\n";
+        std::cout << "Look library: factory looks, look files, preset banks, the newcomer demo and tour passed\n";
         return 0;
     }
     catch (const std::exception& error)

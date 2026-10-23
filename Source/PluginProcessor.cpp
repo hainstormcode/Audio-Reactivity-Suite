@@ -272,7 +272,7 @@ void LyricVSTAudioProcessor::removeSnapshots(std::vector<int> indices)
     if (entered) loadLayer(look);
 }
 
-void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend)
+void LyricVSTAudioProcessor::applySnapshotBank(PresetBlendBank bank, float blend)
 {
     applyPendingContentEdit();
     if (bank.slots.empty()) return;
@@ -282,7 +282,7 @@ void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend
     loadLayer(look);
     if (auto* parameter = parameters.getParameter("preset_blend"))
     {
-        // A template from someone else can say anything ("nan": clamping
+        // A project from someone else can say anything ("nan": clamping
         // keeps a NaN, which then reached the host).
         const float value = std::isfinite(blend) ? juce::jlimit(0.0f, 1.0f, blend) : 0.0f;
         if (parameter->getValue() != value)
@@ -292,7 +292,7 @@ void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend
             parameter->endChangeGesture();
         }
     }
-    // The template's own entered snapshot stays entered until Blend moves.
+    // The imported entered snapshot stays entered until Blend moves.
     blendAtEnter = rawBlend->load();
 }
 

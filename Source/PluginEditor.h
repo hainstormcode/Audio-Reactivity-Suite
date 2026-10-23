@@ -12,7 +12,7 @@
 #include "QuickMacros.h"
 #include "MonitorVolume.h"
 #include "HoverHelp.h"
-#include "TemplateManager.h"
+#include "LookLibrary.h"
 #include "NewcomerTour.h"
 #include "PresetBlendBar.h"
 #include "LookAdvice.h"
@@ -89,6 +89,10 @@ public:
     // Project > Newcomer Demo: three example looks, demo lines in an empty
     // script, then the guided tour and the quick start.
     void startNewcomerDemo();
+    // Project > Import snapshots: another project's snapshots and settings
+    // replace this one's (not its script, Blend lane or song). Also a project
+    // dropped on the plug-in.
+    void importProjectSnapshots(const juce::File& project);
     // The first time Lyric Video Maker is opened on a computer (the app, or
     // the plug-in in a host), on an empty project, the Newcomer Demo starts
     // by itself, once: a file in the user's library remembers it. Called a
@@ -164,8 +168,7 @@ private:
     void showCombinationTips();
     // Replaces the edited look (one host edit per control) and names the step.
     void applyLook(const LookParams& look, const juce::String& label, const juce::String& snapshotName = {});
-    // Project: templates (all snapshots), preset banks, the demo and tour.
-    TemplateManager templates { presetManager };
+    // Project: another project's snapshots, look files and banks, the demo and tour.
     juce::TextButton projectButton { "Project" };
     // Control search, beside Project and Looks: results show on the look stack.
     ClickToFocusEditor controlSearch;
@@ -174,10 +177,14 @@ private:
     std::unique_ptr<NewcomerTour> tour;
     std::unique_ptr<juce::FileChooser> bankChooser;
     void showProjectMenu();
-    void promptSaveTemplate();
-    // A saved app project as a template: its looks, and in the app its song and playhead.
-    void loadProjectAsTemplate(const juce::File& project);
-    void chooseProjectAsTemplate();
+    // Another project's snapshots and settings (AppProject::readSnapshots):
+    // not its script, Blend lane or song.
+    void chooseProjectToImport();
+    // In a DAW: the plug-in's state as a project file (no song), for the app
+    // to open or another project to import.
+    void chooseProjectFileToSave();
+    void chooseLookFilesToImport();
+    juce::File lastImportFolder; // Where projects were last imported from or saved.
     void exportPresetBank();
     void importPresetBank();
     void startTour();

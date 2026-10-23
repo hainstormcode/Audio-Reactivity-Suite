@@ -1,5 +1,6 @@
 // Damaged and hostile projects: a full project (the demo's snapshots, a timed
-// script, a Blend lane, a song) saved, then loaded again with random damage
+// script, a Blend lane, a song) saved, then loaded (and its snapshots
+// imported into another project, as a DAW's plug-in does) with random damage
 // to its plug-in state and session: numbers that are not numbers or are
 // absurd, parts removed, repeated or renamed, junk text, paths to anything,
 // and flipped or cut bytes. Each must load (or be refused) without a crash,
@@ -16,7 +17,7 @@
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
 #include "../Source/FrameRenderer.h"
-#include "../Source/TemplateManager.h"
+#include "../Source/LookLibrary.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -201,12 +202,11 @@ int main(int argc, char* argv[])
             else
             {
                 PresetManager presets;
-                TemplateManager templates(presets);
-                templates.loadTemplate(*processor, TemplateManager::newcomerDemoName);
+                LookLibrary::loadNewcomerDemo(*processor, presets);
                 auto& manager = processor->getLyricManager();
                 {
                     LyricManager::ScopedEdit edit(manager);
-                    for (const auto& line : TemplateManager::newcomerDemoLyrics()) manager.addEvent(manager.getNumEvents() - 1, line);
+                    for (const auto& line : LookLibrary::newcomerDemoLyrics()) manager.addEvent(manager.getNumEvents() - 1, line);
                 }
                 std::vector<double> starts;
                 for (int i = 0; i < manager.getNumEvents(); ++i) starts.push_back(0.4 * i);
@@ -281,6 +281,26 @@ int main(int argc, char* argv[])
             if (juce::SystemStats::getEnvironmentVariable("PROJECT_FUZZ_KEEP", "-2").getIntValue() == iteration)
                 damaged.copyFileTo(juce::File::getCurrentWorkingDirectory().getChildFile("kept-" + juce::String(iteration) + AppProject::fileExtension()));
             if (verbose) std::cout << "#" << iteration << ": " << what.joinIntoString("; ") << std::endl;
+
+            // Its snapshots imported into another project, in a DAW (no app):
+            // what a plug-in does with a project someone sent.
+            {
+                juce::String error;
+                if (const auto snapshots = AppProject::readSnapshots(damaged, error); snapshots.isValid())
+                {
+                    LyricVSTAudioProcessor plugin;
+                    plugin.prepareToPlay(48000.0, 512);
+                    AppProject::importSnapshots(plugin, snapshots);
+                    for (auto* parameter : plugin.getParameters())
+                        require(std::isfinite(parameter->getValue()), "an imported parameter " + parameter->getName(40) + " is a number (#"
+                                                                          + juce::String(iteration) + ": " + what.joinIntoString("; ") + ")");
+                    renderFrames(plugin, random);
+                    juce::MemoryBlock saved;
+                    plugin.getStateInformation(saved);
+                    LyricVSTAudioProcessor reloaded;
+                    reloaded.setStateInformation(saved.getData(), (int)saved.getSize());
+                }
+            }
 
             auto processor = LyricVSTAudioProcessor::createForApp();
             processor->prepareToPlay(48000.0, 512);

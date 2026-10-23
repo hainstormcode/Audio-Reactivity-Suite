@@ -627,99 +627,114 @@ int main()
             }
         }
 
-        // Templates made in the app keep the song, its tempo and the playhead;
-        // a saved project loads as a template too (looks, song, playhead; not its script).
+        // Another project's snapshots and settings, imported (Project > Import
+        // snapshots): every snapshot, the entered one with its edits, Blend,
+        // the custom font, the frame, safe areas and preview quality; not its
+        // script, Blend lane, song or playhead. Also in a DAW.
         {
-            PresetManager presets;
-            TemplateManager templates(presets);
             engine->setTempo(96.0);
             engine->setPlayPosition(1.25);
             processor->setLayerValue("glow", 0.61f); // As the look stack edits it.
-            require(templates.saveTemplate(*processor, "With song"), "a template saves in the app");
-            const auto session = templates.findTemplate("With song").getChildWithName("Session");
-            require(session.getProperty("audio").toString() == song2.getFullPathName()
-                        && std::abs((double)session.getProperty("position") - 1.25) < 1.0e-6
-                        && std::abs((double)session.getProperty("tempo") - 96.0) < 1.0e-9,
-                    "the template keeps the song, its tempo and the playhead");
-            {
-                auto other = std::make_unique<LyricVSTAudioProcessor>();
-                AppEngine otherEngine(*other);
-                const auto message = templates.loadTemplate(*other, "With song");
-                require(otherEngine.getAudioFile() == song2 && std::abs(otherEngine.getPlayPosition() - 1.25) < 1.0e-6
-                            && std::abs(otherEngine.getTempo() - 96.0) < 1.0e-9 && message.contains("with its song"),
-                        "loading it in the app brings the song back, at the playhead: " + message);
-                require(std::abs(other->getLayerValue("glow") - 0.61f) < 1.0e-4, "with the template's look");
-            }
-            {
-                // In a DAW the look loads and the DAW keeps its own song.
-                auto plugin = std::make_unique<LyricVSTAudioProcessor>();
-                const auto message = templates.loadTemplate(*plugin, "With song");
-                require(plugin->getAppHost() == nullptr && !message.contains("with its song")
-                            && std::abs(plugin->getLayerValue("glow") - 0.61f) < 1.0e-4,
-                        "in a DAW the template's look loads: " + message);
-                require(!templates.capture(*plugin, "No song").getChildWithName("Session").isValid(),
-                        "templates made in a DAW have no song");
-            }
-
-            // The project saved when the app closes loads as a template.
-            engine->setPlayPosition(0.75);
+            auto& state = processor->getAPVTS().state;
+            state.setProperty("frame_format", 1, nullptr);
+            state.setProperty("safe_areas", true, nullptr);
+            processor->getAPVTS().getParameter("render_scale")->setValueNotifyingHost(
+                processor->getAPVTS().getParameter("render_scale")->convertTo0to1(0.8f));
+            processor->getAPVTS().getParameter("preset_blend")->setValueNotifyingHost(0.25f);
+            const auto fontFile = scratch.getChildFile("Project Font.ttf");
+            require(fontFile.replaceWithData("not really a font", 17), "a font file is written");
+            processor->setCustomFontPath(fontFile.getFullPathName());
+            processor->getLyricManager().setBlendLane({ { 0.0, 0.0 }, { 1.0, 1.0 } });
+            const int snapshots = (int)processor->getBlendBank()->slots.size();
             const auto project = songFolder.getChildFile("Saved on quit" + AppProject::fileExtension());
             require(AppProject::save(project, *processor, *engine).wasOk(), "the project saves");
-            processor->setLayerValue("glow", 0.2f);
             juce::String error;
-            const auto asTemplate = AppProject::readAsTemplate(project, error);
-            require(asTemplate.isValid() && asTemplate.getProperty("name").toString() == "Saved on quit",
-                    "a saved project reads as a template: " + error);
+            const auto read = AppProject::readSnapshots(project, error);
+            require(read.isValid() && read.getProperty("name").toString() == "Saved on quit", "a saved project's snapshots read: " + error);
+
+            const auto checkImported = [&](LyricVSTAudioProcessor& into, const juce::String& message, const juce::String& where)
             {
+                require(message == "Imported " + juce::String(snapshots) + " snapshots from \"Saved on quit\"",
+                        where + ": the import says what it did: " + message);
+                require((int)into.getBlendBank()->slots.size() == snapshots && std::abs(into.getLayerValue("glow") - 0.61f) < 1.0e-4,
+                        where + ": every snapshot comes, the entered one with its edits");
+                require(std::abs(into.getAPVTS().getParameter("preset_blend")->getValue() - 0.25f) < 1.0e-4, where + ": with Blend");
+                require(into.getAPVTS().state.getProperty("custom_font_path").toString() == fontFile.getFullPathName(),
+                        where + ": with the custom font");
+                require((int)into.getAPVTS().state.getProperty("frame_format") == 1 && (bool)into.getAPVTS().state.getProperty("safe_areas")
+                            && std::abs(into.getAPVTS().getParameter("render_scale")->convertFrom0to1(
+                                   into.getAPVTS().getParameter("render_scale")->getValue()) - 0.8f) < 1.0e-3,
+                        where + ": with the frame, safe areas and preview quality");
+                require(into.getLyricManager().getNumEvents() == 1 && into.getLyricManager().getEvents()[0].text == "Mine stays"
+                            && into.getLyricManager().getBlendLane().empty(),
+                        where + ": not the project's script or Blend lane");
+            };
+            {
+                // In the app: the song and playhead stay this project's.
+                auto other = std::make_unique<LyricVSTAudioProcessor>();
+                AppEngine otherEngine(*other);
+                other->getLyricManager().addEvent(-1, "Mine stays");
+                const float revision = other->getAPVTS().getParameter("content_revision")->getValue();
+                checkImported(*other, AppProject::importSnapshots(*other, read), "in the app");
+                require(!otherEngine.hasAudio() && otherEngine.getTempo() == 0.0, "in the app: not the project's song or tempo");
+                require(other->getAPVTS().getParameter("content_revision")->getValue() != revision, "the import is undoable");
+            }
+            {
+                // In a DAW, through the editor: Project > Import snapshots, and a dropped project.
+                auto plugin = std::make_unique<LyricVSTAudioProcessor>();
+                plugin->getLyricManager().addEvent(-1, "Mine stays");
+                LyricVSTAudioProcessorEditor pluginEditor(*plugin);
+                pluginEditor.setSize(1280, 820);
+                require(plugin->getAppHost() == nullptr && pluginEditor.isInterestedInFileDrag({ project.getFullPathName() }),
+                        "a DAW's plug-in takes a dropped project");
+                pluginEditor.filesDropped({ project.getFullPathName() }, 10, 10);
+                require((int)plugin->getBlendBank()->slots.size() == snapshots && std::abs(plugin->getLayerValue("glow") - 0.61f) < 1.0e-4,
+                        "a project dropped on a DAW's plug-in brings its snapshots");
+                checkImported(*plugin, AppProject::importSnapshots(*plugin, read), "in a DAW");
+
+                // Saved there as a project file: no song, and the app opens it.
+                const auto fromDaw = songFolder.getChildFile("From the DAW" + AppProject::fileExtension());
+                require(AppProject::save(fromDaw, *plugin).wasOk(), "a DAW's plug-in saves a project file");
+                require(!juce::XmlDocument::parse(fromDaw)->getChildByName("Session"), "a project saved in a DAW has no song");
+                auto opened = std::make_unique<LyricVSTAudioProcessor>();
+                AppEngine openedEngine(*opened);
+                juce::File missing;
+                require(AppProject::load(fromDaw, *opened, openedEngine, missing).wasOk() && missing == juce::File()
+                            && !openedEngine.hasAudio() && opened->getLyricManager().getNumEvents() == 1
+                            && (int)opened->getBlendBank()->slots.size() == snapshots,
+                        "the app opens a project saved in a DAW: its script and snapshots, no song");
+            }
+            {
+                // A project from someone else can say anything: a Blend that
+                // is not a number imports as 0, not NaN.
+                auto broken = read.createCopy();
+                broken.setProperty("blend", "nan", nullptr);
+                broken.setProperty("render_scale", "inf", nullptr);
                 auto fresh = std::make_unique<LyricVSTAudioProcessor>();
-                AppEngine freshEngine(*fresh);
-                const auto message = TemplateManager(presets).applyTemplate(*fresh, asTemplate);
-                require(std::abs(fresh->getLayerValue("glow") - 0.61f) < 1.0e-4,
-                        "the project's look loads as a template: " + message);
-                require(freshEngine.getAudioFile() == song2 && std::abs(freshEngine.getPlayPosition() - 0.75) < 1.0e-6
-                            && std::abs(freshEngine.getTempo() - 96.0) < 1.0e-9,
-                        "with the project's song, tempo and playhead");
-                require(fresh->getLyricManager().getNumEvents() == 0, "but not its script");
+                AppProject::importSnapshots(*fresh, broken);
+                for (auto* parameter : fresh->getParameters())
+                    require(std::isfinite(parameter->getValue()), "an imported parameter is a number: " + parameter->getName(40));
+                require(fresh->getAPVTS().getParameter("preset_blend")->getValue() == 0.0f, "an imported Blend that is not a number is 0");
             }
             {
-                // A song that has gone is reported; the look still loads.
-                const auto gone = writeSong(songFolder.getChildFile("Gone.wav"), 1.0);
-                require(engine->loadAudioFile(gone), "another song loads");
-                const auto goneProject = songFolder.getChildFile("Gone" + AppProject::fileExtension());
-                require(AppProject::save(goneProject, *processor, *engine).wasOk(), "a project with that song saves");
-                require(engine->loadAudioFile(song2), "the song loads again");
-                require(gone.deleteFile(), "the song goes");
+                // A custom font that is not on this computer is said; the snapshots still come.
+                require(fontFile.deleteFile(), "the font goes");
                 auto fresh = std::make_unique<LyricVSTAudioProcessor>();
-                AppEngine freshEngine(*fresh);
-                const auto message = templates.applyTemplate(*fresh, AppProject::readAsTemplate(goneProject, error));
-                require(message.contains("not found") && !freshEngine.hasAudio()
-                            && std::abs(fresh->getLayerValue("glow") - 0.2f) < 1.0e-4,
-                        "a missing song is reported and the look still loads: " + message);
+                const auto message = AppProject::importSnapshots(*fresh, read);
+                require(message.contains("custom font was not found (Project Font.ttf)") && (int)fresh->getBlendBank()->slots.size() == snapshots
+                            && fresh->getAPVTS().state.getProperty("custom_font_path").toString().isEmpty(),
+                        "a missing custom font is said, and the snapshots still come: " + message);
             }
-            // A shared preset bank carries the looks, not this computer's song path.
-            {
-                const auto bankFile = scratch.getChildFile("shared.lyricbank");
-                require(templates.exportBank(bankFile), "the bank exports");
-                const auto savedTemplate = templates.findTemplate("With song");
-                require(savedTemplate.getChildWithName("Session").isValid(), "your own template keeps its song");
-                const auto otherLibrary = scratch.getChildFile("other-library");
-                PresetManager::setLibraryDirectoryForTesting(otherLibrary);
-                PresetManager otherPresets;
-                TemplateManager otherTemplates(otherPresets);
-                require(otherTemplates.importBank(bankFile).contains("1 template"), "the bank imports");
-                const auto imported = otherTemplates.findTemplate("With song");
-                require(imported.isValid() && !imported.getChildWithName("Session").isValid()
-                            && !otherLibrary.getChildFile("Templates").getChildFile("With song.lyrictemplate")
-                                    .loadFileAsString().contains(scratch.getFullPathName()),
-                        "an imported template has no song and no path of the exporter");
-                PresetManager::setLibraryDirectoryForTesting(scratch.getChildFile("library"));
-            }
-            // The app lists its recent projects under Project > Load template.
+            processor->getLyricManager().setBlendLane({});
+            processor->setCustomFontPath({});
+            state.setProperty("frame_format", 0, nullptr);
+            state.setProperty("safe_areas", false, nullptr);
+            // The app offers its recent projects to open and to import from.
             engine->recentProjects = [project] { return juce::Array<juce::File> { project }; };
-            require(engine->getRecentProjects().contains(project), "the app's recent projects are offered as templates");
+            require(engine->getRecentProjects().contains(project), "the app's recent projects are offered");
             const auto notAProject = scratch.getChildFile("junk" + AppProject::fileExtension());
             notAProject.replaceWithText("junk");
-            require(!AppProject::readAsTemplate(notAProject, error).isValid() && error.isNotEmpty(),
+            require(!AppProject::readSnapshots(notAProject, error).isValid() && error.isNotEmpty(),
                     "anything but a project is refused, with a reason");
         }
 
@@ -864,7 +879,7 @@ int main()
             LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(0);
         }
         scratch.deleteRecursively();
-        std::cout << Edition::productName << " app: audio track, playback, export (CPU and GPU), projects, templates, undo and editor passed\n";
+        std::cout << Edition::productName << " app: audio track, playback, export (CPU and GPU), projects, snapshot imports, undo and editor passed\n";
         return 0;
     }
     catch (const std::exception& error)

@@ -37,7 +37,7 @@ public:
         }
     }
 
-    // A short confirmation (e.g. "Loaded template") shown for a few seconds.
+    // A short confirmation (e.g. "Imported 3 snapshots") shown for a few seconds.
     void showNotice(juce::String text)
     {
         noticeText = std::move(text);

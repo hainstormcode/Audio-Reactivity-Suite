@@ -143,8 +143,8 @@ public:
     void removeSnapshot(int index);
     void removeSnapshots(std::vector<int> indices); // One undo step; the last snapshot stays.
     // Replaces every snapshot (undoable), loads the entered one into the look
-    // layer and moves Blend. Used by templates.
-    void applyTemplateBank(PresetBlendBank bank, float blend);
+    // layer and moves Blend. Used by project imports and the Newcomer Demo.
+    void applySnapshotBank(PresetBlendBank bank, float blend);
     const LookParams& getDefaultLook() const { return defaultLook; }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

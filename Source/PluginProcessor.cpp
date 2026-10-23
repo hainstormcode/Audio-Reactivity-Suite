@@ -282,7 +282,9 @@ void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend
     loadLayer(look);
     if (auto* parameter = parameters.getParameter("preset_blend"))
     {
-        const float value = juce::jlimit(0.0f, 1.0f, blend);
+        // A template from someone else can say anything ("nan": clamping
+        // keeps a NaN, which then reached the host).
+        const float value = std::isfinite(blend) ? juce::jlimit(0.0f, 1.0f, blend) : 0.0f;
         if (parameter->getValue() != value)
         {
             parameter->beginChangeGesture();

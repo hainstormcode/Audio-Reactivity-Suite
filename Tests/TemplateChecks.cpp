@@ -84,6 +84,17 @@ int main()
         require(!edited.hasProperty("preset") && edited.hasProperty("glow"), "an edited snapshot is stored in full");
         require(captured.getChildWithName("PresetBlend").getChild(0).hasProperty("preset"), "other snapshots stay references");
 
+        // A template's Blend that is not a number (a template from someone
+        // else) is 0, not NaN.
+        {
+            auto broken = templates.capture(processor, "Broken");
+            broken.setProperty("blend", "nan", nullptr);
+            LyricVSTAudioProcessor fresh;
+            templates.applyTemplate(fresh, broken);
+            const float blend = fresh.getAPVTS().getParameter("preset_blend")->getValue();
+            require(blend == 0.0f, "a template's Blend that is not a number loads as 0 (" + juce::String(blend) + ")");
+        }
+
         // Save and load in another instance.
         require(templates.saveTemplate(processor, "My set"), "saving a template");
         LyricVSTAudioProcessor other;

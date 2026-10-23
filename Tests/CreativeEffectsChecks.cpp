@@ -1153,14 +1153,25 @@ void checkHostileInput()
     add("Drop", { { "time", "inf" }, { "kind", 1 } });
     add("BlendKey", { { "time", "nan" }, { "blend", "nan" } });
     add("BlendKey", { { "time", 4.0 }, { "blend", 7.0 } });
+    // Times beyond any song: brought within one (the timeline draws at them).
+    add("LyricEvent", { { "text", "far" }, { "startTime", 1.0e308 }, { "duration", -1.0e9 } });
+    add("LyricEvent", { { "text", "before" }, { "startTime", -1.0e9 } });
+    add("BlendKey", { { "time", -1.0e9 }, { "blend", 0.5 } });
+    add("Drop", { { "time", 1.0e300 }, { "kind", 0 } });
     script.state = state;
     script.syncFromState();
     const auto& events = script.getEvents();
-    require(events.size() == 3 && events[0].startTime == -1.0 && events[0].duration == 0.0
+    require(events.size() == 5 && events[0].startTime == -1.0 && events[0].duration == 0.0
                 && events[1].startTime == -1.0 && events[2].startTime == 2.5,
             "script times that are not numbers are untimed lines");
-    require(script.getDrops().size() == 1 && std::isfinite(script.getDrops()[0].time), "a drop's time is a number");
-    require(script.getBlendLane().size() == 2 && script.getBlendLane()[0].blend == 0.0f
+    require(events[3].startTime == 1.0e6 && events[3].duration == 0.0 && events[4].startTime == -1.0,
+            "a line's time beyond any song is brought within one; a negative one is untimed");
+    for (const auto& key : script.getBlendLane())
+        require(key.time >= 0.0 && key.time <= 1.0e6, ("a Blend key's time is within a song (" + juce::String(key.time) + ")").toStdString());
+    for (const auto& drop : script.getDrops())
+        require(drop.time >= 0.0 && drop.time <= 1.0e6, ("a drop's time is within a song (" + juce::String(drop.time) + ")").toStdString());
+    require(script.getDrops().size() == 2 && std::isfinite(script.getDrops()[0].time), "a drop's time is a number");
+    require(script.getBlendLane().size() == 3 && script.getBlendLane()[0].blend == 0.0f
                 && std::isfinite(script.getBlendLane()[0].time) && script.getBlendLane()[1].blend == 1.0f,
             "Blend keys are Blend positions at times that are numbers");
 }

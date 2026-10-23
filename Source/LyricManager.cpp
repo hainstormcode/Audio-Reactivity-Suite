@@ -276,31 +276,36 @@ void LyricManager::syncFromState()
     drops.clear();
     blendLane.clear();
     // The state comes from a saved project, which may be damaged or made by
-    // hand: a time that is not a number ("nan", "inf") is no time.
+    // hand: a time that is not a number ("nan", "inf") is no time, and one
+    // beyond any song (-1e9, 1e308) is brought within one: the timeline
+    // draws at it, and at such a place its drawing overflowed.
     const auto number = [](const juce::var& value, double fallback)
     {
         const double read = value.isVoid() ? fallback : (double)value;
         return std::isfinite(read) ? read : fallback;
     };
+    constexpr double longest = 1.0e6; // Seconds (eleven days).
+    const auto time = [&](const juce::var& value) { return juce::jlimit(0.0, longest, number(value, 0.0)); };
     for (int i = 0; i < state.getNumChildren(); ++i)
     {
         auto child = state.getChild(i);
         if (child.hasType("Drop"))
         {
-            drops.push_back({ number(child.getProperty("time"), 0.0), (int)child.getProperty("kind", 0) });
+            drops.push_back({ time(child.getProperty("time")), (int)child.getProperty("kind", 0) });
             continue;
         }
         if (child.hasType("BlendKey"))
         {
-            blendLane.push_back({ number(child.getProperty("time"), 0.0),
+            blendLane.push_back({ time(child.getProperty("time")),
                                   juce::jlimit(0.0f, 1.0f, (float)number(child.getProperty("blend"), 0.0)) });
             continue;
         }
         if (!child.hasType(EventId)) continue;
         LyricEvent ev;
         ev.text = child.getProperty("text");
-        ev.startTime = number(child.getProperty("startTime"), -1.0); // (Untimed.)
-        ev.duration = number(child.getProperty("duration"), 0.0);
+        const double start = number(child.getProperty("startTime"), -1.0);
+        ev.startTime = start < 0.0 ? -1.0 : juce::jmin(start, longest); // (Negative: untimed.)
+        ev.duration = time(child.getProperty("duration"));
         ev.index = (int)events.size();
         ev.section = child.getProperty("section").toString();
         ev.marks = child.getProperty("marks").toString();

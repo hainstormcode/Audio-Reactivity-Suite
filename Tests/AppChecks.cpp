@@ -10,10 +10,14 @@
 #include "../Source/AboutNotices.h"
 #include "../Source/PresetBlendBar.h"
 #include "../Source/SongDecoder.h"
+#include <atomic>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <string>
+#include <thread>
 
 #include "VideoProbe.h"
 
@@ -54,6 +58,32 @@ juce::File writeSong(const juce::File& file, double seconds, double sampleRate =
     writer->writeFromAudioSampleBuffer(audio, 0, length);
     return file;
 }
+
+// An output device for the checks that opens nothing: a thread of the
+// checks' own calls the engine back, as Core Audio's does.
+struct StandInDevice final : juce::AudioIODevice
+{
+    StandInDevice() : juce::AudioIODevice("Stand-in output", "Checks") {}
+    juce::StringArray getOutputChannelNames() override { return { "Left", "Right" }; }
+    juce::StringArray getInputChannelNames() override { return {}; }
+    juce::Array<double> getAvailableSampleRates() override { return { 48000.0 }; }
+    juce::Array<int> getAvailableBufferSizes() override { return { 512 }; }
+    int getDefaultBufferSize() override { return 512; }
+    juce::String open(const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
+    void close() override {}
+    bool isOpen() override { return true; }
+    void start(juce::AudioIODeviceCallback*) override {}
+    void stop() override {}
+    bool isPlaying() override { return true; }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return 512; }
+    double getCurrentSampleRate() override { return 48000.0; }
+    int getCurrentBitDepth() override { return 32; }
+    juce::BigInteger getActiveOutputChannels() const override { return 3; } // Left and right.
+    juce::BigInteger getActiveInputChannels() const override { return {}; }
+    int getOutputLatencyInSamples() override { return 0; }
+    int getInputLatencyInSamples() override { return 0; }
+};
 
 // Renders and waits for the export to finish.
 VideoExporter::ExportProgress exportSong(LyricVSTAudioProcessor& processor, AppEngine& engine, const juce::File& output,
@@ -175,6 +205,73 @@ int main()
         require(position.hasValue() && position->getIsPlaying() && *position->getTimeInSeconds() > 0.4
                     && *position->getTimeInSeconds() < 0.8, "the plug-in's play head follows the song (at "
                     + juce::String(position.hasValue() ? position->getTimeInSeconds().orFallback(-1.0) : -1.0, 3) + " s)");
+        {
+            // With no audio device running (as here: the checks render the
+            // blocks themselves, on the thread that pauses) a pause is at
+            // once, and the song stops where it is. JUCE's transport waited a
+            // second for a device to play its last block, faded out, and
+            // tens of seconds when macOS throttled the wait.
+            const double started = juce::Time::getMillisecondCounterHiRes();
+            engine->setPlaying(false);
+            const double took = juce::Time::getMillisecondCounterHiRes() - started;
+            const double paused = engine->getPlayPosition();
+            require(!engine->isPlaying() && took < 500.0, "without an audio device a pause is at once (" + juce::String(took, 1) + " ms)");
+            engine->renderBlock(outputs, 2, 512);
+            const auto afterPause = juce::FloatVectorOperations::findMinAndMax(left.data(), 512);
+            engine->setPlaying(true);
+            engine->renderBlock(outputs, 2, 512);
+            require(afterPause.getStart() == 0.0f && afterPause.getEnd() == 0.0f && std::abs(engine->getPlayPosition() - paused) < 1.0e-9,
+                    "and the song stops where it is: no last block plays after the pause");
+        }
+        {
+            // With an audio device running, a pause waits for its next block,
+            // the song's last, faded out (no click), and the play head is
+            // where that block ended.
+            StandInDevice device;
+            engine->audioDeviceAboutToStart(&device);
+            std::mutex heardLock;
+            std::string heard; // A letter a block: 'p'layed, 'f'aded out, 's'ilent.
+            std::atomic<bool> deviceOn { true };
+            std::thread deviceThread([&]
+            {
+                std::vector<float> l(512), r(512);
+                float* outs[] = { l.data(), r.data() };
+                while (deviceOn.load())
+                {
+                    engine->audioDeviceIOCallbackWithContext(nullptr, 0, outs, 2, 512, {});
+                    const auto head = juce::FloatVectorOperations::findMinAndMax(l.data(), 256);
+                    const auto tail = juce::FloatVectorOperations::findMinAndMax(l.data() + 256, 256);
+                    {
+                        const std::scoped_lock lock(heardLock);
+                        heard += tail.getStart() != 0.0f || tail.getEnd() != 0.0f ? 'p'
+                               : head.getStart() != 0.0f || head.getEnd() != 0.0f ? 'f'
+                                                                                    : 's';
+                    }
+                    juce::Thread::sleep(10); // About a block's time.
+                }
+            });
+            const auto blocksHeard = [&] { const std::scoped_lock lock(heardLock); return heard.size(); };
+            const auto waitForBlocks = [&](size_t count) { while (blocksHeard() < count) juce::Thread::sleep(1); };
+            waitForBlocks(2); // The device is calling back.
+            engine->setPlaying(true);
+            waitForBlocks(blocksHeard() + 8);
+            const size_t pausedAt = blocksHeard();
+            engine->setPlaying(false);
+            const double paused = engine->getPlayPosition();
+            waitForBlocks(blocksHeard() + 3);
+            deviceOn.store(false);
+            deviceThread.join();
+            engine->audioDeviceStopped();
+            const auto fromPause = heard.substr(pausedAt);
+            const auto fade = fromPause.find_first_not_of('p');
+            require(fade != std::string::npos && fromPause[fade] == 'f' && fade + 1 < fromPause.size()
+                        && fromPause.find_first_not_of('s', fade + 1) == std::string::npos,
+                    "with an audio device a pause lets it play the last block, faded out (blocks from the pause: " + juce::String(fromPause) + ")");
+            engine->prepare(48000.0, 512); // As before the stand-in device, which released the engine when it stopped.
+            engine->setPlaying(true);
+            engine->renderBlock(outputs, 2, 512);
+            require(std::abs(engine->getPlayPosition() - paused) < 1.0e-9, "and the play head is where that block ended");
+        }
         {
             // The monitor volume sets how loud the speakers play the song and
             // nothing else: the plug-in (the lyrics' audio response, the

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AppHost.h"
+#include "SongTransport.h"
 #include <atomic>
 #include <thread>
 
@@ -108,7 +109,17 @@ private:
     juce::AudioThumbnail thumbnail;
     juce::TimeSliceThread readAheadThread { "Audio read-ahead" };
     std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
-    juce::AudioTransportSource transport;
+    SongTransport transport;
+    // The audio device is calling back: its thread plays the transport. Set
+    // by its blocks and cleared when it starts and stops, so a device that
+    // started without ever calling back (Core Audio can fail to start one it
+    // has opened) is not running. The checks render blocks themselves, on the
+    // thread that pauses: no device runs there.
+    std::atomic<bool> deviceRunning { false };
+    // Stops the transport: with the device running, once it has played the
+    // song's last block, faded out (so a pause does not click); without one,
+    // at once, where it is (nothing would ever play that block).
+    void stopTransport();
     juce::File audioFile;
     // The song decoded to a temporary WAV, for a song JUCE cannot read
     // (SongDecoder: M4A on Windows); empty when the song is read directly.

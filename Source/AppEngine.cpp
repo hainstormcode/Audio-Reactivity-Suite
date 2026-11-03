@@ -87,7 +87,7 @@ bool AppEngine::loadAudioFile(const juce::File& file)
         return false;
     }
 
-    transport.stop();
+    stopTransport();
     const double sampleRate = reader->sampleRate;
     const double length = (double)reader->lengthInSamples / sampleRate;
     auto source = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
@@ -126,7 +126,7 @@ void AppEngine::chooseAudioFile()
 void AppEngine::removeAudio()
 {
     if (exporting.load() || !hasAudio()) return;
-    transport.stop();
+    stopTransport();
     transport.setSource(nullptr);
     readerSource.reset();
     thumbnail.clear();
@@ -156,13 +156,19 @@ bool AppEngine::isPlaying() const
     return !exporting.load() && transport.isPlaying();
 }
 
+void AppEngine::stopTransport()
+{
+    transport.stop(deviceRunning.load());
+}
+
 void AppEngine::setPlaying(bool playing)
 {
     if (exporting.load()) return;
     if (!playing)
     {
-        // (stop() returns once the audio device has stopped the transport.)
-        transport.stop();
+        // (The transport has stopped: with the device running, after its
+        // last block, so this is where that block ended.)
+        stopTransport();
         transportMoving.store(false);
         playheadSeconds.store(transport.getCurrentPosition());
         return;
@@ -223,11 +229,13 @@ juce::Optional<juce::AudioPlayHead::PositionInfo> AppEngine::PlayHead::getPositi
 
 void AppEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
+    deviceRunning.store(false); // Until it calls back.
     prepare(device->getCurrentSampleRate(), device->getCurrentBufferSizeSamples());
 }
 
 void AppEngine::audioDeviceStopped()
 {
+    deviceRunning.store(false);
     release();
 }
 
@@ -264,6 +272,7 @@ void AppEngine::release()
 void AppEngine::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputs, int numOutputs,
                                                  int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
+    deviceRunning.store(true);
     renderBlock(outputs, numOutputs, numSamples);
 }
 
@@ -342,7 +351,7 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         return false;
     }
 
-    transport.stop();
+    stopTransport();
     exporting.store(true); // From here the audio device leaves the plug-in alone.
     {
         const juce::ScopedLock lock(processor.getCallbackLock());

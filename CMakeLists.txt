@@ -132,6 +132,8 @@ set(LYRICVST_SOURCES
     Source/AppHost.h
     Source/AppEngine.cpp
     Source/AppEngine.h
+    Source/SongTransport.cpp
+    Source/SongTransport.h
     Source/SongDecoder.cpp
     Source/SongDecoder.h
     Source/MonitorVolume.h

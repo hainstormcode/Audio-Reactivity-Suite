@@ -36,6 +36,7 @@ file(GLOB TIMINGLAB_SOURCES CONFIGURE_DEPENDS
 if(APPLE)
     # The Mac's video reader (AVFoundation) is Objective-C++.
     file(GLOB TIMINGLAB_MAC_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.mm")
+    set_source_files_properties(${TIMINGLAB_MAC_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     list(APPEND TIMINGLAB_SOURCES ${TIMINGLAB_MAC_SOURCES})
 endif()
 

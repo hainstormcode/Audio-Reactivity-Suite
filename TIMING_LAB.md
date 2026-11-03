@@ -138,8 +138,13 @@ clip's look as it renders, so a beat pulse on glow pulses every clip.
 ## Video files
 
 Decoded with each system's own decoder (no FFmpeg decoder ships with the
-products): AVFoundation on the Mac (`TimingLab/Source/VideoReaderMac.mm`),
-Media Foundation on Windows (`TimingLab/Source/VideoReaderWindows.cpp`).
+products): AVFoundation on the Mac (`TimingLab/Source/VideoDecoderMac.mm`),
+Media Foundation on Windows (`TimingLab/Source/VideoDecoderWindows.cpp`),
+under `VideoReader` (the frame on show at a moment, upright, at a size),
+`MediaService` (facts and thumbnails for the window, on a thread of its own)
+and `CutDetection` (Subdivide Clips > Auto). The Windows decoder has not been
+compiled yet (it was written on the Mac): build it on Windows and run
+`TimingLabChecks`, which makes its test videos with the ffmpeg on the PATH.
 MP4, MOV and M4V with H.264, HEVC or ProRes on the Mac; MP4, MOV, M4V and
 WMV with H.264 or HEVC on Windows (HEVC needs Microsoft's extension). Rotated
 phone videos are turned upright. A clip's own sound is not used: the song is

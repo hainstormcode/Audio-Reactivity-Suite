@@ -128,7 +128,7 @@ public:
         g.setFont(LyricTheme::ui(12.5f, true));
         g.drawText(juce::String(info.name) + (bypassed ? "  (bypassed)" : solo ? "  (solo)" : ""),
                    content.removeFromTop(content.getHeight() * 0.52f), juce::Justification::bottomLeft, true);
-        g.setColour(badge.isNotEmpty() ? LyricTheme::info : LyricTheme::subtle);
+        g.setColour(badge.isNotEmpty() ? LyricTheme::accent : LyricTheme::subtle);
         g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
         g.drawText(badge.isNotEmpty() ? badge : juce::String(info.blurb), content, juce::Justification::topLeft, true);
     }
@@ -212,7 +212,7 @@ public:
         g.setColour(LyricTheme::text);
         g.setFont(LyricTheme::ui(12.0f, true));
         g.drawText(name, content.removeFromLeft(content.getWidth() * 0.5f), juce::Justification::centredLeft, true);
-        g.setColour(page ? LyricTheme::info : LyricTheme::subtle);
+        g.setColour(page ? LyricTheme::accent : LyricTheme::subtle);
         g.setFont(LyricTheme::Type::caption());
         g.drawText(where, content, juce::Justification::centredRight, true);
     }

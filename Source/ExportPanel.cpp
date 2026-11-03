@@ -181,7 +181,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         editor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
         editor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
         editor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
-        editor.setColour(juce::TextEditor::highlightColourId, LyricTheme::info.withAlpha(0.32f));
+        editor.setColour(juce::TextEditor::highlightColourId, LyricTheme::accent.withAlpha(0.3f));
         editor.setFont(LyricTheme::ui(12.0f));
         editor.setIndents(10, 0);
         editor.setJustification(juce::Justification::centredLeft);

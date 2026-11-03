@@ -135,9 +135,9 @@ public:
             const auto area = stepArea((int)i);
             const bool isDone = i < done.size() && done[i];
             const bool isNext = (int)i == next;
-            g.setColour(isNext ? LyricTheme::elevated : LyricTheme::raised.withAlpha(0.6f));
+            g.setColour(isNext ? LyricTheme::raised.overlaidWith(LyricTheme::accent.withAlpha(0.1f)) : LyricTheme::raised.withAlpha(0.6f));
             g.fillRoundedRectangle(area.toFloat(), 7.0f);
-            g.setColour(isNext ? LyricTheme::accent.withAlpha(0.8f) : LyricTheme::borderSoft);
+            g.setColour(isNext ? LyricTheme::accent.withAlpha(0.7f) : LyricTheme::borderSoft);
             g.drawRoundedRectangle(area.toFloat().reduced(0.5f), 7.0f, 1.0f);
             const auto badge = juce::Rectangle<float>(20.0f, 20.0f).withPosition((float)area.getX() + 8.0f, (float)area.getY() + 9.0f);
             g.setColour(isDone ? LyricTheme::success : isNext ? LyricTheme::accent : LyricTheme::elevated);

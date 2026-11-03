@@ -375,9 +375,9 @@ private:
         for (size_t i = 0; i < buttons.size(); ++i)
         {
             const float weight = juce::jmax(0.0f, 1.0f - std::abs(position - (float)i));
-            // Nearer Blend, a lighter chip (the accent is for the one being edited).
+            // The nearer Blend is to a snapshot, the more of the accent its chip takes.
             buttons[i]->setColour(juce::TextButton::buttonColourId,
-                                  LyricTheme::raised.interpolatedWith(LyricTheme::borderStrong, weight * 0.55f));
+                                  LyricTheme::raised.interpolatedWith(LyricTheme::accent, weight * 0.23f));
             const bool temporary = buttons[i]->entered && (int)i != home;
             if (temporary != buttons[i]->temporary) { buttons[i]->temporary = temporary; buttons[i]->repaint(); }
             if (temporary) buttons[i]->repaint(); // Blink.

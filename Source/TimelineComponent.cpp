@@ -128,7 +128,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         }
         if (isSelected)
         {
-            fill = LyricTheme::elevated;
+            fill = LyricTheme::raised.overlaidWith(LyricTheme::accent.withAlpha(0.22f));
             outline = LyricTheme::accent;
         }
         if (isActive)
@@ -1213,7 +1213,7 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
         const auto centre = juce::Point<float>((float)mark.x, (float)lane.getY() + 1.0f);
         juce::Path diamond;
         diamond.addPolygon(centre, 4, mark.index == hoveredTransition ? 6.5f : 5.0f, juce::MathConstants<float>::pi * 0.25f);
-        g.setColour(mark.index == hoveredTransition ? LyricTheme::text : LyricTheme::info);
+        g.setColour(mark.index == hoveredTransition ? LyricTheme::text : LyricTheme::warning);
         g.fillPath(diamond);
     }
 }

@@ -1112,6 +1112,19 @@ private:
         editor->mouseDown(mouseDownOn(*editor));
         require(processor.getLyricManager().getNumEvents() == 4,
                 "Repeated outside clicks appended the pending lyric more than once");
+
+        // A clicked button does not stay selected: the editor takes the focus
+        // back (so Return cannot press it again), and Tab never lands on one.
+        auto* focusButton = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Focus"; });
+        require(focusButton != nullptr && focusButton->isShowing(), "The Focus button is there");
+        focusButton->grabKeyboardFocus(); // What the click gives it.
+        editor->mouseDown(mouseDownOn(*focusButton));
+        require(!focusButton->hasKeyboardFocus(true) && editor->hasKeyboardFocus(false),
+                "A clicked button kept the keyboard focus (it stays selected, and Return presses it again)");
+        if (auto traverser = editor->createKeyboardFocusTraverser())
+            for (auto* candidate : traverser->getAllComponents(editor.get()))
+                require(dynamic_cast<juce::Button*>(candidate) == nullptr,
+                        "Tab can land on a button (" + candidate->getName() + ")");
         schedule([this] { checkFocusLossCommit(); });
     }
 
@@ -1145,7 +1158,7 @@ private:
                     "Focus loss and queued notifications created a duplicate lyric");
             require(focusedLyricRow != nullptr,
                     "Appending a lyric invalidated another text field's component");
-            std::cout << "Passed: outside-click commits, focus release, safe selection, and exactly-once appends\n";
+            std::cout << "Passed: outside-click commits, focus release, buttons that do not keep the focus, safe selection, and exactly-once appends\n";
             checkDeleteKeepsScrollPosition();
             checkTimingArmLifecycle();
         });

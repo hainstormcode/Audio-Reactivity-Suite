@@ -254,7 +254,7 @@ LyricLineEditorComponent::LyricLineEditorComponent()
     addRowWidgets.textEditor->setColour(juce::TextEditor::focusedOutlineColourId,
                                         juce::Colours::transparentBlack);
     addRowWidgets.textEditor->setColour(juce::TextEditor::highlightColourId,
-                                        LyricTheme::info.withAlpha(0.32f));
+                                        LyricTheme::accent.withAlpha(0.30f));
     addRowWidgets.textEditor->setFont(LyricTheme::ui(12.5f));
     addRowWidgets.textEditor->setTextToShowWhenEmpty(
         "Add or paste lyrics...", LyricTheme::muted);
@@ -375,7 +375,7 @@ void LyricLineEditorComponent::appendRowWidgets(int i)
     row.textEditor->setColour(juce::TextEditor::focusedOutlineColourId,
                               juce::Colours::transparentBlack);
     row.textEditor->setColour(juce::TextEditor::highlightColourId,
-                              LyricTheme::info.withAlpha(0.32f));
+                              LyricTheme::accent.withAlpha(0.30f));
     row.textEditor->setFont(LyricTheme::ui(13.5f));
     row.textEditor->setText(lyricManager->getEvents()[(size_t)i].text, false);
     row.textEditor->setCaretPosition(0);
@@ -540,11 +540,11 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
                        rowBounds.getWidth() - 8, sectionHeadHeight - 4, juce::Justification::centredLeft, true);
         }
 
-        // A neutral row; the selected one is lighter, with the accent outline.
-        g.setColour(isSelected ? LyricTheme::elevated : LyricTheme::raised);
+        // A neutral row; the selected one has an accent tint and outline.
+        g.setColour(isSelected ? LyricTheme::raised.overlaidWith(LyricTheme::accent.withAlpha(0.12f)) : LyricTheme::raised);
         g.fillRoundedRectangle(rowBounds.toFloat(), rowCornerRadius);
-        g.setColour(isSelected ? LyricTheme::accent.withAlpha(0.9f) : LyricTheme::borderSoft);
-        g.drawRoundedRectangle(rowBounds.toFloat().reduced(0.5f), rowCornerRadius, isSelected ? 1.3f : 1.0f);
+        g.setColour(isSelected ? LyricTheme::accent.withAlpha(0.75f) : LyricTheme::borderSoft);
+        g.drawRoundedRectangle(rowBounds.toFloat().reduced(0.5f), rowCornerRadius, isSelected ? 1.2f : 1.0f);
         if (section.isNotEmpty())
         {
             g.setColour(LyricTheme::sectionColour(section).withAlpha(0.8f));
@@ -566,7 +566,7 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
             }
             else if (event.marks.isNotEmpty())
             {
-                g.setColour(LyricTheme::info);
+                g.setColour(LyricTheme::accent);
                 g.fillEllipse(icon.withSizeKeepingCentre(5.0f, 5.0f));
             }
         }
@@ -575,8 +575,11 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
         const float dotY = (float)rowBounds.getCentreY();
         if (isTimed)
         {
-            g.setColour(LyricTheme::accent);
-            g.fillEllipse(dotX - 2.75f, dotY - 2.75f, 5.5f, 5.5f);
+            // Done: the success green, with a soft halo.
+            g.setColour(LyricTheme::success.withAlpha(0.20f));
+            g.fillEllipse(dotX - 5.0f, dotY - 5.0f, 10.0f, 10.0f);
+            g.setColour(LyricTheme::success);
+            g.fillEllipse(dotX - 2.5f, dotY - 2.5f, 5.0f, 5.0f);
         }
         else
         {
@@ -588,7 +591,7 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
         {
             const auto timingArea = juce::Rectangle<int>(deleteX - 54, rowBounds.getY(),
                                                          51, rowBounds.getHeight());
-            g.setColour(isTimed ? LyricTheme::muted : LyricTheme::subtle.withAlpha(0.8f));
+            g.setColour(isTimed ? LyricTheme::success.withAlpha(0.82f) : LyricTheme::subtle.withAlpha(0.8f));
             g.setFont(LyricTheme::ui(isTimed ? 10.0f : 8.5f));
             g.drawText(isTimed ? formatTimestamp((*events)[i].startTime) : "UNTIMED",
                        timingArea, juce::Justification::centredRight, false);

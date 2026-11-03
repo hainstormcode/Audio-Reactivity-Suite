@@ -133,7 +133,8 @@ public:
         if (compact())
         {
             for (auto& macro : macros) macro.slider.setVisible(false);
-            quickButton.setBounds(getLocalBounds().removeFromLeft(juce::jmin(getWidth(), 88)));
+            const int width = juce::jmin(getWidth(), 88);
+            quickButton.setBounds(getLocalBounds().removeFromLeft(width).withSizeKeepingCentre(width, juce::jmin(getHeight(), 30)));
             return;
         }
         for (size_t i = 0; i < macros.size(); ++i)

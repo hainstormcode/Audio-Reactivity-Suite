@@ -28,8 +28,8 @@ and the colours, type, button styles and icons are in `LyricLookAndFeel.h`.
 ### Principles
 
 1. **The stage is the product.** The preview gets the largest, calmest area.
-   Nothing crowds the frame; its few view options sit in one slim bar under
-   it.
+   Nothing crowds the frame; under it one slim bar holds the transport, the
+   frame and Focus.
 2. **The window reads like the work.** Left: the words (what is said).
    Centre: the stage (what is seen). Right: the design (how it looks).
    Bottom: time (when). Top: the project (open, share, export).
@@ -50,7 +50,7 @@ and the colours, type, button styles and icons are in `LyricLookAndFeel.h`.
 
 ```
 ┌ App bar ─────────────────────────────────────────────────────────────────────────────┐
-│ ▮▮▮▮ LVM   Project ▾        Energy ━●━   Grit ━●━   Chaos ━●━       [Export video]   │
+│ ▮▮▮▮ LVM Project ▾ Energy━● Grit━● Chaos━● │ Preview quality━● [Auto]  [Export video]│
 ├ Script ────────────────┬ Stage ───────────────────────────┬ Design ──────────────────┤
 │ Script     6 / 8 timed │ BLEND ━●━ [1 Tuff]◇[2 CRT 1] [+] │ Design  ● Editing 1 Tuff │
 │ [● Start timing][Split]│──────────────────────────────────│ [Search controls][Looks] │
@@ -59,7 +59,7 @@ and the colours, type, button styles and icons are in `LyricLookAndFeel.h`.
 │  2 into something new  │       │     PREVIEW      │       │   Melisma              › │
 │  + Add a line          │       └──────────────────┘       │ COLOUR                   │
 │                        │──────────────────────────────────│   Palette              › │
-│                        │ ▶ 0:14 / 3:19 ━━   16:9 ━● Auto ⤢│   …                      │
+│                        │ ▶ 0:14 / 3:19 ━━          16:9  ⤢│   …                      │
 ├ Timeline ──────────────┴──────────────────────────────────┴──────────────────────────┤
 │ Timeline   BPM [120]                                 Clear timing    −  Fit  +       │
 │ ruler · sections · cues · Blend lane (app) · the song (app)                          │
@@ -68,13 +68,15 @@ and the colours, type, button styles and icons are in `LyricLookAndFeel.h`.
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**App bar (top).** The mark (four accent bars), the product's short name and
-HAINSTORM. **Project**: open a recent save (app), import another project's
-snapshots, save as a project (DAW), look files and banks, the Newcomer Demo.
-The **quick macros** in Lyric Video Maker: Energy, Grit and Chaos move the
-whole look, so they stay in reach and out of the Design pages. **Export
-video** is the window's one primary button, at the far right where the work
-ends.
+**App bar (top).** The mark (four bars in the icon's colours), the product's
+short name and HAINSTORM. **Project**: open a recent save (app), import
+another project's snapshots, save as a project (DAW), look files and banks,
+the Newcomer Demo. In the middle, what changes the whole picture: the **quick
+macros** in Lyric Video Maker (Energy, Grit and Chaos move the whole look, so
+they stay in reach and out of the Design pages), then, after a hair line,
+**Preview quality** with its label and **Auto** (they change the preview
+only, never the video). **Export video** is the window's one primary button,
+at the far right where the work ends.
 
 **Script (left, Lyric Video Maker).** The title, with the count of timed
 lines (in the accent once every line is timed). The tool row: **Start
@@ -89,10 +91,9 @@ snapshots it travels through, with the transitions between them, directly
 above the picture they change. The preview fills the middle on the darkest
 surface. Under it the **stage bar**: on the left, in the app, the transport
 (Play, the time, the monitor volume), in a DAW what the DAW is doing
-(Playing or Standby, and the time); on the right the view options: the frame
-(16:9, 9:16, ...), **Preview quality** with Auto, and Focus. While a
-transition node is hovered, the middle of the bar says which transition the
-preview is looping.
+(Playing or Standby, and the time); on the right the frame (16:9, 9:16, ...)
+and Focus. While a transition node is hovered, the middle of the bar says
+which transition the preview is looping.
 
 **Design (right).** The title, and on the right the snapshot every edit goes
 to (its colour, number and name). The tool row: **search** (it finds any
@@ -117,13 +118,13 @@ heaviest part) and **About**.
   rail, with a two-way switch (**Script | Design**) in its header; choosing a
   search result or opening a page from elsewhere switches it to Design.
 - **The app bar** folds the macros into a **Quick** button (a call-out) when
-  the room between Project and Export video is narrower than the three (a
-  window under about 790 px).
+  the room between Project and Export video cannot hold the three and
+  Preview quality (a window under about 990 px). Preview quality keeps its
+  label and Auto at every width.
 - **The snapshot strip** keeps Blend and scrolls its snapshots.
-- **The stage bar** gives way in this order: the Preview quality label goes,
-  the volume slider and the time narrow, the quality slider narrows and then
-  goes, Play shows its icon only, and last the volume goes. The frame, Auto
-  and Focus stay.
+- **The stage bar** gives way in this order: the volume slider and the time
+  narrow, Play shows its icon only, and last the volume goes. The frame and
+  Focus stay.
 
 ### Other surfaces
 
@@ -136,17 +137,23 @@ heaviest part) and **About**.
 - **The app's window** keeps the system's title bar, and on the Mac the
   system's menu bar; on Windows the menu bar inside the window is drawn in
   the panel colour.
+- **Keyboard focus:** a clicked button never stays selected. The click gives
+  the keyboard focus back to the panel around it that takes keys (the tour,
+  the colour picker, the Looks window, the script), else to the editor, so
+  Space and the arrows work at once and Return never presses the button
+  again. Tab moves between text fields and lists, never onto a button.
 
 ## Part 2: visual language
 
 ### Character
 
-A dark, quiet studio surface (cool graphite) where colour means something.
-Colour is spent on three things only: **what you can do next** (the
-accent), **what state things are in** (record, warning, audio), and **which
-thing is which** (snapshots, sections, look stages). Everything else is
-greyscale, so the user's own colours in the preview stay the loudest thing on
-screen.
+A dark, quiet studio surface (the original palette) where colour means
+something. Each product's accent comes from its icon: Lyric Video Maker's
+violet, Audio Playground's neon magenta. Colour is spent on three things
+only: **what you can do next** (the accent), **what state things are in**
+(success, record, warning), and **which thing is which** (snapshots,
+sections, look stages). Everything else is greyscale, so the user's own
+colours in the preview stay the loudest thing on screen.
 
 ### Colour
 
@@ -154,35 +161,36 @@ screen.
 
 | Token | Hex | Use |
 |---|---|---|
-| `stage` | `#07080B` | Around the preview, Focus |
-| `canvas` | `#0C0E12` | Wells: the timeline's lanes, fields, value boxes, the status bar |
-| `panel` | `#13161C` | Docked panels, the app bar, the snapshot strip, the stage bar |
-| `raised` | `#1B1F27` | Controls: buttons, rows, chips, cues |
-| `elevated` | `#252A35` | Hover, selection, toggles that are on, menus, popovers, tooltips |
-| `borderSoft` | `#1F232B` | Dividers between panels, row outlines |
-| `border` | `#2D3340` | Control outlines |
-| `borderStrong` | `#3C4352` | Hovered outlines, the highlighted menu item |
+| `stage` | `#07080A` | Around the preview, Focus |
+| `canvas` | `#0A0B0F` | Wells: the timeline's lanes, fields, value boxes, the status bar |
+| `panel` | `#111318` | Docked panels, the app bar, the snapshot strip, the stage bar |
+| `raised` | `#181B22` | Controls: buttons, rows, chips, cues |
+| `elevated` | `#20242D` | Hover, menus, popovers, tooltips |
+| `borderSoft` | `#1D2027` | Dividers between panels, row outlines |
+| `border` | `#2A2F3A` | Control outlines |
+| `borderStrong` | `#3A404C` | Hovered outlines |
 
-**Text:** `text` `#EEF0F5` (titles, values), `muted` `#A1A8B7` (labels,
-secondary), `subtle` `#6B7384` (captions, placeholders, disabled).
+**Text:** `text` `#F2F3F5` (titles, values), `muted` `#9298A3` (labels,
+secondary), `subtle` `#626975` (captions, placeholders, disabled).
 
 **Meaning:**
 
 | Token | Hex | Means | Where |
 |---|---|---|---|
-| `accent` (Volt) | `#C9F25A` | Act here, or this one is on | The primary button (Export video, Apply look, Export), the outline of the selected row, cue and toggle, the entered snapshot, slider fills, switches that are on, timed lines' dots, the cue at the playhead, Play's icon, notices |
-| `onAccent` | `#0D1006` | Text and icons on the accent | |
-| `record` | `#FF5266` | Recording, the playhead, removing | Start timing when armed and its glow, the playhead, remove buttons when hovered, a render load that is too heavy |
-| `warning` | `#FFB84D` | Mind this | Warnings in the status bar, lines too fast or long to read, an export armed and waiting for the bounce, a heavy render load; guides to keep to (safe areas, drops) |
-| `audio` | `#3ED8D0` | Comes from the sound | The level meters, the song's waveform, the Visualizers stage |
-| `info` | `#6FAEFF` | Pointing at something | The keyboard focus ring, selected text, snapshots picked into a selection, transitions (the Blend lane's diamonds, the stage bar's note), interaction badges, search results' pages, marked lines |
+| `accent` | Lyric Video Maker `#9387FF` (violet: the middle of the icon's bars); Audio Playground `#D944DA` (neon magenta: the icon's rings) | Act here, or this one is on | The primary button (Export video, Apply look, Export), selection (an accent tint with the accent outline), toggles and switches that are on, slider fills, the entered snapshot, the cue at the playhead, Play's icon, notices, badges |
+| `accentTop`, `accentBottom` | `#B46CC6` to `#3F5CC8` (the bars' orchid to blue); `#E25AE2` to `#7C1D82` (the rings' magenta to the letters' plum) | The icon | The mark in the app bar, as a gradient through the accent |
+| `onAccent` | `#0A0B0F` | Text and icons on the accent | |
+| `success` | `#65DCA3` | Done | Timed lines (their dot and time), the "all timed" count, finished steps, a finished export |
+| `record` | `#FF6F82` | Recording, the playhead, removing | Start timing when armed and its glow, the playhead, remove buttons when hovered, a render load that is too heavy |
+| `warning` | `#FFC56E` | Mind this | Warnings in the status bar, lines too fast or long to read, an export armed and waiting for the bounce, a heavy render load; marks to keep to (safe areas, drops, the Blend lane's transitions) |
+| `info` | `#62C8FF` | Pointing at something | The text caret, snapshots picked into a selection, the stage bar's note on the transition being previewed |
+| `audio` | the same blue | Comes from the sound | The song's waveform, the level meters, the Visualizers stage |
 
 Rules:
 
 1. The accent marks one primary action per surface, never two.
-2. Selection is a lighter surface with the accent outline; hover is a
-   lighter surface or a stronger outline, never a colour. There are no tints
-   of the accent: on graphite they turn olive.
+2. Selection is an accent tint with the accent outline; hover is a lighter
+   surface or a stronger outline, never a colour.
 3. A colour that means something is never decoration: no accent headings,
    no red that is not recording, the playhead or removing.
 4. Text on a coloured fill is `onAccent` (dark) on the accent, white on
@@ -192,18 +200,17 @@ Rules:
 
 **Identity colours** tell things apart; they never mean a state:
 
-- **Snapshots** (chips, the Blend lane), in order: violet `#A08CFF`, sky
-  `#5CB8FF`, pink `#FF7EB6`, mint `#7FE0A6`, orchid `#D69BFF`, periwinkle
-  `#8AA4FF`, peach `#FFA48A`, aqua `#6FD8E8`. None of them is the accent,
-  record, warning or audio colour.
-- **Song sections** (script and timeline): chorus pink, verse sky, bridge
-  amber `#FFC46B`, intro and outro mint, pre-chorus violet, any other name a
-  steady hue of its own.
+- **Snapshots** (chips, the Blend lane), in order (the original six):
+  violet `#9387FF`, sky `#62C8FF`, pink `#FF8FB1`, green `#65DCA3`, amber
+  `#FFC56E`, lilac `#C39BFF`.
+- **Song sections** (script and timeline): chorus pink `#FF8FB1`, verse sky
+  `#7CC4FF`, bridge amber `#FFC56E`, intro and outro mint `#9CE0B8`,
+  pre-chorus lilac `#C39BFF`, any other name a steady hue of its own.
 - **Look stages** (the look stack): Quick the accent, Words ink `#E6E9F0`,
-  Colour a spectrum, Medium sand `#E2C49B`, Visualizers the audio teal, Light
-  amber `#FFC46B`, Lens sky, Scene and frame violet, Movement pink. Each
-  stage's heading carries a mark in its colour, and a page of that stage
-  lights its dot in it when it is on.
+  Colour a spectrum, Medium sand `#E2C49B`, Visualizers the audio blue,
+  Light amber `#FFC56E`, Lens lilac `#C39BFF`, Scene and frame mint
+  `#9CE0B8`, Movement peach `#FFA48A`. Each stage's heading carries a mark in
+  its colour, and a page of that stage lights its dot in it when it is on.
 
 ### Type
 
@@ -246,14 +253,14 @@ stays JUCE's default sans-serif, so exported videos do not change.
   - *quiet*: no fill until hovered; for menus and tools that sit in a header
     (Project, the frame menu, Clear timing, zoom, Focus, About).
   - *tab*: segmented switches (Script | Design); on, an elevated fill.
-  - *toggle*: off like secondary; on, an elevated fill with the accent
-    outline and accent text (Auto).
+  - *toggle*: off like secondary; on, an accent tint with the accent outline
+    and accent text (Auto).
   - *record*: a red dot icon; armed, a red fill with white text (Start
     timing, Timing armed).
 
   A button can carry an icon before its text or be icon-only (square), with
-  its name as tooltip and accessible title. Keyboard focus draws an `info`
-  ring.
+  its name as tooltip and accessible title. Buttons have no focus ring: they
+  never keep the keyboard focus (part 1, Other surfaces).
 - **Icons:** line icons drawn in code (`LyricIcons::draw`, 1.5 px strokes,
   round caps): play, pause, record, search, plus, minus, fit, focus,
   unfocus, chevrons, more, looks, export, project, split, music, info,
@@ -268,18 +275,20 @@ stays JUCE's default sans-serif, so exported videos do not change.
   left, the number as a caption (accent when entered) and the name in bold;
   the entered chip has the accent outline and underline (blinking while it
   is a temporary edit); chips picked into a selection have an `info`
-  outline. The nearer Blend is to a chip, the lighter it gets.
+  outline. The nearer Blend is to a chip, the more of the accent it takes.
 - **Rows** (script lines, look stack pages): raised, a soft outline, 6 to
   7 px radius; a hovered page is elevated with a stronger outline; the
-  selected script line is elevated with the accent outline. A timed line has
-  an accent dot and its time in `muted` (UNTIMED in `subtle`).
-- **Timeline cues:** raised; hovered, elevated; selected, elevated with the
-  accent outline; the cue at the playhead is filled with the accent. The
-  playhead is `record`, the song's waveform `audio`; Blend lane points are
-  outlined in their snapshot's colour.
+  selected script line has an accent tint and the accent outline. A timed
+  line has a green dot with a soft halo and its time in green (UNTIMED in
+  `subtle`); a line with marked words has an accent dot.
+- **Timeline cues:** raised; hovered, elevated; selected, an accent tint
+  with the accent outline; the cue at the playhead is filled with the
+  accent. The playhead is `record`, the song's waveform `audio`; Blend lane
+  points are outlined in their snapshot's colour, its transitions are amber
+  diamonds.
 - **Menus, popovers and tooltips:** `elevated`, a hair outline; the
-  highlighted item `borderStrong` (no accent tint), ticks as check marks,
-  section headers as overlines.
+  highlighted item an accent tint, ticks as check marks, section headers as
+  overlines.
 - **Scroll bars:** thin, `subtle`, only the thumb.
 - **Meters** (status bar): overline labels, 4 px bars in `audio`; LOAD goes
   from `muted` to `warning` to `record`.

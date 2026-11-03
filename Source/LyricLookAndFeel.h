@@ -1,48 +1,56 @@
 #pragma once
 
 #include <juce_gui_extra/juce_gui_extra.h>
+#include "Edition.h"
 #include "LyricTextEditor.h"
 #include <cmath>
 #include <map>
 
-// The design tokens of every surface (DESIGN.md, part 2): a cool graphite
-// studio where colour means something. Colour is spent on what you can do
-// next (the accent), what state things are in (record, warning, audio) and
-// which thing is which (snapshots, sections, look stages).
+// The design tokens of every surface (DESIGN.md, part 2): the original dark
+// palette, with each product's accent taken from its icon (Lyric Video
+// Maker's violet, Audio Playground's neon magenta). Colour is spent on what
+// you can do next (the accent), what state things are in (success, record,
+// warning) and which thing is which (snapshots, sections, look stages).
 namespace LyricTheme
 {
 // Surfaces, darkest to lightest.
-inline const juce::Colour stage        { 0xff07080b }; // Around the preview, Focus.
-inline const juce::Colour canvas       { 0xff0c0e12 }; // Wells inside panels; the status bar.
-inline const juce::Colour panel        { 0xff13161c }; // Docked panels, the app bar.
-inline const juce::Colour raised       { 0xff1b1f27 }; // Controls: buttons, fields, rows, chips.
-inline const juce::Colour elevated     { 0xff252a35 }; // Hover, popovers, menus.
-inline const juce::Colour borderSoft   { 0xff1f232b }; // Dividers between panels.
-inline const juce::Colour border       { 0xff2d3340 }; // Control outlines.
-inline const juce::Colour borderStrong { 0xff3c4352 }; // Hovered outlines.
+inline const juce::Colour stage        { 0xff07080a }; // Around the preview, Focus.
+inline const juce::Colour canvas       { 0xff0a0b0f }; // Wells inside panels; the status bar.
+inline const juce::Colour panel        { 0xff111318 }; // Docked panels, the app bar.
+inline const juce::Colour raised       { 0xff181b22 }; // Controls: buttons, fields, rows, chips.
+inline const juce::Colour elevated     { 0xff20242d }; // Hover, popovers, menus.
+inline const juce::Colour borderSoft   { 0xff1d2027 }; // Dividers between panels.
+inline const juce::Colour border       { 0xff2a2f3a }; // Control outlines.
+inline const juce::Colour borderStrong { 0xff3a404c }; // Hovered outlines.
 // Text.
-inline const juce::Colour text         { 0xffeef0f5 };
-inline const juce::Colour muted        { 0xffa1a8b7 };
-inline const juce::Colour subtle       { 0xff6b7384 };
-// Meaning.
-inline const juce::Colour accent       { 0xffc9f25a }; // Volt: act here, this one is chosen.
-inline const juce::Colour onAccent     { 0xff0d1006 }; // Text and icons on the accent.
-inline const juce::Colour record       { 0xffff5266 }; // Recording, the playhead, destructive.
-inline const juce::Colour warning      { 0xffffb84d }; // Needs a look.
-inline const juce::Colour audio        { 0xff3ed8d0 }; // Comes from the sound.
-inline const juce::Colour info         { 0xff6faeff }; // Pointing at something: multi-selection, the caret.
+inline const juce::Colour text         { 0xfff2f3f5 };
+inline const juce::Colour muted        { 0xff9298a3 };
+inline const juce::Colour subtle       { 0xff626975 };
+// The accent, from the product's icon: act here, this one is chosen.
+// Lyric Video Maker: violet (the middle of the icon's bars, brightened);
+// Audio Playground: the neon magenta of the icon's rings.
+inline const juce::Colour accent       { Edition::audioLab ? 0xffd944da : 0xff9387ff };
+// The two ends of the icon's colours, for the mark in the app bar: the
+// bars' orchid to blue, or the rings' magenta to the letters' plum.
+inline const juce::Colour accentTop    { Edition::audioLab ? 0xffe25ae2 : 0xffb46cc6 };
+inline const juce::Colour accentBottom { Edition::audioLab ? 0xff7c1d82 : 0xff3f5cc8 };
+inline const juce::Colour onAccent     { 0xff0a0b0f }; // Text and icons on the accent.
+// States.
+inline const juce::Colour success      { 0xff65dca3 }; // Done: timed lines, a finished export.
+inline const juce::Colour record       { 0xffff6f82 }; // Recording, the playhead, removing.
+inline const juce::Colour warning      { 0xffffc56e }; // Needs a look.
+inline const juce::Colour info         { 0xff62c8ff }; // Pointing at something: multi-selection, the caret.
+inline const juce::Colour audio        = info;         // Comes from the sound: the waveform, the meters.
 // Older names, kept for the surfaces that use them.
-inline const juce::Colour success      = accent;  // A timed line is a done line.
 inline const juce::Colour danger       = record;
 inline const juce::Colour accentBlue   = info;
 
 // A steady colour per snapshot slot, shared by the snapshot strip and the
-// timeline's Blend lane. None of them is a colour that means a state.
+// timeline's Blend lane.
 inline juce::Colour snapshotColour(int index)
 {
-    static const juce::Colour colours[] { juce::Colour(0xffa08cff), juce::Colour(0xff5cb8ff), juce::Colour(0xffff7eb6),
-                                          juce::Colour(0xff7fe0a6), juce::Colour(0xffd69bff), juce::Colour(0xff8aa4ff),
-                                          juce::Colour(0xffffa48a), juce::Colour(0xff6fd8e8) };
+    static const juce::Colour colours[] { juce::Colour(0xff9387ff), juce::Colour(0xff62c8ff), juce::Colour(0xffff8fb1),
+                                          juce::Colour(0xff65dca3), juce::Colour(0xffffc56e), juce::Colour(0xffc39bff) };
     return colours[(size_t)juce::jmax(0, index) % std::size(colours)];
 }
 
@@ -51,11 +59,11 @@ inline juce::Colour snapshotColour(int index)
 inline juce::Colour sectionColour(const juce::String& section)
 {
     const auto key = section.toLowerCase().upToFirstOccurrenceOf(" ", false, false);
-    if (key == "chorus") return juce::Colour(0xffff7eb6);
-    if (key == "verse") return juce::Colour(0xff5cb8ff);
-    if (key == "bridge") return juce::Colour(0xffffc46b);
-    if (key == "intro" || key == "outro") return juce::Colour(0xff7fe0a6);
-    if (key == "pre-chorus") return juce::Colour(0xffa08cff);
+    if (key == "chorus") return juce::Colour(0xffff8fb1);
+    if (key == "verse") return juce::Colour(0xff7cc4ff);
+    if (key == "bridge") return juce::Colour(0xffffc56e);
+    if (key == "intro" || key == "outro") return juce::Colour(0xff9ce0b8);
+    if (key == "pre-chorus") return juce::Colour(0xffc39bff);
     const auto hue = (float)(key.hashCode() & 0xffff) / 65535.0f;
     return juce::Colour::fromHSV(hue, 0.45f, 0.95f, 1.0f);
 }
@@ -65,9 +73,9 @@ inline juce::Colour sectionColour(const juce::String& section)
 // drawn as a spectrum where it is marked.
 inline juce::Colour stageColour(int stage)
 {
-    static const juce::Colour colours[] { juce::Colour(0xffc9f25a), juce::Colour(0xffe6e9f0), juce::Colour(0xffff7eb6),
-                                          juce::Colour(0xffe2c49b), juce::Colour(0xff3ed8d0), juce::Colour(0xffffc46b),
-                                          juce::Colour(0xff5cb8ff), juce::Colour(0xffa08cff), juce::Colour(0xffff7eb6) };
+    const juce::Colour colours[] { accent, juce::Colour(0xffe6e9f0), juce::Colour(0xffff8fb1),
+                                   juce::Colour(0xffe2c49b), audio, juce::Colour(0xffffc56e),
+                                   juce::Colour(0xffc39bff), juce::Colour(0xff9ce0b8), juce::Colour(0xffffa48a) };
     return colours[(size_t)juce::jlimit(0, (int)std::size(colours) - 1, stage)];
 }
 
@@ -311,7 +319,7 @@ public:
        #endif
         setColour(juce::PopupMenu::textColourId, LyricTheme::text);
         setColour(juce::PopupMenu::headerTextColourId, LyricTheme::subtle);
-        setColour(juce::PopupMenu::highlightedBackgroundColourId, LyricTheme::borderStrong);
+        setColour(juce::PopupMenu::highlightedBackgroundColourId, LyricTheme::accent.withAlpha(0.24f));
         setColour(juce::PopupMenu::highlightedTextColourId, LyricTheme::text);
         setColour(juce::AlertWindow::backgroundColourId, LyricTheme::panel);
         setColour(juce::AlertWindow::textColourId, LyricTheme::text);
@@ -325,9 +333,9 @@ public:
         setColour(juce::TextEditor::textColourId, LyricTheme::text);
         setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
         setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
-        setColour(juce::TextEditor::highlightColourId, LyricTheme::info.withAlpha(0.32f));
+        setColour(juce::TextEditor::highlightColourId, LyricTheme::accent.withAlpha(0.3f));
         setColour(juce::TextEditor::highlightedTextColourId, LyricTheme::text);
-        setColour(juce::CaretComponent::caretColourId, LyricTheme::accent);
+        setColour(juce::CaretComponent::caretColourId, LyricTheme::info);
         setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
         setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
         setColour(juce::ComboBox::textColourId, LyricTheme::text);
@@ -337,7 +345,7 @@ public:
         setColour(juce::Slider::textBoxTextColourId, LyricTheme::text);
         setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::canvas);
         setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
-        setColour(juce::Slider::textBoxHighlightColourId, LyricTheme::info.withAlpha(0.32f));
+        setColour(juce::Slider::textBoxHighlightColourId, LyricTheme::accent.withAlpha(0.3f));
         setColour(juce::Label::textColourId, LyricTheme::text);
         setColour(juce::ToggleButton::textColourId, LyricTheme::muted);
         setColour(juce::ToggleButton::tickColourId, LyricTheme::accent);
@@ -352,7 +360,7 @@ public:
         setColour(juce::DocumentWindow::textColourId, LyricTheme::text);
         setColour(juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
         setColour(juce::ListBox::textColourId, LyricTheme::text);
-        setColour(juce::DirectoryContentsDisplayComponent::highlightColourId, LyricTheme::borderStrong);
+        setColour(juce::DirectoryContentsDisplayComponent::highlightColourId, LyricTheme::accent.withAlpha(0.24f));
         setColour(juce::DirectoryContentsDisplayComponent::textColourId, LyricTheme::text);
     }
 
@@ -413,9 +421,8 @@ public:
             case ButtonStyle::toggle:
                 if (on)
                 {
-                    // On: a lighter surface with the accent outline (tints of the
-                    // accent turn olive on graphite).
-                    fill(highlighted ? LyricTheme::elevated.brighter(0.06f) : LyricTheme::elevated);
+                    // On: an accent tint with the accent outline.
+                    fill(LyricTheme::raised.overlaidWith(LyricTheme::accent.withAlpha(highlighted ? 0.26f : 0.18f)));
                     outline(LyricTheme::accent.withAlpha(0.8f));
                 }
                 else
@@ -443,12 +450,8 @@ public:
                 break;
             }
         }
-
-        if (button.hasKeyboardFocus(true) && button.isShowing())
-        {
-            g.setColour(LyricTheme::info.withAlpha(0.85f));
-            g.drawRoundedRectangle(button.getLocalBounds().toFloat().reduced(1.5f), juce::jmax(2.0f, radius - 1.0f), 1.2f);
-        }
+        // (No focus ring: buttons do not keep the keyboard focus. The editor
+        // takes it back after a click, so Return never presses one again.)
     }
 
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override
@@ -523,11 +526,6 @@ public:
         const auto knob = juce::Rectangle<float>(12.0f, 12.0f).withCentre({ on ? track.getRight() - 8.0f : track.getX() + 8.0f, track.getCentreY() });
         g.setColour((on ? LyricTheme::onAccent : LyricTheme::text).withMultipliedAlpha(alpha));
         g.fillEllipse(knob);
-        if (button.hasKeyboardFocus(true))
-        {
-            g.setColour(LyricTheme::info.withAlpha(0.85f));
-            g.drawRoundedRectangle(track.expanded(2.0f), 10.0f, 1.2f);
-        }
         if (button.getButtonText().isNotEmpty())
         {
             g.setColour(button.findColour(juce::ToggleButton::textColourId).withMultipliedAlpha(alpha));
@@ -595,7 +593,7 @@ public:
         auto row = area.toFloat().reduced(2.0f, 1.0f);
         if (isHighlighted && isActive)
         {
-            g.setColour(LyricTheme::borderStrong);
+            g.setColour(LyricTheme::accent.withAlpha(0.24f));
             g.fillRoundedRectangle(row, 6.0f);
         }
         auto content = area.reduced(12, 0);

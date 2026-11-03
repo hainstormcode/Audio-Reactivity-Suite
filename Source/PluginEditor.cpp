@@ -430,9 +430,11 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // Preview quality slider (top right)
     addAndMakeVisible(previewQualityLabel);
-    previewQualityLabel.setColour(juce::Label::textColourId, LyricTheme::subtle);
-    previewQualityLabel.setFont(LyricTheme::Type::caption());
-    previewQualityLabel.setJustificationType(juce::Justification::centredRight);
+    // Named like a quick macro: over its slider, in the app bar.
+    previewQualityLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
+    previewQualityLabel.setFont(LyricTheme::ui(11.0f, true));
+    previewQualityLabel.setBorderSize(juce::BorderSize<int>(0, 2, 0, 2));
+    previewQualityLabel.setJustificationType(juce::Justification::centredLeft);
     previewQualityLabel.setText("Preview quality", juce::dontSendNotification);
 
     addAndMakeVisible(previewQualitySlider);
@@ -776,7 +778,7 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             auto rowBounds = juce::Rectangle<int>(width, height).reduced(4, 3);
             if (rowIsSelected && !item.isHeader)
             {
-                g.setColour(LyricTheme::elevated);
+                g.setColour(LyricTheme::accent.withAlpha(0.13f));
                 g.fillRoundedRectangle(rowBounds.toFloat(), 6.0f);
                 g.setColour(LyricTheme::accent);
                 g.fillRoundedRectangle((float)rowBounds.getX() + 1.0f, (float)rowBounds.getY() + 9.0f, 2.5f,
@@ -1175,11 +1177,15 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(LyricTheme::canvas);
     g.fillRect(regions.statusBar);
 
-    // The mark and the product's short name.
+    // The mark and the product's short name. The bars carry the icon's
+    // colours from top to bottom (orchid to blue, or magenta to plum).
     {
         const auto bar = regions.appBar;
         const float centreY = (float)bar.getCentreY();
-        g.setColour(LyricTheme::accent);
+        juce::ColourGradient iconColours(LyricTheme::accentTop, 0.0f, centreY - 13.0f,
+                                         LyricTheme::accentBottom, 0.0f, centreY + 13.0f, false);
+        iconColours.addColour(0.45, LyricTheme::accent);
+        g.setGradientFill(iconColours);
         const float heights[] = { 9.0f, 19.0f, 26.0f, 14.0f };
         for (int i = 0; i < 4; ++i)
             g.fillRoundedRectangle(18.0f + (float)i * 5.0f, centreY - heights[i] * 0.5f, 2.6f, heights[i], 1.3f);
@@ -1189,6 +1195,14 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
         g.setColour(LyricTheme::subtle);
         g.setFont(LyricTheme::Type::overline());
         g.drawText("HAINSTORM", 46, bar.getY() + 28, 120, 13, juce::Justification::centredLeft, false);
+    }
+    // A hair line between the macros (they change the video) and Preview
+    // quality (it changes only the preview).
+    if (quickMacros.hasMacros() && quickMacros.isVisible() && previewQualityLabel.isVisible())
+    {
+        const int x = (quickMacros.getRight() + previewQualityLabel.getX()) / 2;
+        g.setColour(LyricTheme::border);
+        g.fillRect(x, regions.appBar.getY() + 14, 1, regions.appBar.getHeight() - 28);
     }
 
     const auto& events = processor.getLyricManager().getEvents();
@@ -1202,7 +1216,7 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
         drawPanelTitle(g, regions.scriptPanel, "Script",
                        events.empty() ? juce::String("No lines yet")
                                       : juce::String(timedCount) + " / " + juce::String((int)events.size()) + " timed",
-                       allTimed ? LyricTheme::accent : LyricTheme::subtle);
+                       allTimed ? LyricTheme::success : LyricTheme::subtle);
     }
     if (!regions.lookPanel.isEmpty() && !regions.compact)
     {
@@ -1372,7 +1386,8 @@ void LyricVSTAudioProcessorEditor::resized()
         tour->toFront(false);
     }
 
-    // App bar: the mark, Project; the quick macros in the middle; Export video.
+    // App bar: the mark and Project; in the middle what changes the whole
+    // picture (the quick macros, then Preview quality and Auto); Export video.
     {
         auto bar = regions.appBar.reduced(14, 11);
         bar.removeFromLeft(120);
@@ -1380,16 +1395,26 @@ void LyricVSTAudioProcessorEditor::resized()
         exportButton.setBounds(bar.removeFromRight(136));
         bar.removeFromLeft(16);
         bar.removeFromRight(16);
+        // Preview quality is a block like a macro's (its name over the
+        // slider), with Auto beside it. Without room for all three macros
+        // as well, they fold into a Quick button (a call-out).
+        constexpr int autoWidth = 52, autoGap = 8, groupGap = 25, quickButtonWidth = 76;
+        constexpr int qualityWidth = QuickMacros::blockWidth + autoGap + autoWidth;
+        int macrosWidth = 0;
+        if (quickMacros.hasMacros())
+            macrosWidth = bar.getWidth() >= QuickMacros::rowWidth + groupGap + qualityWidth ? QuickMacros::rowWidth : quickButtonWidth;
+        auto group = bar.withSizeKeepingCentre(juce::jmin(bar.getWidth(), macrosWidth + (macrosWidth > 0 ? groupGap : 0) + qualityWidth), 36);
         if (quickMacros.hasMacros())
         {
-            // Energy, Grit and Chaos side by side, centred; with too little
-            // room, a Quick button that opens them in a call-out.
-            constexpr int quickButtonWidth = 76;
-            const int width = bar.getWidth() >= QuickMacros::rowWidth ? QuickMacros::rowWidth : quickButtonWidth;
-            const auto area = bar.withSizeKeepingCentre(juce::jmin(width, bar.getWidth()), 36);
+            const auto area = group.removeFromLeft(juce::jmin(macrosWidth, group.getWidth()));
             quickMacros.setBounds(area);
             quickMacros.setVisible(!area.isEmpty());
+            group.removeFromLeft(groupGap);
         }
+        autoQualityButton.setBounds(group.removeFromRight(autoWidth).withSizeKeepingCentre(autoWidth, 26));
+        group.removeFromRight(autoGap);
+        previewQualityLabel.setBounds(group.removeFromTop(15));
+        previewQualitySlider.setBounds(group.withSizeKeepingCentre(group.getWidth(), 20));
     }
 
     // Script: its tools (Start timing beside the script's own Split words),
@@ -1430,12 +1455,12 @@ void LyricVSTAudioProcessorEditor::resized()
     safeArea.setVisible(showSafeAreas() && lyricPreview.isVisible());
     safeArea.toFront(false);
     {
-        // Left the app's transport, right the view options. Narrow, the
-        // quality label goes first, then the volume and the time tighten,
-        // then the quality slider goes.
+        // Left the app's transport, right the frame and Focus. Narrow, the
+        // volume and the time tighten, then Play shows its icon only, and
+        // last the volume goes.
         auto bar = regions.stageBar.reduced(12, 6);
         const bool app = processor.getAppHost() != nullptr;
-        int timeWidth = 120, volumeWidth = 84, qualityWidth = 96, playWidth = 80;
+        int timeWidth = 120, volumeWidth = 84, playWidth = 80;
         if (app)
         {
             // Wide enough for what Play can say now: Add song (no song yet),
@@ -1447,38 +1472,20 @@ void LyricVSTAudioProcessorEditor::resized()
             playWidth = juce::jmax(80, 20 + 16 + 7 + text + 6);
         }
         const int fullPlayWidth = playWidth;
-        bool qualityLabel = true;
         const auto leftWidth = [&]
         {
             if (!app) return 150;
             return playWidth + 8 + timeWidth + (monitorVolume != nullptr ? 8 + MonitorVolume::iconWidth + MonitorVolume::iconGap + volumeWidth : 0);
         };
-        const auto rightWidth = [&]
-        {
-            return 32 + 6 + 52 + 6 + (qualityWidth > 0 ? qualityWidth + 4 : 0) + (qualityLabel ? 86 : 0) + 10 + 78;
-        };
+        constexpr int rightWidth = 32 + 10 + 78;
         const int available = bar.getWidth();
-        const auto fits = [&] { return leftWidth() + 16 + rightWidth() <= available; };
-        if (!fits()) qualityLabel = false;
+        const auto fits = [&] { return leftWidth() + 16 + rightWidth <= available; };
         if (!fits()) volumeWidth = 56;
         if (!fits()) timeWidth = 104;
-        if (!fits()) qualityWidth = 64;
-        if (!fits()) qualityWidth = 0;
         if (!fits()) playWidth = 34; // Play shows its icon only.
         transportPlayButton.getProperties().set("iconOnly", playWidth < fullPlayWidth);
 
         fullscreenButton.setBounds(bar.removeFromRight(32));
-        bar.removeFromRight(6);
-        autoQualityButton.setBounds(bar.removeFromRight(52));
-        bar.removeFromRight(6);
-        previewQualitySlider.setVisible(qualityWidth > 0);
-        if (qualityWidth > 0)
-        {
-            previewQualitySlider.setBounds(bar.removeFromRight(qualityWidth));
-            bar.removeFromRight(4);
-        }
-        previewQualityLabel.setVisible(qualityLabel && qualityWidth > 0);
-        if (qualityLabel && qualityWidth > 0) previewQualityLabel.setBounds(bar.removeFromRight(86));
         bar.removeFromRight(10);
         formatButton.setBounds(bar.removeFromRight(78));
         if (app)
@@ -1570,6 +1577,8 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 {
     auto* target = event.originalComponent;
     bool clickedControl = false;
+    // (Safe: committing the script's text below can rebuild its rows.)
+    juce::Component::SafePointer<juce::Button> clickedButton;
     for (auto* component = target; component != nullptr && component != this;
          component = component->getParentComponent())
     {
@@ -1577,6 +1586,8 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
             return;
         if (auto* label = dynamic_cast<juce::Label*>(component); label != nullptr && label->isBeingEdited())
             return;
+        if (clickedButton == nullptr)
+            if (auto* button = dynamic_cast<juce::Button*>(component)) clickedButton = button;
         clickedControl = clickedControl || dynamic_cast<juce::Button*>(component) != nullptr
             || dynamic_cast<juce::ComboBox*>(component) != nullptr
             || dynamic_cast<juce::Slider*>(component) != nullptr
@@ -1584,7 +1595,31 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
             || dynamic_cast<juce::ScrollBar*>(component) != nullptr;
     }
 
+    const bool clickedAButton = clickedButton != nullptr;
     lyricEditor.commitPendingText();
+
+    // A clicked button does not keep the keyboard focus the click gave it
+    // (it would stay selected, and Return would press it again): the focus
+    // goes back to the panel around it that takes keys (the tour, the colour
+    // picker, the Looks window, the script), else the editor, whose
+    // shortcuts (Space, the arrows) then work at once. A button that did not
+    // take the focus is left to the rule below.
+    if (clickedAButton)
+    {
+        if (clickedButton == nullptr) return; // Removed by the commit above.
+        if (clickedButton->hasKeyboardFocus(true))
+        {
+            juce::Component* owner = this;
+            for (auto* c = clickedButton->getParentComponent(); c != nullptr && c != this; c = c->getParentComponent())
+                if (c->getWantsKeyboardFocus() && dynamic_cast<juce::Button*>(c) == nullptr)
+                {
+                    owner = c;
+                    break;
+                }
+            owner->grabKeyboardFocus();
+            return;
+        }
+    }
 
     // Blank surfaces normally don't take focus, leaving the caret active in
     // the old editor. Explicitly return those clicks to keyboard shortcuts.
@@ -1599,6 +1634,40 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
         else
             grabKeyboardFocus();
     }
+}
+
+// Tab moves between the fields, lists and panels that take keys, never onto
+// a button (buttons do not keep the keyboard focus: see mouseDown).
+std::unique_ptr<juce::ComponentTraverser> LyricVSTAudioProcessorEditor::createKeyboardFocusTraverser()
+{
+    struct SkipButtons final : juce::KeyboardFocusTraverser
+    {
+        static bool isButton(juce::Component* c) { return dynamic_cast<juce::Button*>(c) != nullptr; }
+
+        juce::Component* getNextComponent(juce::Component* current) override
+        {
+            auto* next = juce::KeyboardFocusTraverser::getNextComponent(current);
+            for (int guard = 0; next != nullptr && isButton(next) && guard < 4096; ++guard)
+                next = juce::KeyboardFocusTraverser::getNextComponent(next);
+            return next;
+        }
+
+        juce::Component* getPreviousComponent(juce::Component* current) override
+        {
+            auto* previous = juce::KeyboardFocusTraverser::getPreviousComponent(current);
+            for (int guard = 0; previous != nullptr && isButton(previous) && guard < 4096; ++guard)
+                previous = juce::KeyboardFocusTraverser::getPreviousComponent(previous);
+            return previous;
+        }
+
+        std::vector<juce::Component*> getAllComponents(juce::Component* parent) override
+        {
+            auto all = juce::KeyboardFocusTraverser::getAllComponents(parent);
+            all.erase(std::remove_if(all.begin(), all.end(), isButton), all.end());
+            return all;
+        }
+    };
+    return std::make_unique<SkipButtons>();
 }
 
 // What a preview frame is drawn from. The editor's timer refreshes it 15 times
@@ -2321,10 +2390,11 @@ void LyricVSTAudioProcessorEditor::startTour()
           region(3), {} },
         { "3. Watch it live",
           AppMode::pick("The preview shows what you will export. Under it, the frame menu switches to 9:16, 1:1 or 4:5 with "
-                        "platform safe areas, and Auto drafts the preview while you drag; LOAD, in the status bar, shows how heavy the look is.",
-                        "The preview shows what you will export. Under it are Play and the volume, the frame menu (9:16, 1:1 or 4:5 "
-                        "with platform safe areas) and Auto, which drafts the preview while you drag; LOAD, in the status bar, "
-                        "shows how heavy the look is."),
+                        "platform safe areas. Preview quality and Auto, at the top, set how sharp the preview is (Auto drafts it while "
+                        "you drag); LOAD, in the status bar, shows how heavy the look is.",
+                        "The preview shows what you will export. Under it are Play and the volume, and the frame menu (9:16, 1:1 or 4:5 "
+                        "with platform safe areas). Preview quality and Auto, at the top, set how sharp the preview is (Auto drafts it "
+                        "while you drag); LOAD, in the status bar, shows how heavy the look is."),
           region(1), {} },
         { "4. The look stack",
           "Design lists every part of a look in the order it is built: Words, Colour, Medium, Visualizers, Light, Lens, Scene & "

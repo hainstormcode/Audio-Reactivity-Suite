@@ -77,19 +77,19 @@ public:
         const auto cardArea = card.toFloat();
         g.setColour(LyricTheme::panel);
         g.fillRoundedRectangle(cardArea, 10.0f);
-        g.setColour(LyricTheme::accent.withAlpha(0.55f));
-        g.drawRoundedRectangle(cardArea.reduced(0.5f), 10.0f, 1.2f);
+        g.setColour(LyricTheme::borderStrong);
+        g.drawRoundedRectangle(cardArea.reduced(0.5f), 10.0f, 1.0f);
         auto content = card.reduced(18, 14);
         const auto& step = steps[(size_t)index];
         g.setColour(LyricTheme::accent);
-        g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(10.0f, true));
         g.drawText("NEWCOMER DEMO  /  " + juce::String(index + 1) + " OF " + juce::String((int)steps.size()),
                    content.removeFromTop(16), juce::Justification::centredLeft, false);
         g.setColour(LyricTheme::text);
-        g.setFont(juce::FontOptions(17.0f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(17.0f, true));
         g.drawText(step.title, content.removeFromTop(28), juce::Justification::centredLeft, true);
         g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(12.5f));
+        g.setFont(LyricTheme::ui(12.5f));
         g.drawFittedText(step.body, content.removeFromTop(content.getHeight() - 44), juce::Justification::topLeft, 7, 1.0f);
         // Progress dots.
         const float dotY = (float)card.getBottom() - 30.0f;

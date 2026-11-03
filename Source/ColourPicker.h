@@ -80,7 +80,7 @@ public:
         g.setColour(LyricTheme::border);
         g.drawRoundedRectangle(chip, 4.0f, 1.0f);
         g.setColour(over || down ? LyricTheme::text : LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.5f));
+        g.setFont(LyricTheme::ui(11.5f));
         g.drawText("#" + colour.toDisplayString(false), bounds.withTrimmedLeft(chip.getRight() - bounds.getX() + 8.0f),
                    juce::Justification::centredLeft, false);
         g.setColour(over ? LyricTheme::accent : LyricTheme::borderSoft);

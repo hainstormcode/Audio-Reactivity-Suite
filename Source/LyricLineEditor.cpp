@@ -41,37 +41,30 @@ void LyricLineEditorComponent::MinimalButton::paintButton(juce::Graphics& g,
 
     if (kind == Kind::index)
     {
-        if (selected || isMouseOverButton)
+        if (selected || isMouseOverButton || isButtonDown)
         {
-            g.setColour((selected ? LyricTheme::accent : LyricTheme::elevated)
-                            .withAlpha((selected ? 0.20f : 0.72f) * alpha));
-            g.fillRoundedRectangle(bounds, 6.0f);
+            g.setColour((selected ? LyricTheme::borderStrong : LyricTheme::elevated)
+                            .withAlpha((isButtonDown ? 1.0f : 0.8f) * alpha));
+            g.fillRoundedRectangle(bounds, 5.0f);
         }
 
-        if (isButtonDown)
-        {
-            g.setColour(LyricTheme::accent.withAlpha(0.13f * alpha));
-            g.fillRoundedRectangle(bounds.reduced(1.0f), 5.0f);
-        }
-
-        g.setColour((selected ? LyricTheme::text : LyricTheme::muted)
+        g.setColour((selected ? LyricTheme::text : LyricTheme::subtle)
                         .withMultipliedAlpha(alpha));
-        g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        g.setFont(juce::Font(LyricTheme::ui(11.0f, true)));
         g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centred, false);
         return;
     }
 
     if (isMouseOverButton || isButtonDown)
     {
-        const auto hoverColour = kind == Kind::remove ? LyricTheme::danger
-                                                       : LyricTheme::accent;
-        g.setColour(hoverColour.withAlpha((isButtonDown ? 0.18f : 0.11f) * alpha));
-        g.fillRoundedRectangle(bounds, 6.0f);
+        const auto hoverColour = kind == Kind::remove ? LyricTheme::record : LyricTheme::text;
+        g.setColour(hoverColour.withAlpha((isButtonDown ? 0.18f : 0.1f) * alpha));
+        g.fillRoundedRectangle(bounds, 5.0f);
     }
 
     const auto iconColour = kind == Kind::remove
-        ? (isMouseOverButton ? LyricTheme::danger : LyricTheme::subtle)
-        : (selected || isMouseOverButton ? LyricTheme::accent : LyricTheme::muted);
+        ? (isMouseOverButton ? LyricTheme::record : LyricTheme::subtle)
+        : (selected || isMouseOverButton ? LyricTheme::accent : LyricTheme::subtle);
     g.setColour(iconColour.withMultipliedAlpha(alpha));
 
     const auto centre = getLocalBounds().getCentre().toFloat();
@@ -212,6 +205,7 @@ LyricLineEditorComponent::LyricLineEditorComponent()
     setTitle("Lyric script");
     setDescription("Edit and arrange the lyric lines used by the video.");
     addAndMakeVisible(splitWordsButton);
+    LyricTheme::setStyle(splitWordsButton, LyricTheme::ButtonStyle::secondary, "split");
     splitWordsButton.setTooltip("Put each word on its own line. Split lines become untimed so you can record word-by-word cues. Undo restores the original script and timing.");
     splitWordsButton.onClick = [this]
     {
@@ -260,8 +254,8 @@ LyricLineEditorComponent::LyricLineEditorComponent()
     addRowWidgets.textEditor->setColour(juce::TextEditor::focusedOutlineColourId,
                                         juce::Colours::transparentBlack);
     addRowWidgets.textEditor->setColour(juce::TextEditor::highlightColourId,
-                                        LyricTheme::accent.withAlpha(0.30f));
-    addRowWidgets.textEditor->setFont(juce::FontOptions(12.5f));
+                                        LyricTheme::info.withAlpha(0.32f));
+    addRowWidgets.textEditor->setFont(LyricTheme::ui(12.5f));
     addRowWidgets.textEditor->setTextToShowWhenEmpty(
         "Add or paste lyrics...", LyricTheme::muted);
     addRowWidgets.textEditor->setTitle("New lyric lines");
@@ -381,8 +375,8 @@ void LyricLineEditorComponent::appendRowWidgets(int i)
     row.textEditor->setColour(juce::TextEditor::focusedOutlineColourId,
                               juce::Colours::transparentBlack);
     row.textEditor->setColour(juce::TextEditor::highlightColourId,
-                              LyricTheme::accent.withAlpha(0.30f));
-    row.textEditor->setFont(juce::FontOptions(13.5f));
+                              LyricTheme::info.withAlpha(0.32f));
+    row.textEditor->setFont(LyricTheme::ui(13.5f));
     row.textEditor->setText(lyricManager->getEvents()[(size_t)i].text, false);
     row.textEditor->setCaretPosition(0);
     row.textEditor->onTextChange = [this, capturedIndex]
@@ -473,18 +467,35 @@ void LyricLineEditorComponent::layoutRows()
     listContent.repaint();
 }
 
+void LyricLineEditorComponent::setToolRow(juce::Component* lead, juce::Component* hint)
+{
+    toolLead = lead;
+    toolHint = hint;
+    if (lead != nullptr) addAndMakeVisible(*lead);
+    if (hint != nullptr) addAndMakeVisible(*hint);
+    resized();
+}
+
 void LyricLineEditorComponent::resized()
 {
     auto bounds = getLocalBounds();
-    splitWordsButton.setBounds(bounds.removeFromTop(30).reduced(6, 2));
-    bounds.removeFromTop(4);
+    auto tools = bounds.removeFromTop(toolRowHeight).reduced(12, 4);
+    splitWordsButton.setBounds(tools.removeFromRight(juce::jmin(100, tools.getWidth() / 2)));
+    if (toolLead != nullptr)
+    {
+        tools.removeFromRight(8);
+        toolLead->setBounds(tools);
+    }
+    if (toolHint != nullptr)
+        toolHint->setBounds(bounds.removeFromTop(hintHeight).reduced(14, 3)); // One line.
+    bounds.removeFromTop(2);
     viewport.setBounds(bounds);
     layoutRows();
 }
 
 void LyricLineEditorComponent::paint(juce::Graphics& g)
 {
-    g.fillAll(LyricTheme::canvas);
+    g.fillAll(LyricTheme::panel);
 }
 
 void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
@@ -498,12 +509,12 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
                                               contentWidth - pad * 2 - 28,
                                               emptyStateHeight - 15);
         g.setColour(LyricTheme::text);
-        g.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::bold)));
+        g.setFont(juce::Font(LyricTheme::ui(13.5f, true)));
         g.drawText("Start your lyric script", emptyArea.removeFromTop(22),
                    juce::Justification::centredLeft, false);
 
         g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.5f));
+        g.setFont(LyricTheme::ui(11.5f));
         g.drawFittedText("Paste a verse below. Each line becomes a cue.", emptyArea,
                          juce::Justification::centredLeft, 2);
     }
@@ -524,17 +535,16 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
         if (startsSection(i))
         {
             g.setColour(LyricTheme::sectionColour(section));
-            g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(9.5f, true));
             g.drawText(section.toUpperCase(), rowBounds.getX() + 4, rowBounds.getY() - sectionHeadHeight + 2,
                        rowBounds.getWidth() - 8, sectionHeadHeight - 4, juce::Justification::centredLeft, true);
         }
 
-        g.setColour(isSelected ? LyricTheme::accent.withAlpha(0.105f)
-                               : LyricTheme::raised.withAlpha(0.48f));
+        // A neutral row; the selected one is lighter, with the accent outline.
+        g.setColour(isSelected ? LyricTheme::elevated : LyricTheme::raised);
         g.fillRoundedRectangle(rowBounds.toFloat(), rowCornerRadius);
-        g.setColour(isSelected ? LyricTheme::accent.withAlpha(0.48f)
-                               : LyricTheme::borderSoft.withAlpha(0.85f));
-        g.drawRoundedRectangle(rowBounds.toFloat().reduced(0.5f), rowCornerRadius, 1.0f);
+        g.setColour(isSelected ? LyricTheme::accent.withAlpha(0.9f) : LyricTheme::borderSoft);
+        g.drawRoundedRectangle(rowBounds.toFloat().reduced(0.5f), rowCornerRadius, isSelected ? 1.3f : 1.0f);
         if (section.isNotEmpty())
         {
             g.setColour(LyricTheme::sectionColour(section).withAlpha(0.8f));
@@ -551,12 +561,12 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
                 g.fillEllipse(icon);
                 g.setColour(LyricTheme::warning);
                 g.drawEllipse(icon.reduced(0.5f), 1.0f);
-                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+                g.setFont(LyricTheme::ui(9.5f, true));
                 g.drawText("!", icon, juce::Justification::centred, false);
             }
             else if (event.marks.isNotEmpty())
             {
-                g.setColour(LyricTheme::accent);
+                g.setColour(LyricTheme::info);
                 g.fillEllipse(icon.withSizeKeepingCentre(5.0f, 5.0f));
             }
         }
@@ -565,10 +575,8 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
         const float dotY = (float)rowBounds.getCentreY();
         if (isTimed)
         {
-            g.setColour(LyricTheme::success.withAlpha(0.20f));
-            g.fillEllipse(dotX - 5.0f, dotY - 5.0f, 10.0f, 10.0f);
-            g.setColour(LyricTheme::success);
-            g.fillEllipse(dotX - 2.5f, dotY - 2.5f, 5.0f, 5.0f);
+            g.setColour(LyricTheme::accent);
+            g.fillEllipse(dotX - 2.75f, dotY - 2.75f, 5.5f, 5.5f);
         }
         else
         {
@@ -580,9 +588,8 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
         {
             const auto timingArea = juce::Rectangle<int>(deleteX - 54, rowBounds.getY(),
                                                          51, rowBounds.getHeight());
-            g.setColour(isTimed ? LyricTheme::success.withAlpha(0.82f)
-                                : LyricTheme::subtle.withAlpha(0.75f));
-            g.setFont(juce::FontOptions(isTimed ? 9.5f : 8.0f));
+            g.setColour(isTimed ? LyricTheme::muted : LyricTheme::subtle.withAlpha(0.8f));
+            g.setFont(LyricTheme::ui(isTimed ? 10.0f : 8.5f));
             g.drawText(isTimed ? formatTimestamp((*events)[i].startTime) : "UNTIMED",
                        timingArea, juce::Justification::centredRight, false);
         }
@@ -592,11 +599,9 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
                                                 contentWidth - pad * 2 - 1,
                                                 rowHeight);
     const bool addSelected = selectedRow == (int)rows.size();
-    g.setColour(addSelected ? LyricTheme::accent.withAlpha(0.075f)
-                            : LyricTheme::raised.withAlpha(0.27f));
+    g.setColour(addSelected ? LyricTheme::elevated : LyricTheme::raised.withAlpha(0.5f));
     g.fillRoundedRectangle(addBounds.toFloat(), rowCornerRadius);
-    g.setColour(addSelected ? LyricTheme::accent.withAlpha(0.38f)
-                            : LyricTheme::borderSoft.withAlpha(0.72f));
+    g.setColour(addSelected ? LyricTheme::accent.withAlpha(0.7f) : LyricTheme::borderSoft);
     g.drawRoundedRectangle(addBounds.toFloat().reduced(0.5f), rowCornerRadius, 1.0f);
 }
 

@@ -156,8 +156,9 @@ private:
     int transitionPreview = -1;           // A transition node under the pointer (loops in the preview).
     double transitionPreviewStartMs = 0.0;
     int lastPreviewState = 0;
+    juce::String lastEnteredName; // The snapshot named in the Design header.
     std::unique_ptr<juce::Component> presetOverlay;
-    // Quick start: the guided first run, in the right rail.
+    // Quick start: the guided first run, in the Design column.
     QuickStartPanel quickStart { processor.getAPVTS() };
     juce::Viewport quickStartViewport;
     bool showQuickStart = false;

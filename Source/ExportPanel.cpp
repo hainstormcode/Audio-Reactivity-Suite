@@ -100,20 +100,20 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         addAndMakeVisible(label);
         label.setText(text, juce::dontSendNotification);
         label.setColour(juce::Label::textColourId, colour);
-        label.setFont(juce::FontOptions(size));
+        label.setFont(LyricTheme::ui(size));
         label.setJustificationType(justification);
     };
 
     configureLabel(titleLabel, "Export video", 25.0f, LyricTheme::text,
                    juce::Justification::centred);
-    titleLabel.setFont(juce::Font(juce::FontOptions(25.0f, juce::Font::bold)));
+    titleLabel.setFont(juce::Font(LyricTheme::ui(25.0f, true)));
     configureLabel(subtitleLabel,
                    AppMode::pick("Render video from the same offline pass as your DAW bounce.",
                                  "Render the video of the whole song."),
                    12.5f, LyricTheme::muted, juce::Justification::centred);
 
     configureLabel(stateLabel, AppMode::pick("Ready to arm", "Ready"), 12.0f, LyricTheme::accent);
-    stateLabel.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+    stateLabel.setFont(juce::Font(LyricTheme::ui(12.0f, true)));
     configureLabel(stateDetailLabel,
                    AppMode::pick("Choose settings, arm export, then bounce your song in the DAW.",
                                  "Choose settings, then export."),
@@ -137,7 +137,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     configureFieldLabel(cpuLabel, "Render Effort");
     configureFieldLabel(outputLabel, "Destination");
     configureFieldLabel(customResLabel, "Width  /  Height");
-    customResLabel.setFont(juce::FontOptions(10.5f));
+    customResLabel.setFont(LyricTheme::ui(10.5f));
 
     auto configureCombo = [this](juce::ComboBox& box)
     {
@@ -181,8 +181,8 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         editor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
         editor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
         editor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
-        editor.setColour(juce::TextEditor::highlightColourId, LyricTheme::accent.withAlpha(0.3f));
-        editor.setFont(juce::FontOptions(12.0f));
+        editor.setColour(juce::TextEditor::highlightColourId, LyricTheme::info.withAlpha(0.32f));
+        editor.setFont(LyricTheme::ui(12.0f));
         editor.setIndents(10, 0);
         editor.setJustification(juce::Justification::centredLeft);
     };
@@ -237,7 +237,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     hardwareToggle.onClick = [this] { hardwareWanted = hardwareToggle.getToggleState(); };
     addChildComponent(hardwareStatus);
     hardwareStatus.setColour(juce::Label::textColourId, LyricTheme::muted);
-    hardwareStatus.setFont(juce::FontOptions(11.0f));
+    hardwareStatus.setFont(LyricTheme::ui(11.0f));
     hardwareStatus.setText("Looking for a GPU video encoder...", juce::dontSendNotification);
     if (!VideoExporter::hardwareEncoderCandidates().isEmpty())
     {
@@ -415,14 +415,14 @@ void ExportPanel::paint(juce::Graphics& g)
         auto area = layout.checklist.reduced(18, 0);
         auto title = area.removeFromTop(layout.compact ? 43 : 48);
         g.setColour(LyricTheme::text);
-        g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(13.0f, true));
         g.drawText(app() ? "Before you export" : "Before you bounce", title, juce::Justification::centredLeft, false);
         g.setColour(LyricTheme::borderSoft);
         g.drawHorizontalLine(title.getBottom(), (float)title.getX(), (float)title.getRight());
         area.removeFromTop(10);
         for (const auto& item : checklist)
         {
-            const juce::Font font(juce::FontOptions(11.5f));
+            const juce::Font font(LyricTheme::ui(11.5f));
             juce::GlyphArrangement glyphs;
             glyphs.addJustifiedText(font, item.text, 0.0f, 0.0f, (float)area.getWidth() - 22.0f, juce::Justification::topLeft);
             const int lines = juce::jmax(1, juce::roundToInt(glyphs.getBoundingBox(0, -1, true).getHeight() / font.getHeight()));
@@ -434,7 +434,7 @@ void ExportPanel::paint(juce::Graphics& g)
             g.setColour(colour.withAlpha(0.2f));
             g.fillEllipse(icon);
             g.setColour(colour);
-            g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(9.0f, true));
             g.drawText(item.level == ChecklistItem::Level::ok ? juce::String::charToString(0x2713)
                        : item.level == ChecklistItem::Level::warning ? juce::String("!") : juce::String("i"),
                        icon, juce::Justification::centred, false);
@@ -486,14 +486,14 @@ void ExportPanel::paint(juce::Graphics& g)
         }
 
         g.setColour(done || active ? LyricTheme::canvas : LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(11.0f, true));
         g.drawText(done ? juce::String::charToString(0x2713) : juce::String(i + 1),
                    juce::roundToInt(centreX) - 11, juce::roundToInt(stepY) - 11,
                    22, 22, juce::Justification::centred, false);
 
         const int textWidth = juce::jmax(90, juce::roundToInt(spacing) - 18);
         g.setColour(done || active ? LyricTheme::text : LyricTheme::muted);
-        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(12.0f, true));
         g.drawText(titles[i], juce::roundToInt(centreX) - textWidth / 2,
                    juce::roundToInt(stepY) + 16, textWidth, 18,
                    juce::Justification::centred, false);
@@ -501,7 +501,7 @@ void ExportPanel::paint(juce::Graphics& g)
         if (!layout.compact)
         {
             g.setColour(LyricTheme::subtle);
-            g.setFont(juce::FontOptions(10.5f));
+            g.setFont(LyricTheme::ui(10.5f));
             g.drawText(details[i], juce::roundToInt(centreX) - textWidth / 2,
                        juce::roundToInt(stepY) + 34, textWidth, 16,
                        juce::Justification::centred, false);
@@ -516,7 +516,7 @@ void ExportPanel::paint(juce::Graphics& g)
 
     auto settingsTitle = layout.settings.reduced(20, 0).removeFromTop(layout.compact ? 43 : 48);
     g.setColour(LyricTheme::text);
-    g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+    g.setFont(LyricTheme::ui(13.0f, true));
     g.drawText("Export settings", settingsTitle, juce::Justification::centredLeft, false);
     g.setColour(LyricTheme::borderSoft);
     g.drawHorizontalLine(settingsTitle.getBottom(), (float)settingsTitle.getX(),

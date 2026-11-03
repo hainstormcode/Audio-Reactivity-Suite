@@ -1,5 +1,8 @@
 # Lyric Video Maker: plan for intuitive use and creative design
 
+> **Layout superseded (2026-11):** DESIGN.md replaces this plan's window
+> layout and visual style; its workflow order and look stack order still hold.
+>
 > **Status (2026-09-27): implemented.** Everything in Parts 1 and 2 is in
 > the plugin; see "Implementation status" at the end for where each item
 > lives. Compatibility with earlier projects was dropped on purpose (the

@@ -11,7 +11,7 @@
 // CMakeLists.txt), so the apps and plug-ins always show the same text as the
 // files in the repository. The notices end with the full text of the LGPL
 // (licenses/FFmpeg_LGPL.txt), which must accompany the ffmpeg program. The same box serves the apps' Help > About and the
-// plug-in's footer button.
+// plug-in's About button in the status bar.
 namespace AboutNotices
 {
 enum class Document { thirdPartyNotices, licence };
@@ -72,7 +72,7 @@ public:
     AboutContent()
     {
         title.setText(juce::String(Edition::productName) + " " + JucePlugin_VersionString, juce::dontSendNotification);
-        title.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+        title.setFont(LyricTheme::ui(20.0f, true));
         title.setColour(juce::Label::textColourId, LyricTheme::text);
         const auto about = juce::String(Edition::lyrics ? "Lyric videos, rendered from your song."
                                                          : "Audio visualizer videos, rendered from your song.");
@@ -83,7 +83,7 @@ public:
                         juce::dontSendNotification);
         credits.setJustificationType(juce::Justification::topLeft);
         credits.setColour(juce::Label::textColourId, LyricTheme::muted);
-        credits.setFont(juce::FontOptions(13.0f));
+        credits.setFont(LyricTheme::ui(13.0f));
         for (auto* label : { &title, &credits }) addAndMakeVisible(*label);
 
         noticesButton.onClick = [] { showDocument(Document::thirdPartyNotices); };

@@ -71,7 +71,7 @@ struct PreviewOverride
 
 // The Design panel: the look stack. Its home page lists every stage of the
 // look in render order (Words, Colour, Medium, Visualizers, Light, Lens, Scene
-// & frame, Movement; the Quick stage's macros are in the toolbar, see
+// & frame, Movement; the Quick stage's macros are in the app bar, see
 // QuickMacros.h) with the pages in each; a page holds that part's
 // controls. Controls explain themselves when they currently do nothing, and
 // every control has a right-click menu (reset, pulse on beat, follow a band).
@@ -128,15 +128,15 @@ public:
     // Every value the user sets here, for the entered snapshot (see
     // LyricVSTAudioProcessor::setLayerValue).
     std::function<void(const juce::String& id, float value)> onEdit;
-    // Search (the field lives in the toolbar): the look stack lists matching
+    // Search (the field is on top of the Design column): the look stack lists matching
     // pages and controls; choosing one clears the search.
     void setSearchText(const juce::String& text);
     std::function<void()> onSearchCleared;
     // A control that is not on the Design panel was chosen from the search
-    // (the quick macros, in the toolbar): show it where it is.
+    // (the quick macros, in the app bar): show it where it is.
     std::function<void(const juce::String& id)> onRevealToolbarControl;
     // Opens a control's right-click menu (reset, pulse on beat, follow a
-    // band), for a control shown elsewhere too (the toolbar's macros).
+    // band), for a control shown elsewhere too (the app bar's macros).
     void showMenuFor(const juce::String& id)
     {
         if (const auto* control = findControl(id)) showControlMenu(*control);

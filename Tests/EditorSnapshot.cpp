@@ -217,16 +217,13 @@ int main(int argc, char* argv[])
                           : scenario == "focus" ? "Focus"
                           : scenario == "timing-armed" || scenario == "script-tools" ? "Start timing"
                           : "Design";
-        const auto children = editor.getChildren();
-        for (auto* child : children)
-            if (auto* button = dynamic_cast<juce::TextButton*>(child))
-                if (button->getButtonText() == target && button->onClick)
-                {
-                    if (scenario == "timing-armed" || scenario == "script-tools")
-                        button->setToggleState(true, juce::dontSendNotification);
-                    button->onClick();
-                    break;
-                }
+        // (Anywhere in the editor: Start timing is in the script's tool row.)
+        if (auto* button = findButton(editor, target); button != nullptr && button->onClick)
+        {
+            if (scenario == "timing-armed" || scenario == "script-tools")
+                button->setToggleState(true, juce::dontSendNotification);
+            button->onClick();
+        }
     }
     if (designPage >= 0)
     {

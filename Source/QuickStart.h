@@ -29,7 +29,7 @@ public:
         const auto setUp = [this](juce::Label& label, NonScrollSlider& slider, const juce::String& name, const char* id)
         {
             label.setText(name, juce::dontSendNotification);
-            label.setFont(juce::FontOptions(11.0f));
+            label.setFont(LyricTheme::ui(11.0f));
             label.setColour(juce::Label::textColourId, LyricTheme::muted);
             addAndMakeVisible(label);
             slider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -48,7 +48,7 @@ public:
         sizeSlider.setTooltip("How big the words are");
         energySlider.setTooltip("One knob for how lively the look is: glow, audio response and beat pulses");
         colourLabel.setText("Colour", juce::dontSendNotification);
-        colourLabel.setFont(juce::FontOptions(11.0f));
+        colourLabel.setFont(LyricTheme::ui(11.0f));
         colourLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
         addAndMakeVisible(colourLabel);
         addAndMakeVisible(colourSwatch);
@@ -126,7 +126,7 @@ public:
     {
         g.fillAll(LyricTheme::panel);
         g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.0f));
+        g.setFont(LyricTheme::ui(11.0f));
         g.drawFittedText("Six steps from lyrics to a finished video. Each button does the step for you.",
                          10, 6, getWidth() - 84, 30, juce::Justification::centredLeft, 2, 0.9f);
         const int next = nextStep();
@@ -135,22 +135,22 @@ public:
             const auto area = stepArea((int)i);
             const bool isDone = i < done.size() && done[i];
             const bool isNext = (int)i == next;
-            g.setColour(isNext ? LyricTheme::accent.withAlpha(0.1f) : LyricTheme::raised.withAlpha(0.6f));
+            g.setColour(isNext ? LyricTheme::elevated : LyricTheme::raised.withAlpha(0.6f));
             g.fillRoundedRectangle(area.toFloat(), 7.0f);
-            g.setColour(isNext ? LyricTheme::accent.withAlpha(0.6f) : LyricTheme::borderSoft);
+            g.setColour(isNext ? LyricTheme::accent.withAlpha(0.8f) : LyricTheme::borderSoft);
             g.drawRoundedRectangle(area.toFloat().reduced(0.5f), 7.0f, 1.0f);
             const auto badge = juce::Rectangle<float>(20.0f, 20.0f).withPosition((float)area.getX() + 8.0f, (float)area.getY() + 9.0f);
             g.setColour(isDone ? LyricTheme::success : isNext ? LyricTheme::accent : LyricTheme::elevated);
             g.fillEllipse(badge);
-            g.setColour(isDone || isNext ? LyricTheme::canvas : LyricTheme::muted);
-            g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+            g.setColour(isDone || isNext ? LyricTheme::onAccent : LyricTheme::muted);
+            g.setFont(LyricTheme::ui(10.5f, true));
             g.drawText(isDone ? juce::String::charToString(0x2713) : juce::String((int)i + 1), badge, juce::Justification::centred, false);
             auto text = area.withTrimmedLeft(36).withTrimmedRight(8).withTrimmedTop(7);
             g.setColour(isDone ? LyricTheme::muted : LyricTheme::text);
-            g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(12.0f, true));
             g.drawText(steps[i].title, text.removeFromTop(18), juce::Justification::centredLeft, true);
             g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(10.5f));
+            g.setFont(LyricTheme::ui(10.5f));
             g.drawFittedText(steps[i].detail, text.removeFromTop(30), juce::Justification::topLeft, 2, 0.9f);
         }
     }

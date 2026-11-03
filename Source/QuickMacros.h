@@ -6,7 +6,7 @@
 #include <array>
 
 // Lyric Video Maker's quick macros (Energy, Grit, Chaos: each one knob that
-// moves several controls at once), in the toolbar. Each slider is its host
+// moves several controls at once), in the app bar. Each slider is its host
 // parameter (one gesture per drag; automation moves it) and every edit goes
 // to the entered snapshot, as the Design panel's controls do (onEdit). A
 // right-click opens the control's menu (onMenu); a double-click puts it back
@@ -100,7 +100,7 @@ public:
     }
 
     // Shows one macro (chosen from the control search): outlined for a few
-    // seconds, in the call-out when they do not fit in the toolbar.
+    // seconds, in the call-out when they do not fit in the app bar.
     void reveal(const juce::String& id)
     {
         if (compact())
@@ -155,12 +155,12 @@ public:
             if (macro.control == nullptr) continue;
             const auto block = blockBounds(i);
             auto label = block.withHeight(labelHeight).reduced(2, 0);
-            g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(11.0f, true));
             g.setColour(LyricTheme::muted);
             g.drawText(macro.control->name, label, juce::Justification::centredLeft, true);
             const double value = macro.slider.getValue();
             g.setColour(std::abs(value) >= 0.005 ? LyricTheme::text : LyricTheme::subtle);
-            g.setFont(juce::FontOptions(11.0f));
+            g.setFont(LyricTheme::ui(11.0f));
             g.drawText(formatControlValue(*macro.control, value), label, juce::Justification::centredRight, false);
             if (highlighted == macro.control->id && elapsed < highlightSeconds)
             {

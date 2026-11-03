@@ -352,7 +352,7 @@ void checkQuickCallOutTeardown()
 {
     auto processor = std::make_unique<LyricVSTAudioProcessor>();
     auto editor = std::make_unique<LyricVSTAudioProcessorEditor>(*processor);
-    editor->setSize(800, 700);
+    editor->setSize(760, 700);
     auto* macros = findComponent<QuickMacros>(*editor, [](auto&) { return true; });
     auto* quick = macros != nullptr ? findComponent<juce::TextButton>(*macros, [](auto& b) { return b.getButtonText() == "Quick"; })
                                     : nullptr;
@@ -675,7 +675,14 @@ private:
     void checkToolbarSearchAndTiming()
     {
         auto* search = findComponent<juce::TextEditor>(*editor, [](auto& e) { return e.getTitle() == "Search controls"; });
-        require(search != nullptr, "The toolbar has the control search");
+        auto* design = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        require(search != nullptr && design != nullptr, "The editor has the control search");
+        // On top of the controls it finds: in the Design column, above the look stack.
+        const auto searchArea = editor->getLocalArea(search, search->getLocalBounds());
+        const auto* designView = design->findParentComponentOfClass<juce::Viewport>();
+        require(designView != nullptr && searchArea.getBottom() <= designView->getY()
+                    && searchArea.getX() >= designView->getX() - 16 && searchArea.getRight() <= designView->getRight() + 16,
+                "The control search sits on top of the Design column");
        #if JUCE_MAC
         search->setText("bloom", false);
         search->moveCaretToEnd();
@@ -766,7 +773,7 @@ private:
         processor.setBlendBank(original, false);
         processor.loadLayer(originalLook);
         inspector->showPage(DesignPanel::stackPageId);
-        std::cout << "Passed: toolbar search, Clear timing, per-snapshot edits and snapshot selection\n";
+        std::cout << "Passed: control search, Clear timing, per-snapshot edits and snapshot selection\n";
         checkSavedLookNamesSnapshot();
     }
 
@@ -927,14 +934,14 @@ private:
     void checkQuickMacros()
     {
         auto* macros = findComponent<QuickMacros>(*editor, [](auto&) { return true; });
-        require(macros != nullptr && macros->isVisible() && macros->hasMacros(), "The toolbar has the quick macros");
-        auto* search = findComponent<juce::TextEditor>(*editor, [](auto& e) { return e.getTextToShowWhenEmpty().startsWith("Search controls"); });
+        require(macros != nullptr && macros->isVisible() && macros->hasMacros(), "The app bar has the quick macros");
+        auto* project = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Project"; });
         auto* exportVideo = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Export video"; });
-        require(search != nullptr && exportVideo != nullptr, "The toolbar has the search and Export video");
+        require(project != nullptr && exportVideo != nullptr, "The app bar has Project and Export video");
         const auto inEditor = [this](juce::Component& c) { return editor->getLocalArea(&c, c.getLocalBounds()); };
-        require(inEditor(*macros).getBottom() <= 64 && !inEditor(*macros).intersects(inEditor(*search))
-                    && !inEditor(*macros).intersects(inEditor(*exportVideo)),
-                "The quick macros sit in the toolbar between the search and Export video");
+        require(inEditor(*macros).getBottom() <= 52 && inEditor(*macros).getX() >= inEditor(*project).getRight()
+                    && inEditor(*macros).getRight() <= inEditor(*exportVideo).getX(),
+                "The quick macros sit in the app bar between Project and Export video");
         juce::StringArray names;
         for (const auto* id : { "macro_energy", "macro_grit", "macro_chaos" })
         {
@@ -970,13 +977,12 @@ private:
 
         // A narrow window folds them into a Quick button.
         const auto size = editor->getBounds();
-        editor->setSize(800, size.getHeight());
+        editor->setSize(760, size.getHeight());
         auto* quick = findComponent<juce::TextButton>(*macros, [](auto& b) { return b.getButtonText() == "Quick"; });
         require(quick != nullptr && quick->isVisible() && !energy->isVisible() && macros->compact(),
                 "A narrow window shows a Quick button for the macros");
-        require(!inEditor(*macros).intersects(inEditor(*search)) && !inEditor(*macros).intersects(inEditor(*exportVideo))
-                    && search->getWidth() >= 90,
-                "In a narrow window the Quick button fits beside the search");
+        require(inEditor(*quick).getX() >= inEditor(*project).getRight() && inEditor(*quick).getRight() <= inEditor(*exportVideo).getX(),
+                "In a narrow window the Quick button fits between Project and Export video");
         // The Quick button opens the three in a call-out, inside the editor,
         // editing the same parameters.
         quick->onClick();
@@ -995,7 +1001,7 @@ private:
         callOut->dismiss();
         editor->setBounds(size);
         require(!macros->compact() && energy->isVisible(), "A wide window shows the three macros again");
-        std::cout << "Passed: the quick macros are in the toolbar, edit the look, follow snapshots and fold when narrow\n";
+        std::cout << "Passed: the quick macros are in the app bar, edit the look, follow snapshots and fold when narrow\n";
     }
 
     void checkPasteAndSelection()
@@ -1051,10 +1057,19 @@ private:
         editor->addToDesktop(0);
         juce::Process::makeForegroundProcess();
         editor->toFront(true);
-        juce::Timer::callAfterDelay(200, [this]
+        // macOS activates the process asynchronously, in its own time: wait
+        // until it has (up to three seconds), not a fixed moment.
+        waitForForeground(juce::Time::getMillisecondCounterHiRes() + 3000.0);
+    }
+
+    void waitForForeground(double deadlineMs)
+    {
+        if (juce::Process::isForegroundProcess() || juce::Time::getMillisecondCounterHiRes() > deadlineMs)
         {
-            schedule([this] { checkOutsideClickCommit(); });
-        });
+            juce::Timer::callAfterDelay(100, [this] { schedule([this] { checkOutsideClickCommit(); }); });
+            return;
+        }
+        juce::Timer::callAfterDelay(50, [this, deadlineMs] { waitForForeground(deadlineMs); });
     }
 
     juce::TextEditor& newLyricField()

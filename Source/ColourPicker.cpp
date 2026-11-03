@@ -29,7 +29,7 @@ ColourPickerOverlay::ColourPickerOverlay(juce::AudioProcessorValueTreeState& sta
 
     addAndMakeVisible(hexEditor);
     hexEditor.setTitle("Colour as hex");
-    hexEditor.setFont(juce::FontOptions(13.0f));
+    hexEditor.setFont(LyricTheme::ui(13.0f));
     hexEditor.setIndents(10, 8);
     hexEditor.setInputRestrictions(7, "#0123456789abcdefABCDEF");
     hexEditor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
@@ -184,11 +184,11 @@ void ColourPickerOverlay::paint(juce::Graphics& g)
     g.setColour(LyricTheme::border);
     g.drawRoundedRectangle(panel.toFloat().reduced(0.5f), 12.0f, 1.0f);
     g.setColour(LyricTheme::text);
-    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+    g.setFont(LyricTheme::ui(20.0f, true));
     g.drawText("Choose a colour", panel.getX() + margin, panel.getY() + 16, panel.getWidth() - margin * 2, 26,
                juce::Justification::centredLeft);
     g.setColour(LyricTheme::muted);
-    g.setFont(juce::FontOptions(12.0f));
+    g.setFont(LyricTheme::ui(12.0f));
     g.drawText(spec.name, panel.getX() + margin, panel.getY() + 40, panel.getWidth() - margin * 2, 18,
                juce::Justification::centredLeft, true);
 

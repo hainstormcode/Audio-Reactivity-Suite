@@ -14,9 +14,10 @@ public:
     {
         setTitle("Snapshot strip");
         addAndMakeVisible(label);
-        label.setText("Blend", juce::dontSendNotification);
-        label.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-        label.setColour(juce::Label::textColourId, LyricTheme::text);
+        label.setText("BLEND", juce::dontSendNotification);
+        label.setFont(LyricTheme::Type::overline());
+        label.setColour(juce::Label::textColourId, LyricTheme::muted);
+        label.setBorderSize({ 0, 0, 0, 0 });
         addAndMakeVisible(slider);
         slider.setTitle("Blend");
         slider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -33,8 +34,8 @@ public:
         // (the slider follows it, greyed out) until the lane is cleared.
         addChildComponent(commandedNote);
         commandedNote.setText(commandedText, juce::dontSendNotification);
-        commandedNote.setFont(juce::FontOptions(9.0f));
-        commandedNote.setColour(juce::Label::textColourId, LyricTheme::muted);
+        commandedNote.setFont(LyricTheme::ui(9.5f));
+        commandedNote.setColour(juce::Label::textColourId, LyricTheme::subtle);
         commandedNote.setJustificationType(juce::Justification::topLeft);
         commandedNote.setBorderSize({ 0, 0, 0, 0 });
         commandedNote.setInterceptsMouseClicks(false, false);
@@ -55,6 +56,7 @@ public:
         viewport.setScrollBarsShown(false, true);
         viewport.setScrollBarThickness(5);
         strip.addAndMakeVisible(add);
+        LyricTheme::setStyle(add, LyricTheme::ButtonStyle::secondary, "plus", true);
         add.setTitle("Add snapshot");
         add.setTooltip("Add a snapshot with the default look. Snapshots are spaced evenly across Blend; adding or removing one changes existing automation's scene positions. Scroll the strip to reach more snapshots.");
         add.onClick = [this]
@@ -109,30 +111,30 @@ public:
     void resized() override
     {
         auto bounds = getLocalBounds();
-        const int labelWidth = 46;
-        label.setBounds(bounds.removeFromLeft(labelWidth).withHeight(commanded ? 20 : 32));
-        const auto sliderArea = bounds.removeFromLeft(getWidth() < 1000 ? 140 : 180);
-        slider.setBounds(sliderArea.withHeight(commanded ? 20 : 26));
-        marks.setBounds(sliderArea.withTrimmedTop(24).withHeight(juce::jmax(12, sliderArea.getHeight() - 24)));
+        const int labelWidth = 48;
+        label.setBounds(bounds.removeFromLeft(labelWidth).withHeight(commanded ? 18 : 26));
+        const auto sliderArea = bounds.removeFromLeft(getWidth() < 640 ? 112 : getWidth() < 1000 ? 140 : 180);
+        slider.setBounds(sliderArea.withHeight(commanded ? 18 : 24));
+        marks.setBounds(sliderArea.withTrimmedTop(22).withHeight(juce::jmax(10, sliderArea.getHeight() - 22)));
         // Under the label and the slider, in small text.
-        commandedNote.setBounds(0, 18, labelWidth + sliderArea.getWidth(), juce::jmax(0, getHeight() - 18));
-        bounds.removeFromLeft(18);
+        commandedNote.setBounds(0, 17, labelWidth + sliderArea.getWidth(), juce::jmax(0, getHeight() - 17));
+        bounds.removeFromLeft(16);
         viewport.setBounds(bounds);
         // The + button follows the rightmost snapshot and scrolls with it.
-        constexpr int addWidth = 32, addGap = 10;
+        constexpr int addWidth = 30, addGap = 8, nodeWidth = 26, chipHeight = 32;
         int x = 0;
-        const int slotWidth = juce::jlimit(112, 184,
-            (viewport.getWidth() - addWidth - addGap - juce::jmax(0, (int)buttons.size() - 1) * 30)
+        const int slotWidth = juce::jlimit(104, 184,
+            (viewport.getWidth() - addWidth - addGap - juce::jmax(0, (int)buttons.size() - 1) * nodeWidth)
                 / juce::jmax(1, (int)buttons.size()));
         for (size_t i = 0; i < buttons.size(); ++i)
         {
-            buttons[i]->setBounds(x, 0, slotWidth, 30);
+            buttons[i]->setBounds(x, 0, slotWidth, chipHeight);
             x += slotWidth;
-            if (i < dots.size()) { dots[i]->setBounds(x, 0, 30, 30); x += 30; }
+            if (i < dots.size()) { dots[i]->setBounds(x, 0, nodeWidth, chipHeight); x += nodeWidth; }
         }
-        add.setBounds(x + addGap, 0, addWidth, 30);
+        add.setBounds(x + addGap, 1, addWidth, chipHeight - 2);
         x += addGap + addWidth;
-        strip.setSize(juce::jmax(viewport.getWidth(), x), 32);
+        strip.setSize(juce::jmax(viewport.getWidth(), x), chipHeight + 2);
     }
 
 private:
@@ -146,33 +148,39 @@ private:
         bool entered = false, temporary = false, selected = false;
         void clicked(const juce::ModifierKeys& modifiers) override { if (onClicked) onClicked(modifiers); }
         int slotIndex = 0;
+        juce::String number, name;
+
         void paintButton(juce::Graphics& g, bool over, bool down) override
         {
-            juce::TextButton::paintButton(g, over, down);
+            getLookAndFeel().drawButtonBackground(g, *this, findColour(juce::TextButton::buttonColourId), over, down);
+            auto bounds = getLocalBounds().toFloat().reduced(1.0f);
+            const float radius = juce::jmin(7.0f, bounds.getHeight() * 0.26f);
             if (selected)
             {
                 // Part of a multiple selection.
-                auto area = getLocalBounds().toFloat().reduced(2.0f);
-                g.setColour(LyricTheme::accentBlue.withAlpha(0.2f));
-                g.fillRoundedRectangle(area, 6.0f);
-                g.setColour(LyricTheme::accentBlue);
-                g.drawRoundedRectangle(area, 6.0f, 1.5f);
+                g.setColour(LyricTheme::info.withAlpha(0.14f));
+                g.fillRoundedRectangle(bounds, radius);
+                g.setColour(LyricTheme::info);
+                g.drawRoundedRectangle(bounds, radius, 1.5f);
             }
             // The snapshot's colour, as on the timeline's Blend lane.
-            g.setColour(LyricTheme::snapshotColour(slotIndex).withAlpha(0.85f));
-            g.fillRoundedRectangle(6.0f, (float)getHeight() * 0.5f - 5.0f, 3.0f, 10.0f, 1.5f);
+            g.setColour(LyricTheme::snapshotColour(slotIndex));
+            g.fillRoundedRectangle(7.0f, (float)getHeight() * 0.5f - 6.0f, 3.0f, 12.0f, 1.5f);
+            // Its number, then its name.
+            auto text = getLocalBounds().reduced(16, 0);
+            g.setFont(LyricTheme::Type::caption());
+            g.setColour(entered ? LyricTheme::accent : LyricTheme::subtle);
+            const int numberWidth = juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), number) + 7;
+            g.drawText(number, text.removeFromLeft(numberWidth), juce::Justification::centredLeft, false);
+            g.setFont(LyricTheme::Type::button().withHeight(12.0f));
+            g.setColour(LyricTheme::text);
+            g.drawFittedText(name, text, juce::Justification::centredLeft, 1, 0.9f);
             if (!entered) return;
-            auto bounds = getLocalBounds().toFloat().reduced(1.0f);
             // A snapshot other than home is only a temporary edit: it blinks.
             const bool lit = !temporary || juce::Time::getMillisecondCounter() % 900 < 520;
-            if (temporary)
-            {
-                g.setColour(LyricTheme::accent.withAlpha(lit ? 0.22f : 0.06f));
-                g.fillRoundedRectangle(bounds, juce::jmin(7.0f, bounds.getHeight() * 0.24f));
-            }
             g.setColour(LyricTheme::accent.withAlpha(lit ? 1.0f : 0.25f));
-            g.drawRoundedRectangle(bounds, juce::jmin(7.0f, bounds.getHeight() * 0.24f), 1.5f);
-            g.fillRoundedRectangle(juce::Rectangle<float>(18.0f, 2.0f).withCentre({ bounds.getCentreX(), bounds.getBottom() - 3.0f }), 1.0f);
+            g.drawRoundedRectangle(bounds, radius, 1.5f);
+            g.fillRoundedRectangle(juce::Rectangle<float>(18.0f, 2.0f).withCentre({ bounds.getCentreX(), bounds.getBottom() - 2.5f }), 1.0f);
         }
     };
 
@@ -210,9 +218,9 @@ private:
             for (int i = 0; i < count; ++i)
             {
                 const bool over = i == hovered;
-                const float size = over ? 9.0f : 6.0f;
+                const float size = over ? 8.0f : 5.0f;
                 const auto circle = juce::Rectangle<float>(size, size).withCentre({ xFor(i), y });
-                g.setColour(over ? LyricTheme::accent : LyricTheme::muted.withAlpha(0.8f));
+                g.setColour(over ? LyricTheme::accent : LyricTheme::snapshotColour(i).withAlpha(0.85f));
                 g.fillEllipse(circle);
             }
         }
@@ -254,14 +262,15 @@ private:
             g.setColour(LyricTheme::border);
             g.drawHorizontalLine((int)centre.y, 0.0f, (float)getWidth());
             const auto circle = juce::Rectangle<float>(18, 18).withCentre(centre);
-            g.setColour(over ? LyricTheme::accent : LyricTheme::raised);
+            g.setColour(over ? LyricTheme::elevated : LyricTheme::panel);
             g.fillEllipse(circle);
-            g.setColour(mode == PresetTransition::blend ? LyricTheme::muted : LyricTheme::accent);
-            if (over) g.setColour(LyricTheme::canvas);
+            g.setColour(over ? LyricTheme::borderStrong : LyricTheme::border);
+            g.drawEllipse(circle.reduced(0.5f), 1.0f);
+            g.setColour(over ? LyricTheme::text : mode == PresetTransition::blend ? LyricTheme::subtle : LyricTheme::muted);
             if (mode == PresetTransition::blend) g.fillEllipse(centre.x - 2, centre.y - 2, 4, 4);
             else
             {
-                g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+                g.setFont(LyricTheme::ui(11.0f, true));
                 g.drawText(mode == PresetTransition::swipe ? ">" : mode == PresetTransition::tear ? "=" : "~",
                            circle, juce::Justification::centred);
             }
@@ -327,6 +336,8 @@ private:
             for (size_t i = 0; i < bank->slots.size(); ++i)
             {
                 auto button = std::make_unique<SlotButton>(juce::String((int)i + 1) + "  " + bank->slots[i].name);
+                button->number = juce::String((int)i + 1);
+                button->name = bank->slots[i].name;
                 button->slotIndex = (int)i;
                 const bool entered = (int)i == bank->activeSlot;
                 button->entered = entered;
@@ -364,8 +375,9 @@ private:
         for (size_t i = 0; i < buttons.size(); ++i)
         {
             const float weight = juce::jmax(0.0f, 1.0f - std::abs(position - (float)i));
+            // Nearer Blend, a lighter chip (the accent is for the one being edited).
             buttons[i]->setColour(juce::TextButton::buttonColourId,
-                                  LyricTheme::raised.interpolatedWith(LyricTheme::accent, weight * 0.23f));
+                                  LyricTheme::raised.interpolatedWith(LyricTheme::borderStrong, weight * 0.55f));
             const bool temporary = buttons[i]->entered && (int)i != home;
             if (temporary != buttons[i]->temporary) { buttons[i]->temporary = temporary; buttons[i]->repaint(); }
             if (temporary) buttons[i]->repaint(); // Blink.
@@ -380,7 +392,7 @@ private:
             : juce::PopupMenu::CustomComponent(false)
         {
             label.setText(name, juce::dontSendNotification);
-            label.setFont(juce::FontOptions(12.0f));
+            label.setFont(LyricTheme::ui(12.0f));
             label.setColour(juce::Label::textColourId, LyricTheme::text);
             addAndMakeVisible(label);
             slider.setSliderStyle(juce::Slider::LinearHorizontal);

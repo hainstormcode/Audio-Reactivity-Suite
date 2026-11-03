@@ -435,12 +435,16 @@ int main()
             auto* play = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Play" || b.getButtonText() == "Add song"; });
             require(play != nullptr && play->isVisible(), "the transport's Play button is shown");
             {
-                // The monitor volume, after the tempo: its slider and the
-                // speaker that mutes and unmutes.
+                // The monitor volume, in the stage bar under the preview after
+                // the playhead time: its slider and the speaker that mutes and unmutes.
                 auto* volume = find<MonitorVolume>(editor);
-                require(volume != nullptr && volume->isVisible() && volume->getWidth() >= 80
-                            && volume->getX() > find<juce::TextEditor>(editor, [](juce::TextEditor& t) { return t.getTitle() == "Tempo in beats per minute"; })->getRight(),
-                        "the monitor volume is in the transport, after the tempo");
+                const auto* time = find<juce::Label>(editor, [](juce::Label& l) { return l.getTitle() == "Playhead time"; });
+                const auto* preview = find<LyricPreview>(editor);
+                require(volume != nullptr && time != nullptr && preview != nullptr, "the transport and the preview are there");
+                require(volume->isVisible() && volume->getWidth() >= 80 && volume->getX() >= time->getRight()
+                            && volume->getY() >= preview->getBottom(),
+                        "the monitor volume is in the stage bar, after the time (" + volume->getBounds().toString() + ", visible "
+                            + juce::String((int)volume->isVisible()) + "; time " + time->getBounds().toString() + ")");
                 require(volume->getSlider().getValue() == engine->getMonitorVolume(), "it shows the volume");
                 volume->getSlider().setValue(0.6, juce::sendNotificationSync);
                 require(std::abs(engine->getMonitorVolume() - 0.6f) < 1.0e-6f, "the slider sets the volume");
@@ -453,14 +457,13 @@ int main()
                 editor.timerCallback();
                 require(std::abs(volume->getSlider().getValue() - 0.3) < 1.0e-6, "the slider follows the volume");
                 engine->setMonitorVolume(1.0f);
-                // The narrowest window the app allows keeps it, beside the timing buttons.
+                // The narrowest window the app allows keeps it, clear of the
+                // stage bar's view options.
                 editor.setSize(760, 620);
-                const auto* clear = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getButtonText() == "Clear timing" && b.isVisible(); });
-                const auto* zoomOut = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getTooltip() == "Zoom timeline out"; });
-                require(volume->isVisible() && (clear == nullptr || volume->getRight() < find<juce::TextButton>(editor, [](juce::TextButton& b)
-                                                       { return b.getButtonText() == "Start timing"; })->getX())
-                            && (zoomOut == nullptr || !zoomOut->isVisible() || zoomOut->getX() > volume->getRight()),
-                        "a narrow window keeps the volume clear of the header's buttons");
+                const auto* format = find<juce::TextButton>(editor, [](juce::TextButton& b) { return b.getTooltip().startsWith("Frame:"); });
+                require(volume->isVisible() && format != nullptr && volume->getRight() < format->getX()
+                            && time->getRight() <= volume->getX(),
+                        "a narrow window keeps the volume clear of the view options (" + volume->getBounds().toString() + ")");
                 editor.setSize(1400, 900);
             }
             require(editor.isInterestedInFileDrag({ song2.getFullPathName() }) && editor.isInterestedInFileDrag({ projectFile.getFullPathName() })

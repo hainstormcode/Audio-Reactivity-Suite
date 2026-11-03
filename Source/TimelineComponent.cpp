@@ -17,9 +17,9 @@ TimelineComponent::TimelineComponent(LyricManager& mgr)
 {
     horizontalScrollBar.addListener(this);
     horizontalScrollBar.setColour(juce::ScrollBar::thumbColourId,
-                                  LyricTheme::muted.withAlpha(0.72f));
+                                  LyricTheme::subtle.withAlpha(0.72f));
     horizontalScrollBar.setColour(juce::ScrollBar::trackColourId,
-                                  LyricTheme::raised.withAlpha(0.72f));
+                                  juce::Colours::transparentBlack);
     addAndMakeVisible(horizontalScrollBar);
     setTitle("Lyric timing timeline");
     setDescription("Drag lyric clips to adjust timing. Drag their edges to resize them.");
@@ -48,20 +48,18 @@ void TimelineComponent::paint(juce::Graphics& g)
     const auto trackArea = getTrackArea();
     const auto laneArea = getLaneArea();
 
-    g.fillAll(LyricTheme::canvas);
+    g.fillAll(LyricTheme::panel);
 
-    g.setColour(LyricTheme::raised.withAlpha(0.74f));
-    g.fillRect(rulerArea);
-    g.setColour(LyricTheme::border.withAlpha(0.72f));
+    g.setColour(LyricTheme::borderSoft);
     g.drawHorizontalLine(rulerArea.getBottom() - 1, 0.0f, (float)getWidth());
 
     if (trackArea.isEmpty())
         return;
 
-    g.setColour(LyricTheme::panel.withAlpha(0.72f));
-    g.fillRoundedRectangle(laneArea.toFloat(), 7.0f);
-    g.setColour(LyricTheme::border.withAlpha(0.62f));
-    g.drawRoundedRectangle(laneArea.toFloat().reduced(0.5f), 7.0f, 1.0f);
+    g.setColour(LyricTheme::canvas);
+    g.fillRoundedRectangle(laneArea.toFloat(), 6.0f);
+    g.setColour(LyricTheme::borderSoft);
+    g.drawRoundedRectangle(laneArea.toFloat().reduced(0.5f), 6.0f, 1.0f);
 
     const double visibleStart = viewOffset;
     const double visibleEnd = viewOffset + getVisibleDuration();
@@ -79,7 +77,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (x < (float)trackArea.getX() - 1.0f || x > (float)trackArea.getRight() + 1.0f)
             continue;
 
-        g.setColour(LyricTheme::border.withAlpha(isMajor ? 0.55f : 0.22f));
+        g.setColour(LyricTheme::border.withAlpha(isMajor ? 0.7f : 0.28f));
         g.drawVerticalLine(juce::roundToInt(x),
                            (float)rulerArea.getBottom() - (isMajor ? 9.0f : 5.0f),
                            (float)trackArea.getBottom());
@@ -93,8 +91,8 @@ void TimelineComponent::paint(juce::Graphics& g)
             if (labelX + labelWidth > rulerArea.getRight() - 68)
                 labelX = juce::roundToInt(x) - labelWidth - 5;
 
-            g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(10.5f));
+            g.setColour(LyricTheme::subtle);
+            g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
             g.drawText(label, labelX, rulerArea.getY() + 4, labelWidth,
                        rulerArea.getHeight() - 9,
                        juce::Justification::centredLeft, false);
@@ -117,40 +115,35 @@ void TimelineComponent::paint(juce::Graphics& g)
         const bool isHovered = index == hoveredEventIndex;
         const bool isActive = index == activeEvent;
 
+        // A cue is a neutral chip; the selected one has the accent outline,
+        // and the line on screen now is the accent itself.
         auto fill = LyricTheme::raised;
         auto outline = LyricTheme::border;
         auto eventText = LyricTheme::text;
 
         if (isHovered)
         {
-            fill = fill.brighter(0.07f);
-            outline = LyricTheme::accentBlue.withAlpha(0.82f);
+            fill = LyricTheme::elevated;
+            outline = LyricTheme::borderStrong;
         }
         if (isSelected)
         {
-            fill = LyricTheme::raised.overlaidWith(
-                LyricTheme::accentBlue.withAlpha(0.28f));
-            outline = LyricTheme::accentBlue;
+            fill = LyricTheme::elevated;
+            outline = LyricTheme::accent;
         }
         if (isActive)
         {
             fill = LyricTheme::accent;
-            outline = LyricTheme::accent.brighter(0.12f);
-            eventText = LyricTheme::canvas;
+            outline = isSelected ? LyricTheme::text : LyricTheme::accent;
+            eventText = LyricTheme::onAccent;
         }
 
         auto eventRect = eventBounds.toFloat();
-        if (isSelected)
-        {
-            g.setColour(LyricTheme::accentBlue.withAlpha(0.13f));
-            g.fillRoundedRectangle(eventRect.expanded(3.0f, 3.0f), 7.0f);
-        }
-
         g.setColour(fill);
         g.fillRoundedRectangle(eventRect, 5.0f);
         g.setColour(outline);
         g.drawRoundedRectangle(eventRect.reduced(0.5f), 5.0f,
-                               isSelected ? 1.6f : 1.0f);
+                               isSelected ? 1.5f : 1.0f);
 
         const bool showHandles = isSelected || isHovered;
         if (showHandles && eventBounds.getWidth() >= 18)
@@ -167,8 +160,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         {
             auto textArea = eventBounds.reduced(showHandles ? 9 : 7, 0);
             g.setColour(eventText);
-            g.setFont(juce::Font(juce::FontOptions(isSelected ? 11.5f : 11.0f,
-                                                   isSelected ? juce::Font::bold : juce::Font::plain)));
+            g.setFont(juce::Font(LyricTheme::ui(11.5f, isSelected || isActive)));
             g.drawText(events[index].text, textArea,
                        juce::Justification::centredLeft, true);
         }
@@ -195,9 +187,9 @@ void TimelineComponent::paint(juce::Graphics& g)
     if (playheadX >= trackArea.getX() && playheadX <= trackArea.getRight())
     {
         const int playheadBottom = juce::jmax(trackArea.getBottom(), getAudioLaneArea().getBottom());
-        g.setColour(LyricTheme::danger.withAlpha(0.16f));
+        g.setColour(LyricTheme::record.withAlpha(0.14f));
         g.fillRect(playheadX - 2, trackArea.getY(), 5, playheadBottom - trackArea.getY());
-        g.setColour(LyricTheme::danger);
+        g.setColour(LyricTheme::record);
         g.drawVerticalLine(playheadX, (float)rulerArea.getBottom(), (float)playheadBottom);
 
         juce::Path marker;
@@ -209,10 +201,10 @@ void TimelineComponent::paint(juce::Graphics& g)
 
     const auto playheadLabel = formatTime(playheadTime, true);
     auto timeBadge = rulerArea.removeFromRight(64).reduced(4, 5);
-    g.setColour(LyricTheme::canvas.withAlpha(0.88f));
+    g.setColour(LyricTheme::record.withAlpha(0.16f));
     g.fillRoundedRectangle(timeBadge.toFloat(), 5.0f);
     g.setColour(LyricTheme::text);
-    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    g.setFont(LyricTheme::ui(10.5f, true));
     g.drawText(playheadLabel, timeBadge, juce::Justification::centred, false);
 
     int timedCount = 0;
@@ -224,19 +216,19 @@ void TimelineComponent::paint(juce::Graphics& g)
     {
         if (!showsBlendLane())
         {
-            g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(11.5f));
-            g.drawText("Add a second snapshot in the bar above to draw Blend here, over the song",
+            g.setColour(LyricTheme::subtle);
+            g.setFont(LyricTheme::Type::label());
+            g.drawText("Add a second snapshot above the preview to draw Blend here, over the song",
                        trackArea.reduced(16, 3), juce::Justification::centred, true);
         }
     }
     else if (timedCount == 0)
     {
         // A script with no timings otherwise looks like a broken, empty track.
-        g.setColour(LyricTheme::panel);
+        g.setColour(LyricTheme::canvas);
         g.fillRoundedRectangle(laneArea.toFloat().reduced(1.0f), 6.0f);
-        g.setColour(LyricTheme::text.withAlpha(0.88f));
-        g.setFont(juce::FontOptions(11.5f));
+        g.setColour(LyricTheme::muted);
+        g.setFont(LyricTheme::Type::label());
         g.drawText(events.empty() ? "Add lyrics in Script to begin your timeline"
                                   : AppMode::pick("Start timing  /  Play your DAW  /  Tap Down Arrow for each line",
                                                   "Start timing  /  Press Space to play  /  Tap Down Arrow for each line"),
@@ -246,8 +238,8 @@ void TimelineComponent::paint(juce::Graphics& g)
     else if (getBlendLaneArea().isEmpty() && trackArea.getHeight() >= 84)
     {
         const int helperY = trackArea.getBottom() - 20;
-        g.setColour(LyricTheme::muted.withAlpha(0.9f));
-        g.setFont(juce::FontOptions(9.5f));
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::ui(10.0f));
         g.drawText("Drag to move / edges resize / double-click clears",
                    trackArea.getX() + 8, helperY,
                    juce::jmax(0, trackArea.getWidth() - 130), 16,
@@ -1140,7 +1132,7 @@ void TimelineComponent::paintSections(juce::Graphics& g) const
             g.fillRoundedRectangle(area, 3.0f);
             g.setColour(colour);
             g.fillRect(area.withWidth(2.0f));
-            g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(9.0f, true));
             g.drawText(section.toUpperCase(), area.reduced(5.0f, 0.0f), juce::Justification::centredLeft, true);
         }
         i = end;
@@ -1155,9 +1147,9 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
     const int count = snapshotNames.size();
     const auto& keys = lyricManager.getBlendLane();
 
-    g.setColour(LyricTheme::panel.withAlpha(0.8f));
+    g.setColour(LyricTheme::canvas);
     g.fillRoundedRectangle(lane.toFloat(), 5.0f);
-    g.setColour(LyricTheme::accent.withAlpha(0.5f));
+    g.setColour(LyricTheme::borderSoft);
     g.drawRoundedRectangle(lane.toFloat().reduced(0.5f), 5.0f, 1.0f);
 
     juce::Graphics::ScopedSaveState state(g);
@@ -1171,7 +1163,7 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
         if (lane.getHeight() >= 30 || i == 0 || i == count - 1)
         {
             g.setColour(LyricTheme::snapshotColour(i).withAlpha(0.9f));
-            g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(8.5f, true));
             g.drawText(juce::String(i + 1), lane.getX() + 3, y - 5, 10, 10, juce::Justification::centred, false);
         }
     }
@@ -1195,21 +1187,23 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
         for (const auto& key : keys) curve.lineTo(xAt(key.time), (float)yAtBlend(key.blend));
         curve.lineTo((float)lane.getRight(), (float)yAtBlend(keys.back().blend));
         drawHomeStrip([&](double t) { return blendLaneValueAt(keys, t); }, getTimeAtX(lane.getX()), getTimeAtX(lane.getRight()));
-        g.setColour(LyricTheme::accent);
-        g.strokePath(curve, juce::PathStrokeType(1.6f));
+        g.setColour(LyricTheme::text.withAlpha(0.78f));
+        g.strokePath(curve, juce::PathStrokeType(1.5f));
         for (int i = 0; i < (int)keys.size(); ++i)
         {
-            const auto centre = juce::Point<float>(xAt(keys[(size_t)i].time), (float)yAtBlend(keys[(size_t)i].blend));
+            // Each point in the colour of the snapshot it is nearest.
+            const float blend = keys[(size_t)i].blend;
+            const auto centre = juce::Point<float>(xAt(keys[(size_t)i].time), (float)yAtBlend(blend));
             g.setColour(LyricTheme::canvas);
-            g.fillEllipse(juce::Rectangle<float>(8.0f, 8.0f).withCentre(centre));
-            g.setColour(i == dragKeyIndex ? LyricTheme::text : LyricTheme::accent);
-            g.drawEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(centre), 1.6f);
+            g.fillEllipse(juce::Rectangle<float>(9.0f, 9.0f).withCentre(centre));
+            g.setColour(i == dragKeyIndex ? LyricTheme::accent : LyricTheme::snapshotColour(juce::roundToInt(blend * steps)));
+            g.drawEllipse(juce::Rectangle<float>(7.5f, 7.5f).withCentre(centre), 1.6f);
         }
     }
     else
     {
-        g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(9.5f));
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::ui(10.0f));
         g.drawText("BLEND LANE: click to add a point (it snaps to snapshots; Alt for any value)", lane.reduced(18, 2),
                    juce::Justification::centredLeft, true);
     }
@@ -1219,7 +1213,7 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
         const auto centre = juce::Point<float>((float)mark.x, (float)lane.getY() + 1.0f);
         juce::Path diamond;
         diamond.addPolygon(centre, 4, mark.index == hoveredTransition ? 6.5f : 5.0f, juce::MathConstants<float>::pi * 0.25f);
-        g.setColour(mark.index == hoveredTransition ? LyricTheme::text : LyricTheme::warning);
+        g.setColour(mark.index == hoveredTransition ? LyricTheme::text : LyricTheme::info);
         g.fillPath(diamond);
     }
 }
@@ -1356,7 +1350,7 @@ void TimelineComponent::paintAudioLane(juce::Graphics& g) const
     const auto area = getAudioLaneArea();
     if (area.isEmpty() || appHost == nullptr) return;
     const auto lane = area.toFloat();
-    g.setColour(LyricTheme::panel.withAlpha(0.8f));
+    g.setColour(LyricTheme::canvas);
     g.fillRoundedRectangle(lane, 6.0f);
 
     if (!appHost->hasAudio())
@@ -1369,8 +1363,8 @@ void TimelineComponent::paintAudioLane(juce::Graphics& g) const
         juce::PathStrokeType(1.2f).createDashedStroke(dashed, outline, dashes, 2);
         g.setColour((audioDropHighlight ? LyricTheme::accent : LyricTheme::border).withAlpha(audioDropHighlight ? 1.0f : 0.9f));
         g.fillPath(dashed);
-        g.setColour(audioDropHighlight ? LyricTheme::accent : LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.5f));
+        g.setColour(audioDropHighlight ? LyricTheme::accent : LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::label());
         g.drawText(audioDropHighlight ? "Drop to use this song" : "AUDIO  /  Drop a song here, or click to choose one",
                    area.reduced(12, 0), juce::Justification::centred, true);
         return;
@@ -1393,19 +1387,19 @@ void TimelineComponent::paintAudioLane(juce::Graphics& g) const
         auto& thumbnail = appHost->getThumbnail();
         g.saveState();
         g.reduceClipRegion(area.reduced(1));
-        g.setColour(LyricTheme::accentBlue.withAlpha(0.14f));
+        g.setColour(LyricTheme::audio.withAlpha(0.07f));
         g.fillRect(wave);
-        g.setColour(LyricTheme::accentBlue.withAlpha(0.85f));
+        g.setColour(LyricTheme::audio.withAlpha(0.8f));
         if (thumbnail.getNumChannels() > 0)
             thumbnail.drawChannels(g, wave, juce::jmax(0.0, visibleStart), shownEnd, 1.0f);
         g.restoreState();
     }
-    g.setColour((audioDropHighlight ? LyricTheme::accent : LyricTheme::border).withAlpha(audioDropHighlight ? 1.0f : 0.62f));
+    g.setColour(audioDropHighlight ? LyricTheme::accent : LyricTheme::borderSoft);
     g.drawRoundedRectangle(lane.reduced(0.5f), 6.0f, audioDropHighlight ? 1.6f : 1.0f);
 
     // The song's name, on a small tab at the lane's start.
     const auto name = appHost->getAudioFile().getFileName();
-    const juce::Font font(juce::FontOptions(10.5f, juce::Font::bold));
+    const juce::Font font(LyricTheme::ui(10.5f, true));
     const int width = juce::jmin(area.getWidth() - 12, juce::GlyphArrangement::getStringWidthInt(font, name) + 14);
     const auto tab = juce::Rectangle<int>(area.getX() + 6, area.getY() + 4, width, 16);
     g.setColour(LyricTheme::canvas.withAlpha(0.82f));

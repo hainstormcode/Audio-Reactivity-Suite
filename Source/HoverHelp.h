@@ -70,12 +70,12 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        // Notices in the accent, warnings in amber, help in grey (two lines at most).
         g.setColour(noticeText.isNotEmpty() && currentText == noticeText ? LyricTheme::accent
-                    : warningText.isNotEmpty() && currentText == warningText
-                        ? juce::Colour(0xffff777e) : LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.5f));
-        g.drawFittedText(currentText, getLocalBounds().reduced(2, 2),
-                         juce::Justification::centredLeft, 3, 1.0f);
+                    : warningText.isNotEmpty() && currentText == warningText ? LyricTheme::warning : LyricTheme::muted);
+        g.setFont(LyricTheme::Type::caption());
+        g.drawFittedText(currentText, getLocalBounds().reduced(2, 1),
+                         juce::Justification::centredLeft, 2, 1.0f);
     }
 
 private:

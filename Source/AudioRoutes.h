@@ -139,7 +139,7 @@ private:
             if (routes.empty())
             {
                 g.setColour(LyricTheme::muted);
-                g.setFont(juce::FontOptions(11.0f));
+                g.setFont(LyricTheme::ui(11.0f));
                 g.drawFittedText("Nothing in this look moves with the audio (or Intensity is 0).",
                                  getLocalBounds().reduced(10, 4), juce::Justification::centredLeft, 2);
                 return;
@@ -158,7 +158,7 @@ private:
                 drawCurve(g, row.withWidth(graphWidth).reduced(6, 3).toFloat(), route,
                           over ? LyricTheme::accent : LyricTheme::muted.withAlpha(0.7f));
                 g.setColour(LyricTheme::text.withAlpha(over ? 1.0f : 0.85f));
-                g.setFont(juce::FontOptions(11.5f));
+                g.setFont(LyricTheme::ui(11.5f));
                 g.drawText(route.name, row.withTrimmedLeft(graphWidth + 2).withTrimmedRight(6),
                            juce::Justification::centredLeft, true);
             }

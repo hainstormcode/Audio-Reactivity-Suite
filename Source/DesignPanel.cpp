@@ -11,12 +11,27 @@ namespace
 juce::String controlTooltip(const LookControl& control)
 {
     if (AppMode::isStandalone() && juce::String(control.id) == "beat_amount")
-        return "Master strength of every pulse below. Pulses follow the tempo set beside the timeline's Play button "
+        return "Master strength of every pulse below. Pulses follow the tempo set at the top of the timeline (BPM) "
                "(120 BPM when it is empty).";
     return control.tooltip;
 }
 
-const juce::Colour labelColour = LyricTheme::text.withAlpha(0.82f);
+const juce::Colour labelColour = LyricTheme::muted;
+
+// A stage's mark: a small bar in its colour (Colour's is a spectrum).
+void paintStageMark(juce::Graphics& g, LookStage stage, juce::Rectangle<float> area)
+{
+    if (stage == LookStage::colour)
+    {
+        juce::ColourGradient spectrum(juce::Colour(0xffff7eb6), area.getX(), area.getY(),
+                                      juce::Colour(0xff5cb8ff), area.getX(), area.getBottom(), false);
+        spectrum.addColour(0.5, juce::Colour(0xffffc46b));
+        g.setGradientFill(spectrum);
+    }
+    else
+        g.setColour(LyricTheme::stageColour((int)stage));
+    g.fillRoundedRectangle(area, juce::jmin(area.getWidth(), area.getHeight()) * 0.5f);
+}
 
 }
 
@@ -69,36 +84,37 @@ public:
 
     void paintButton(juce::Graphics& g, bool over, bool down) override
     {
-        auto bounds = getLocalBounds().toFloat().reduced(1.0f, 2.5f);
+        auto bounds = getLocalBounds().toFloat().reduced(1.0f, 2.0f);
         g.setColour((over ? LyricTheme::elevated : LyricTheme::raised).darker(down ? 0.1f : 0.0f));
-        g.fillRoundedRectangle(bounds, 7.0f);
-        g.setColour(over ? LyricTheme::accent.withAlpha(0.55f) : LyricTheme::borderSoft);
-        g.drawRoundedRectangle(bounds.reduced(0.5f), 7.0f, 1.0f);
+        g.fillRoundedRectangle(bounds, 6.0f);
+        g.setColour(over ? LyricTheme::borderStrong : LyricTheme::borderSoft);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 6.0f, 1.0f);
         auto content = bounds.reduced(10.0f, 5.0f);
         content.removeFromLeft(18.0f);
         const auto centre = dotArea().getCentre();
+        const auto stageColour = LyricTheme::stageColour((int)info.stage);
         if (info.bypassId != nullptr)
         {
             if (dotHover)
             {
-                g.setColour(LyricTheme::accent.withAlpha(0.22f));
+                g.setColour(LyricTheme::text.withAlpha(0.12f));
                 g.fillEllipse(juce::Rectangle<float>(18.0f, 18.0f).withCentre(centre));
             }
             const auto dot = juce::Rectangle<float>(8.0f, 8.0f).withCentre(centre);
             if (bypassed)
             {
-                g.setColour(lit ? LyricTheme::accent.withAlpha(0.8f) : LyricTheme::muted);
+                g.setColour(lit ? stageColour.withAlpha(0.85f) : LyricTheme::subtle);
                 g.drawEllipse(dot.reduced(0.5f), 1.4f);
             }
             else
             {
-                g.setColour(lit ? LyricTheme::accent : LyricTheme::border);
+                g.setColour(lit ? stageColour : LyricTheme::border);
                 g.fillEllipse(dot);
             }
             if (solo)
             {
                 g.setColour(LyricTheme::accent);
-                g.drawEllipse(juce::Rectangle<float>(15.0f, 15.0f).withCentre(centre), 1.2f);
+                g.drawEllipse(juce::Rectangle<float>(15.0f, 15.0f).withCentre(centre), 1.3f);
             }
         }
         else
@@ -106,20 +122,14 @@ public:
             g.setColour(LyricTheme::subtle);
             g.fillRoundedRectangle(juce::Rectangle<float>(6.0f, 2.0f).withCentre(centre), 1.0f);
         }
-        const auto chevronArea = content.removeFromRight(14.0f);
-        juce::Path chevron;
-        const auto c = chevronArea.getCentre();
-        chevron.startNewSubPath(c.x - 2.5f, c.y - 5.0f);
-        chevron.lineTo(c.x + 2.5f, c.y);
-        chevron.lineTo(c.x - 2.5f, c.y + 5.0f);
-        g.setColour(over ? LyricTheme::text : LyricTheme::muted);
-        g.strokePath(chevron, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        LyricIcons::draw(g, "chevronRight", content.removeFromRight(14.0f).withSizeKeepingCentre(13.0f, 13.0f),
+                         over ? LyricTheme::text : LyricTheme::subtle);
         g.setColour(bypassed ? LyricTheme::muted : LyricTheme::text);
-        g.setFont(juce::FontOptions(12.5f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(12.5f, true));
         g.drawText(juce::String(info.name) + (bypassed ? "  (bypassed)" : solo ? "  (solo)" : ""),
-                   content.removeFromTop(content.getHeight() * 0.5f), juce::Justification::bottomLeft, true);
-        g.setColour(badge.isNotEmpty() ? LyricTheme::accent : LyricTheme::muted);
-        g.setFont(juce::FontOptions(10.5f));
+                   content.removeFromTop(content.getHeight() * 0.52f), juce::Justification::bottomLeft, true);
+        g.setColour(badge.isNotEmpty() ? LyricTheme::info : LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
         g.drawText(badge.isNotEmpty() ? badge : juce::String(info.blurb), content, juce::Justification::topLeft, true);
     }
 
@@ -164,15 +174,15 @@ public:
     void paint(juce::Graphics& g) override
     {
         auto area = getLocalBounds().reduced(4, 2);
-        g.setColour(LyricTheme::borderSoft);
-        g.drawHorizontalLine(1, 4.0f, (float)getWidth() - 4.0f);
+        auto title = area.removeFromTop(22).withTrimmedTop(6);
+        paintStageMark(g, info.stage, title.removeFromLeft(3).toFloat().withSizeKeepingCentre(3.0f, 11.0f));
+        title.removeFromLeft(7);
         g.setColour(LyricTheme::text);
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-        g.drawText(juce::String(info.name).toUpperCase(), area.removeFromTop(20).withTrimmedTop(4),
-                   juce::Justification::centredLeft, true);
-        g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(10.0f));
-        g.drawFittedText(info.purpose, area, juce::Justification::topLeft, 2, 0.9f);
+        g.setFont(LyricTheme::Type::overline().withHeight(10.5f));
+        g.drawText(juce::String(info.name).toUpperCase(), title, juce::Justification::centredLeft, true);
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
+        g.drawFittedText(info.purpose, area.withTrimmedLeft(10), juce::Justification::topLeft, 2, 0.9f);
     }
 };
 
@@ -196,12 +206,14 @@ public:
         auto bounds = getLocalBounds().toFloat().reduced(1.0f, 2.0f);
         g.setColour(over ? LyricTheme::elevated : LyricTheme::raised);
         g.fillRoundedRectangle(bounds, 6.0f);
+        g.setColour(over ? LyricTheme::borderStrong : LyricTheme::borderSoft);
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 6.0f, 1.0f);
         auto content = bounds.reduced(10.0f, 2.0f);
         g.setColour(LyricTheme::text);
-        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(12.0f, true));
         g.drawText(name, content.removeFromLeft(content.getWidth() * 0.5f), juce::Justification::centredLeft, true);
-        g.setColour(page ? LyricTheme::accent : LyricTheme::muted);
-        g.setFont(juce::FontOptions(10.5f));
+        g.setColour(page ? LyricTheme::info : LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::caption());
         g.drawText(where, content, juce::Justification::centredRight, true);
     }
 };
@@ -218,6 +230,7 @@ public:
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
     juce::String pageName;
+    LookPage page = LookPage::type;
 
     void paintButton(juce::Graphics& g, bool over, bool down) override
     {
@@ -228,17 +241,17 @@ public:
             g.fillRoundedRectangle(bounds, 6.0f);
         }
         auto content = bounds.reduced(8.0f, 0.0f);
-        const auto arrowArea = content.removeFromLeft(12.0f);
-        const auto c = arrowArea.getCentre();
-        juce::Path arrow;
-        arrow.startNewSubPath(c.x + 2.5f, c.y - 5.0f);
-        arrow.lineTo(c.x - 2.5f, c.y);
-        arrow.lineTo(c.x + 2.5f, c.y + 5.0f);
-        g.setColour(LyricTheme::accent);
-        g.strokePath(arrow, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        content.removeFromLeft(6.0f);
+        LyricIcons::draw(g, "chevronLeft", content.removeFromLeft(14.0f).withSizeKeepingCentre(14.0f, 14.0f),
+                         over ? LyricTheme::text : LyricTheme::muted);
+        content.removeFromLeft(4.0f);
+        // Where the page is: its stage, then its name.
+        const juce::String stageName = stageInfo(pageInfo(page).stage).name;
+        g.setFont(LyricTheme::Type::caption());
+        g.setColour(LyricTheme::subtle);
+        const int stageWidth = juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), stageName + "  /  ");
+        g.drawText(stageName + "  /  ", content.removeFromLeft((float)stageWidth), juce::Justification::centredLeft, false);
         g.setColour(LyricTheme::text);
-        g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(12.5f, true));
         g.drawText(pageName, content, juce::Justification::centredLeft, true);
     }
 };
@@ -270,14 +283,14 @@ DesignPanel::DesignPanel()
 
     for (const auto& stage : lookStages)
     {
-        if (stage.stage == LookStage::quick) continue; // Its knobs are in the toolbar (QuickMacros).
+        if (stage.stage == LookStage::quick) continue; // Its knobs are in the app bar (QuickMacros).
         auto header = std::make_unique<StageHeader>(stage);
         addChildComponent(*header);
         stageHeaders.push_back(std::move(header));
     }
     for (const auto& info : lookPages)
     {
-        if (info.page == LookPage::quick) continue; // Its knobs are in the toolbar (QuickMacros).
+        if (info.page == LookPage::quick) continue; // Its knobs are in the app bar (QuickMacros).
         auto row = std::make_unique<StackRow>(info, *this);
         row->onClick = [this, page = info.page] { showPage(pageId(page)); };
         addChildComponent(*row);
@@ -299,11 +312,9 @@ DesignPanel::DesignPanel()
     addChildComponent(search);
 
     for (auto* button : { &randomiseButton, &varyButton })
-    {
-        button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-        button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
         addChildComponent(button);
-    }
+    LyricTheme::setStyle(randomiseButton, LyricTheme::ButtonStyle::secondary, "dice");
+    LyricTheme::setStyle(varyButton, LyricTheme::ButtonStyle::secondary, "sparkle");
     randomiseButton.setTooltip("A new random look");
     randomiseButton.onClick = [this] { randomise(); };
     varyButton.setTooltip("Nudge the look a little: the same idea, slightly different");
@@ -464,7 +475,7 @@ void DesignPanel::addControl(const LookControl* control)
         row->slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
         row->slider->setColour(juce::Slider::thumbColourId, LyricTheme::text);
         row->slider->setColour(juce::Slider::textBoxTextColourId, LyricTheme::text);
-        row->slider->setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::raised);
+        row->slider->setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::canvas);
         row->slider->setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
         row->slider->onContextMenu = [this, control] { showControlMenu(*control); };
         // (Values shown by showValues use dontSendNotification: only edits land here.)
@@ -488,7 +499,7 @@ void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
         if (parameter == nullptr) continue;
         auto& label = *row->label;
         label.setJustificationType(juce::Justification::centredLeft);
-        label.setFont(juce::FontOptions(11.5f));
+        label.setFont(LyricTheme::Type::label());
         label.setColour(juce::Label::textColourId, labelColour);
         label.setInterceptsMouseClicks(true, false);
         label.addMouseListener(this, false);
@@ -497,7 +508,7 @@ void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
         {
             row->combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
             row->combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
-            row->combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
+            row->combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::muted);
             row->combo->setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
             addChildComponent(*row->combo);
             row->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
@@ -549,7 +560,7 @@ void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
             auto* combo = row->combo.get();
             combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
             combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
-            combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::accent);
+            combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::muted);
             combo->setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
             addChildComponent(*combo);
             row->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
@@ -700,7 +711,10 @@ void DesignPanel::showPage(int id)
             stackScroll = viewport->getViewPositionY();
     currentPage = id == stackPageId ? stackPageId : juce::jlimit(1, (int)LookPage::repetition + 1, id);
     if (!onStack())
+    {
         backButton->pageName = pageInfo(page()).name;
+        backButton->page = page();
+    }
     updateVisibility();
     setSize(getWidth(), getContentHeight());
     resized();
@@ -712,13 +726,13 @@ bool DesignPanel::rowVisible(const ControlRow& row) const
 {
     if (row.control != nullptr && row.control->hidden) return false;
     if (onStack()) return false;
-    return row.page() == page(); // (No page shows the quick macros: they are in the toolbar.)
+    return row.page() == page(); // (No page shows the quick macros: they are in the app bar.)
 }
 
 void DesignPanel::updateVisibility()
 {
     const bool searching = onStack() && search.getText().isNotEmpty();
-    search.setVisible(false); // The toolbar holds the search field.
+    search.setVisible(false); // The search field is on top of the Design column (the editor's).
     randomiseButton.setVisible(onStack() && !searching);
     varyButton.setVisible(onStack() && !searching);
     for (auto& header : stageHeaders) header->setVisible(onStack() && !searching);
@@ -911,8 +925,8 @@ void DesignPanel::paint(juce::Graphics& g)
     layout.description = [this, &g](juce::Rectangle<int> r)
     {
         const auto& info = pageInfo(page());
-        g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.0f));
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::caption());
         g.drawFittedText(juce::String(info.blurb) + ".", r.removeFromTop(16), juce::Justification::centredLeft, 1, 0.9f);
     };
     layout.control = [&g, this](ControlRow& row, juce::Rectangle<int> r, const juce::String& section)
@@ -923,7 +937,7 @@ void DesignPanel::paint(juce::Graphics& g)
             g.setColour(LyricTheme::borderSoft);
             g.drawHorizontalLine(y + 1, 9.0f, (float)getWidth() - 9.0f);
             g.setColour(LyricTheme::subtle);
-            g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+            g.setFont(LyricTheme::Type::overline());
             g.drawText(section, 9, y + 5, getWidth() - 18, sectionHeight - 6, juce::Justification::centredLeft);
             if (page() == LookPage::colour && (section == "FOREGROUND" || section == "BACKGROUND"))
             {
@@ -952,7 +966,7 @@ void DesignPanel::paint(juce::Graphics& g)
     {
         const auto r = audioRoutes->getBounds();
         g.setColour(LyricTheme::subtle);
-        g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+        g.setFont(LyricTheme::ui(10.0f, true));
         g.drawText("MOVED BY AUDIO (CLICK TO FIND)", 9, r.getY() - sectionHeight + 5, getWidth() - 18, sectionHeight - 6,
                    juce::Justification::centredLeft);
     }
@@ -1182,7 +1196,7 @@ void DesignPanel::revealControl(const juce::String& paramId)
     if (row == nullptr) return;
     if (row->page() == LookPage::quick)
     {
-        // The quick macros are in the toolbar: the editor shows it there.
+        // The quick macros are in the app bar: the editor shows it there.
         if (onRevealToolbarControl) onRevealToolbarControl(paramId);
         return;
     }

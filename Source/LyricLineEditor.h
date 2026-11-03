@@ -12,6 +12,11 @@ public:
 
     void setLyricManager(LyricManager* mgr);
     void rebuild();
+    // The script's tool row: a component of the editor's on its left (Start
+    // timing) beside the script's own Split words, and a hint line under
+    // them (the timing state). Both become children of the script.
+    void setToolRow(juce::Component* lead, juce::Component* hint);
+    static constexpr int toolRowHeight = 36, hintHeight = 22;
     void paint(juce::Graphics& g) override;
     void resized() override;
 
@@ -120,6 +125,7 @@ private:
 
     juce::Viewport viewport;
     juce::TextButton splitWordsButton { "Split words" };
+    juce::Component::SafePointer<juce::Component> toolLead, toolHint;
     ListContentComponent listContent;
 
     std::vector<RowWidgets> rows;

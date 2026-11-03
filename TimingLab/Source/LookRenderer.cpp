@@ -187,6 +187,24 @@ void LookFrame::resolveLook(const LookParams& lookParams, const juce::String& cu
     text = LyricText::wrapToFrame(cueText, params, width, height);
     LookModifiers::apply(params, context, { bass, mid, treble });
     applyBypass(params, true); // Beat pulses, repetition and drops never revive a bypassed effect.
+    if (context.sceneApart)
+    {
+        // Timing Lab lays Scene & frame over all its layers at once (see
+        // LyricRenderContext::sceneApart).
+        params.cameraZoom = 1.0f;
+        params.cameraRotation = 0.0f;
+        params.bgRotation = 0.0f;
+        params.bgScale = 1.0f;
+        params.lightLeak = 0.0f;
+        params.colorTint = 0.0f;
+        auto& scene = params.effects;
+        scene.gradientAmount = scene.vignetteAmount = scene.letterboxAmount = 0.0f;
+        scene.gradeExposure = scene.gradeWarmth = scene.gradeTint = scene.gradeVibrance = 0.0f;
+        scene.gradeShadows = scene.gradeMidtones = scene.gradeHighlights = scene.gradeFade = 0.0f;
+        scene.gradeShadowAmount = scene.gradeHighlightAmount = 0.0f;
+        scene.gradeContrast = scene.gradeSaturation = 1.0f;
+        params.lut.reset();
+    }
     // Effects combine automatically as soon as they are both on: Cut-Paper
     // poses the CRT lyric in step with its paper, so partial blends line up,
     // and the CRT texture reaches the materials in the amounts its own

@@ -97,15 +97,19 @@ struct ClipView
     LookParams look;                 // Clip Effects (the project's design is merged at render).
 
     double length() const { return end - start; }
-    // Seconds into the media at a moment of the timeline (also before the
-    // clip starts and after it ends, for transitions).
+    // Seconds into the media at a moment of the timeline. Before the clip
+    // starts and after it ends (in a transition) it holds its first and last
+    // frames: the media beyond its in and out is another shot (Subdivide
+    // cuts at hard cuts). The frame that starts at its out point is the next
+    // part's, so its last frame is the one just before.
     double sourceTimeAt(double time, double mediaDuration) const
     {
         const double last = out >= 0.0 ? juce::jmin(out, mediaDuration) : mediaDuration;
+        const double end = juce::jmax(in, last - 5.0e-4);
         const double into = in + (time - start) * speed;
-        if (loop && last > in + 1.0e-3 && into > last)
-            return in + std::fmod(into - in, last - in);
-        return juce::jlimit(0.0, juce::jmax(0.0, last), into);
+        if (loop && last > in + 1.0e-3 && into > end)
+            return juce::jlimit(in, end, in + std::fmod(into - in, last - in));
+        return juce::jlimit(in, end, into);
     }
 };
 

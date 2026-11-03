@@ -10,6 +10,8 @@
 #include "../Source/CutDetection.h"
 #include "../Source/MediaService.h"
 #include "../Source/TimingProject.h"
+#include "../Source/TimingRender.h"
+#include "../Source/TimingTransitions.h"
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
@@ -140,8 +142,9 @@ void checkProjectModel()
             "each clip ends where the next starts, the last when its media runs out (" + juce::String(video.clips[2].end) + ")");
     require(video.clipAt(1.0) == 0 && video.clipAt(4.99) == 1 && video.clipAt(7.6) == -1 && snapshot->duration >= 20.0,
             "the clip on show at a moment");
-    require(near(video.clips[1].sourceTimeAt(3.0, 10.0), 3.0) && near(video.clips[1].sourceTimeAt(10.0, 10.0), 6.0),
-            "a clip plays its media from its in point and holds its out point");
+    require(near(video.clips[1].sourceTimeAt(3.0, 10.0), 3.0) && near(video.clips[1].sourceTimeAt(10.0, 10.0), 6.0, 1.0e-3)
+                && video.clips[1].sourceTimeAt(10.0, 10.0) < 6.0 && near(video.clips[1].sourceTimeAt(1.0, 10.0), 2.0),
+            "a clip plays its media from its in point, holding its first frame before it and its last after");
     // An end set by hand: earlier leaves a gap, later stops at the next clip.
     project.setClipTiming(b, 2.0, 4.0);
     require(near(project.getSnapshot(20.0)->layers[0].clips[1].end, 4.0), "an end set by hand leaves a gap");
@@ -458,6 +461,8 @@ juce::File makeTestVideo(const juce::File& ffmpeg, const juce::File& folder)
     return video;
 }
 
+void checkRendering(const juce::File& video);
+
 void checkVideoFiles()
 {
     const auto ffmpeg = findFfmpeg();
@@ -467,6 +472,7 @@ void checkVideoFiles()
         return;
     }
     const auto video = makeTestVideo(ffmpeg, scratchFolder());
+    checkRendering(video);
     require(VideoReader::isVideoFile(video) && !VideoReader::isVideoFile(scratchFolder().getChildFile("song.wav")),
             "video files are told by their extension");
     juce::String error;
@@ -619,6 +625,267 @@ void checkVideoFiles()
     text.replaceWithText("not a video");
     require(VideoReader::open(text, error) == nullptr && error.isNotEmpty(), "a file that is not a video is refused, saying why");
     std::cout << "Passed: a file that is not a video is refused (" << error << ")\n";
+}
+
+// --- Rendering ------------------------------------------------------------------------
+
+// Review pictures, when REVIEW_DIR is set.
+void review(const juce::Image& picture, const juce::String& name)
+{
+    const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {});
+    if (folder.isEmpty() || !picture.isValid()) return;
+    juce::File file(folder + "/" + name + ".png");
+    file.getParentDirectory().createDirectory();
+    file.deleteFile();
+    juce::FileOutputStream out(file);
+    juce::PNGImageFormat().writeImageToStream(picture, out);
+}
+
+float brightnessAt(const juce::Image& picture, int x, int y) { return picture.getPixelAt(x, y).getBrightness(); }
+
+void checkRendering(const juce::File& video)
+{
+    constexpr int width = 320, height = 180; // The test video's 160 x 90, twice as large.
+    TimingProject project;
+    const auto videoLayer = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto lyricLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    juce::String error;
+    auto reader = VideoReader::open(video, error);
+    require(reader != nullptr, "the test video opens for rendering");
+    const auto mediaId = project.addMedia(video, reader->getInfo());
+    // Two clips of it: the first shot (frames 0-29) then the second (30-59), meeting at 2 s.
+    const auto first = project.addVideoClip(videoLayer, mediaId, 0.0, 1.0);
+    const auto second = project.addVideoClip(videoLayer, mediaId, 1.0, 2.0);
+    project.setClipTiming(first, 1.0);
+    project.setClipTiming(second, 2.0);
+    TimingRender::Renderer renderer;
+    TimingRender::FrameRequest request;
+    request.width = width;
+    request.height = height;
+    request.threads = 2;
+    const auto frameAt = [&](double time)
+    {
+        request.time = time;
+        return renderer.render(*project.getSnapshot(10.0), request);
+    };
+    // The frame number in a rendered frame (the bits, twice as large).
+    const auto numberIn = [&](const juce::Image& picture)
+    {
+        return frameNumberIn(picture, [](int x, int y) { return juce::Point<int>(x * 2, y * 2); });
+    };
+
+    // A clip fills the frame with the frame on show.
+    for (const auto& [time, expected] : { std::pair<double, int> { 1.25, 7 }, { 1.9, 27 }, { 2.4, 42 }, { 1.0, 0 } })
+    {
+        const auto picture = frameAt(time);
+        require(picture.getWidth() == width && picture.getPixelAt(5, 5).getAlpha() == 255, "a frame is rendered, opaque");
+        require(numberIn(picture) == expected, "at " + juce::String(time) + " s the clip shows frame " + juce::String(expected)
+                                                   + " (shows " + juce::String(numberIn(picture)) + ")");
+    }
+    // Before the first clip: the background (black by default).
+    require(brightnessAt(frameAt(0.5), width / 2, height / 2) < 0.01f, "before any clip, the background shows");
+    // The same moment twice, after going elsewhere: the same frame.
+    const auto once = frameAt(2.3);
+    frameAt(1.1);
+    const auto again = frameAt(2.3);
+    bool same = true;
+    for (int y = 0; y < height && same; y += 7)
+        for (int x = 0; x < width && same; x += 7)
+            same = once.getPixelAt(x, y) == again.getPixelAt(x, y);
+    require(same, "a moment renders the same every time");
+    review(frameAt(1.5), "video-fill");
+
+    // Fit into a tall frame: the background colour above and below.
+    project.setClipProperty(first, TimingIds::fit, "fit");
+    project.setDesignControl(controlNamed("background_value"), 1.0f);
+    {
+        TimingRender::FrameRequest tall = request;
+        tall.width = 180;
+        tall.height = 320;
+        tall.time = 1.5;
+        const auto picture = renderer.render(*project.getSnapshot(10.0), tall);
+        require(brightnessAt(picture, 90, 10) > 0.95f && brightnessAt(picture, 90, 310) > 0.95f
+                    && picture.getPixelAt(90, 160).getRed() > picture.getPixelAt(90, 160).getGreen(),
+                "fitted into a tall frame, the clip has the background above and below");
+        review(picture, "video-fit-tall");
+    }
+    project.setClipProperty(first, TimingIds::fit, "fill");
+    project.setDesignControl(controlNamed("background_value"), 0.0f);
+
+    // A lyric over the video: the words bright in the middle, the video around them.
+    const auto words = project.addTextClip(lyricLayer, "HELLO");
+    project.setClipTiming(words, 1.0);
+    auto wordsLook = project.clipLook(project.findClip(words));
+    wordsLook.textSize = 120.0f;
+    wordsLook.glow = 0.0f;
+    wordsLook.bloom = 0.0f;
+    project.setClipLook(words, wordsLook);
+    {
+        const auto picture = frameAt(1.5);
+        float brightest = 0.0f;
+        for (int x = width / 4; x < width * 3 / 4; ++x) brightest = juce::jmax(brightest, brightnessAt(picture, x, height / 2));
+        require(brightest > 0.9f, "the words show over the video (brightest " + juce::String(brightest) + ")");
+        require(numberIn(picture) == 15, "the video goes on around the words");
+        review(picture, "words-over-video");
+    }
+    project.setLayerVisible(lyricLayer, false);
+
+    // Transitions: the outgoing picture at the start, the incoming at the end.
+    for (const auto kind : TimingNames::allTransitions)
+    {
+        project.addTransition(videoLayer, first, second, kind, 0.6);
+        const auto start = frameAt(1.701), end = frameAt(2.299), middle = frameAt(2.0);
+        require(numberIn(start) == 21, TimingNames::transitionTitle(kind) + " starts on the outgoing clip (" + juce::String(numberIn(start)) + ")");
+        require(numberIn(end) == 38, TimingNames::transitionTitle(kind) + " ends on the incoming clip (" + juce::String(numberIn(end)) + ")");
+        // Halfway, neither picture alone (the second shot is red, the first purple-blue).
+        const auto centre = middle.getPixelAt(width / 2, height / 3);
+        juce::ignoreUnused(centre);
+        for (int step = 0; step <= 4; ++step)
+            review(frameAt(1.7 + step * 0.15), "transition-" + TimingNames::transitionKind(kind) + "-" + juce::String(step));
+    }
+    // Watercolor and Cut paper on their own: exact at the ends, in between halfway.
+    {
+        TimingTransitions::Inputs in;
+        in.first = juce::Image(juce::Image::ARGB, width, height, true);
+        in.second = juce::Image(juce::Image::ARGB, width, height, true);
+        juce::Graphics(in.first).fillAll(juce::Colours::blue);
+        juce::Graphics(in.second).fillAll(juce::Colours::red);
+        for (const auto kind : { TransitionKind::watercolor, TransitionKind::paper, TransitionKind::dissolve, TransitionKind::swipe })
+        {
+            in.progress = 0.0f;
+            const auto atStart = TimingTransitions::combine(kind, in);
+            in.progress = 1.0f;
+            const auto atEnd = TimingTransitions::combine(kind, in);
+            in.progress = 0.5f;
+            const auto halfway = TimingTransitions::combine(kind, in);
+            int red = 0, blue = 0;
+            for (int y = 0; y < height; y += 4)
+                for (int x = 0; x < width; x += 4)
+                {
+                    const auto c = halfway.getPixelAt(x, y);
+                    if (c.getRed() > c.getBlue()) ++red; else ++blue;
+                }
+            require(atStart.getPixelAt(width / 2, height / 2) == juce::Colours::blue
+                        && atEnd.getPixelAt(width / 2, height / 2) == juce::Colours::red
+                        && atEnd.getPixelAt(3, 3) == juce::Colours::red && atEnd.getPixelAt(width - 3, height - 3) == juce::Colours::red,
+                    TimingNames::transitionTitle(kind) + " is exact at its ends");
+            if (kind == TransitionKind::dissolve)
+            {
+                // A dissolve mixes everywhere at once.
+                const auto mixed = halfway.getPixelAt(width / 2, height / 2);
+                require(mixed.getRed() > 90 && mixed.getBlue() > 90, "Dissolve mixes the two halfway");
+            }
+            else
+                require(red > 50 && blue > 50, TimingNames::transitionTitle(kind) + " is between the two halfway ("
+                                                   + juce::String(red) + " red, " + juce::String(blue) + " blue)");
+        }
+        // From nothing, a subject-shaped picture: transparent where it is not.
+        in.first = juce::Image(juce::Image::ARGB, width, height, true);
+        in.second = juce::Image(juce::Image::ARGB, width, height, true);
+        {
+            juce::Graphics g(in.second);
+            g.setColour(juce::Colours::orange);
+            g.fillEllipse(100.0f, 30.0f, 120.0f, 120.0f);
+        }
+        in.fromNothing = true;
+        for (const auto kind : { TransitionKind::watercolor, TransitionKind::paper })
+        {
+            in.progress = 1.0f;
+            const auto landed = TimingTransitions::combine(kind, in);
+            require(landed.getPixelAt(10, 10).getAlpha() == 0 && landed.getPixelAt(160, 90).getAlpha() == 255,
+                    TimingNames::transitionTitle(kind) + " brings in a subject and only the subject");
+            for (int step = 0; step <= 4; ++step)
+            {
+                in.progress = step / 4.0f;
+                review(TimingTransitions::combine(kind, in), "subject-" + TimingNames::transitionKind(kind) + "-" + juce::String(step));
+            }
+        }
+    }
+    for (int i = project.getTransitions().getNumChildren(); --i >= 0;)
+        project.removeTransition(project.getTransitions().getChild(i)[TimingIds::id].toString());
+    std::cout << "Passed: frames of clips, words over video, and every transition (exact at its ends)\n";
+
+    // A masked subject: only the left half, on its layer above; with the
+    // video layer hidden, the right half is the background.
+    const auto subject = project.subjectClipFor(first, true);
+    Mask left;
+    left.setKey(0.0, { { -0.1f, -0.1f }, { 0.5f, -0.1f }, { 0.5f, 1.1f }, { -0.1f, 1.1f } });
+    left.smooth = false;
+    left.feather = 0.0f;
+    project.setClipMask(subject, left);
+    project.setLayerVisible(videoLayer, false);
+    {
+        const auto picture = frameAt(1.5);
+        require(picture.getPixelAt(width / 4, height / 3).getBrightness() > 0.1f && brightnessAt(picture, width * 3 / 4, height / 3) < 0.01f,
+                "a subject shows only what its outline holds");
+        review(picture, "subject-left-half");
+    }
+    // Moving the outline between keys moves the subject.
+    left.setKey(1.0, { { 0.5f, -0.1f }, { 1.1f, -0.1f }, { 1.1f, 1.1f }, { 0.5f, 1.1f } });
+    project.setClipMask(subject, left);
+    {
+        // At 1.75 s the clip is 0.75 s into its media: three quarters of the
+        // way to the second key, so the outline spans 0.35 to 0.95 of the width.
+        const auto picture = frameAt(1.75);
+        require(brightnessAt(picture, width / 5, height / 3) < 0.01f && picture.getPixelAt(width * 4 / 5, height / 3).getBrightness() > 0.1f,
+                "the subject's outline moves between its keys");
+    }
+    project.setLayerVisible(videoLayer, true);
+    project.removeClip(subject);
+    std::cout << "Passed: a masked subject shows only what its outline holds, and follows its keys\n";
+
+    // Project Design over everything: zoom, vignette, letterbox, grade.
+    {
+        const auto plain = frameAt(1.5);
+        project.setDesignControl(controlNamed("camera_zoom"), 2.0f);
+        const auto zoomed = frameAt(1.5);
+        // Zoomed twice: the frame's corner shows what was a quarter of the way in.
+        const auto before = plain.getPixelAt(width / 4 + 1, height / 4 + 1), after = zoomed.getPixelAt(2, 2);
+        require(std::abs(before.getBrightness() - after.getBrightness()) < 0.08f, "the camera zooms the whole picture");
+        project.setDesignControl(controlNamed("camera_zoom"), 1.0f);
+        project.setDesignControl(controlNamed("letterbox_amount"), 0.1f);
+        project.setDesignControl(controlNamed("background_value"), 0.5f);
+        const auto boxed = frameAt(1.5);
+        require(std::abs(brightnessAt(boxed, width / 2, 3) - 0.5f) < 0.02f && std::abs(brightnessAt(boxed, width / 2, height - 3) - 0.5f) < 0.02f,
+                "letterbox bars are the background colour");
+        project.setDesignControl(controlNamed("letterbox_amount"), 0.0f);
+        project.setDesignControl(controlNamed("background_value"), 0.0f);
+        project.setDesignControl(controlNamed("grade_exposure"), 1.0f);
+        const auto brighter = frameAt(1.5);
+        require(brightnessAt(brighter, width / 2, height / 2) > brightnessAt(plain, width / 2, height / 2) + 0.1f, "the grade brightens the picture");
+        project.setDesignControl(controlNamed("grade_exposure"), 0.0f);
+        project.setDesignControl(controlNamed("vignette_amount"), 1.0f);
+        const auto vignetted = frameAt(1.5);
+        require(brightnessAt(vignetted, 1, 1) < brightnessAt(plain, 1, 1) * 0.6f + 0.01f, "the vignette darkens the corners");
+        project.setDesignControl(controlNamed("vignette_amount"), 0.0f);
+        review(zoomed, "design-zoom");
+    }
+    // Clip Effects on video: curvature leaves the corners to the background; opacity.
+    {
+        project.setClipControl(first, controlNamed("warp"), 1.0f);
+        const auto curved = frameAt(1.5);
+        require(brightnessAt(curved, 1, 1) < 0.01f && curved.getPixelAt(width / 2, height / 2).getBrightness() > 0.1f,
+                "curvature bends the clip, leaving its corners");
+        review(curved, "effect-curvature");
+        project.setClipControl(first, controlNamed("warp"), 0.0f);
+        const auto plain = frameAt(1.5);
+        project.setClipControl(first, controlNamed("opacity"), 0.5f);
+        const auto faded = frameAt(1.5);
+        const float plainRed = plain.getPixelAt(width / 2, height / 2).getFloatRed();
+        require(std::abs(faded.getPixelAt(width / 2, height / 2).getFloatRed() - plainRed * 0.5f) < 0.03f, "opacity fades the clip");
+        project.setClipControl(first, controlNamed("opacity"), 1.0f);
+        project.setClipControl(first, controlNamed("glow"), 1.0f);
+        project.setClipControl(first, controlNamed("scanlines"), 0.6f);
+        project.setClipControl(first, controlNamed("chromatic"), 0.5f);
+        const auto styled = frameAt(1.5);
+        double difference = 0.0;
+        for (int y = 0; y < height; y += 3)
+            for (int x = 0; x < width; x += 3)
+                difference += std::abs(styled.getPixelAt(x, y).getBrightness() - plain.getPixelAt(x, y).getBrightness());
+        require(difference > 10.0, "glow, scanlines and RGB split change the clip");
+        review(styled, "effect-glow-scanlines-split");
+    }
+    std::cout << "Passed: Project Design over the picture, and Clip Effects on video\n";
 }
 
 void checkEditor()

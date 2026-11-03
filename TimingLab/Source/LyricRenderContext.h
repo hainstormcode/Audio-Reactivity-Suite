@@ -37,6 +37,11 @@ struct LyricRenderContext
     // An opaque frame whatever Transparent background says: an export to a
     // format without alpha.
     bool opaque = false;
+    // Timing Lab: Scene & frame (camera, backdrop, light leak, scene tint,
+    // vignette, letterbox, grade) is applied once over every layer, so a
+    // lyric chunk is rendered without it (after beat pulses and drops have
+    // moved the look: a zoom punch moves the whole picture, not the words).
+    bool sceneApart = false;
 
     bool operator==(const LyricRenderContext&) const = default;
 

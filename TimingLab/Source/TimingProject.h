@@ -1,0 +1,201 @@
+#pragma once
+
+#include <juce_data_structures/juce_data_structures.h>
+#include <juce_events/juce_events.h>
+#include "TimingLooks.h"
+#include "TimingSnapshot.h"
+#include <memory>
+
+// Timing Lab's project (TIMING_LAB.md): the media pool, the layers and their
+// clips (video clips, lyric chunks, masked subjects), the transitions, the
+// Project Design and the drops. It is a ValueTree, so every edit goes through
+// one UndoManager (Undo and Redo), the window's parts listen to it, and it
+// is saved as XML as it is. The preview and the export render a snapshot of
+// it (getSnapshot), never the tree. Message thread only.
+//
+//   TimingProject version
+//     Media
+//       Item id path name duration width height fps rotation codec audio
+//     Layers                              (bottom first)
+//       Layer id kind name visible opacity [source]
+//         Clip id start end [endSet]      (in script order)
+//              video:   media in out speed loop fit scale x y angle
+//              text:    text section marks
+//              subject: source
+//           Look  (control id = value, where different from the kind's default)
+//           Mask  feather expand invert smooth
+//             Key time points
+//     Transitions
+//       Transition id layer from to kind duration amount direction
+//     Design  (control id = value, where different from the defaults)
+//     Arrangement
+//       Drop time kind
+//     Settings  frameFormat safeAreas fontPath lutPath ...
+namespace TimingIds
+{
+#define TIMING_ID(name) inline const juce::Identifier name { #name };
+TIMING_ID(TimingProject) TIMING_ID(Media) TIMING_ID(Item) TIMING_ID(Layers) TIMING_ID(Layer) TIMING_ID(Clip)
+TIMING_ID(Look) TIMING_ID(Mask) TIMING_ID(Key) TIMING_ID(Transitions) TIMING_ID(Transition) TIMING_ID(Design)
+TIMING_ID(Arrangement) TIMING_ID(Drop) TIMING_ID(Settings)
+TIMING_ID(id) TIMING_ID(version) TIMING_ID(kind) TIMING_ID(name) TIMING_ID(path) TIMING_ID(duration) TIMING_ID(width)
+TIMING_ID(height) TIMING_ID(fps) TIMING_ID(rotation) TIMING_ID(codec) TIMING_ID(audio) TIMING_ID(visible) TIMING_ID(opacity)
+TIMING_ID(source) TIMING_ID(media) TIMING_ID(in) TIMING_ID(out) TIMING_ID(start) TIMING_ID(end) TIMING_ID(endSet)
+TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TIMING_ID(y) TIMING_ID(angle)
+TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID(expand) TIMING_ID(invert)
+TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
+TIMING_ID(amount) TIMING_ID(direction)
+#undef TIMING_ID
+}
+
+class TimingProject : public juce::ChangeBroadcaster,
+                      private juce::ValueTree::Listener,
+                      private juce::AsyncUpdater
+{
+public:
+    // A new project: a video layer with a lyric layer above it.
+    TimingProject();
+    ~TimingProject() override;
+
+    juce::ValueTree getTree() const { return tree; }
+    juce::UndoManager& getUndoManager() { return undo; }
+    // Undo steps: the edits made in one pass of the message loop undo
+    // together (a click, a menu choice, a typed line), as do those between
+    // beginGesture and endGesture (a slider's drag, a clip's drag).
+    void beginTransaction(const juce::String& name = {});
+    void beginGesture(const juce::String& name = {});
+    void endGesture();
+    // Changes with every edit (and undo, redo, load).
+    int getVersion() const { return editVersion; }
+
+    // --- The media pool ----------------------------------------------------------------
+    juce::ValueTree getMedia() const { return tree.getChildWithName(TimingIds::Media); }
+    juce::ValueTree findMedia(const juce::String& id) const;
+    juce::ValueTree findMediaFor(const juce::File& file) const;
+    // The file's item (an existing one for the same file), with its facts.
+    juce::String addMedia(const juce::File& file, const VideoInfo& info);
+    // Removes an item and every clip that uses it.
+    void removeMedia(const juce::String& id);
+    static VideoInfo mediaInfo(const juce::ValueTree& item);
+    static juce::File mediaFile(const juce::ValueTree& item);
+
+    // --- Layers (bottom first) -----------------------------------------------------------
+    juce::ValueTree getLayers() const { return tree.getChildWithName(TimingIds::Layers); }
+    juce::ValueTree findLayer(const juce::String& id) const;
+    static LayerKind kindOf(const juce::ValueTree& layer);
+    // A new layer at `index` (-1: on top). Its name is made unique.
+    juce::String addLayer(LayerKind kind, const juce::String& name = {}, int index = -1);
+    // Removes a layer with its clips, its transitions and its subject layers.
+    void removeLayer(const juce::String& id);
+    void moveLayer(const juce::String& id, int newIndex);
+    void setLayerName(const juce::String& id, const juce::String& name);
+    void setLayerVisible(const juce::String& id, bool visible);
+    void setLayerOpacity(const juce::String& id, float opacity);
+    // The first layer of a kind (bottom up), or an invalid tree.
+    juce::ValueTree firstLayerOf(LayerKind kind) const;
+
+    // --- Clips (a layer's children, in script order) ---------------------------------------
+    juce::ValueTree findClip(const juce::String& id) const;
+    static juce::ValueTree layerOf(const juce::ValueTree& clip) { return clip.getParent(); }
+    // A clip of a media item (its in and out, seconds into the media; out
+    // < 0: to its end) at `index` in a video layer's script (-1: at its end).
+    juce::String addVideoClip(const juce::String& layerId, const juce::String& mediaId, double in = 0.0, double out = -1.0,
+                              int index = -1);
+    // A lyric chunk at `index` in a lyric layer's script, with the look of
+    // the chunk before it (the layer's first: the default).
+    juce::String addTextClip(const juce::String& layerId, const juce::String& text, int index = -1);
+    // Removes a clip with the transitions touching it and its subjects.
+    void removeClip(const juce::String& id);
+    // Moves a clip to another place in its layer's script.
+    void moveClip(const juce::String& id, int newIndex);
+    // Puts a clip on the timeline: start < 0 takes it off (untimed); end <
+    // 0 ends it where the next clip starts.
+    void setClipTiming(const juce::String& id, double start, double end = -1.0);
+    void setClipProperty(const juce::String& id, const juce::Identifier& property, const juce::var& value);
+    // The clip's look (its Clip Effects), read over its kind's default.
+    LookParams clipLook(const juce::ValueTree& clip) const;
+    void setClipLook(const juce::String& id, const LookParams& look);
+    // One control of the clip's look (only clip controls: the rest are the project's).
+    void setClipControl(const juce::String& id, const LookControl& control, float value);
+    void setClipFont(const juce::String& id, int fontChoice);
+    // Cuts a video clip into pieces at `cuts` (seconds into the media,
+    // between its in and out): the pieces take its place in the script, each
+    // with its look. Returns the pieces' ids (the first is the clip itself).
+    std::vector<juce::String> subdivideClip(const juce::String& id, std::vector<double> cuts);
+    // The default look of a layer kind's clips.
+    static LookParams defaultLookFor(LayerKind kind);
+
+    // --- Subjects (Masking) ------------------------------------------------------------------
+    // The subject layer above a video layer (made, right above it, when `create`).
+    juce::String subjectLayerFor(const juce::String& sourceLayerId, bool create);
+    // The subject clip lifted from a video clip (made on its subject layer when `create`).
+    juce::String subjectClipFor(const juce::String& sourceClipId, bool create);
+    static Mask clipMask(const juce::ValueTree& clip);
+    void setClipMask(const juce::String& id, const Mask& mask);
+
+    // --- Transitions ---------------------------------------------------------------------------
+    juce::ValueTree getTransitions() const { return tree.getChildWithName(TimingIds::Transitions); }
+    juce::ValueTree findTransition(const juce::String& id) const;
+    // The transition at a meeting point (from and to: clip ids, "" for nothing).
+    juce::ValueTree findTransitionAt(const juce::String& layerId, const juce::String& from, const juce::String& to) const;
+    // Puts a transition at a meeting point (replacing one there).
+    juce::String addTransition(const juce::String& layerId, const juce::String& from, const juce::String& to,
+                               TransitionKind kind, double duration = 0.5);
+    void removeTransition(const juce::String& id);
+    void setTransitionProperty(const juce::String& id, const juce::Identifier& property, const juce::var& value);
+
+    // --- Project Design ------------------------------------------------------------------------
+    LookParams getDesign() const;
+    void setDesignControl(const LookControl& control, float value);
+    void setDesign(const LookParams& design);
+
+    // --- Drops and settings -------------------------------------------------------------------
+    std::vector<DropMarker> getDrops() const;
+    void setDrops(const std::vector<DropMarker>& drops);
+    juce::var getSetting(const juce::Identifier& name, const juce::var& fallback = {}) const;
+    void setSetting(const juce::Identifier& name, const juce::var& value, bool undoable = true);
+
+    // --- For rendering ------------------------------------------------------------------------
+    // The snapshot the preview and export render (rebuilt after an edit).
+    // `songLength`: the song's length (0 without one), the project's length.
+    // `font` and `lut`: the project's custom typeface and colour LUT, loaded
+    // (the processor loads them from the paths in the settings).
+    std::shared_ptr<const TimingSnapshot> getSnapshot(double songLength = 0.0,
+                                                      std::shared_ptr<const CustomFontState> font = {},
+                                                      std::shared_ptr<const ColourLut> lut = {}) const;
+
+    // --- Files ---------------------------------------------------------------------------------
+    static constexpr int formatVersion = 1;
+    std::unique_ptr<juce::XmlElement> toXml() const;
+    // Replaces the project with one read from XML (clears undo).
+    juce::Result fromXml(const juce::XmlElement& xml);
+    // Back to a new project.
+    void reset();
+
+    static juce::String newId();
+
+private:
+    juce::ValueTree tree;
+    juce::UndoManager undo { 30000, 30 };
+    int editVersion = 0;
+    int gestureDepth = 0;
+    mutable std::shared_ptr<const TimingSnapshot> snapshot;
+    mutable int snapshotVersion = -1;
+    mutable double snapshotSongLength = -1.0;
+    mutable const void* snapshotFont = nullptr;
+    mutable const void* snapshotLut = nullptr;
+
+    juce::ValueTree findById(const juce::ValueTree& parent, const juce::Identifier& type, const juce::String& id) const;
+    juce::String uniqueLayerName(const juce::String& wanted) const;
+    void removeTransitionsTouching(const juce::String& clipId);
+    void changed();
+    void handleAsyncUpdate() override;
+    static juce::ValueTree makeEmpty();
+
+    void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override { changed(); }
+    void valueTreeChildAdded(juce::ValueTree&, juce::ValueTree&) override { changed(); }
+    void valueTreeChildRemoved(juce::ValueTree&, juce::ValueTree&, int) override { changed(); }
+    void valueTreeChildOrderChanged(juce::ValueTree&, int, int) override { changed(); }
+    void valueTreeRedirected(juce::ValueTree&) override { changed(); }
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TimingProject)
+};

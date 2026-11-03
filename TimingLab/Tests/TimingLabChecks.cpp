@@ -9,6 +9,7 @@
 #include "../Source/VideoReader.h"
 #include "../Source/CutDetection.h"
 #include "../Source/MediaService.h"
+#include "../Source/TimingProject.h"
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
@@ -80,6 +81,276 @@ void checkProjects()
     refused->setAppHost(&refusedEngine);
     require(AppProject::load(other, *refused, refusedEngine, missing).failed(), "an Audio Playground project is refused");
     std::cout << "Passed: projects save and open, Lyric Video Maker's open too, Audio Playground's are refused\n";
+}
+
+// --- The project model --------------------------------------------------------------
+
+const LookControl& controlNamed(const juce::String& id)
+{
+    for (const auto& control : lookControls)
+        if (juce::String(control.id) == id) return control;
+    throw std::runtime_error(("no control " + id).toStdString());
+}
+
+bool near(double a, double b, double tolerance = 1.0e-6) { return std::abs(a - b) <= tolerance; }
+
+void checkProjectModel()
+{
+    TimingProject project;
+    // A new project: a video layer, a lyric layer above it.
+    const auto layers = project.getLayers();
+    require(layers.getNumChildren() == 2 && TimingProject::kindOf(layers.getChild(0)) == LayerKind::video
+                && TimingProject::kindOf(layers.getChild(1)) == LayerKind::text && layers.getChild(1)[TimingIds::name] == "Lyrics",
+            "a new project has a video layer and a lyric layer above it");
+    const auto videoLayer = layers.getChild(0)[TimingIds::id].toString();
+    const auto lyricLayer = layers.getChild(1)[TimingIds::id].toString();
+
+    // The media pool: one item a file.
+    VideoInfo info;
+    info.duration = 3.0;
+    info.width = 1920;
+    info.height = 1080;
+    info.frameRate = 30.0;
+    const juce::File beach("/tmp/beach.mov"), city("/tmp/city.mp4");
+    const auto beachId = project.addMedia(beach, info);
+    require(project.addMedia(beach, info) == beachId && project.getMedia().getNumChildren() == 1, "a file is in the pool once");
+    info.duration = 10.0;
+    const auto cityId = project.addMedia(city, info);
+    require(TimingProject::mediaInfo(project.findMedia(cityId)).duration == 10.0
+                && TimingProject::mediaFile(project.findMedia(cityId)) == city,
+            "a pool item knows its file and facts");
+
+    // Clips in script order; each ends where the next starts, the last when
+    // its media runs out; untimed clips are not on the timeline.
+    project.beginTransaction();
+    const auto a = project.addVideoClip(videoLayer, beachId);
+    const auto b = project.addVideoClip(videoLayer, cityId, 2.0, 6.0);
+    const auto c = project.addVideoClip(videoLayer, beachId, 0.5);
+    const auto untimed = project.addVideoClip(videoLayer, cityId);
+    require(project.findLayer(videoLayer).getNumChildren() == 4
+                && project.findLayer(videoLayer).getChild(1)[TimingIds::id].toString() == b,
+            "clips are added in script order");
+    project.setClipTiming(a, 0.0);
+    project.setClipTiming(b, 2.0);
+    project.setClipTiming(c, 5.0);
+    auto snapshot = project.getSnapshot(20.0);
+    const auto& video = snapshot->layers[0];
+    require(video.clips.size() == 3, "untimed clips are not on the timeline");
+    require(near(video.clips[0].end, 2.0) && near(video.clips[1].end, 5.0) && near(video.clips[2].end, 7.5),
+            "each clip ends where the next starts, the last when its media runs out (" + juce::String(video.clips[2].end) + ")");
+    require(video.clipAt(1.0) == 0 && video.clipAt(4.99) == 1 && video.clipAt(7.6) == -1 && snapshot->duration >= 20.0,
+            "the clip on show at a moment");
+    require(near(video.clips[1].sourceTimeAt(3.0, 10.0), 3.0) && near(video.clips[1].sourceTimeAt(10.0, 10.0), 6.0),
+            "a clip plays its media from its in point and holds its out point");
+    // An end set by hand: earlier leaves a gap, later stops at the next clip.
+    project.setClipTiming(b, 2.0, 4.0);
+    require(near(project.getSnapshot(20.0)->layers[0].clips[1].end, 4.0), "an end set by hand leaves a gap");
+    project.setClipTiming(b, 2.0, 9.0);
+    require(near(project.getSnapshot(20.0)->layers[0].clips[1].end, 5.0), "an end never runs past the next clip");
+    project.setClipTiming(b, 2.0);
+    // Speed and looping.
+    project.setClipProperty(c, TimingIds::speed, 2.0);
+    require(near(project.getSnapshot(20.0)->layers[0].clips[2].end, 6.25), "a faster clip runs out sooner");
+    project.setClipProperty(c, TimingIds::loop, true);
+    snapshot = project.getSnapshot(20.0);
+    require(near(snapshot->layers[0].clips[2].end, 20.0) && near(snapshot->layers[0].clips[2].sourceTimeAt(7.0, 3.0), 0.5 + std::fmod(4.0, 2.5)),
+            "a looping clip lasts to the end and loops its media");
+    project.setClipProperty(c, TimingIds::loop, false);
+    project.setClipProperty(c, TimingIds::speed, 1.0);
+
+    // Lyrics: chunks last until the next, the last until the end; a new
+    // chunk takes the look of the one before it.
+    const auto line1 = project.addTextClip(lyricLayer, "First line");
+    auto styled = project.clipLook(project.findClip(line1));
+    styled.glow = 0.9f;
+    project.setClipLook(line1, styled);
+    const auto line2 = project.addTextClip(lyricLayer, "Second line");
+    require(near(project.clipLook(project.findClip(line2)).glow, 0.9), "a new lyric chunk takes the look of the one before it");
+    project.setClipTiming(line1, 1.0);
+    project.setClipTiming(line2, 3.5);
+    snapshot = project.getSnapshot(20.0);
+    const auto& lyrics = snapshot->layers[1];
+    require(lyrics.clips.size() == 2 && near(lyrics.clips[0].end, 3.5) && near(lyrics.clips[1].end, 20.0)
+                && lyrics.script.size() == 2 && lyrics.script[1].text == "Second line" && near(lyrics.script[1].startTime, 3.5),
+            "lyric chunks last until the next one, the last until the end");
+
+    // Looks: clips start as their kind does; a clip's look keeps its own
+    // settings, never the project's.
+    require(near(project.clipLook(project.findClip(a)).glow, 0.0) && near(TimingProject::defaultLookFor(LayerKind::text).glow, 0.5),
+            "a video clip starts with no glow, a lyric chunk with the default glow");
+    project.setClipControl(a, controlNamed("glow"), 0.4f);
+    project.setClipControl(a, controlNamed("camera_zoom"), 2.0f);
+    const auto aLook = project.clipLook(project.findClip(a));
+    require(near(aLook.glow, 0.4) && near(aLook.cameraZoom, 1.0), "a clip keeps its own settings, not the project's");
+    const auto lookNode = project.findClip(a).getChildWithName(TimingIds::Look);
+    require(lookNode.getNumProperties() == 1 && lookNode.hasProperty("glow"), "a clip's look is saved as what differs from the default");
+    // Project Design: the project's settings, merged over a clip's.
+    project.setDesignControl(controlNamed("camera_zoom"), 1.5f);
+    project.setDesignControl(controlNamed("glow"), 1.0f);
+    project.setDesignControl(controlNamed("background_value"), 0.2f);
+    const auto design = project.getDesign();
+    require(near(design.cameraZoom, 1.5) && near(design.glow, 0.5) && near(design.effects.backgroundValue, 0.2),
+            "Project Design keeps the project's settings, not a clip's");
+    const auto merged = TimingLooks::merged(aLook, design);
+    require(near(merged.glow, 0.4) && near(merged.cameraZoom, 1.5) && near(merged.effects.backgroundValue, 0.2),
+            "a clip renders with its own settings and the project's design");
+
+    // Transitions at meeting points; one that no longer meets is unused.
+    const auto ab = project.addTransition(videoLayer, a, b, TransitionKind::dissolve, 0.5);
+    require(project.addTransition(videoLayer, a, b, TransitionKind::watercolor, 0.8) == ab
+                && project.findTransitionAt(videoLayer, a, b)[TimingIds::kind] == "watercolor",
+            "a transition dropped where one is replaces it");
+    const auto intoA = project.addTransition(videoLayer, {}, a, TransitionKind::paper, 0.6);
+    const auto outOfC = project.addTransition(videoLayer, c, {}, TransitionKind::dissolve, 10.0);
+    snapshot = project.getSnapshot(20.0);
+    require(snapshot->transitions.size() == 3, "the transitions are in the snapshot");
+    for (const auto& t : snapshot->transitions)
+    {
+        if (t.id == ab)
+            require(t.kind == TransitionKind::watercolor && near(t.begin, 1.6) && near(t.finish, 2.4) && t.fromClip == 0 && t.toClip == 1,
+                    "a transition between clips is centred where they meet");
+        else if (t.id == intoA)
+            require(t.fromClip < 0 && t.toClip == 0 && near(t.begin, 0.0) && near(t.finish, 0.6), "a clip can come in from nothing");
+        else if (t.id == outOfC)
+            require(t.toClip < 0 && near(t.finish, 7.5) && near(t.begin, 5.0), "a transition is never longer than its clip");
+    }
+    require(near(snapshot->transitions[0].progressAt(2.0), 0.5), "a transition's progress");
+    // (Ends follow the next clip's start, so clips meet until an end is set
+    // short by hand.)
+    project.setClipTiming(a, 0.0, 1.5);
+    require(project.getSnapshot(20.0)->transitions.size() == 2, "clips that no longer meet leave their transition unused");
+    project.setClipTiming(a, 0.0);
+
+    // Masking: a subject clip, on a layer of its own right above the clip's.
+    const auto subject = project.subjectClipFor(a, true);
+    require(subject.isNotEmpty() && project.subjectClipFor(a, true) == subject, "a clip has one subject");
+    const auto subjectLayer = project.findClip(subject).getParent();
+    require(TimingProject::kindOf(subjectLayer) == LayerKind::subject && project.getLayers().indexOf(subjectLayer) == 1
+                && subjectLayer[TimingIds::source].toString() == videoLayer,
+            "the subject layer is right above the clip's layer");
+    Mask mask;
+    mask.setKey(0.0, { { 0.2f, 0.2f }, { 0.8f, 0.2f }, { 0.5f, 0.9f } });
+    mask.setKey(2.0, { { 0.3f, 0.2f }, { 0.9f, 0.2f }, { 0.6f, 0.9f } });
+    mask.feather = 0.02f;
+    mask.invert = true;
+    project.setClipMask(subject, mask);
+    require(TimingProject::clipMask(project.findClip(subject)) == mask, "a mask is kept with its subject clip");
+    const auto halfway = mask.outlineAt(1.0);
+    require(halfway.size() == 3 && near(halfway[0].x, 0.25, 1.0e-5) && near(halfway[2].x, 0.55, 1.0e-5)
+                && mask.outlineAt(-1.0) == mask.keys[0].points && mask.outlineAt(5.0) == mask.keys[1].points,
+            "between keys each point moves in a straight line");
+    Mask uneven;
+    uneven.setKey(0.0, { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } });
+    uneven.setKey(1.0, { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.5f, 1.0f } });
+    require(uneven.outlineAt(0.5).size() == 4, "outlines with different numbers of points still move between keys");
+    snapshot = project.getSnapshot(20.0);
+    const auto& subjects = snapshot->layers[1];
+    require(subjects.kind == LayerKind::subject && subjects.clips.size() == 1 && near(subjects.clips[0].start, 0.0)
+                && near(subjects.clips[0].end, 2.0) && subjects.clips[0].media == snapshot->layers[0].clips[0].media
+                && subjects.clips[0].mask == mask && near(subjects.clips[0].look.glow, 0.0),
+            "a subject clip has its source clip's timing and media, and its own look and mask");
+
+    // Subdivide: a clip becomes its pieces, in its place, playing where it played.
+    const auto pieces = project.subdivideClip(c, { 1.5, 2.5, 9.0, 0.2 });
+    require(pieces.size() == 3 && pieces[0] == c, "a clip is cut into pieces (cuts outside it are ignored)");
+    snapshot = project.getSnapshot(20.0);
+    const auto& cut = snapshot->layers[0].clips;
+    require(cut.size() == 5 && near(cut[2].start, 5.0) && near(cut[2].end, 6.0) && near(cut[3].start, 6.0) && near(cut[3].in, 1.5)
+                && near(cut[3].end, 7.0) && near(cut[4].start, 7.0) && near(cut[4].end, 7.5) && near(cut[4].in, 2.5),
+            "the pieces play where the clip played");
+    require(project.findTransition(outOfC)[TimingIds::from].toString() == pieces.back(), "a transition out of a clip now leaves its last piece");
+
+    // Removing: a clip takes its transitions and subjects; a layer its subject layer.
+    project.removeClip(b);
+    require(!project.findTransition(ab).isValid(), "a removed clip takes its transitions");
+    project.removeClip(a);
+    require(!project.findClip(subject).isValid() && !project.findTransition(intoA).isValid(), "a removed clip takes its subject");
+    project.subjectClipFor(c, true);
+    project.removeLayer(videoLayer);
+    require(project.getLayers().getNumChildren() == 1 && TimingProject::kindOf(project.getLayers().getChild(0)) == LayerKind::text,
+            "a removed layer takes its subject layer");
+    juce::ignoreUnused(untimed);
+
+    // Layers: unique names, order, visibility.
+    const auto v2 = project.addLayer(LayerKind::video, "Lyrics", 0);
+    require(project.findLayer(v2)[TimingIds::name] == "Lyrics 2" && project.getLayers().indexOf(project.findLayer(v2)) == 0,
+            "a new layer's name is made unique");
+    project.moveLayer(v2, 5);
+    project.setLayerVisible(v2, false);
+    project.setLayerOpacity(v2, 3.0f);
+    require(project.getLayers().indexOf(project.findLayer(v2)) == 1 && !(bool)project.findLayer(v2)[TimingIds::visible]
+                && near((float)project.findLayer(v2)[TimingIds::opacity], 1.0),
+            "layers move, hide and fade");
+
+    // Drops.
+    project.setDrops({ { 4.0, 1 }, { 2.0, 3 } });
+    require(project.getDrops().size() == 2 && near(project.getDrops()[0].time, 2.0) && project.getDrops()[0].kind == 3, "drops are kept in time order");
+    std::cout << "Passed: the project model (timing, looks and design, transitions, subjects and masks, subdivide, layers)\n";
+
+    // Undo and redo.
+    {
+        TimingProject edits;
+        const auto layer = edits.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+        edits.beginTransaction("Add");
+        const auto chunk = edits.addTextClip(layer, "Undo me");
+        edits.beginTransaction("Time");
+        edits.setClipTiming(chunk, 4.0);
+        edits.beginTransaction("Look");
+        edits.setClipControl(chunk, controlNamed("glow"), 0.1f);
+        edits.beginTransaction();
+        require(edits.getUndoManager().undo() && near(edits.clipLook(edits.findClip(chunk)).glow, 0.5), "undo takes a look edit back");
+        require(edits.getUndoManager().undo() && (double)edits.findClip(chunk)[TimingIds::start] < 0.0, "undo takes timing back");
+        require(edits.getUndoManager().undo() && !edits.findClip(chunk).isValid(), "undo takes an added clip back");
+        require(edits.getUndoManager().redo() && edits.getUndoManager().redo() && near((double)edits.findClip(chunk)[TimingIds::start], 4.0),
+                "redo brings them back");
+        // A gesture is one step, however many passes it takes.
+        edits.beginGesture("Drag");
+        for (int i = 1; i <= 5; ++i) edits.setClipTiming(chunk, 4.0 + i);
+        edits.endGesture();
+        require(edits.getUndoManager().undo() && near((double)edits.findClip(chunk)[TimingIds::start], 4.0), "a drag undoes in one step");
+    }
+    std::cout << "Passed: undo and redo\n";
+
+    // Saved and opened again: the same project.
+    {
+        TimingProject original;
+        const auto layer = original.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+        info.duration = 4.0;
+        const auto item = original.addMedia(beach, info);
+        const auto clip = original.addVideoClip(layer, item, 0.5, 3.0);
+        original.setClipTiming(clip, 1.0, 2.5);
+        original.setClipControl(clip, controlNamed("scanlines"), 0.3f);
+        const auto subjectClip = original.subjectClipFor(clip, true);
+        original.setClipMask(subjectClip, mask);
+        original.addTransition(layer, {}, clip, TransitionKind::paper, 0.7);
+        original.setDesignControl(controlNamed("grade_contrast"), 1.3f);
+        original.setDrops({ { 1.5, 2 } });
+        original.setSetting("frameFormat", 2);
+        const auto xml = original.toXml();
+        TimingProject reopened;
+        require(reopened.fromXml(*xml).wasOk(), "a saved project opens");
+        const auto before = original.getSnapshot(10.0), after = reopened.getSnapshot(10.0);
+        require(after->layers.size() == before->layers.size() && after->layers[0].clips.size() == 1
+                    && near(after->layers[0].clips[0].start, 1.0) && near(after->layers[0].clips[0].end, 2.5)
+                    && near(after->layers[0].clips[0].in, 0.5) && near(after->layers[0].clips[0].look.scanlines, 0.3)
+                    && after->layers[1].clips.size() == 1 && after->layers[1].clips[0].mask == mask
+                    && after->transitions.size() == 1 && after->transitions[0].kind == TransitionKind::paper
+                    && near(after->design.effects.gradeContrast, 1.3) && after->drops.size() == 1
+                    && (int)reopened.getSetting("frameFormat") == 2 && !reopened.getUndoManager().canUndo(),
+                "the reopened project is the one saved");
+        // Damaged files: the wrong kind is refused; doubled ids are mended.
+        juce::XmlElement wrong("SomethingElse");
+        require(reopened.fromXml(wrong).failed(), "a file that is not a project is refused");
+        auto doubled = original.toXml();
+        auto* layersXml = doubled->getChildByName("Layers");
+        auto* firstLayer = layersXml->getChildElement(0);
+        layersXml->addChildElement(new juce::XmlElement(*firstLayer));
+        const int layerCount = original.getLayers().getNumChildren() + 1;
+        require(reopened.fromXml(*doubled).wasOk() && reopened.getLayers().getNumChildren() == layerCount
+                    && reopened.getLayers().getChild(0)[TimingIds::id] != reopened.getLayers().getChild(layerCount - 1)[TimingIds::id],
+                "a project with doubled ids opens with them mended");
+    }
+    std::cout << "Passed: projects save and open again as they were\n";
 }
 
 // --- Test videos (made with the ffmpeg installed on this machine) ------------------
@@ -377,6 +648,7 @@ int main()
     {
         checkIdentity();
         checkProjects();
+        checkProjectModel();
         checkVideoFiles();
         checkEditor();
         std::cout << "Timing Lab checks passed\n";

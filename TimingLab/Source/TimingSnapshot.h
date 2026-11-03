@@ -1,0 +1,176 @@
+#pragma once
+
+#include "LookParams.h"
+#include "LyricManager.h"
+#include "TimingMask.h"
+#include "VideoReader.h"
+#include <cmath>
+#include <limits>
+#include <memory>
+
+// Timing Lab's project as the preview and the export render it: made from
+// the project (TimingProject::getSnapshot) on the message thread, then never
+// changed, so render threads share it. Timing is resolved: each layer's
+// timed clips in time order, each with its end; each transition with its
+// stretch of time.
+
+enum class LayerKind { video, text, subject };
+enum class TransitionKind { dissolve, swipe, channel, tear, watercolor, paper };
+enum class ClipFit { fill, fit, stretch };
+
+namespace TimingNames
+{
+inline juce::String layerKind(LayerKind kind)
+{
+    return kind == LayerKind::text ? "text" : kind == LayerKind::subject ? "subject" : "video";
+}
+inline LayerKind layerKind(const juce::String& name)
+{
+    return name == "text" ? LayerKind::text : name == "subject" ? LayerKind::subject : LayerKind::video;
+}
+inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::swipe, TransitionKind::channel,
+                                                   TransitionKind::tear, TransitionKind::watercolor, TransitionKind::paper };
+inline juce::String transitionKind(TransitionKind kind)
+{
+    switch (kind)
+    {
+        case TransitionKind::swipe: return "swipe";
+        case TransitionKind::channel: return "channel";
+        case TransitionKind::tear: return "tear";
+        case TransitionKind::watercolor: return "watercolor";
+        case TransitionKind::paper: return "paper";
+        default: return "dissolve";
+    }
+}
+inline TransitionKind transitionKind(const juce::String& name)
+{
+    for (const auto kind : allTransitions)
+        if (transitionKind(kind) == name) return kind;
+    return TransitionKind::dissolve;
+}
+// What the window calls them.
+inline juce::String transitionTitle(TransitionKind kind)
+{
+    switch (kind)
+    {
+        case TransitionKind::swipe: return "Weighted swipe";
+        case TransitionKind::channel: return "CRT channel";
+        case TransitionKind::tear: return "Tape tear";
+        case TransitionKind::watercolor: return "Watercolor";
+        case TransitionKind::paper: return "Cut paper";
+        default: return "Dissolve";
+    }
+}
+inline juce::String fit(ClipFit fit) { return fit == ClipFit::fit ? "fit" : fit == ClipFit::stretch ? "stretch" : "fill"; }
+inline ClipFit fit(const juce::String& name) { return name == "fit" ? ClipFit::fit : name == "stretch" ? ClipFit::stretch : ClipFit::fill; }
+}
+
+struct MediaView
+{
+    juce::String id;
+    juce::File file;
+    VideoInfo info;
+};
+
+struct ClipView
+{
+    juce::String id;
+    int scriptIndex = 0;             // Its place in its layer's script.
+    double start = 0.0, end = 0.0;   // On the timeline, in seconds.
+    bool endSet = false;             // Its end was set by hand (not where the next clip starts).
+
+    // Video clips (and subject clips: their source clip's).
+    int media = -1;                  // Into TimingSnapshot::media (-1: missing).
+    double in = 0.0, out = -1.0;     // Seconds into the media (out < 0: its end).
+    double speed = 1.0;
+    bool loop = false;               // When the media runs out: loop it (else hold its last frame).
+    ClipFit fit = ClipFit::fill;
+    float scale = 1.0f, x = 0.0f, y = 0.0f, angle = 0.0f; // Placement: x, y as shares of the frame.
+
+    // Lyric chunks.
+    juce::String text, section, marks;
+
+    // Subject clips: the clip they were lifted from, and the outline.
+    juce::String source;
+    Mask mask;
+
+    LookParams look;                 // Clip Effects (the project's design is merged at render).
+
+    double length() const { return end - start; }
+    // Seconds into the media at a moment of the timeline (also before the
+    // clip starts and after it ends, for transitions).
+    double sourceTimeAt(double time, double mediaDuration) const
+    {
+        const double last = out >= 0.0 ? juce::jmin(out, mediaDuration) : mediaDuration;
+        const double into = in + (time - start) * speed;
+        if (loop && last > in + 1.0e-3 && into > last)
+            return in + std::fmod(into - in, last - in);
+        return juce::jlimit(0.0, juce::jmax(0.0, last), into);
+    }
+};
+
+struct LayerView
+{
+    juce::String id, name;
+    LayerKind kind = LayerKind::video;
+    juce::String source;             // A subject layer: the layer its subjects come from.
+    bool visible = true;
+    float opacity = 1.0f;
+    std::vector<ClipView> clips;     // Timed clips, in time order.
+    // Lyric layers: every line in script order with its start (-1 untimed),
+    // for the lyric renderer's context (repeats, the line before).
+    std::vector<LyricEvent> script;
+
+    // The clip on show at `time` (an index into clips), or -1.
+    int clipAt(double time) const
+    {
+        for (int i = (int)clips.size() - 1; i >= 0; --i)
+            if (time >= clips[(size_t)i].start && time < clips[(size_t)i].end) return i;
+        return -1;
+    }
+    int clipIndex(const juce::String& id) const
+    {
+        for (size_t i = 0; i < clips.size(); ++i)
+            if (clips[i].id == id) return (int)i;
+        return -1;
+    }
+};
+
+struct TransitionView
+{
+    juce::String id, layer;
+    TransitionKind kind = TransitionKind::dissolve;
+    int fromClip = -1, toClip = -1;  // Into the layer's clips (-1: from or to nothing).
+    double begin = 0.0, finish = 0.0;
+    float amount = 1.0f;             // Its strength (static, tearing, bleed, scatter).
+    float direction = 0.0f;          // Degrees: where the next clip comes from (swipe, watercolor, cut paper).
+
+    bool covers(double time) const { return time >= begin && time < finish; }
+    // 0 at its beginning, 1 at its end.
+    float progressAt(double time) const
+    {
+        return (float)juce::jlimit(0.0, 1.0, (time - begin) / juce::jmax(1.0e-6, finish - begin));
+    }
+};
+
+struct TimingSnapshot
+{
+    int version = 0;
+    std::vector<MediaView> media;
+    std::vector<LayerView> layers;   // Bottom first.
+    std::vector<TransitionView> transitions;
+    LookParams design;               // Project Design (custom font and LUT in it).
+    std::vector<DropMarker> drops;
+    double duration = 0.0;           // The project's length: the song's, or to the last clip's end.
+
+    int layerIndex(const juce::String& id) const
+    {
+        for (size_t i = 0; i < layers.size(); ++i)
+            if (layers[i].id == id) return (int)i;
+        return -1;
+    }
+    const MediaView* mediaOf(const ClipView& clip) const
+    {
+        return clip.media >= 0 && clip.media < (int)media.size() ? &media[(size_t)clip.media] : nullptr;
+    }
+};

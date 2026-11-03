@@ -430,3 +430,11 @@ if(LYRICVST_BUILD_TESTS)
     set_tests_properties(LyricVSTAudioAnalyzerChecks LyricVSTExporterSmoke PROPERTIES TIMEOUT 40)
     set_tests_properties(LyricVSTEditorInteractions PROPERTIES TIMEOUT 20)
 endif()
+
+# Timing Lab: the suite's video app, an app only, built from its own sources
+# (TimingLab/, see TIMING_LAB.md). Off by default: Lyric Video Maker and Audio
+# Playground build exactly as before either way.
+option(LYRICVST_BUILD_TIMINGLAB "Also build Timing Lab, the video app (TimingLab/)" OFF)
+if(LYRICVST_BUILD_TIMINGLAB)
+    add_subdirectory(TimingLab)
+endif()

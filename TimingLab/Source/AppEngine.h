@@ -1,0 +1,159 @@
+#pragma once
+
+#include "AppHost.h"
+#include "SongTransport.h"
+#include <atomic>
+#include <thread>
+
+class LyricVSTAudioProcessor;
+
+// The app's audio engine, standing in for a DAW. It plays the project's
+// audio file through the plug-in (its transport position is the plug-in's
+// play head, so the preview, timeline and timing taps follow it), and
+// renders exports by feeding the whole file through the plug-in offline on a
+// worker thread: the exporter sees exactly what a DAW's offline bounce gives.
+class AppEngine final : public AppHost,
+                        public juce::AudioIODeviceCallback,
+                        private juce::ChangeListener
+{
+public:
+    explicit AppEngine(LyricVSTAudioProcessor& processor);
+    ~AppEngine() override;
+
+    // AppHost
+    bool hasAudio() const override { return audioLength.load() > 0.0; }
+    juce::File getAudioFile() const override { return audioFile; }
+    double getAudioLength() const override { return audioLength.load(); }
+    juce::AudioThumbnail& getThumbnail() override { return thumbnail; }
+    int getAudioVersion() const override { return audioVersion.load(); }
+    bool canLoadAudioFile(const juce::String& path) const override;
+    bool loadAudioFile(const juce::File& file) override;
+    void chooseAudioFile() override;
+    void removeAudio() override;
+    bool isProjectFile(const juce::String& path) const override;
+    void openProject(const juce::File& file) override { if (onOpenProject) onOpenProject(file); }
+    juce::Array<juce::File> getRecentProjects() const override { return recentProjects ? recentProjects() : juce::Array<juce::File> {}; }
+    bool isPlaying() const override;
+    void setPlaying(bool playing) override;
+    double getPlayPosition() const override;
+    void setPlayPosition(double seconds) override;
+    double getTempo() const override { return tempo.load(); }
+    void setTempo(double bpm) override;
+    float getMonitorVolume() const override { return monitorVolume.load(); }
+    void setMonitorVolume(float volume) override;
+    // The gain a monitor volume plays at: the slider's position squared, so
+    // that it moves evenly to the ear (50% is about -12 dB).
+    static float monitorGainFor(float volume) { return juce::jlimit(0.0f, 1.0f, volume) * juce::jlimit(0.0f, 1.0f, volume); }
+    bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) override;
+    bool isRenderingExport() const override { return exporting.load(); }
+
+    // Stops a running export and waits for its worker (quitting, closing).
+    void cancelExport();
+    // Waits for the export worker to finish (tests).
+    void waitForExport();
+
+    // The project's audio file and tempo, saved with the project. Paths are
+    // kept absolute and relative to the project, so a moved folder still
+    // finds its song.
+    juce::ValueTree getSessionState(const juce::File& projectFile) const;
+    // Restores the song and tempo; returns the song file when it is missing.
+    juce::File setSessionState(const juce::ValueTree& state, const juce::File& projectFile);
+    // A Session tree: the song's path (none without a song), with its path
+    // relative to `projectFile` when saving into a project, the tempo and the
+    // playhead. What a project keeps of the app's session.
+    static juce::ValueTree makeSessionState(const juce::File& song, double tempo, double position,
+                                            const juce::File& projectFile = {});
+    // A saved session's song: beside the project first (a moved or copied
+    // folder), then where it was. When it is missing, where it was (or none).
+    static juce::File findSong(const juce::ValueTree& state, const juce::File& projectFile);
+
+    // The app opens a project dropped on the window.
+    std::function<void(const juce::File&)> onOpenProject;
+    // The app's recent projects (getRecentProjects).
+    std::function<juce::Array<juce::File>()> recentProjects;
+    // The project changed (the song or the tempo).
+    std::function<void()> onSessionChanged;
+    // The monitor volume changed (the app remembers it for the user, not the project).
+    std::function<void(float)> onMonitorVolumeChanged;
+    // Problems to show the user (an unreadable file); an alert when unset.
+    std::function<void(const juce::String& title, const juce::String& message)> onError;
+
+    // AudioIODeviceCallback
+    void audioDeviceIOCallbackWithContext(const float* const* inputs, int numInputs, float* const* outputs,
+                                          int numOutputs, int numSamples,
+                                          const juce::AudioIODeviceCallbackContext& context) override;
+    void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
+    void audioDeviceStopped() override;
+
+    // The same without an audio device (tests).
+    void prepare(double sampleRate, int blockSize);
+    void release();
+    void renderBlock(float* const* outputs, int numOutputs, int numSamples);
+
+    juce::AudioFormatManager& getFormats() { return formats; }
+    static constexpr int exportBlockSize = 1024;
+
+private:
+    // The plug-in's play head: the transport's time (or the export's).
+    struct PlayHead final : juce::AudioPlayHead
+    {
+        explicit PlayHead(AppEngine& e) : engine(e) {}
+        juce::Optional<PositionInfo> getPosition() const override;
+        AppEngine& engine;
+    };
+
+    LyricVSTAudioProcessor& processor;
+    PlayHead playHead { *this };
+    juce::AudioFormatManager formats;
+    juce::AudioThumbnailCache thumbnailCache { 4 };
+    juce::AudioThumbnail thumbnail;
+    juce::TimeSliceThread readAheadThread { "Audio read-ahead" };
+    std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
+    SongTransport transport;
+    // The audio device is calling back: its thread plays the transport. Set
+    // by its blocks and cleared when it starts and stops, so a device that
+    // started without ever calling back (Core Audio can fail to start one it
+    // has opened) is not running. The checks render blocks themselves, on the
+    // thread that pauses: no device runs there.
+    std::atomic<bool> deviceRunning { false };
+    // Stops the transport: with the device running, once it has played the
+    // song's last block, faded out (so a pause does not click); without one,
+    // at once, where it is (nothing would ever play that block).
+    void stopTransport();
+    juce::File audioFile;
+    // The song decoded to a temporary WAV, for a song JUCE cannot read
+    // (SongDecoder: M4A on Windows); empty when the song is read directly.
+    juce::File decodedSong;
+    bool readsDirectly(const juce::File& file) const;
+    juce::String songWildcard() const;
+    std::atomic<double> audioLength { 0.0 };
+    std::atomic<int> audioVersion { 0 };
+    std::atomic<double> tempo { 0.0 };
+    std::atomic<float> monitorVolume { 1.0f };
+    float lastMonitorGain = 1.0f; // Audio thread: where the last block's gain ended.
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    // What the play head reports, written by whichever thread drives the
+    // plug-in (the audio device, or the export worker).
+    std::atomic<double> playheadSeconds { 0.0 };
+    std::atomic<bool> playheadPlaying { false };
+    // The transport moved the play head in the last audio block (it was
+    // playing): see renderBlock.
+    std::atomic<bool> transportMoving { false };
+
+    juce::AudioBuffer<float> buffer;
+    juce::MidiBuffer midi;
+    std::atomic<bool> prepared { false };
+    double deviceRate = 0.0;
+    int deviceBlock = 512;
+
+    std::atomic<bool> exporting { false }, stopExport { false };
+    std::thread exportThread;
+    void runExport(std::unique_ptr<juce::AudioFormatReader> reader);
+    void prepareProcessor(double sampleRate, int blockSize);
+
+    void showError(const juce::String& title, const juce::String& message);
+    void changeListenerCallback(juce::ChangeBroadcaster* source) override;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AppEngine)
+};

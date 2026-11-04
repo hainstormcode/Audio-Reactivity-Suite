@@ -538,6 +538,7 @@ public:
         const auto primary = context.project.findClip(context.getPrimaryClip());
         anySelected = primary.isValid();
         const auto kind = anySelected ? TimingProject::kindOf(primary.getParent()) : LayerKind::text;
+        soundOnly = anySelected && kind == LayerKind::audio;
         if (!filterSet || kind != shownKind)
         {
             filterSet = true;
@@ -604,6 +605,7 @@ private:
     juce::TextButton looksButton { "Looks..." }, saveLookButton { "Save look..." };
     LayerKind shownKind = LayerKind::text;
     bool anySelected = false, filterSet = false;
+    bool soundOnly = false; // An audio clip: no picture to style.
     static constexpr int headerHeight = 58;
 
     bool showsSettings() const
@@ -617,7 +619,7 @@ private:
         const int width = juce::jmax(120, viewport.getMaximumVisibleWidth());
         int y = headerHeight;
         for (auto* component : std::initializer_list<juce::Component*> { &search, &settings, &macros, &looksButton, &saveLookButton, &design })
-            component->setVisible(anySelected);
+            component->setVisible(anySelected && !soundOnly);
         if (!anySelected)
         {
             content.setSize(width, juce::jmax(viewport.getMaximumVisibleHeight(), 200));
@@ -674,9 +676,13 @@ private:
         else
         {
             const auto layerName = primary.getParent()[name].toString();
-            detail = (kind == LayerKind::text ? "Lyric line on " : kind == LayerKind::subject ? "Subject on " : "Video clip on ") + layerName;
+            detail = (kind == LayerKind::text ? "Lyric line on " : kind == LayerKind::subject ? "Subject on "
+                      : kind == LayerKind::audio ? "Audio clip on " : "Video clip on ") + layerName;
             const double start = primary[TimingIds::start];
             detail << (std::isfinite(start) && start >= 0.0 ? "  /  starts " + TimingUI::clock(start) : juce::String("  /  untimed"));
+            if (kind == LayerKind::audio)
+                detail << "  /  volume " << juce::roundToInt((float)primary.getProperty(TimingIds::gain, 1.0f) * 100.0f)
+                       << "% (right-click it to change)";
         }
         g.drawText(detail, area, juce::Justification::topLeft, true);
     }

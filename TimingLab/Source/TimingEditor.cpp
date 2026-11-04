@@ -714,6 +714,12 @@ void TimingEditor::timerCallback()
         bool anyTimed = false;
         for (const auto& layer : snapshot->layers) anyTimed = anyTimed || !layer.clips.empty();
         app->setTimelineLength(anyTimed || app->hasAudio() || timingArmed ? length : 0.0);
+        // The audio tracks, as the project has them now.
+        if (snapshot != soundedSnapshot)
+        {
+            soundedSnapshot = snapshot;
+            app->setTimelineSound(*snapshot);
+        }
     }
     const double now = app != nullptr ? app->getPlayPosition() : processor.getTransportSeconds();
     const bool isPlaying = app != nullptr && app->isPlaying();
@@ -1547,6 +1553,9 @@ void TimingEditor::updateExportChecklist()
                     break;
                 case LayerKind::subject:
                     emptySubjects += TimingProject::clipMask(clip).empty() ? 1 : 0;
+                    break;
+                case LayerKind::audio:
+                    if (!TimingProject::mediaFile(project.findMedia(clip[TimingIds::media].toString())).existsAsFile()) ++missing;
                     break;
             }
         }

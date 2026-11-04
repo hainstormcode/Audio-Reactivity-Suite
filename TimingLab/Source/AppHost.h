@@ -4,6 +4,8 @@
 #include "VideoExporter.h"
 #include "AppMode.h"
 
+struct TimingSnapshot;
+
 // What the editor asks of the app: the audio track, the transport and the
 // export. The processor holds a pointer to it only when running as the app.
 class AppHost
@@ -61,6 +63,14 @@ public:
     // lyrics and visualizers, and exports always take the song as it is.
     virtual float getMonitorVolume() const { return 1.0f; }
     virtual void setMonitorVolume(float) {}
+
+    // The audio tracks' clips (Timing Lab): the snapshot's audio layers play
+    // with the song and go into the export. Their files' sound is extracted
+    // in the background; a waveform shows once it is (null before), and
+    // why one cannot be ("" when it is fine).
+    virtual void setTimelineSound(const TimingSnapshot&) {}
+    virtual juce::AudioThumbnail* getClipWaveform(const juce::File&) { return nullptr; }
+    virtual juce::String getClipSoundProblem(const juce::File&) const { return {}; }
 
     // Renders the whole timeline through the plug-in into a video.
     virtual bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) = 0;

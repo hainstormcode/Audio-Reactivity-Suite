@@ -14,6 +14,7 @@
 #include "../Source/TimingTransitions.h"
 #include "../Source/SubjectStages.h"
 #include "../Source/TempoDetection.h"
+#include "../Source/ClipAudio.h"
 #include "../Source/PresetManager.h"
 #include <iostream>
 #include <stdexcept>
@@ -1263,6 +1264,115 @@ void checkTempo()
     std::cout << "Passed: tempo detection (the tempo and bar 1 found, kept in a project, beats on the timeline, the magnet)\n";
 }
 
+// Audio tracks: a video clip's sound ("Use its audio") on a track of its
+// own, extracted once, played with the timeline (past a song, or without
+// one), muted with its track, and into the export's blocks.
+void checkAudioTracks()
+{
+    const auto ffmpeg = findFfmpeg();
+    if (ffmpeg == juce::File())
+    {
+        std::cout << "Skipped: audio tracks (no ffmpeg to make a video with sound)\n";
+        return;
+    }
+    const auto video = scratchFolder().getChildFile("voiced.mp4");
+    require(runFfmpeg(ffmpeg, { "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=30:duration=2", "-f", "lavfi", "-i",
+                                "sine=frequency=440:sample_rate=44100:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                                "-c:a", "aac", "-shortest", video.getFullPathName() }),
+            "ffmpeg makes a video with sound");
+
+    // Its sound, extracted by the system.
+    const auto wav = scratchFolder().getChildFile("voiced.wav");
+    const auto extracted = ClipAudio::extractToWav(video, wav);
+    require(extracted.wasOk(), "a video file's sound is extracted: " + extracted.getErrorMessage());
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(wav));
+        require(reader != nullptr && std::abs((double)reader->lengthInSamples / reader->sampleRate - 2.0) < 0.1,
+                "as long as the video's");
+        juce::AudioBuffer<float> some(2, 4800);
+        reader->read(&some, 0, 4800, (juce::int64)(reader->sampleRate * 0.5), true, true);
+        require(some.getRMSLevel(0, 0, 4800) > 0.03f, "and it is the tone");
+    }
+    require(ClipAudio::extractToWav(scratchFolder().getChildFile("shots.mp4"), scratchFolder().getChildFile("none.wav")).failed(),
+            "a video without sound says so");
+
+    // "Use its audio": a clip of its sound on an audio track, at the same moment.
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    auto& project = processor->getProject();
+    juce::String error;
+    auto reader = VideoReader::open(video, error);
+    require(reader != nullptr && reader->getInfo().hasAudio, "the video has sound: " + error);
+    const auto mediaId = project.addMedia(video, reader->getInfo());
+    const auto videoLayer = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto videoClip = project.addVideoClip(videoLayer, mediaId);
+    project.setClipTiming(videoClip, 1.0);
+    const auto snapshot = project.getSnapshot();
+    const auto audioClip = project.useClipAudio(videoClip, 3.0);
+    const auto track = project.findClip(audioClip).getParent();
+    require(audioClip.isNotEmpty() && TimingProject::kindOf(track) == LayerKind::audio && track[TimingIds::name].toString() == "Audio 1",
+            "the clip's sound goes onto a new audio track");
+    require(project.getLayers().indexOf(track) == 0, "below the other layers, by the song");
+    const auto clip = project.findClip(audioClip);
+    require(near((double)clip[TimingIds::start], 1.0) && near((double)clip[TimingIds::end], 3.0), "at the same moment, as long");
+    require(project.getMedia().getNumChildren() == 1, "the same media item");
+    require(TimingUI::kindColour(LayerKind::audio) != LyricTheme::audio, "audio tracks are coloured apart from the song");
+
+    // Played with the timeline (no song: the silent clock), only where the clip is.
+    engine.setTimelineLength(4.0);
+    engine.setTimelineSound(*project.getSnapshot());
+    engine.getClipSound().waitForExtractions();
+    require(engine.getClipSound().problemFor(video).isEmpty() && engine.getClipWaveform(video) != nullptr,
+            "its sound is ready, with a waveform: " + engine.getClipSound().problemFor(video));
+    juce::AudioBuffer<float> out(2, 512);
+    const auto loudness = [&](double at)
+    {
+        engine.setPlayPosition(at);
+        engine.setPlaying(true);
+        float rms = 0.0f;
+        for (int i = 0; i < 8; ++i)
+        {
+            out.clear();
+            engine.renderBlock(out.getArrayOfWritePointers(), 2, 512);
+            rms = juce::jmax(rms, out.getRMSLevel(0, 0, 512));
+        }
+        engine.setPlaying(false);
+        return rms;
+    };
+    require(loudness(1.5) > 0.03f, "the clip sounds while it is on the timeline (" + juce::String(loudness(1.5)) + ")");
+    require(loudness(0.3) < 1.0e-4f && loudness(3.5) < 1.0e-4f, "and not before or after it");
+    project.setLayerVisible(track[TimingIds::id].toString(), false);
+    engine.setTimelineSound(*project.getSnapshot());
+    require(loudness(1.5) < 1.0e-4f, "a hidden audio track is muted");
+    project.setLayerVisible(track[TimingIds::id].toString(), true);
+    project.setClipProperty(audioClip, TimingIds::gain, 0.5f);
+    engine.setTimelineSound(*project.getSnapshot());
+    engine.setPlaying(false);
+
+    // The export's blocks: the same mixer, at the export's rate.
+    {
+        ClipAudio::Mixer mixer;
+        mixer.setClips({ { video, 1.0, 3.0, 0.0, -1.0, 1.0, 1.0f, false } });
+        mixer.waitForExtractions();
+        juce::AudioBuffer<float> block(2, 4800), scratch;
+        ClipAudio::Mixer::prepareScratch(scratch);
+        block.clear();
+        mixer.mix(block, 4800, 1.4, 48000.0, scratch);
+        const float full = block.getRMSLevel(0, 0, 4800);
+        block.clear();
+        mixer.mix(block, 4800, 0.2, 48000.0, scratch);
+        require(full > 0.03f && block.getRMSLevel(0, 0, 4800) == 0.0f, "an export's block has the clip's sound where it is");
+    }
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    owner->setSize(1440, 900);
+    dispatch(300);
+    paintWindow(*owner, "audio tracks");
+    std::cout << "Passed: audio tracks (a video clip's sound extracted and used, played with the timeline, muted, mixed into the export)\n";
+}
+
 void checkEditor(const juce::File& video)
 {
     auto processor = LyricVSTAudioProcessor::createForApp();
@@ -1625,6 +1735,7 @@ int main()
     AppMode::setStandalone(true);
     // A looks library of the checks' own, never the user's.
     PresetManager::setLibraryDirectoryForTesting(scratchFolder().getChildFile("Library"));
+    ClipAudio::setCacheFolderForTesting(scratchFolder().getChildFile("Clip Audio"));
     int result = 0;
     try
     {
@@ -1637,6 +1748,7 @@ int main()
         checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
         checkSubjectStages();
         checkTempo();
+        checkAudioTracks();
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

@@ -22,6 +22,7 @@
 //              video:   media in out speed loop fit scale x y angle
 //              text:    text section marks
 //              subject: source
+//              audio:   media in out speed loop gain   (a video file's sound)
 //           Look  (control id = value, where different from the kind's default)
 //           Mask  feather expand invert smooth
 //             Key time points
@@ -43,7 +44,7 @@ TIMING_ID(source) TIMING_ID(media) TIMING_ID(in) TIMING_ID(out) TIMING_ID(start)
 TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TIMING_ID(y) TIMING_ID(angle)
 TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID(expand) TIMING_ID(invert)
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
-TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative)
+TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
 #undef TIMING_ID
 }
 
@@ -104,6 +105,15 @@ public:
     // < 0: to its end) at `index` in a video layer's script (-1: at its end).
     juce::String addVideoClip(const juce::String& layerId, const juce::String& mediaId, double in = 0.0, double out = -1.0,
                               int index = -1);
+    // A clip of a video file's sound on an audio layer (in and out as a video clip's).
+    juce::String addAudioClip(const juce::String& layerId, const juce::String& mediaId, double in = 0.0, double out = -1.0,
+                              int index = -1);
+    // "Use its audio": the sound of a video clip as a clip of its own on an
+    // audio track, at the same moment, from the same point of the file, at
+    // the same speed and as long as it shows (`shownEnd`, from the
+    // snapshot). On the first audio track (one made below the others if
+    // there is none). Returns the new clip's id (empty: not a video clip).
+    juce::String useClipAudio(const juce::String& videoClipId, double shownEnd);
     // A lyric chunk at `index` in a lyric layer's script, with the look of
     // the chunk before it (the layer's first: the default).
     juce::String addTextClip(const juce::String& layerId, const juce::String& text, int index = -1);

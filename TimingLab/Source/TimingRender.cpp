@@ -276,6 +276,7 @@ juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView
     {
         case LayerKind::text: return textClip(snapshot, layer, clip, request);
         case LayerKind::subject: return videoClip(snapshot, clip, request, true);
+        case LayerKind::audio: return {}; // Sound: no picture.
         case LayerKind::video:
         default: return videoClip(snapshot, clip, request, false);
     }
@@ -317,7 +318,7 @@ juce::Image Renderer::render(const TimingSnapshot& snapshot, const FrameRequest&
         juce::Graphics g(layers);
         for (const auto& layer : snapshot.layers)
         {
-            if (!layer.visible || layer.opacity <= 0.0f) continue;
+            if (!layer.visible || layer.opacity <= 0.0f || layer.kind == LayerKind::audio) continue; // (Sound: no picture.)
             const auto picture = renderLayer(snapshot, layer, request);
             if (!picture.isValid()) continue;
             const juce::Graphics::ScopedSaveState save(g);

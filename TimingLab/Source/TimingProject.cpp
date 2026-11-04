@@ -229,7 +229,8 @@ juce::String TimingProject::addLayer(LayerKind layerKind, const juce::String& wa
     const auto layerId = newId();
     layer.setProperty(id, layerId, &undo);
     layer.setProperty(kind, TimingNames::layerKind(layerKind), &undo);
-    const auto fallback = layerKind == LayerKind::text ? "Text 1" : layerKind == LayerKind::subject ? "Subject" : "Video 1";
+    const auto fallback = layerKind == LayerKind::text ? "Text 1" : layerKind == LayerKind::subject ? "Subject"
+                        : layerKind == LayerKind::audio ? "Audio 1" : "Video 1";
     layer.setProperty(name, uniqueLayerName(wantedName.isNotEmpty() ? wantedName : juce::String(fallback)), &undo);
     layer.setProperty(visible, true, &undo);
     layer.setProperty(opacity, 1.0f, &undo);
@@ -320,6 +321,41 @@ juce::String TimingProject::addVideoClip(const juce::String& layerId, const juce
     clip.setProperty(angle, 0.0f, &undo);
     clip.appendChild(juce::ValueTree(Look), &undo);
     layer.addChild(clip, index < 0 || index > layer.getNumChildren() ? -1 : index, &undo);
+    return clipId;
+}
+
+juce::String TimingProject::addAudioClip(const juce::String& layerId, const juce::String& mediaId, double in, double out, int index)
+{
+    auto layer = findLayer(layerId);
+    if (!layer.isValid() || kindOf(layer) != LayerKind::audio || !findMedia(mediaId).isValid()) return {};
+    juce::ValueTree clip(Clip);
+    const auto clipId = newId();
+    clip.setProperty(id, clipId, &undo);
+    clip.setProperty(media, mediaId, &undo);
+    clip.setProperty(TimingIds::in, juce::jmax(0.0, in), &undo);
+    clip.setProperty(TimingIds::out, out, &undo);
+    clip.setProperty(start, -1.0, &undo);
+    clip.setProperty(end, -1.0, &undo);
+    clip.setProperty(speed, 1.0, &undo);
+    clip.setProperty(loop, false, &undo);
+    clip.setProperty(gain, 1.0f, &undo);
+    layer.addChild(clip, index < 0 || index > layer.getNumChildren() ? -1 : index, &undo);
+    return clipId;
+}
+
+juce::String TimingProject::useClipAudio(const juce::String& videoClipId, double shownEnd)
+{
+    const auto video = findClip(videoClipId);
+    if (!video.isValid() || kindOf(video.getParent()) != LayerKind::video) return {};
+    auto track = firstLayerOf(LayerKind::audio);
+    if (!track.isValid()) track = findLayer(addLayer(LayerKind::audio, {}, 0)); // At the bottom, by the song.
+    const double clipStart = timeOf(video, start);
+    const auto clipId = addAudioClip(track[id].toString(), video[media].toString(), timeOf(video, TimingIds::in, 0.0),
+                                     timeOf(video, TimingIds::out, -1.0), timeOrderIndex(track, clipStart));
+    if (clipId.isEmpty()) return {};
+    setClipProperty(clipId, speed, video.getProperty(speed, 1.0));
+    setClipProperty(clipId, loop, video.getProperty(loop, false));
+    if (clipStart >= 0.0) setClipTiming(clipId, clipStart, shownEnd > clipStart ? shownEnd : -1.0);
     return clipId;
 }
 
@@ -433,12 +469,13 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
         if (!layer.isValid() || kindOf(layer) != copy.kind)
         {
             layer = firstLayerOf(copy.kind);
-            if (!layer.isValid() && copy.kind == LayerKind::video) layer = findLayer(addLayer(LayerKind::video));
+            if (!layer.isValid() && (copy.kind == LayerKind::video || copy.kind == LayerKind::audio))
+                layer = findLayer(addLayer(copy.kind, {}, copy.kind == LayerKind::audio ? 0 : -1));
             if (!layer.isValid()) continue;
         }
         // Its video file: the project's item of it.
         juce::String mediaId;
-        if (copy.kind == LayerKind::video)
+        if (copy.kind == LayerKind::video || copy.kind == LayerKind::audio)
         {
             auto item = copy.mediaItem.isValid() ? findMedia(copy.mediaItem[id].toString()) : juce::ValueTree();
             if (item.isValid() && item[path] != copy.mediaItem[path]) item = {};
@@ -909,6 +946,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 c.out = timeOf(clip, TimingIds::out, -1.0);
                 c.speed = juce::jlimit(0.05, 16.0, (double)clip.getProperty(speed, 1.0));
                 c.loop = (bool)clip[loop];
+                c.gain = juce::jlimit(0.0f, 4.0f, (float)clip.getProperty(gain, 1.0f));
                 c.fit = TimingNames::fit(clip[fit].toString());
                 c.scale = juce::jlimit(0.05f, 20.0f, (float)clip.getProperty(scale, 1.0f));
                 c.x = juce::jlimit(-4.0f, 4.0f, (float)clip.getProperty(x, 0.0f));
@@ -925,7 +963,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
             auto& c = timed[i];
             const double next = i + 1 < timed.size() ? timed[i + 1].start : infinite;
             double natural = infinite;
-            if (view.kind == LayerKind::video && !c.loop)
+            if ((view.kind == LayerKind::video || view.kind == LayerKind::audio) && !c.loop)
             {
                 const double mediaDuration = c.media >= 0 ? result->media[(size_t)c.media].info.duration : 0.0;
                 natural = clipSourceLength(c.in, c.out, mediaDuration) / c.speed;

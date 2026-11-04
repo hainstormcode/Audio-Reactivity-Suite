@@ -205,6 +205,17 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   moved clips, their edges, transitions' edges and drops snap to the beats
   (to whole bars when zoomed far out). The playhead, other clips' edges and
   drops nearby still take priority. Hold Alt (Option) to place one freely.
+- **Audio tracks** (+ Audio layer, at the bottom by the song): the sound of
+  video files, in their own orange (the song is blue). Right-click a video
+  clip > **Use its audio**: its sound goes onto the first audio track (one
+  is made if there is none), at the same moment, from the same point of the
+  file, at the same speed and as long as the clip shows. Audio clips move,
+  trim, copy, paste and quantize as other clips do, between audio tracks
+  too; right-click one for its volume; a track's eye mutes it and its
+  opacity is its volume. A file's sound is extracted once in the background
+  (AVFoundation on the Mac, Media Foundation on Windows) into a WAV in the
+  app's cache folder (`ClipAudio.cpp`), and mixed with the song as it plays
+  and into the export, past the song's end and without a song too.
 - **Without a song** the timeline still plays (a silent clock) and exports
   (a silent video), to the end of the last clip. With a song shorter than
   the clips, both go on past its end.
@@ -279,5 +290,6 @@ Still to do or to know:
 
 - The Windows video decoder has not been compiled (it was written on the
   Mac): the first Windows build may need small fixes there.
-- A clip's own sound is not used (the song is the soundtrack).
+- A clip's sound plays only through an audio track (Use its audio); the
+  Windows extraction (Media Foundation) has not been tried on .mov files.
 - The app's icon is a placeholder (`TimingLab/Resources/make-icon.swift`).

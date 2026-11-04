@@ -67,7 +67,7 @@ LayerTimeline::LayerTimeline(TimingContext& c) : context(c)
     setWantsKeyboardFocus(true);
     setMouseClickGrabsKeyboardFocus(true);
 
-    for (auto* button : { &addVideoButton, &addTextButton })
+    for (auto* button : { &addVideoButton, &addTextButton, &addAudioButton })
     {
         LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::quiet, "plus");
         addAndMakeVisible(button);
@@ -76,6 +76,8 @@ LayerTimeline::LayerTimeline(TimingContext& c) : context(c)
     addTextButton.setTooltip("Add a text layer on top: lyric chunks of its own (a lyric script of its own)");
     addVideoButton.onClick = [this] { addLayer(LayerKind::video); };
     addTextButton.onClick = [this] { addLayer(LayerKind::text); };
+    addAudioButton.setTooltip("Add an audio track at the bottom: video clips' sound (right-click a video clip > Use its audio)");
+    addAudioButton.onClick = [this] { addLayer(LayerKind::audio, 0); };
 
     LyricTheme::setStyle(zoomOutButton, LyricTheme::ButtonStyle::quiet, "minus", true);
     LyricTheme::setStyle(fitButton, LyricTheme::ButtonStyle::quiet, "fit");
@@ -318,6 +320,7 @@ LayerTimeline::Meeting LayerTimeline::meetingNear(juce::Point<int> point) const
     const int index = laneAt(point.y);
     if (index < 0) return best;
     const auto& lane = lanes[(size_t)index];
+    if (lane.kind == LayerKind::audio) return best; // Sound: no transitions.
     const auto* view = layerView(lane.layerId);
     if (view == nullptr || view->clips.empty()) return best;
     float bestDistance = 30.0f;
@@ -565,6 +568,8 @@ void LayerTimeline::resized()
     addVideoButton.setBounds(header.removeFromLeft(112));
     header.removeFromLeft(4);
     addTextButton.setBounds(header.removeFromLeft(104));
+    header.removeFromLeft(4);
+    addAudioButton.setBounds(header.removeFromLeft(112));
     zoomInButton.setBounds(header.removeFromRight(30));
     header.removeFromRight(2);
     fitButton.setBounds(header.removeFromRight(58));
@@ -734,9 +739,10 @@ void LayerTimeline::paintNames(juce::Graphics& g)
         g.setColour(lane.visible ? LyricTheme::text : LyricTheme::subtle);
         g.setFont(LyricTheme::ui(12.0f, true));
         g.drawText(lane.name, text.removeFromTop(text.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
-        juce::String detail = lane.kind == LayerKind::video ? "Video" : lane.kind == LayerKind::text ? "Text" : "Subjects";
+        juce::String detail = lane.kind == LayerKind::video ? "Video" : lane.kind == LayerKind::text ? "Text"
+                            : lane.kind == LayerKind::audio ? "Audio" : "Subjects";
         if (lane.opacity < 0.995f) detail << "  /  " << juce::roundToInt(lane.opacity * 100.0f) << "%";
-        if (!lane.visible) detail << "  /  hidden";
+        if (!lane.visible) detail << (lane.kind == LayerKind::audio ? "  /  muted" : "  /  hidden");
         const bool pasteHere = context.getPasteLayer() == lane.layerId;
         if (pasteHere) detail = "Pastes here (Cmd-V)";
         g.setColour(pasteHere ? LyricTheme::accent : LyricTheme::subtle);
@@ -795,6 +801,7 @@ void LayerTimeline::paintLane(juce::Graphics& g, const Lane& lane)
             g.setFont(LyricTheme::Type::caption());
             g.drawText(lane.kind == LayerKind::video ? "Time this layer's clips (media script), or drop video files here"
                        : lane.kind == LayerKind::text ? "Time this layer's lines (lyric script)"
+                       : lane.kind == LayerKind::audio ? "Video clips' sound: right-click a video clip > Use its audio"
                                                       : "Subjects lifted in Masking show here",
                        area.reduced(12, 0), juce::Justification::centredLeft, true);
         }
@@ -818,6 +825,50 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
         g.setColour(colour.withAlpha(isSelected ? 0.30f : 0.16f));
         g.fillPath(shape);
         g.setColour(colour.withAlpha(0.8f));
+        g.fillRect(bounds.withWidth(juce::jmin(3.0f, bounds.getWidth())));
+    }
+    else if (lane.kind == LayerKind::audio)
+    {
+        // Its own colour (the song's is blue), with its waveform.
+        g.setColour(kindColour.withAlpha(isSelected ? 0.28f : 0.15f));
+        g.fillPath(shape);
+        const auto* media = snapshot->mediaOf(clip);
+        auto* app = context.host();
+        auto* waveform = media != nullptr && app != nullptr ? app->getClipWaveform(media->file) : nullptr;
+        const auto wave = bounds.reduced(2.0f, 3.0f).withTrimmedTop(13.0f);
+        if (waveform != nullptr && waveform->getTotalLength() > 0.0 && wave.getHeight() >= 6.0f)
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            g.reduceClipRegion(wave.toNearestInt());
+            g.setColour(kindColour.withAlpha(0.85f));
+            const auto visibleArea = lanesArea().toFloat();
+            const float from = juce::jmax(wave.getX(), visibleArea.getX()), to = juce::jmin(wave.getRight(), visibleArea.getRight());
+            if (!clip.loop && std::abs(clip.speed - 1.0) < 1.0e-6)
+            {
+                // The file's stretch it plays, drawn under the part in view.
+                const double a = clip.in + (xToTime(from) - clip.start), b = clip.in + (xToTime(to) - clip.start);
+                waveform->drawChannels(g, juce::Rectangle<float>(from, wave.getY(), to - from, wave.getHeight()).toNearestInt(), a, b,
+                                       juce::jlimit(0.2f, 2.0f, clip.gain));
+            }
+            else
+                // Sped up, slowed or looping: a few pixels at a time.
+                for (float x = from; x < to; x += 3.0f)
+                {
+                    const double a = clip.sourceTimeAt(xToTime(x), waveform->getTotalLength());
+                    const double b = juce::jmax(a + 1.0e-3, clip.sourceTimeAt(xToTime(x + 3.0f), waveform->getTotalLength()));
+                    waveform->drawChannels(g, juce::Rectangle<float>(x, wave.getY(), 3.0f, wave.getHeight()).toNearestInt(), a, b,
+                                           juce::jlimit(0.2f, 2.0f, clip.gain));
+                }
+        }
+        else if (media != nullptr && app != nullptr && wave.getHeight() >= 6.0f)
+        {
+            const auto problem = app->getClipSoundProblem(media->file);
+            g.setColour(LyricTheme::subtle);
+            g.setFont(LyricTheme::Type::caption().withHeight(10.0f));
+            g.drawText(problem.isNotEmpty() ? problem : juce::String("Extracting its sound..."), wave.reduced(4.0f, 0.0f),
+                       juce::Justification::centredLeft, true);
+        }
+        g.setColour(kindColour.withAlpha(0.9f));
         g.fillRect(bounds.withWidth(juce::jmin(3.0f, bounds.getWidth())));
     }
     else
@@ -1735,6 +1786,22 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
         menu.addItem(6, "Mask its subject...", count == 1);
     }
     if (kind == LayerKind::subject) menu.addItem(6, "Edit its outline (Masking)");
+    if (kind == LayerKind::video)
+    {
+        // Its sound onto an audio track (of each selected video clip).
+        const auto item = context.mediaOf(clip);
+        const bool sounds = item.isValid() && TimingProject::mediaInfo(item).hasAudio;
+        menu.addItem(13, sounds ? (count > 1 ? "Use their audio" : "Use its audio") : juce::String("Use its audio (it has no sound)"), sounds);
+    }
+    if (kind == LayerKind::audio)
+    {
+        menu.addSeparator();
+        juce::PopupMenu volumes;
+        const float now = (float)clip.getProperty(TimingIds::gain, 1.0f);
+        for (const int percent : { 150, 100, 75, 50, 25 })
+            volumes.addItem(200 + percent, juce::String(percent) + "%", true, juce::roundToInt(now * 100.0f) == percent);
+        menu.addSubMenu(count > 1 ? "Their volume" : "Its volume", volumes);
+    }
     menu.addSeparator();
     const bool copiable = kind != LayerKind::subject;
     menu.addItem(8, "Cut\tCmd-X", copiable);
@@ -1769,12 +1836,40 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
                 else if (c.maskClip) c.maskClip(clipId);
                 break;
             case 7: safe->removeSelected(); break;
+            case 13: safe->useSelectedClipsAudio(); break;
             case 8: case 9: case 10: case 11: case 12:
                 if (c.editClips) c.editClips(choice == 8 ? "cut" : choice == 9 ? "copy" : choice == 10 ? "paste" : choice == 11 ? "duplicate" : "quantize");
                 break;
-            default: break;
+            default:
+                if (choice > 200 && choice <= 400)
+                {
+                    c.project.beginTransaction("Clip volume");
+                    for (const auto& selected : c.getSelectedClips())
+                        if (TimingProject::kindOf(c.project.findClip(selected).getParent()) == LayerKind::audio)
+                            c.project.setClipProperty(selected, TimingIds::gain, (float)(choice - 200) / 100.0f);
+                }
+                break;
         }
     });
+}
+
+void LayerTimeline::useSelectedClipsAudio()
+{
+    context.project.beginTransaction("Use the clips' audio");
+    juce::StringArray made;
+    for (const auto& selected : context.getSelectedClips())
+    {
+        const auto clip = context.project.findClip(selected);
+        if (!clip.isValid() || TimingProject::kindOf(clip.getParent()) != LayerKind::video) continue;
+        double shownEnd = -1.0;
+        for (const auto& layer : snapshot->layers)
+            if (const int index = layer.clipIndex(selected); index >= 0) shownEnd = layer.clips[(size_t)index].end;
+        if (const auto audioClip = context.project.useClipAudio(selected, shownEnd); audioClip.isNotEmpty()) made.add(audioClip);
+    }
+    if (made.isEmpty()) return;
+    context.selectClips(made);
+    context.notice("Its sound is on " + context.project.findClip(made[0]).getParent()[name].toString()
+                   + " (extracting it the first time takes a moment)");
 }
 
 void LayerTimeline::showTransitionMenu(const juce::String& transitionId)
@@ -1944,9 +2039,14 @@ void LayerTimeline::showRulerMenu(double time, int marker)
 
 void LayerTimeline::addLayer(LayerKind kind, int index)
 {
-    context.project.beginTransaction(kind == LayerKind::text ? "Add a text layer" : "Add a video layer");
-    const auto layerId = context.project.addLayer(kind, kind == LayerKind::text ? "Text 1" : "Video 1", index);
-    if (kind == LayerKind::text)
+    context.project.beginTransaction(kind == LayerKind::text ? "Add a text layer" : kind == LayerKind::audio ? "Add an audio track" : "Add a video layer");
+    const auto layerId = context.project.addLayer(kind, kind == LayerKind::text ? "Text 1" : kind == LayerKind::audio ? "Audio 1" : "Video 1", index);
+    if (kind == LayerKind::audio)
+    {
+        context.setPasteLayer(layerId);
+        context.notice("A new audio track: right-click a video clip > Use its audio (or paste audio clips here)");
+    }
+    else if (kind == LayerKind::text)
     {
         context.setLyricLayer(layerId);
         if (context.showScript) context.showScript(0);

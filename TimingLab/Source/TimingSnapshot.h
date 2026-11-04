@@ -14,7 +14,8 @@
 // timed clips in time order, each with its end; each transition with its
 // stretch of time.
 
-enum class LayerKind { video, text, subject };
+// audio: a track of sound from video files (a clip's "Use its audio"), mixed with the song.
+enum class LayerKind { video, text, subject, audio };
 enum class TransitionKind { dissolve, swipe, channel, tear, watercolor, paper };
 enum class ClipFit { fill, fit, stretch };
 
@@ -22,11 +23,11 @@ namespace TimingNames
 {
 inline juce::String layerKind(LayerKind kind)
 {
-    return kind == LayerKind::text ? "text" : kind == LayerKind::subject ? "subject" : "video";
+    return kind == LayerKind::text ? "text" : kind == LayerKind::subject ? "subject" : kind == LayerKind::audio ? "audio" : "video";
 }
 inline LayerKind layerKind(const juce::String& name)
 {
-    return name == "text" ? LayerKind::text : name == "subject" ? LayerKind::subject : LayerKind::video;
+    return name == "text" ? LayerKind::text : name == "subject" ? LayerKind::subject : name == "audio" ? LayerKind::audio : LayerKind::video;
 }
 inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::swipe, TransitionKind::channel,
                                                    TransitionKind::tear, TransitionKind::watercolor, TransitionKind::paper };
@@ -79,7 +80,8 @@ struct ClipView
     double start = 0.0, end = 0.0;   // On the timeline, in seconds.
     bool endSet = false;             // Its end was set by hand (not where the next clip starts).
 
-    // Video clips (and subject clips: their source clip's).
+    // Video clips and audio clips (and subject clips: their source clip's).
+    float gain = 1.0f;               // Audio clips: their volume (1 as the file is).
     int media = -1;                  // Into TimingSnapshot::media (-1: missing).
     double in = 0.0, out = -1.0;     // Seconds into the media (out < 0: its end).
     double speed = 1.0;

@@ -172,7 +172,8 @@ juce::ValueTree TimingContext::sourceOf(const juce::ValueTree& clip) const
 juce::ValueTree TimingContext::mediaOf(const juce::ValueTree& clip) const
 {
     const auto from = sourceOf(clip);
-    if (!from.isValid() || TimingProject::kindOf(from.getParent()) != LayerKind::video) return {};
+    if (!from.isValid()) return {};
+    if (const auto kind = TimingProject::kindOf(from.getParent()); kind != LayerKind::video && kind != LayerKind::audio) return {};
     return project.findMedia(from[TimingIds::media].toString());
 }
 
@@ -191,6 +192,17 @@ void drawKindMark(juce::Graphics& g, LayerKind kind, juce::Rectangle<float> box,
     {
         g.setFont(LyricTheme::ui(s * 0.9f, true));
         g.drawText("T", box, juce::Justification::centred, false);
+        return;
+    }
+    if (kind == LayerKind::audio)
+    {
+        const float heights[] { 0.35f, 0.75f, 1.0f, 0.55f, 0.8f };
+        const float bar = s / 9.0f;
+        for (int i = 0; i < 5; ++i)
+        {
+            const float h = s * 0.8f * heights[i];
+            g.fillRoundedRectangle(box.getX() + s * 0.06f + (float)i * bar * 1.8f, box.getCentreY() - h * 0.5f, bar, h, bar * 0.5f);
+        }
         return;
     }
     const auto frame = box.reduced(s * 0.08f, s * 0.2f);

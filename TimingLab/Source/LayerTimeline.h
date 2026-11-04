@@ -79,7 +79,7 @@ private:
     enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge };
 
     TimingContext& context;
-    juce::TextButton addVideoButton { "Video layer" }, addTextButton { "Text layer" };
+    juce::TextButton addVideoButton { "Video layer" }, addTextButton { "Text layer" }, addAudioButton { "Audio layer" };
     juce::TextButton zoomOutButton, fitButton { "Fit" }, zoomInButton;
     juce::ScrollBar horizontal { false }, vertical { true };
     std::unique_ptr<juce::TextEditor> renameEditor;
@@ -184,6 +184,10 @@ private:
     void startRename(const juce::String& layerId);
     void finishRename(bool keep);
     void removeSelected();
+public:
+    // "Use its audio" on the selected video clips: their sound onto an audio track.
+    void useSelectedClipsAudio();
+private:
     void clearSelectedTiming();
     void addLayer(LayerKind kind, int index = -1);
 

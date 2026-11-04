@@ -188,6 +188,7 @@ private:
     double lastInteractionMs = 0.0;
     int lastVersion = -1;
     juce::String lastSolo;
+    std::shared_ptr<const TimingSnapshot> soundedSnapshot; // The one the audio tracks play from.
 
     // The panels' edges, dragged to resize them (the timeline's top, the
     // scripts' right edge, the right column's left edge); double-clicked,

@@ -3,6 +3,7 @@
 #include "Edition.h"
 #include "SongDecoder.h"
 #include "TempoDetection.h"
+#include "TimingSnapshot.h"
 #include <cmath>
 #include <utility>
 
@@ -13,6 +14,9 @@ AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     SongDecoder::removeStaleFiles();
     readAheadThread.startThread(juce::Thread::Priority::normal);
     thumbnail.addChangeListener(this);
+    ClipAudio::Mixer::prepareScratch(deviceScratch);
+    ClipAudio::Mixer::prepareScratch(exportScratch);
+    clipSound.onChanged = [this] { ++audioVersion; }; // A clip's waveform to draw.
     processor.setPlayHead(&playHead);
     processor.setAppHost(this);
 }
@@ -247,6 +251,32 @@ void AppEngine::setBeatOffset(double seconds)
     if (onSessionChanged) onSessionChanged();
 }
 
+// --- The audio tracks -------------------------------------------------------------------
+
+void AppEngine::setTimelineSound(const TimingSnapshot& snapshot)
+{
+    std::vector<ClipAudio::Mixer::Clip> clips;
+    for (const auto& layer : snapshot.layers)
+    {
+        if (layer.kind != LayerKind::audio || !layer.visible) continue; // Hidden: muted.
+        for (const auto& c : layer.clips)
+        {
+            if (c.media < 0 || c.media >= (int)snapshot.media.size()) continue;
+            ClipAudio::Mixer::Clip clip;
+            clip.media = snapshot.media[(size_t)c.media].file;
+            clip.start = c.start;
+            clip.end = c.end;
+            clip.in = c.in;
+            clip.out = c.out;
+            clip.speed = c.speed;
+            clip.loop = c.loop;
+            clip.gain = c.gain * layer.opacity; // The track's volume.
+            clips.push_back(clip);
+        }
+    }
+    clipSound.setClips(std::move(clips));
+}
+
 // --- Tempo detection ----------------------------------------------------------------
 
 void AppEngine::detectTempo()
@@ -400,6 +430,8 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         const double to = juce::jmin(end, from + (double)numSamples / blockRate());
         playheadPlaying.store(true);
         block.clear();
+        // (The audio tracks sound past the song's end too.)
+        clipSound.mix(block, numSamples, from, blockRate(), deviceScratch);
         midi.clear();
         {
             const juce::ScopedLock lock(processor.getCallbackLock());
@@ -407,8 +439,7 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         }
         playheadSeconds.compare_exchange_strong(from, to);
         if (to >= end) clockRunning.store(false);
-        silence();
-        lastMonitorGain = monitorGainFor(monitorVolume.load());
+        toSpeakers(block, outputs, numOutputs, numSamples);
         return;
     }
     const bool playing = transport.isPlaying();
@@ -422,7 +453,10 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
     if (const bool wasMoving = transportMoving.exchange(playing); playing || wasMoving)
         playheadSeconds.store(transport.getCurrentPosition());
     playheadPlaying.store(playing);
+    const double blockFrom = transport.getCurrentPosition();
     transport.getNextAudioBlock(juce::AudioSourceChannelInfo(block));
+    // The audio tracks with the song (only while it plays).
+    if (playing) clipSound.mix(block, numSamples, blockFrom, blockRate(), deviceScratch);
     // The song just ended inside a longer timeline: the clock plays on from there.
     if (playing && !transport.isPlaying() && timelineLength.load() > audioLength.load() + 0.01)
     {
@@ -436,6 +470,11 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         if (processor.isSuspended()) block.clear();
         else processor.processBlock(block, midi);
     }
+    toSpeakers(block, outputs, numOutputs, numSamples);
+}
+
+void AppEngine::toSpeakers(const juce::AudioBuffer<float>& block, float* const* outputs, int numOutputs, int numSamples)
+{
     // The monitor volume: on what goes to the speakers only, after the
     // plug-in has taken the song as it is (its analysis drives the lyrics'
     // audio response and the visualizers). It glides over the block, so a
@@ -523,6 +562,7 @@ void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader)
         block.clear();
         if (position < songSamples)
             reader->read(&block, 0, (int)juce::jmin((juce::int64)count, songSamples - position), position, true, true); // Mono songs fill both channels.
+        clipSound.mix(block, count, (double)position / rate, rate, exportScratch); // The audio tracks.
         playheadSeconds.store((double)position / rate);
         playheadPlaying.store(true);
         {

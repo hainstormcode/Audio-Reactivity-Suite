@@ -2,6 +2,7 @@
 
 #include "AppHost.h"
 #include "SongTransport.h"
+#include "ClipAudio.h"
 #include <atomic>
 #include <thread>
 
@@ -60,6 +61,11 @@ public:
     // The gain a monitor volume plays at: the slider's position squared, so
     // that it moves evenly to the ear (50% is about -12 dB).
     static float monitorGainFor(float volume) { return juce::jlimit(0.0f, 1.0f, volume) * juce::jlimit(0.0f, 1.0f, volume); }
+    void setTimelineSound(const TimingSnapshot& snapshot) override;
+    juce::AudioThumbnail* getClipWaveform(const juce::File& media) override { return clipSound.thumbnailFor(media); }
+    juce::String getClipSoundProblem(const juce::File& media) const override { return clipSound.problemFor(media); }
+    // The audio tracks' sound (the checks wait for it).
+    ClipAudio::Mixer& getClipSound() { return clipSound; }
     bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) override;
     bool isRenderingExport() const override { return exporting.load(); }
 
@@ -136,6 +142,8 @@ private:
     // song's last block, faded out (so a pause does not click); without one,
     // at once, where it is (nothing would ever play that block).
     void stopTransport();
+    // The block to the speakers, at the monitor volume.
+    void toSpeakers(const juce::AudioBuffer<float>& block, float* const* outputs, int numOutputs, int numSamples);
     juce::File audioFile;
     // The song decoded to a temporary WAV, for a song JUCE cannot read
     // (SongDecoder: M4A on Windows); empty when the song is read directly.
@@ -152,6 +160,9 @@ private:
     static constexpr double silentExportRate = 48000.0;
     std::atomic<int> audioVersion { 0 };
     std::atomic<double> tempo { 0.0 }, beatOffset { 0.0 };
+    // The audio tracks, mixed into the song's blocks (each thread its own scratch).
+    ClipAudio::Mixer clipSound;
+    juce::AudioBuffer<float> deviceScratch, exportScratch;
     // Tempo detection: a worker reading its own copy of the song. Its result
     // is applied on the message thread (if this engine still exists).
     std::thread tempoThread;

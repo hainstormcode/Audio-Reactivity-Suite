@@ -87,6 +87,18 @@ public:
     juce::String getTempoText() const { return tempoEditor.getText(); }
     // The magnet (snap to the beat), as its button sets it.
     void setBeatSnap(bool on);
+
+    // Edit > Cut, Copy, Paste, Duplicate (the selected clips; the clipboard
+    // is the app's, so clips paste into another project too) and Quantize
+    // (Cmd-U: the selected clips' starts, and set ends, to the nearest beat;
+    // nothing selected: the clips of the script on show). Each says what it
+    // did on the status bar; false when there was nothing to do.
+    bool copyClips(bool cut);
+    bool pasteClips();
+    bool duplicateClips();
+    bool quantizeClips();
+    bool canPaste() const { return !clipboard().empty(); }
+    bool hasSelectedClips() const { return !context.getSelectedClips().isEmpty(); }
     ClipWindow& getClipWindow() { return clipWindow; }
     ProjectWindow& getProjectWindow() { return projectWindow; }
     TimingPreview& getPreview() { return preview; }
@@ -204,6 +216,10 @@ private:
     void setFocusMode(bool focus);
     void applyTempo();
     void clearAllTiming();
+    static std::vector<TimingProject::ClipCopy>& clipboard();
+    // New clips from copies at `at` (the clips' moment), selected; the
+    // playhead goes to their end, so pasting again puts the next after them.
+    void placeCopies(const std::vector<TimingProject::ClipCopy>& copies, double at, const juce::String& what, bool movePlayhead);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TimingEditor)
 };

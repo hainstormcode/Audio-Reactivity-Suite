@@ -157,19 +157,38 @@ Renderer::~Renderer() = default;
 
 void Renderer::closeReaders() { readers.clear(); }
 
-VideoReader* Renderer::readerFor(const juce::String& key, const MediaView& media)
+VideoReader* Renderer::readerFor(const juce::String& clipId, const MediaView& media, double sourceTime)
 {
+    auto take = [&](std::list<OpenReader>::iterator it)
+    {
+        it->clip = clipId;
+        it->time = sourceTime;
+        it->frame = frameNumber;
+        readers.splice(readers.begin(), readers, it);
+        return readers.front().reader.get();
+    };
+    // One already reading this very moment of the file this frame (a clip
+    // and its masked subject): the same picture, read once.
     for (auto it = readers.begin(); it != readers.end(); ++it)
-        if (it->key == key && it->file == media.file)
-        {
-            readers.splice(readers.begin(), readers, it);
-            return readers.front().reader.get();
-        }
+        if (it->file == media.file && it->frame == frameNumber && std::abs(it->time - sourceTime) < 1.0e-6)
+            return readers.splice(readers.begin(), readers, it), readers.front().reader.get();
+    // The one it read with last, when no other clip has it this frame.
+    for (auto it = readers.begin(); it != readers.end(); ++it)
+        if (it->clip == clipId && it->file == media.file && it->frame != frameNumber) return take(it);
+    // Else an idle one of its file: the one nearest in time (the least seeking).
+    auto nearest = readers.end();
+    for (auto it = readers.begin(); it != readers.end(); ++it)
+        if (it->file == media.file && it->frame != frameNumber
+            && (nearest == readers.end() || std::abs(it->time - sourceTime) < std::abs(nearest->time - sourceTime)))
+            nearest = it;
+    if (nearest != readers.end()) return take(nearest);
+    // Else one of its own.
     juce::String error;
     auto reader = VideoReader::open(media.file, error);
     if (reader == nullptr) return nullptr;
-    readers.push_front({ key, media.file, std::move(reader) });
-    while (readers.size() > maximumReaders) readers.pop_back();
+    readers.push_front({ clipId, media.file, sourceTime, frameNumber, std::move(reader) });
+    // The least recently used go (none this frame needs).
+    while (readers.size() > maximumReaders && readers.back().frame != frameNumber) readers.pop_back();
     return readers.front().reader.get();
 }
 
@@ -178,9 +197,9 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     const int width = request.width, height = request.height;
     const auto* media = snapshot.mediaOf(clip);
     if (media == nullptr) return {};
-    // Each clip reads its media on its own (two clips of one file, either
-    // side of a transition, would otherwise seek back and forth).
-    auto* reader = readerFor(clip.id, *media);
+    // (Where in the file: the media's length from the snapshot, as the reader's is the same file's.)
+    const double wanted = clip.sourceTimeAt(request.time, media->info.duration);
+    auto* reader = readerFor(clip.id, *media, wanted);
     if (reader == nullptr) return {};
     const auto& info = reader->getInfo();
     // Decoded no larger than it shows.
@@ -252,6 +271,7 @@ juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& 
 
 juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request)
 {
+    const Frame frame(*this);
     switch (layer.kind)
     {
         case LayerKind::text: return textClip(snapshot, layer, clip, request);
@@ -263,6 +283,7 @@ juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView
 
 juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerView& layer, const FrameRequest& request)
 {
+    const Frame frame(*this);
     // A transition on the layer now: its two clips (or one and nothing), combined.
     for (const auto& transition : snapshot.transitions)
         if (transition.layer == layer.id && transition.covers(request.time))
@@ -290,6 +311,7 @@ juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerVie
 
 juce::Image Renderer::render(const TimingSnapshot& snapshot, const FrameRequest& request)
 {
+    const Frame frame(*this);
     auto layers = blank(request.width, request.height);
     {
         juce::Graphics g(layers);

@@ -127,6 +127,43 @@ public:
     // between its in and out): the pieces take its place in the script, each
     // with its look. Returns the pieces' ids (the first is the clip itself).
     std::vector<juce::String> subdivideClip(const juce::String& id, std::vector<double> cuts);
+    // --- Copy and paste ------------------------------------------------------------------------
+    // Clips as copied: each a copy of its tree (its look, its settings), its
+    // layer and kind, its moment and how long it showed on the timeline
+    // (duration < 0: untimed), and its video file's item. Nothing of the
+    // video itself: a pasted clip is another reference to the same file, as
+    // video editors keep them (it costs a few numbers, never another copy
+    // of the media, and the renderer shares a reader of the file between
+    // the clips that use it).
+    struct ClipCopy
+    {
+        juce::ValueTree clip, mediaItem;
+        juce::String layerId;
+        LayerKind kind = LayerKind::video;
+        double start = -1.0, duration = -1.0;
+    };
+    // The clips with these ids, earliest first (a masked subject is not
+    // copied: it belongs to its clip). `snapshot`: how long each showed.
+    std::vector<ClipCopy> copyClips(const juce::StringArray& clipIds, const TimingSnapshot& snapshot) const;
+    // New clips from copies, the earliest at `at` (the others as far after
+    // it as they were): on their own layer if this project has it, else on
+    // the first of their kind (a video layer made if there is none). A video
+    // clip keeps its length (its end set); each goes into its script in time
+    // order (a lyric line shows until the next, unless its end was set),
+    // and has an id of its own; its video file is the project's own
+    // item of it (put back if it went, from another project too). No other
+    // clip's stored timing changes (one under a pasted clip shows until it
+    // starts, as video editors overwrite). Untimed copies go at the end of
+    // their script, untimed. Returns the new clips' ids.
+    std::vector<juce::String> pasteClips(const std::vector<ClipCopy>& copies, double at);
+
+    // --- Quantize ------------------------------------------------------------------------------
+    // Moves the clips' starts (and their ends, where set) to the nearest
+    // line of a grid: `offset` + k * `step` seconds (a song's beats). A
+    // masked subject follows its clip; untimed clips stay so. Returns how
+    // many clips moved.
+    int quantizeClips(const juce::StringArray& clipIds, double offset, double step);
+
     // The default look of a layer kind's clips.
     static LookParams defaultLookFor(LayerKind kind);
 

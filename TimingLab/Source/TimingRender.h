@@ -35,9 +35,14 @@ struct FrameRequest
     bool opaque = false;           // No alpha, whatever Project Design says (an export to MP4).
 };
 
-// Renders frames of a project's snapshot. It keeps its own video readers
-// (one for each clip it shows, reading on as time goes on), so each user of
-// it (the preview, the export) has a renderer of its own, used by one thread.
+// Renders frames of a project's snapshot. It keeps its own video readers,
+// so each user of it (the preview, the export) has a renderer of its own,
+// used by one thread. Readers are pooled by file, as video editors pool
+// their decoders: however many clips use a file (copies pasted along the
+// timeline), a reader of it is shared by the clips that take turns, and a
+// second one opens only for two clips of it in one frame (a transition
+// between them). A clip keeps the reader it last read with (it reads on
+// from where it was), else takes the idle one of its file nearest in time.
 class Renderer
 {
 public:
@@ -59,13 +64,30 @@ public:
 private:
     struct OpenReader
     {
-        juce::String key;
+        juce::String clip;      // The clip it read for last.
         juce::File file;
+        double time = 0.0;      // Where in the file it read last.
+        juce::int64 frame = -1; // The frame it read in last.
         std::unique_ptr<VideoReader> reader;
     };
     std::list<OpenReader> readers; // Most recently used first.
     static constexpr size_t maximumReaders = 10;
-    VideoReader* readerFor(const juce::String& key, const MediaView& media);
+    // The frame being rendered (a render, renderLayer or renderClip from outside).
+    juce::int64 frameNumber = 0;
+    int depth = 0;
+    struct Frame
+    {
+        explicit Frame(Renderer& r) : renderer(r) { if (renderer.depth++ == 0) ++renderer.frameNumber; }
+        ~Frame() { --renderer.depth; }
+        Renderer& renderer;
+    };
+    VideoReader* readerFor(const juce::String& clipId, const MediaView& media, double sourceTime);
+
+public:
+    // The readers open (the checks).
+    int getOpenReaders() const { return (int)readers.size(); }
+
+private:
 
     juce::Image videoClip(const TimingSnapshot& snapshot, const ClipView& clip, const FrameRequest& request, bool masked);
     juce::Image textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request);

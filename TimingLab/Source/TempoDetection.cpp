@@ -317,36 +317,82 @@ Result fromEnvelopes(const Envelopes& e, double fps)
     int phases = 0;
     for (double phase = 0.0; phase < bestPeriod; phase += 0.5, ++phases) phaseTotal += combScore(onsets, bestPeriod, phase);
 
-    // Which beat of four starts the bar: the one whose beats have the
-    // strongest low end (kicks), with the onsets' strength a little.
-    // (Each measure against its mean over the four, so the two weigh as said.)
+    // Which beat of four starts the bar. Each bar votes twice: for the beat
+    // with its strongest kick, and for the beat where its sound changes most
+    // from the beat before (chords change as a bar starts): every bar has
+    // its say, so a few loud ones do not outweigh the rest, and a song whose
+    // kick wanders is still found by its chords, or the other way round.
     const auto near = [](const std::vector<float>& values, double t)
     { return juce::jmax(at(values, t), at(values, t - 1.0), at(values, t + 1.0)); };
-    double lowSums[4] {}, onsetSums[4] {}, highSums[4] {};
-    for (int r = 0; r < 4; ++r)
-        for (double t = bestPhase + r * bestPeriod; t < n - 1.0; t += 4.0 * bestPeriod)
+    constexpr int bands = Envelopes::colourBands;
+    const bool hasColour = e.colour.size() == (size_t)n * bands;
+    // A beat's mean colour (from frame `from` to `to`).
+    const auto colourOf = [&](double from, double to)
+    {
+        std::vector<double> mean((size_t)bands, 0.0);
+        const int a = juce::jlimit(0, n, (int)std::ceil(from)), b = juce::jlimit(0, n, (int)std::ceil(to));
+        for (int i = a; i < b; ++i)
+            for (int k = 0; k < bands; ++k) mean[(size_t)k] += e.colour[(size_t)i * bands + (size_t)k];
+        return mean;
+    };
+    const auto change = [](const std::vector<double>& x, const std::vector<double>& y)
+    {
+        double xy = 0.0, xx = 0.0, yy = 0.0;
+        for (size_t k = 0; k < x.size(); ++k)
         {
-            lowSums[r] += near(low, t);
-            onsetSums[r] += near(onsets, t);
-            highSums[r] += near(high, t);
+            xy += x[k] * y[k];
+            xx += x[k] * x[k];
+            yy += y[k] * y[k];
         }
-    const double highMean = juce::jmax(1.0e-9, (highSums[0] + highSums[1] + highSums[2] + highSums[3]) / 4.0);
-    const double lowMean = juce::jmax(1.0e-9, (lowSums[0] + lowSums[1] + lowSums[2] + lowSums[3]) / 4.0);
-    const double onsetMean = juce::jmax(1.0e-9, (onsetSums[0] + onsetSums[1] + onsetSums[2] + onsetSums[3]) / 4.0);
-    double barBest = -1.0;
+        return xx > 0.0 && yy > 0.0 ? 1.0 - xy / std::sqrt(xx * yy) : 0.0;
+    };
+    int votes[4] {};
+    double kickSums[4] {};
+    std::vector<double> before;
+    for (double barStart = bestPhase; barStart + 4.0 * bestPeriod < n - 1.0; barStart += 4.0 * bestPeriod)
+    {
+        double kicks[4] {}, changes[4] {};
+        for (int r = 0; r < 4; ++r)
+        {
+            const double t = barStart + r * bestPeriod;
+            kicks[r] = near(low, t);
+            kickSums[r] += kicks[r];
+            if (hasColour)
+            {
+                auto now = colourOf(t, t + bestPeriod);
+                changes[r] = before.empty() ? -1.0 : change(before, now);
+                before = std::move(now);
+            }
+        }
+        const auto strongest = [](const double* values)
+        {
+            int best = 0;
+            for (int r = 1; r < 4; ++r) if (values[r] > values[best]) best = r;
+            return values[best] > 0.0 ? best : -1;
+        };
+        if (const int r = strongest(kicks); r >= 0) ++votes[r];
+        if (hasColour)
+            if (const int r = strongest(changes); r >= 0) ++votes[r];
+    }
+    // Each beat's share of the votes and its share of all the kicks' weight:
+    // a song with one big kick a bar is found by it even when its other
+    // bars' votes scatter.
+    const int allVotes = votes[0] + votes[1] + votes[2] + votes[3];
+    const double allKicks = kickSums[0] + kickSums[1] + kickSums[2] + kickSums[3];
     int downbeat = 0;
+    double bestShare = -1.0;
     for (int r = 0; r < 4; ++r)
     {
-        const double sum = lowSums[r] / lowMean + 0.35 * onsetSums[r] / onsetMean;
-        if (debug)
-            std::printf("    beat %d (%.3f s): low %.2f, highs %.2f, onsets %.2f\n", r + 1, (bestPhase + r * bestPeriod) / fps,
-                        lowSums[r] / lowMean, highSums[r] / highMean, onsetSums[r] / onsetMean);
-        if (sum > barBest)
+        const double share = (allVotes > 0 ? (double)votes[r] / allVotes : 0.0) + (allKicks > 0.0 ? kickSums[r] / allKicks : 0.0);
+        if (share > bestShare)
         {
-            barBest = sum;
+            bestShare = share;
             downbeat = r;
         }
     }
+    if (debug)
+        for (int r = 0; r < 4; ++r)
+            std::printf("    beat %d (%.3f s): %d votes, kicks %.1f\n", r + 1, (bestPhase + r * bestPeriod) / fps, votes[r], kickSums[r]);
     result.found = true;
     result.bpm = 60.0 * fps / bestPeriod;
     result.firstBeat = (bestPhase + downbeat * bestPeriod) / fps;
@@ -400,6 +446,15 @@ Result analyse(juce::AudioFormatReader& reader, const std::function<bool()>& kee
     const int highFrom = juce::jlimit(1, (int)previous.size() - 1, (int)std::floor(1500.0 / (rate / window)));
     std::vector<float> linearPrevious(previous.size(), 0.0f);
     Envelopes e;
+    // The colour's bands: log-spaced from 60 Hz to 2 kHz, each at least a bin.
+    std::vector<int> bandEdges;
+    for (int k = 0; k <= Envelopes::colourBands; ++k)
+    {
+        const double hz = 60.0 * std::pow(2000.0 / 60.0, (double)k / Envelopes::colourBands);
+        bandEdges.push_back(juce::jlimit(1, (int)previous.size() - 1, (int)std::round(hz / (rate / window))));
+    }
+    for (int k = 1; k <= Envelopes::colourBands; ++k) bandEdges[(size_t)k] = juce::jmax(bandEdges[(size_t)k], bandEdges[(size_t)k - 1] + 1);
+    e.colour.reserve(mono.size() / hop * Envelopes::colourBands + 64);
     for (size_t start = 0; start + (size_t)window <= mono.size(); start += hop)
     {
         if ((e.onsets.size() & 511) == 0 && keepGoing && !keepGoing()) return {};
@@ -425,6 +480,12 @@ Result analyse(juce::AudioFormatReader& reader, const std::function<bool()>& kee
         // silence, the song's start would be a hit of its own).
         if (start == 0) flux = kickFlux = lowFlux = highFlux = loudFlux = 0.0f;
         e.onsets.push_back(flux);
+        for (int k = 0; k < Envelopes::colourBands; ++k)
+        {
+            float band = 0.0f;
+            for (int bin = bandEdges[(size_t)k]; bin < bandEdges[(size_t)k + 1] && bin < (int)previous.size(); ++bin) band += frame[(size_t)bin];
+            e.colour.push_back(std::log1p(100.0f * band));
+        }
         e.lowOnsets.push_back(kickFlux);
         e.low.push_back(lowFlux);
         e.high.push_back(highFlux);

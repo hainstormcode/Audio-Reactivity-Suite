@@ -1697,6 +1697,13 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     }
     if (kind == LayerKind::subject) menu.addItem(6, "Edit its outline (Masking)");
     menu.addSeparator();
+    const bool copiable = kind != LayerKind::subject;
+    menu.addItem(8, "Cut\tCmd-X", copiable);
+    menu.addItem(9, "Copy\tCmd-C", copiable);
+    menu.addItem(10, "Paste at the playhead\tCmd-V");
+    menu.addItem(11, "Duplicate\tCmd-D", copiable);
+    menu.addItem(12, "Quantize to the beat\tCmd-U", copiable && context.host() != nullptr && context.host()->getTempo() > 0.0);
+    menu.addSeparator();
     menu.addItem(7, count > 1 ? "Remove " + juce::String(count) + " clips" : juce::String("Remove"));
     juce::Component::SafePointer<LayerTimeline> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, clipId, kind](int choice)
@@ -1723,6 +1730,9 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
                 else if (c.maskClip) c.maskClip(clipId);
                 break;
             case 7: safe->removeSelected(); break;
+            case 8: case 9: case 10: case 11: case 12:
+                if (c.editClips) c.editClips(choice == 8 ? "cut" : choice == 9 ? "copy" : choice == 10 ? "paste" : choice == 11 ? "duplicate" : "quantize");
+                break;
             default: break;
         }
     });

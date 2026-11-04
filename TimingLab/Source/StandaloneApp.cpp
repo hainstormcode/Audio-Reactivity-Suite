@@ -28,6 +28,11 @@ enum CommandIds
     audioSettings,
     undoCommand,
     redoCommand,
+    cutClips,
+    copyClips,
+    pasteClips,
+    duplicateClips,
+    quantizeClips,
     playPause,
     goToStart,
     showAbout
@@ -147,6 +152,7 @@ public:
         // Output only: the song comes from its file, never the microphone.
         const auto savedDevice = settings().getXmlValue("audioDevice");
         deviceManager.initialise(0, 2, savedDevice.get(), true);
+        followSystemOutput();
 
         document.addChangeListener(this);
         commandManager.registerAllCommandsForTarget(this);
@@ -305,6 +311,8 @@ private:
     LyricLookAndFeel lookAndFeel;
     juce::ApplicationProperties properties;
     juce::AudioDeviceManager deviceManager;
+    juce::String failedOutput;  // The system's output that would not open.
+    bool followingOutput = false; // Moving to the system's output (not the user choosing one).
     juce::ApplicationCommandManager commandManager;
     juce::RecentlyOpenedFilesList recentFiles;
     ProjectDocument document { *this };
@@ -369,8 +377,54 @@ private:
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override { updateTitle(); }
 
+    // --- The system's output ---------------------------------------------------------------
+    // Following it (on unless turned off in Audio Settings), the song plays
+    // through whatever the system plays through: headphones plugged in,
+    // AirPods connected or another output chosen in the system's sound
+    // settings, the app moves to it as it changes (checked a few times a
+    // second: the Mac tells apps when outputs come and go, not when the
+    // chosen one changes).
+    bool followsSystemOutput() { return settings().getBoolValue("followSystemOutput", true); }
+    void setFollowsSystemOutput(bool follow)
+    {
+        settings().setValue("followSystemOutput", follow);
+        failedOutput = {};
+        if (follow) followSystemOutput();
+    }
+    juce::String systemOutputName() const
+    {
+        auto* type = deviceManager.getCurrentDeviceTypeObject();
+        if (type == nullptr) return {};
+        const auto names = type->getDeviceNames(false);
+        const int index = type->getDefaultDeviceIndex(false);
+        return juce::isPositiveAndBelow(index, names.size()) ? names[index] : juce::String();
+    }
+    void followSystemOutput()
+    {
+        if (!followsSystemOutput()) return;
+        const auto name = systemOutputName();
+        if (name.isEmpty()) return;
+        auto setup = deviceManager.getAudioDeviceSetup();
+        if (setup.outputDeviceName == name && deviceManager.getCurrentAudioDevice() != nullptr)
+        {
+            failedOutput = {};
+            return;
+        }
+        if (name == failedOutput) return; // Not again until the system's output changes.
+        setup.outputDeviceName = name;
+        setup.useDefaultOutputChannels = true;
+        setup.inputDeviceName = {};
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        followingOutput = true;
+        const auto problem = deviceManager.setAudioDeviceSetup(setup, true);
+        followingOutput = false;
+        failedOutput = problem.isEmpty() ? juce::String() : name;
+    }
+
     void timerCallback() override
     {
+        followSystemOutput();
         // Edits arrive from the plug-in (parameters, script, snapshots) and the
         // engine (the song, the tempo).
         if (sessionChanged.exchange(false) && !document.hasChangedSinceSaved())
@@ -452,12 +506,51 @@ private:
             }));
     }
 
+    // Audio Settings: following the system's output, or a device of the
+    // user's choosing (choosing one stops following).
+    class AudioSettings final : public juce::Component, private juce::ChangeListener
+    {
+    public:
+        explicit AudioSettings(StandaloneApp& owner)
+            : app(owner), selector(owner.deviceManager, 0, 0, 2, 2, false, false, true, false)
+        {
+            follow.setButtonText("Follow the system output (headphones, AirPods, the system's sound settings)");
+            follow.setToggleState(app.followsSystemOutput(), juce::dontSendNotification);
+            follow.onClick = [this] { app.setFollowsSystemOutput(follow.getToggleState()); };
+            addAndMakeVisible(follow);
+            addAndMakeVisible(selector);
+            app.deviceManager.addChangeListener(this);
+            setSize(520, 400);
+        }
+        ~AudioSettings() override { app.deviceManager.removeChangeListener(this); }
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced(12, 0);
+            follow.setBounds(area.removeFromTop(40).reduced(0, 8));
+            selector.setBounds(getLocalBounds().withTrimmedTop(40));
+        }
+
+    private:
+        StandaloneApp& app;
+        juce::ToggleButton follow;
+        juce::AudioDeviceSelectorComponent selector;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override
+        {
+            // A device chosen here, other than the system's: the user's choice now.
+            if (app.followingOutput || !follow.getToggleState()) return;
+            const auto name = app.deviceManager.getAudioDeviceSetup().outputDeviceName;
+            if (name.isNotEmpty() && name != app.systemOutputName())
+            {
+                follow.setToggleState(false, juce::dontSendNotification);
+                app.setFollowsSystemOutput(false);
+            }
+        }
+    };
+
     void showAudioSettings()
     {
-        auto* selector = new juce::AudioDeviceSelectorComponent(deviceManager, 0, 0, 2, 2, false, false, true, false);
-        selector->setSize(520, 360);
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned(selector);
+        options.content.setOwned(new AudioSettings(*this));
         options.dialogTitle = "Audio Settings";
         options.dialogBackgroundColour = LyricTheme::panel;
         options.escapeKeyTriggersCloseButton = true;
@@ -510,6 +603,13 @@ private:
         {
             menu.addCommandItem(&commandManager, undoCommand);
             menu.addCommandItem(&commandManager, redoCommand);
+            menu.addSeparator();
+            menu.addCommandItem(&commandManager, cutClips);
+            menu.addCommandItem(&commandManager, copyClips);
+            menu.addCommandItem(&commandManager, pasteClips);
+            menu.addCommandItem(&commandManager, duplicateClips);
+            menu.addSeparator();
+            menu.addCommandItem(&commandManager, quantizeClips);
         }
         else if (index == 2)
         {
@@ -533,7 +633,8 @@ private:
     {
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, importMedia, exportVideo,
-                            audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout });
+                            audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, quantizeClips,
+                            playPause, goToStart, showAbout });
     }
 
     void getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info) override
@@ -605,6 +706,31 @@ private:
                #endif
                 info.setActive(session != nullptr);
                 break;
+            case cutClips:
+                info.setInfo("Cut", "Cut the selected clips", "Edit", 0);
+                info.addDefaultKeypress('x', command);
+                info.setActive(idle);
+                break;
+            case copyClips:
+                info.setInfo("Copy", "Copy the selected clips", "Edit", 0);
+                info.addDefaultKeypress('c', command);
+                info.setActive(idle);
+                break;
+            case pasteClips:
+                info.setInfo("Paste", "Paste the copied clips at the playhead, as new clips", "Edit", 0);
+                info.addDefaultKeypress('v', command);
+                info.setActive(idle);
+                break;
+            case duplicateClips:
+                info.setInfo("Duplicate", "New copies of the selected clips, right after them", "Edit", 0);
+                info.addDefaultKeypress('d', command);
+                info.setActive(idle);
+                break;
+            case quantizeClips:
+                info.setInfo("Quantize to the Beat", "Move the selected clips (or the script's) onto the song's beats", "Edit", 0);
+                info.addDefaultKeypress('u', command);
+                info.setActive(idle);
+                break;
             case playPause:
                 info.setInfo(session != nullptr && session->engine->isPlaying() ? "Pause" : "Play",
                              "Play or pause (Space)", "Transport", 0);
@@ -648,6 +774,21 @@ private:
                 if (focusedText != nullptr) focusedText->redo();
                 else if (session != nullptr) session->undo->redo();
                 return true;
+            // Text being typed: its own clipboard.
+            case cutClips:
+                if (focusedText != nullptr) focusedText->cutToClipboard();
+                else if (auto* editor = currentEditor()) editor->copyClips(true);
+                return true;
+            case copyClips:
+                if (focusedText != nullptr) focusedText->copyToClipboard();
+                else if (auto* editor = currentEditor()) editor->copyClips(false);
+                return true;
+            case pasteClips:
+                if (focusedText != nullptr) focusedText->pasteFromClipboard();
+                else if (auto* editor = currentEditor()) editor->pasteClips();
+                return true;
+            case duplicateClips: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->duplicateClips(); return true;
+            case quantizeClips: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->quantizeClips(); return true;
             case playPause:
                 if (session != nullptr) session->engine->setPlaying(!session->engine->isPlaying());
                 return true;

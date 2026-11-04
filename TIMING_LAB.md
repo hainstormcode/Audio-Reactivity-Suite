@@ -91,7 +91,15 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   goes to the start, Left and Right step a frame (Shift: ten), Down Arrow
   times while timing is armed, Delete removes the selected clips (while
   timing: clears their timing), Command-F searches the effects, Command-I
-  imports media, Escape leaves Focus. Clicked buttons do not keep the keys.
+  imports media, Command-X/C/V/D cut, copy, paste and duplicate clips,
+  Command-U quantizes them to the beat, Escape leaves Focus. Clicked
+  buttons do not keep the keys.
+- **Audio output** follows the system's (Audio Settings > Follow the system
+  output, on by default): headphones plugged in, AirPods connected or
+  another output chosen in the system's sound settings, the song moves to it
+  while the app runs (checked a few times a second, as the Mac does not tell
+  apps when the chosen output changes). Choosing a device in Audio Settings
+  turns following off.
 
 ## Concepts
 
@@ -152,12 +160,38 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   and the beat effects count from bar 1. The song's right-click menu finds
   the tempo again, or puts bar 1 where it was clicked. A saved project
   keeps both, and is not analysed again when opened.
-  How: an onset envelope (spectral flux) at about 11 kHz; the period that
-  repeats best (autocorrelation, preferring tempos near 120 BPM); refined
-  over the whole song together with the beats' phase; doubled when the hits
-  halfway between beats are nearly as loud as those on them (a backbeat,
-  not only hats); bar 1 is the beat of four with the strongest low end
-  (kicks).
+  How (`TempoDetection.cpp`, tuned on real songs with `TimingLabTempoProbe`):
+  onset envelopes (spectral flux) at about 11 kHz; the strongest repeating
+  periods (autocorrelation, preferring tempos near 120 BPM), of which the one
+  whose bars come round best (a song repeats bar by bar), and between a tempo
+  and its double the stronger; doubled only when the faster beats take turns
+  between kick and snare (drum and bass), not for a slow groove's busy
+  eighths; then to a hundredth from how the kick band repeats up to 32 bars
+  ahead, and a whole BPM when that fits nearly as well (a song truly between
+  two whole tempos keeps its own). Bar 1: each bar votes for its strongest
+  kick and for the beat where its sound (its chords) changes most; the beat
+  with the largest share of the votes and of the kicks' weight starts the
+  bars. `TimingLabTempoProbe song.mp3 ...` prints what it finds (a file named
+  `<bpm>_...` is checked against that tempo) and analyses each file again
+  from a quarter and halfway in, to show it finds the same grid.
+- **Quantize** (Edit > Quantize to the Beat, Cmd-U): the selected clips'
+  starts (and their ends, where set) move to the nearest beat; with nothing
+  selected, every clip of the script on show (time the lyrics by tapping,
+  then quantize them all). One Undo puts them back.
+- **Copy and paste** (Edit > Cut, Copy, Paste, Duplicate; Cmd-X, C, V, D;
+  also on a clip's right-click menu). A pasted clip is a new clip, as in
+  video editors: its own id and look, at the playhead, another reference to
+  the same video file (a few numbers, never another copy of the media). No
+  other clip's stored timing changes; a clip under a pasted one shows until
+  it starts (overwrite). Pasted with the playhead on its original, a copy
+  goes right after it, and the playhead moves to its end, so pasting again
+  lays the next copy after it. Duplicate puts copies right after the
+  selection. The clipboard is the app's: clips paste into another project
+  too (their video file comes with them). A video clip keeps the length it
+  showed; a lyric line shows until the next, as lines do. The renderer pools
+  its video readers by file, as editors pool decoders: clips of one file
+  taking turns share a reader, and a second opens only when two show in
+  one frame (a transition between them).
 - **The magnet** (∪ in the app bar, on by default, saved with the project):
   moved clips, their edges, transitions' edges and drops snap to the beats
   (to whole bars when zoomed far out). The playhead, other clips' edges and

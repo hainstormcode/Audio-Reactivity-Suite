@@ -85,6 +85,8 @@ public:
     std::function<void(int)> showScript;
     // The media script's Subdivide Clips (on the selected clips).
     std::function<void()> openSubdivide;
+    // Edit's clip commands: "cut", "copy", "paste", "duplicate", "quantize".
+    std::function<void(const juce::String& command)> editClips;
     void notice(const juce::String& text);
 
 private:

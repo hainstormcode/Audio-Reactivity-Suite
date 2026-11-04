@@ -135,6 +135,14 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     scripts.onTabChanged = [this](int) { updateTiming(); };
     addAndMakeVisible(preview);
     timeline.onChooseSong = [this] { chooseSong(); };
+    context.editClips = [this](const juce::String& command)
+    {
+        if (command == "cut") copyClips(true);
+        else if (command == "copy") copyClips(false);
+        else if (command == "paste") pasteClips();
+        else if (command == "duplicate") duplicateClips();
+        else if (command == "quantize") quantizeClips();
+    };
     timeline.onRemoveSong = [this] { if (auto* app = processor.getAppHost()) app->removeAudio(); };
     addAndMakeVisible(timeline);
     inspectorTabs.setGroupStart(2);
@@ -816,6 +824,140 @@ void TimingEditor::updateTiming()
     }
     for (auto* button : { &lyricTimingButton, &mediaTimingButton })
         button->setEnabled(canPlay || timingArmed || processor.getAppHost() != nullptr);
+}
+
+// --- Copy, paste, quantize ----------------------------------------------------------------------------------------
+
+std::vector<TimingProject::ClipCopy>& TimingEditor::clipboard()
+{
+    static std::vector<TimingProject::ClipCopy> copied;
+    return copied;
+}
+
+bool TimingEditor::copyClips(bool cut)
+{
+    auto& project = processor.getProject();
+    const auto selected = context.getSelectedClips();
+    auto copies = project.copyClips(selected, *processor.getSnapshot());
+    if (copies.empty())
+    {
+        context.notice(selected.isEmpty() ? "Select the clips to copy first" : "A masked subject is copied with its clip");
+        return false;
+    }
+    clipboard() = std::move(copies);
+    const int count = (int)clipboard().size();
+    const auto clips = juce::String(count) + (count == 1 ? " clip" : " clips");
+    if (cut)
+    {
+        project.beginTransaction("Cut");
+        for (const auto& copy : clipboard()) project.removeClip(copy.clip[TimingIds::id].toString());
+        context.pruneSelection();
+        context.notice("Cut " + clips + ": paste them at the playhead (Cmd-V)");
+    }
+    else
+        context.notice("Copied " + clips + ": paste them at the playhead (Cmd-V), as often as you like");
+    return true;
+}
+
+void TimingEditor::placeCopies(const std::vector<TimingProject::ClipCopy>& copies, double at, const juce::String& what, bool movePlayhead)
+{
+    auto& project = processor.getProject();
+    project.beginTransaction(what);
+    const auto pasted = project.pasteClips(copies, at);
+    if (pasted.empty())
+    {
+        context.notice("There is no layer here for those clips");
+        return;
+    }
+    juce::StringArray ids;
+    for (const auto& clipId : pasted) ids.add(clipId);
+    context.selectClips(ids);
+    // Where the pasted clips end (they keep their spacing from the first).
+    double first = -1.0, last = at;
+    for (const auto& copy : copies)
+        if (copy.start >= 0.0) first = first < 0.0 ? copy.start : juce::jmin(first, copy.start);
+    for (const auto& copy : copies)
+        if (copy.start >= 0.0) last = juce::jmax(last, at + (copy.start - first) + copy.duration);
+    if (movePlayhead && first >= 0.0)
+        if (auto* app = processor.getAppHost())
+        {
+            app->setTimelineLength(juce::jmax(app->getTimelineLength(), last));
+            context.seek(last);
+        }
+    const int count = (int)pasted.size();
+    context.notice(what + ": " + juce::String(count) + (count == 1 ? " new clip" : " new clips")
+                   + (first >= 0.0 ? " at " + TimingUI::clock(at) : juce::String(" at the end of the script")));
+}
+
+bool TimingEditor::pasteClips()
+{
+    const auto& copies = clipboard();
+    if (copies.empty())
+    {
+        context.notice("Nothing copied yet: select clips and copy them (Cmd-C)");
+        return false;
+    }
+    auto* app = processor.getAppHost();
+    double at = app != nullptr ? app->getPlayPosition() : playhead;
+    // On the clips copied (the playhead still where they are): just after
+    // them, so a copy never lands on its own original. (Lyric lines show
+    // until the next: on one only at its start.)
+    double first = -1.0, last = -1.0;
+    bool lines = false;
+    for (const auto& copy : copies)
+        if (copy.start >= 0.0 && processor.getProject().findClip(copy.clip[TimingIds::id].toString()).isValid())
+        {
+            first = first < 0.0 ? copy.start : juce::jmin(first, copy.start);
+            last = juce::jmax(last, copy.start + copy.duration);
+            lines = lines || copy.kind == LayerKind::text;
+        }
+    const double onTo = lines ? first + 0.05 : last;
+    if (first >= 0.0 && at >= first - 1.0e-6 && at < onTo - 1.0e-6) at = last;
+    placeCopies(copies, at, "Paste", true);
+    return true;
+}
+
+bool TimingEditor::duplicateClips()
+{
+    auto copies = processor.getProject().copyClips(context.getSelectedClips(), *processor.getSnapshot());
+    if (copies.empty())
+    {
+        context.notice("Select the clips to duplicate first");
+        return false;
+    }
+    // Right after them (untimed ones: after the script's last).
+    double last = -1.0;
+    for (const auto& copy : copies)
+        if (copy.start >= 0.0) last = juce::jmax(last, copy.start + copy.duration);
+    placeCopies(copies, juce::jmax(0.0, last), "Duplicate", false);
+    return true;
+}
+
+bool TimingEditor::quantizeClips()
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr || app->getTempo() <= 0.0)
+    {
+        context.notice("Quantize needs the song's tempo: add a song (its tempo is found) or type the BPM");
+        return false;
+    }
+    auto& project = processor.getProject();
+    auto clips = context.getSelectedClips();
+    juce::String which = "the selected clips";
+    if (clips.isEmpty())
+    {
+        // The script on show: all its clips.
+        const bool lyrics = scripts.getTab() == ScriptPanel::lyricTab;
+        const auto layer = project.findLayer(lyrics ? context.getLyricLayer() : context.getMediaLayer());
+        for (const auto& clip : layer) clips.add(clip[TimingIds::id].toString());
+        which = lyrics ? "the lyric script's lines" : "the media script's clips";
+    }
+    project.beginTransaction("Quantize");
+    const int moved = project.quantizeClips(clips, app->getBeatOffset(), 60.0 / app->getTempo());
+    context.notice(moved == 0 ? "Quantize: " + which + " are on the beat already"
+                              : "Quantized " + juce::String(moved) + (moved == 1 ? " clip" : " clips") + " of " + which
+                                    + " to the beat (Undo puts them back)");
+    return moved > 0;
 }
 
 void TimingEditor::clearAllTiming()

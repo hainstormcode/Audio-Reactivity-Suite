@@ -29,9 +29,12 @@ Result analyse(juce::AudioFormatReader& reader, const std::function<bool()>& kee
 // spectral flux of the log magnitudes) and those of the low end alone
 // (kicks: the steadiest timekeeper), and the rises of the loudness itself
 // in the low end, the highs and the whole (empty: the onsets' stand in).
+// `colour`: each frame's spectrum from about 60 Hz to 2 kHz in
+// `colourBands` bands (log loudness), for where the chords change.
 struct Envelopes
 {
-    std::vector<float> onsets, lowOnsets, low, high, loud;
+    static constexpr int colourBands = 32;
+    std::vector<float> onsets, lowOnsets, low, high, loud, colour;
 };
 Result fromEnvelopes(const Envelopes& envelopes, double framesPerSecond);
 }

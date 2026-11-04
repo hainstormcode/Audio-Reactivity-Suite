@@ -373,6 +373,143 @@ void TimingProject::removeClip(const juce::String& clipId)
         if (auto item = findMedia(mediaId); item.isValid()) getMedia().removeChild(item, &undo);
 }
 
+// --- Copy and paste ------------------------------------------------------------------------------------------
+
+std::vector<TimingProject::ClipCopy> TimingProject::copyClips(const juce::StringArray& clipIds, const TimingSnapshot& snapshot) const
+{
+    std::vector<ClipCopy> copies;
+    for (const auto& clipId : clipIds)
+    {
+        const auto clip = findClip(clipId);
+        if (!clip.isValid()) continue;
+        const auto layer = clip.getParent();
+        const auto layerKind = kindOf(layer);
+        if (layerKind == LayerKind::subject) continue;
+        ClipCopy copy;
+        copy.clip = clip.createCopy();
+        copy.layerId = layer[id].toString();
+        copy.kind = layerKind;
+        if (const auto item = findMedia(clip[media].toString()); item.isValid()) copy.mediaItem = item.createCopy();
+        copy.start = timeOf(clip, start);
+        if (copy.start >= 0.0)
+        {
+            copy.duration = 1.0;
+            for (const auto& view : snapshot.layers)
+                for (const auto& shown : view.clips)
+                    if (shown.id == clipId) copy.duration = juce::jmax(0.01, shown.end - shown.start);
+            if ((bool)clip[endSet]) copy.duration = juce::jmax(0.01, timeOf(clip, end) - copy.start);
+            // A lyric line that shows to the project's end (the last line): a line's usual length, for spacing.
+            else if (layerKind == LayerKind::text)
+            {
+                bool later = false;
+                for (const auto& other : layer)
+                    later = later || timeOf(other, start) > copy.start;
+                if (!later) copy.duration = 2.0;
+            }
+        }
+        copies.push_back(std::move(copy));
+    }
+    std::stable_sort(copies.begin(), copies.end(), [](const ClipCopy& a, const ClipCopy& b)
+    {
+        if ((a.start < 0.0) != (b.start < 0.0)) return a.start >= 0.0;
+        return a.start < b.start;
+    });
+    return copies;
+}
+
+std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>& copies, double at)
+{
+    std::vector<juce::String> pasted;
+    double first = -1.0;
+    for (const auto& copy : copies)
+        if (copy.start >= 0.0) first = first < 0.0 ? copy.start : juce::jmin(first, copy.start);
+    at = juce::jmax(0.0, at);
+    for (const auto& copy : copies)
+    {
+        if (!copy.clip.isValid()) continue;
+        // Its layer.
+        auto layer = findLayer(copy.layerId);
+        if (!layer.isValid() || kindOf(layer) != copy.kind)
+        {
+            layer = firstLayerOf(copy.kind);
+            if (!layer.isValid() && copy.kind == LayerKind::video) layer = findLayer(addLayer(LayerKind::video));
+            if (!layer.isValid()) continue;
+        }
+        // Its video file: the project's item of it.
+        juce::String mediaId;
+        if (copy.kind == LayerKind::video)
+        {
+            auto item = copy.mediaItem.isValid() ? findMedia(copy.mediaItem[id].toString()) : juce::ValueTree();
+            if (item.isValid() && item[path] != copy.mediaItem[path]) item = {};
+            if (!item.isValid() && copy.mediaItem.isValid()) item = findMediaFor(juce::File(copy.mediaItem[path].toString()));
+            if (!item.isValid() && copy.mediaItem.isValid())
+            {
+                item = copy.mediaItem.createCopy();
+                if (findMedia(item[id].toString()).isValid()) item.setProperty(id, newId(), nullptr);
+                getMedia().appendChild(item, &undo);
+            }
+            if (!item.isValid()) continue;
+            mediaId = item[id].toString();
+        }
+        auto clip = copy.clip.createCopy();
+        const auto clipId = newId();
+        clip.setProperty(id, clipId, nullptr);
+        if (mediaId.isNotEmpty()) clip.setProperty(media, mediaId, nullptr);
+        const bool timed = copy.start >= 0.0 && first >= 0.0;
+        const double clipStart = timed ? at + (copy.start - first) : -1.0;
+        // A video clip keeps the length it showed; a lyric line, as lines do,
+        // shows until the next starts (unless its end was set).
+        const bool ends = timed && (copy.kind != LayerKind::text || (bool)copy.clip[endSet]);
+        clip.setProperty(start, clipStart, nullptr);
+        clip.setProperty(end, ends ? clipStart + copy.duration : -1.0, nullptr);
+        clip.setProperty(endSet, ends, nullptr);
+        // In time order in the script: before the first clip that starts later (or is untimed).
+        int index = layer.getNumChildren();
+        if (timed)
+            for (int i = 0; i < layer.getNumChildren(); ++i)
+                if (const double other = timeOf(layer.getChild(i), start); other < 0.0 || other > clipStart)
+                {
+                    index = i;
+                    break;
+                }
+        layer.addChild(clip, index, &undo);
+        pasted.push_back(clipId);
+    }
+    return pasted;
+}
+
+// --- Quantize -----------------------------------------------------------------------------------------------
+
+int TimingProject::quantizeClips(const juce::StringArray& clipIds, double offset, double step)
+{
+    if (!(step > 0.0) || !std::isfinite(offset)) return 0;
+    const auto toGrid = [&](double t)
+    {
+        double snapped = offset + std::round((t - offset) / step) * step;
+        while (snapped < -1.0e-9) snapped += step;
+        return juce::jmax(0.0, snapped);
+    };
+    int moved = 0;
+    for (const auto& clipId : clipIds)
+    {
+        const auto clip = findClip(clipId);
+        if (!clip.isValid() || kindOf(clip.getParent()) == LayerKind::subject) continue;
+        const double clipStart = timeOf(clip, start);
+        if (clipStart < 0.0) continue;
+        const double newStart = toGrid(clipStart);
+        double newEnd = -1.0;
+        if ((bool)clip[endSet] && timeOf(clip, end) >= 0.0)
+        {
+            newEnd = toGrid(timeOf(clip, end));
+            if (newEnd <= newStart + 1.0e-6) newEnd = newStart + step;
+        }
+        if (std::abs(newStart - clipStart) < 1.0e-9 && (newEnd < 0.0 || std::abs(newEnd - timeOf(clip, end)) < 1.0e-9)) continue;
+        setClipTiming(clipId, newStart, newEnd);
+        ++moved;
+    }
+    return moved;
+}
+
 void TimingProject::moveClip(const juce::String& clipId, int newIndex)
 {
     auto clip = findClip(clipId);

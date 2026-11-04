@@ -1385,6 +1385,79 @@ void checkEditor(const juce::File& video)
         require(std::abs((double)project.findTransitionAt(mediaLayer, clips[0], clips[1])[TimingIds::duration] - 0.6) < 1.0e-6,
                 "and one Undo puts it back");
 
+        // Copy and paste: each paste a new clip of the same file (the
+        // original's timing as it was); pasted on its original, it goes
+        // right after it, and the next paste after that.
+        {
+            const auto startOf = [&](const juce::String& clipId) { return (double)project.findClip(clipId)[TimingIds::start]; };
+            const auto shownLength = [&](const juce::String& clipId)
+            {
+                for (const auto& layer : processor->getSnapshot()->layers)
+                    for (const auto& clip : layer.clips)
+                        if (clip.id == clipId) return clip.end - clip.start;
+                return -1.0;
+            };
+            const auto original = clips[1];
+            const double originalStart = startOf(original), length = shownLength(original);
+            const bool originalEndSet = (bool)project.findClip(original)[TimingIds::endSet];
+            const int before = project.findLayer(mediaLayer).getNumChildren();
+            context.selectClips({ original });
+            engine.setPlayPosition(originalStart + 0.05);
+            require(editor->copyClips(false) && editor->canPaste(), "a clip is copied");
+            require(editor->pasteClips(), "and pasted");
+            dispatch();
+            const auto first = context.getPrimaryClip();
+            require(first != original && near(startOf(first), originalStart + length, 1.0e-6),
+                    "pasted on its original, the copy goes right after it");
+            require(near(shownLength(first), length, 1.0e-6), "with the original's length");
+            require(near(startOf(original), originalStart) && (bool)project.findClip(original)[TimingIds::endSet] == originalEndSet
+                        && near(shownLength(original), length, 1.0e-6),
+                    "the original keeps its timing");
+            require(editor->pasteClips(), "pasted again");
+            dispatch();
+            const auto second = context.getPrimaryClip();
+            require(near(startOf(second), originalStart + 2.0 * length, 1.0e-6), "the next paste goes after the first");
+            require(project.findLayer(mediaLayer).getNumChildren() == before + 2 && project.getMedia().getNumChildren() == 1,
+                    "two new clips, still one media item");
+            context.selectClips({ second });
+            require(editor->duplicateClips(), "a clip is duplicated");
+            dispatch();
+            require(near(startOf(context.getPrimaryClip()), originalStart + 3.0 * length, 1.0e-6), "right after itself");
+
+            // The renderer shares one reader of the file between the clips that take turns with it.
+            TimingRender::Renderer renderer;
+            const auto snapshot = processor->getSnapshot();
+            for (const double t : { 0.5, 1.5, 2.5, 3.5, 2.5, 0.5 })
+            {
+                TimingRender::FrameRequest request;
+                request.width = 320;
+                request.height = 180;
+                request.time = originalStart + length * t;
+                renderer.render(*snapshot, request);
+            }
+            require(renderer.getOpenReaders() == 1, "four clips of one file in turn read with one reader ("
+                                                        + juce::String(renderer.getOpenReaders()) + ")");
+
+            // Quantize (Cmd-U): the selected clips' starts onto the song's beats.
+            engine.setTempo(120.0);
+            engine.setBeatOffset(0.1);
+            context.selectClips({ first, second });
+            require(editor->quantizeClips(), "the clips are quantized");
+            for (const auto& clipId : { first, second })
+            {
+                const double beats = (startOf(clipId) - 0.1) / 0.5;
+                require(std::abs(beats - std::round(beats)) < 1.0e-6, "a quantized clip starts on a beat");
+            }
+            require(near(startOf(original), originalStart), "a clip not selected stays where it was");
+            project.getUndoManager().undo();
+            require(near(startOf(first), originalStart + length, 1.0e-6), "Undo puts quantized clips back");
+            for (int i = 0; i < 3; ++i) project.getUndoManager().undo();
+            dispatch();
+            require(project.findLayer(mediaLayer).getNumChildren() == before, "and the pastes go with Undo");
+            engine.setTempo(0.0);
+            engine.setBeatOffset(0.0);
+        }
+
         // Masking: the subject lifted onto a layer of its own, outlined on the preview.
         context.maskClip(clips[0]);
         dispatch();
@@ -1424,6 +1497,26 @@ void checkEditor(const juce::File& video)
     project.getUndoManager().undo();
     dispatch();
     require((double)project.findLayer(context.getLyricLayer()).getChild(0)[TimingIds::start] < 0.0, "Undo takes a timing tap back");
+
+    // A lyric chunk copied and pasted: a new line of the lyric script, at the playhead.
+    {
+        const auto lyricLayer = context.getLyricLayer();
+        project.beginTransaction("Time");
+        project.setClipTiming(project.findLayer(lyricLayer).getChild(0)[TimingIds::id].toString(), 1.0);
+        context.selectClips({ project.findLayer(lyricLayer).getChild(0)[TimingIds::id].toString() });
+        require(editor->copyClips(false), "a lyric chunk is copied");
+        engine.setPlayPosition(3.0);
+        require(editor->pasteClips(), "and pasted");
+        dispatch();
+        // (In time order: before the line not yet timed.)
+        require(lyrics.getNumEvents() == 3 && lyrics.getEvents()[1].text == "First line" && near(lyrics.getEvents()[1].startTime, 3.0, 1.0e-6)
+                    && near(lyrics.getEvents()[0].startTime, 1.0, 1.0e-6),
+                "the pasted chunk is a line of the lyric script, at the playhead");
+        project.getUndoManager().undo();
+        project.getUndoManager().undo();
+        dispatch();
+        require(lyrics.getNumEvents() == 2, "and Undo takes it back");
+    }
 
     if (video.existsAsFile())
     {

@@ -21,12 +21,15 @@
 //         Clip id start end [endSet]      (in script order)
 //              video:   media in out speed loop fit scale x y angle
 //              text:    text section marks
-//              subject: source
+//              video (a cut-out, Masking): its Mask (the edge) and Roto (the strokes) too
 //              audio:   media in out speed loop gain [partner linked]   (a video file's sound;
 //                       partner: the video clip it came from, linked: they move together)
 //           Look  (control id = value, where different from the kind's default)
-//           Mask  feather expand invert smooth
-//             Key time points
+//           Mask  feather expand invert smooth   (a cut-out's edge)
+//             Key time points                  (an outline drawn point by point, before Roto Brush)
+//           Roto  base                         (the strokes: base, the key tracking starts from)
+//             Key time
+//               Stroke keep radius points
 //     Transitions
 //       Transition id layer from to kind duration amount direction
 //     Design  (control id = value, where different from the defaults)
@@ -46,7 +49,8 @@ TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TI
 TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID(expand) TIMING_ID(invert)
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
-TIMING_ID(partner) TIMING_ID(linked)
+TIMING_ID(partner) TIMING_ID(linked) TIMING_ID(Roto) TIMING_ID(Stroke) TIMING_ID(base) TIMING_ID(keep) TIMING_ID(radius)
+TIMING_ID(cutoutOf)
 #undef TIMING_ID
 }
 
@@ -91,7 +95,7 @@ public:
     static LayerKind kindOf(const juce::ValueTree& layer);
     // A new layer at `index` (-1: on top). Its name is made unique.
     juce::String addLayer(LayerKind kind, const juce::String& name = {}, int index = -1);
-    // Removes a layer with its clips, its transitions and its subject layers.
+    // Removes a layer with its clips and its transitions.
     void removeLayer(const juce::String& id);
     void moveLayer(const juce::String& id, int newIndex);
     void setLayerName(const juce::String& id, const juce::String& name);
@@ -127,15 +131,14 @@ public:
     // A lyric chunk at `index` in a lyric layer's script, with the look of
     // the chunk before it (the layer's first: the default).
     juce::String addTextClip(const juce::String& layerId, const juce::String& text, int index = -1);
-    // Removes a clip with the transitions touching it and its subjects (and
-    // its video file's item, when no other clip uses it).
+    // Removes a clip with the transitions touching it (and its video file's
+    // item, when no other clip uses it).
     void removeClip(const juce::String& id);
     // Moves a clip to another place in its layer's script.
     void moveClip(const juce::String& id, int newIndex);
     // Moves a clip onto another layer of its kind (video or text), into
     // that layer's script in time order. Transitions touching it are
-    // removed (they belong to its old layer); a video clip's masked
-    // subjects go to the new layer's subject layer. False when it cannot go.
+    // removed (they belong to its old layer). False when it cannot go.
     bool moveClipToLayer(const juce::String& id, const juce::String& layerId);
     // Puts a clip on the timeline: start < 0 takes it off (untimed); end <
     // 0 ends it where the next clip starts.
@@ -167,8 +170,7 @@ public:
         LayerKind kind = LayerKind::video;
         double start = -1.0, duration = -1.0;
     };
-    // The clips with these ids, earliest first (a masked subject is not
-    // copied: it belongs to its clip). `snapshot`: how long each showed.
+    // The clips with these ids, earliest first. `snapshot`: how long each showed.
     std::vector<ClipCopy> copyClips(const juce::StringArray& clipIds, const TimingSnapshot& snapshot) const;
     // New clips from copies, the earliest at `at` (the others as far after
     // it as they were): on their own layer if this project has it, else on
@@ -186,21 +188,35 @@ public:
 
     // --- Quantize ------------------------------------------------------------------------------
     // Moves the clips' starts (and their ends, where set) to the nearest
-    // line of a grid: `offset` + k * `step` seconds (a song's beats). A
-    // masked subject follows its clip; untimed clips stay so. Returns how
+    // line of a grid: `offset` + k * `step` seconds (a song's beats). Linked
+    // clips follow; untimed clips stay so. Returns how
     // many clips moved.
     int quantizeClips(const juce::StringArray& clipIds, double offset, double step);
 
     // The default look of a layer kind's clips.
     static LookParams defaultLookFor(LayerKind kind);
 
-    // --- Subjects (Masking) ------------------------------------------------------------------
-    // The subject layer above a video layer (made, right above it, when `create`).
-    juce::String subjectLayerFor(const juce::String& sourceLayerId, bool create);
-    // The subject clip lifted from a video clip (made on its subject layer when `create`).
-    juce::String subjectClipFor(const juce::String& sourceClipId, bool create);
+    // --- Cut-outs (Masking) -------------------------------------------------------------------
+    // A cut-out is a video clip of its own, showing only its subject
+    // (transparent elsewhere): painted with Roto Brush strokes, tracked
+    // through its frames (RotoBrush.h). Made from a video clip: a copy of it
+    // (its media, placement, look and timing, `shownEnd` from the snapshot),
+    // on a video track right above the clip's (one made for it, unless the
+    // track above holds the clip's cut-outs and is free then). Returns its id.
+    juce::String cutOutClip(const juce::String& videoClipId, double shownEnd);
+    static bool isCutout(const juce::ValueTree& clip);
+    // Its edge (feather, expand, invert; and an outline drawn point by point
+    // in projects from before Roto Brush).
     static Mask clipMask(const juce::ValueTree& clip);
     void setClipMask(const juce::String& id, const Mask& mask);
+    // Its strokes.
+    static Roto::Brush clipBrush(const juce::ValueTree& clip);
+    // A stroke on the frame at `keyTime` (seconds into the media; the frame's
+    // middle): its key, made if there is none. The first key painted is the base.
+    void addRotoStroke(const juce::String& id, double keyTime, const Roto::Stroke& stroke);
+    // The strokes of the key at `keyTime`, or all of them.
+    void clearRotoKey(const juce::String& id, double keyTime);
+    void clearRoto(const juce::String& id);
 
     // --- Transitions ---------------------------------------------------------------------------
     juce::ValueTree getTransitions() const { return tree.getChildWithName(TimingIds::Transitions); }
@@ -250,6 +266,7 @@ public:
     static juce::String newId();
 
 private:
+    static void migrateSubjects(juce::ValueTree& loaded);
     juce::ValueTree tree;
     juce::UndoManager undo { 30000, 30 };
     int editVersion = 0;

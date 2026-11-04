@@ -91,6 +91,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     qualityLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
     qualityLabel.setJustificationType(juce::Justification::centredRight);
     qualitySlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    qualitySlider.setScrollWheelEnabled(false);
     qualitySlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 46, 22);
     qualitySlider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
     qualitySlider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
@@ -721,6 +722,7 @@ void TimingEditor::timerCallback()
             app->setTimelineSound(*snapshot);
         }
     }
+    updateTracking(snapshot);
     const double now = app != nullptr ? app->getPlayPosition() : processor.getTransportSeconds();
     const bool isPlaying = app != nullptr && app->isPlaying();
     if (now != playhead && !isPlaying) lastInteractionMs = nowMs; // Scrubbing.
@@ -754,6 +756,32 @@ void TimingEditor::timerCallback()
     preview.setOverlay(projectWindow.isMasking() && !showExport ? &projectWindow.getMaskEditor() : nullptr);
 }
 
+void TimingEditor::updateTracking(const std::shared_ptr<const TimingSnapshot>& snapshot)
+{
+    if (snapshot != trackedSnapshot)
+    {
+        trackedSnapshot = snapshot;
+        juce::StringArray now;
+        for (const auto& layer : snapshot->layers)
+            for (const auto& clip : layer.clips)
+                if (clip.cutout && clip.roto != nullptr)
+                {
+                    tracker->track(clip.roto, clip.id);
+                    now.add(clip.id);
+                }
+        for (const auto& gone : trackedClips)
+            if (!now.contains(gone)) tracker->stop(gone);
+        trackedClips = now;
+    }
+    // More frames tracked: the timeline's progress and the brush's outline.
+    if (const int version = tracker->getVersion(); version != lastRotoVersion)
+    {
+        lastRotoVersion = version;
+        timeline.repaint();
+        projectWindow.trackingChanged();
+    }
+}
+
 void TimingEditor::feedPreview()
 {
     TimingPreview::Inputs inputs;
@@ -773,6 +801,8 @@ void TimingEditor::feedPreview()
         inputs.beatValid = true;
     }
     inputs.soloLayer = projectWindow.getSoloLayer();
+    inputs.unmaskedClip = projectWindow.getUnmaskedClip();
+    inputs.rotoVersion = tracker->getVersion();
     preview.setInputs(inputs);
     preview.setPlaying(playing);
     const float chosen = processor.getAPVTS().getRawParameterValue("render_scale")->load();
@@ -993,7 +1023,7 @@ bool TimingEditor::copyClips(bool cut)
     auto copies = project.copyClips(selected, *processor.getSnapshot());
     if (copies.empty())
     {
-        context.notice(selected.isEmpty() ? "Select the clips to copy first" : "A masked subject is copied with its clip");
+        context.notice(selected.isEmpty() ? "Select the clips to copy first" : "Those clips cannot be copied");
         return false;
     }
     clipboard() = std::move(copies);
@@ -1129,8 +1159,7 @@ void TimingEditor::clearAllTiming()
             project.beginTransaction("Clear all timing");
             juce::StringArray clips;
             for (const auto& layer : project.getLayers())
-                if (TimingProject::kindOf(layer) != LayerKind::subject)
-                    for (const auto& clip : layer) clips.add(clip[id].toString());
+                for (const auto& clip : layer) clips.add(clip[id].toString());
             for (const auto& clipId : clips) project.setClipTiming(clipId, -1.0);
             safe->context.notice("Cleared the timing of " + juce::String(clips.size()) + (clips.size() == 1 ? " clip" : " clips"));
         }));
@@ -1534,7 +1563,7 @@ void TimingEditor::updateExportChecklist()
     std::vector<ExportPanel::ChecklistItem> items;
     const auto snapshot = processor.getSnapshot();
     const auto& project = processor.getProject();
-    int videoClips = 0, videoTimed = 0, lines = 0, linesTimed = 0, missing = 0, emptySubjects = 0;
+    int videoClips = 0, videoTimed = 0, lines = 0, linesTimed = 0, missing = 0, emptySubjects = 0, cutouts = 0;
     for (const auto& layer : project.getLayers())
         for (const auto& clip : layer)
         {
@@ -1546,16 +1575,21 @@ void TimingEditor::updateExportChecklist()
                     ++videoClips;
                     videoTimed += timed ? 1 : 0;
                     if (!TimingProject::mediaFile(project.findMedia(clip[TimingIds::media].toString())).existsAsFile()) ++missing;
+                    if (TimingProject::isCutout(clip) && timed)
+                    {
+                        const auto brush = TimingProject::clipBrush(clip);
+                        if (brush.empty() && TimingProject::clipMask(clip).empty()) ++emptySubjects;
+                        if (!brush.empty()) ++cutouts;
+                    }
                     break;
                 case LayerKind::text:
                     ++lines;
                     linesTimed += timed ? 1 : 0;
                     break;
-                case LayerKind::subject:
-                    emptySubjects += TimingProject::clipMask(clip).empty() ? 1 : 0;
-                    break;
                 case LayerKind::audio:
                     if (!TimingProject::mediaFile(project.findMedia(clip[TimingIds::media].toString())).existsAsFile()) ++missing;
+                    break;
+                case LayerKind::subject: // (None: they open as video tracks.)
                     break;
             }
         }
@@ -1571,7 +1605,18 @@ void TimingEditor::updateExportChecklist()
     if (missing > 0)
         items.push_back({ juce::String(missing) + (missing == 1 ? " clip's file is" : " clips' files are") + " missing: right-click them in the media script to find them", Level::warning });
     if (emptySubjects > 0)
-        items.push_back({ juce::String(emptySubjects) + (emptySubjects == 1 ? " subject has" : " subjects have") + " no outline yet and show nothing (Masking)", Level::warning });
+        items.push_back({ juce::String(emptySubjects) + (emptySubjects == 1 ? " cut-out has" : " cut-outs have") + " nothing painted yet and show nothing (Masking)", Level::warning });
+    if (cutouts > 0)
+    {
+        // Cut-outs still tracking: the export waits for them.
+        int tracking = 0;
+        for (const auto& layer : processor.getSnapshot()->layers)
+            for (const auto& clip : layer.clips)
+                if (clip.roto != nullptr && tracker->progress(*clip.roto) < 0.999f) ++tracking;
+        if (tracking > 0)
+            items.push_back({ juce::String(tracking) + (tracking == 1 ? " cut-out is" : " cut-outs are") + " still being tracked: the export waits for it",
+                              Level::warning });
+    }
     const auto settings = exportPanel.getSettings();
     items.push_back({ juce::String(FrameFormats::description(frameFormat())) + " at " + juce::String(settings.width) + " x "
                       + juce::String(settings.height) + ", " + juce::String(settings.fps) + " fps", Level::info });

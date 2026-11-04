@@ -13,9 +13,9 @@ struct AudioVisualFrame;
 // The preview: the project at the playhead, as the export will have it,
 // rendered on a thread of its own (the message thread only shows the last
 // frame finished, so dragging a control never waits for a frame). Preview
-// quality renders it smaller. While Masking edits a subject, its outline
-// editor lies over the frame (setOverlay), and the subject can be shown
-// alone (its layer, without what is under it).
+// quality renders it smaller. While Masking paints a cut-out, its brush
+// lies over the frame (setOverlay) and the clip shows whole under it, or
+// the cut-out alone (its layer, without what is under it).
 class TimingPreview final : public juce::Component, private juce::Timer, private juce::AsyncUpdater
 {
 public:
@@ -32,6 +32,8 @@ public:
         double beat = 0.0;
         bool beatValid = false;
         juce::String soloLayer; // One layer alone (Masking), no Project Design.
+        juce::String unmaskedClip; // A cut-out shown whole (Masking paints on it).
+        int rotoVersion = 0;    // Cut-outs' tracking (more frames tracked: drawn again).
     };
     // A new frame is rendered when something it is drawn from changed (and
     // all the time while playing).
@@ -82,7 +84,8 @@ private:
         int version = -1, width = 0, height = 0;
         double time = -1.0;
         float quality = 0.0f;
-        juce::String solo;
+        juce::String solo, unmasked;
+        int rotoVersion = -1;
         const void* snapshot = nullptr;
     } drawn;                               // Render thread only.
 

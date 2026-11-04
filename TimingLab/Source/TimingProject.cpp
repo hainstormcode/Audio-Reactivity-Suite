@@ -229,8 +229,7 @@ juce::String TimingProject::addLayer(LayerKind layerKind, const juce::String& wa
     const auto layerId = newId();
     layer.setProperty(id, layerId, &undo);
     layer.setProperty(kind, TimingNames::layerKind(layerKind), &undo);
-    const auto fallback = layerKind == LayerKind::text ? "Text 1" : layerKind == LayerKind::subject ? "Subject"
-                        : layerKind == LayerKind::audio ? "Audio 1" : "Video 1";
+    const auto fallback = layerKind == LayerKind::text ? "Text 1" : layerKind == LayerKind::audio ? "Audio 1" : "Video 1";
     layer.setProperty(name, uniqueLayerName(wantedName.isNotEmpty() ? wantedName : juce::String(fallback)), &undo);
     layer.setProperty(visible, true, &undo);
     layer.setProperty(opacity, 1.0f, &undo);
@@ -243,12 +242,6 @@ void TimingProject::removeLayer(const juce::String& layerId)
 {
     auto layer = findLayer(layerId);
     if (!layer.isValid()) return;
-    // Its subject layers go with it.
-    juce::StringArray subjects;
-    for (const auto& other : getLayers())
-        if (kindOf(other) == LayerKind::subject && other[source].toString() == layerId) subjects.add(other[id].toString());
-    for (const auto& subject : subjects) removeLayer(subject);
-    // Subject clips lifted from its clips (on subject layers of other layers: none, but safe).
     juce::StringArray clips;
     for (const auto& clip : layer) clips.add(clip[id].toString());
     for (const auto& clip : clips) removeClip(clip);
@@ -429,13 +422,6 @@ void TimingProject::removeClip(const juce::String& clipId)
 {
     auto clip = findClip(clipId);
     if (!clip.isValid()) return;
-    // Its subjects (lifted from it by Masking) go with it.
-    juce::StringArray subjects;
-    for (const auto& layer : getLayers())
-        if (kindOf(layer) == LayerKind::subject)
-            for (const auto& other : layer)
-                if (other[source].toString() == clipId) subjects.add(other[id].toString());
-    for (const auto& subject : subjects) removeClip(subject);
     removeTransitionsTouching(clipId);
     const auto mediaId = clip[media].toString();
     auto layer = clip.getParent();
@@ -457,7 +443,6 @@ std::vector<TimingProject::ClipCopy> TimingProject::copyClips(const juce::String
         if (!clip.isValid()) continue;
         const auto layer = clip.getParent();
         const auto layerKind = kindOf(layer);
-        if (layerKind == LayerKind::subject) continue;
         ClipCopy copy;
         copy.clip = clip.createCopy();
         copy.layerId = layer[id].toString();
@@ -576,7 +561,7 @@ int TimingProject::quantizeClips(const juce::StringArray& clipIds, double offset
     for (const auto& clipId : clipIds)
     {
         const auto clip = findClip(clipId);
-        if (!clip.isValid() || kindOf(clip.getParent()) == LayerKind::subject) continue;
+        if (!clip.isValid()) continue;
         const double clipStart = timeOf(clip, start);
         if (clipStart < 0.0) continue;
         const double newStart = toGrid(clipStart);
@@ -620,24 +605,10 @@ bool TimingProject::moveClipToLayer(const juce::String& clipId, const juce::Stri
     if (!clip.isValid() || !target.isValid()) return false;
     auto from = clip.getParent();
     const auto clipKind = kindOf(from);
-    if (from == target || clipKind == LayerKind::subject || kindOf(target) != clipKind) return false;
+    if (from == target || kindOf(target) != clipKind) return false;
     removeTransitionsTouching(clipId);
-    // Its subjects, to go with it.
-    std::vector<juce::ValueTree> subjects;
-    if (clipKind == LayerKind::video)
-        for (const auto& layer : getLayers())
-            if (kindOf(layer) == LayerKind::subject)
-                for (const auto& other : layer)
-                    if (other[source].toString() == clipId) subjects.push_back(other);
     from.removeChild(clip, &undo);
     target.addChild(clip, timeOrderIndex(target, timeOf(clip, start)), &undo);
-    if (!subjects.empty())
-        if (auto subjectLayer = findLayer(subjectLayerFor(layerId, true)); subjectLayer.isValid())
-            for (auto& subject : subjects)
-            {
-                subject.getParent().removeChild(subject, &undo);
-                subjectLayer.appendChild(subject, &undo);
-            }
     return true;
 }
 
@@ -760,39 +731,153 @@ std::vector<juce::String> TimingProject::subdivideClip(const juce::String& clipI
     return pieces;
 }
 
-// --- Subjects --------------------------------------------------------------------------------------
+// --- Cut-outs (Masking) --------------------------------------------------------------------------------
 
-juce::String TimingProject::subjectLayerFor(const juce::String& sourceLayerId, bool create)
+bool TimingProject::isCutout(const juce::ValueTree& clip)
 {
-    const auto sourceLayer = findLayer(sourceLayerId);
-    if (!sourceLayer.isValid() || kindOf(sourceLayer) != LayerKind::video) return {};
-    for (const auto& layer : getLayers())
-        if (kindOf(layer) == LayerKind::subject && layer[source].toString() == sourceLayerId) return layer[id].toString();
-    if (!create) return {};
-    const int above = getLayers().indexOf(sourceLayer) + 1;
-    const auto layerId = addLayer(LayerKind::subject, sourceLayer[name].toString() + " subject", above);
-    findLayer(layerId).setProperty(source, sourceLayerId, &undo);
-    return layerId;
+    return clip.getChildWithName(TimingIds::Mask).isValid() || clip.getChildWithName(TimingIds::Roto).isValid();
 }
 
-juce::String TimingProject::subjectClipFor(const juce::String& sourceClipId, bool create)
+juce::String TimingProject::cutOutClip(const juce::String& videoClipId, double shownEnd)
 {
-    const auto sourceClip = findClip(sourceClipId);
-    if (!sourceClip.isValid() || kindOf(sourceClip.getParent()) != LayerKind::video) return {};
-    const auto layerId = subjectLayerFor(sourceClip.getParent()[id].toString(), create);
-    auto layer = findLayer(layerId);
-    if (!layer.isValid()) return {};
-    for (const auto& clip : layer)
-        if (clip[source].toString() == sourceClipId) return clip[id].toString();
-    if (!create) return {};
-    juce::ValueTree clip(Clip);
-    const auto clipId = newId();
-    clip.setProperty(id, clipId, &undo);
-    clip.setProperty(source, sourceClipId, &undo);
-    clip.appendChild(juce::ValueTree(Look), &undo);
-    clip.appendChild(juce::ValueTree(TimingIds::Mask), &undo);
-    layer.appendChild(clip, &undo);
-    return clipId;
+    const auto clip = findClip(videoClipId);
+    if (!clip.isValid() || kindOf(clip.getParent()) != LayerKind::video) return {};
+    const auto sourceLayer = clip.getParent();
+    const double clipStart = timeOf(clip, start);
+    const double clipEnd = clipStart >= 0.0 && shownEnd > clipStart ? shownEnd : -1.0;
+    // The track right above, made for the cut-outs of this one, when the
+    // moment is free there; else a video track of its own, right above.
+    auto layers = getLayers();
+    const int index = layers.indexOf(sourceLayer);
+    juce::ValueTree target;
+    if (const auto above = layers.getChild(index + 1);
+        above.isValid() && kindOf(above) == LayerKind::video && above[cutoutOf].toString() == sourceLayer[id].toString())
+    {
+        bool free = true;
+        for (const auto& other : above)
+        {
+            const double otherStart = timeOf(other, start);
+            const double otherEnd = (bool)other[endSet] ? timeOf(other, end) : otherStart + 1.0e9;
+            if (clipStart >= 0.0 && otherStart >= 0.0 && otherStart < (clipEnd > 0.0 ? clipEnd : clipStart + 1.0e9) && otherEnd > clipStart)
+                free = false;
+        }
+        if (free) target = above;
+    }
+    if (!target.isValid())
+    {
+        target = findLayer(addLayer(LayerKind::video, sourceLayer[name].toString() + " cut-out", index + 1));
+        target.setProperty(cutoutOf, sourceLayer[id].toString(), &undo);
+    }
+    auto copy = clip.createCopy();
+    const auto copyId = newId();
+    copy.setProperty(id, copyId, nullptr);
+    copy.removeProperty(partner, nullptr);
+    copy.removeProperty(linked, nullptr);
+    for (const auto& part : { TimingIds::Mask, TimingIds::Roto })
+        if (auto old = copy.getChildWithName(part); old.isValid()) copy.removeChild(old, nullptr);
+    juce::ValueTree edge(TimingIds::Mask);
+    edge.setProperty(feather, 0.0015f, nullptr);
+    copy.appendChild(edge, nullptr);
+    copy.appendChild(juce::ValueTree(TimingIds::Roto), nullptr);
+    if (clipEnd > 0.0)
+    {
+        copy.setProperty(end, clipEnd, nullptr);
+        copy.setProperty(endSet, true, nullptr);
+    }
+    target.addChild(copy, timeOrderIndex(target, clipStart), &undo);
+    return copyId;
+}
+
+Roto::Brush TimingProject::clipBrush(const juce::ValueTree& clip)
+{
+    Roto::Brush brush;
+    const auto node = clip.getChildWithName(TimingIds::Roto);
+    if (!node.isValid()) return brush;
+    brush.baseTime = timeOf(node, base, -1.0);
+    for (const auto& keyNode : node)
+    {
+        if (!keyNode.hasType(Key)) continue;
+        Roto::Key key;
+        key.time = juce::jmax(0.0, timeOf(keyNode, TimingIds::time, 0.0));
+        for (const auto& strokeNode : keyNode)
+        {
+            if (!strokeNode.hasType(Stroke)) continue;
+            auto stroke = Roto::Brush::strokeFromString(strokeNode[points].toString());
+            stroke.keep = (bool)strokeNode.getProperty(keep, true);
+            stroke.radius = juce::jlimit(0.0005f, 0.5f, (float)strokeNode.getProperty(radius, 0.03f));
+            if (!stroke.points.empty()) key.strokes.push_back(std::move(stroke));
+        }
+        if (!key.strokes.empty()) brush.keys.push_back(std::move(key));
+    }
+    std::stable_sort(brush.keys.begin(), brush.keys.end(), [](const Roto::Key& a, const Roto::Key& b) { return a.time < b.time; });
+    return brush;
+}
+
+void TimingProject::addRotoStroke(const juce::String& clipId, double keyTime, const Roto::Stroke& stroke)
+{
+    auto clip = findClip(clipId);
+    if (!clip.isValid() || stroke.points.empty()) return;
+    auto node = clip.getChildWithName(TimingIds::Roto);
+    if (!node.isValid())
+    {
+        node = juce::ValueTree(TimingIds::Roto);
+        clip.appendChild(node, &undo);
+    }
+    if (!clip.getChildWithName(TimingIds::Mask).isValid())
+    {
+        juce::ValueTree edge(TimingIds::Mask);
+        edge.setProperty(feather, 0.0015f, nullptr);
+        clip.appendChild(edge, &undo);
+    }
+    // Painting replaces an outline drawn point by point (before Roto Brush).
+    if (auto edge = clip.getChildWithName(TimingIds::Mask); edge.getNumChildren() > 0) edge.removeAllChildren(&undo);
+    juce::ValueTree keyNode;
+    for (auto child : node)
+        if (child.hasType(Key) && std::abs(timeOf(child, TimingIds::time, -1.0) - keyTime) < 1.0e-3) keyNode = child;
+    if (!keyNode.isValid())
+    {
+        keyNode = juce::ValueTree(Key);
+        keyNode.setProperty(TimingIds::time, keyTime, nullptr);
+        node.appendChild(keyNode, &undo);
+    }
+    juce::ValueTree strokeNode(Stroke);
+    strokeNode.setProperty(keep, stroke.keep, nullptr);
+    strokeNode.setProperty(radius, stroke.radius, nullptr);
+    strokeNode.setProperty(points, Roto::Brush::strokeToString(stroke), nullptr);
+    keyNode.appendChild(strokeNode, &undo);
+    // The first frame painted with the subject in it is where tracking starts.
+    if (timeOf(node, base, -1.0) < 0.0 && stroke.keep) node.setProperty(base, keyTime, &undo);
+}
+
+void TimingProject::clearRotoKey(const juce::String& clipId, double keyTime)
+{
+    auto clip = findClip(clipId);
+    auto node = clip.getChildWithName(TimingIds::Roto);
+    if (!node.isValid()) return;
+    for (int i = node.getNumChildren(); --i >= 0;)
+        if (std::abs(timeOf(node.getChild(i), TimingIds::time, -1.0) - keyTime) < 1.0e-3) node.removeChild(i, &undo);
+    // The base gone: the next key with the subject painted in it.
+    if (std::abs(timeOf(node, base, -1.0) - keyTime) < 1.0e-3)
+    {
+        double next = -1.0;
+        for (const auto& key : clipBrush(clip).keys)
+            if (std::any_of(key.strokes.begin(), key.strokes.end(), [](const Roto::Stroke& st) { return st.keep; }))
+            {
+                next = key.time;
+                break;
+            }
+        if (next >= 0.0) node.setProperty(base, next, &undo);
+        else node.removeProperty(base, &undo);
+    }
+}
+
+void TimingProject::clearRoto(const juce::String& clipId)
+{
+    auto clip = findClip(clipId);
+    auto node = clip.getChildWithName(TimingIds::Roto);
+    if (!node.isValid()) return;
+    node.removeAllChildren(&undo);
+    node.removeProperty(base, &undo);
 }
 
 ::Mask TimingProject::clipMask(const juce::ValueTree& clip)
@@ -961,7 +1046,6 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
     result->design.lut = lut;
     result->drops = getDrops();
 
-    // The video and lyric layers first (subject layers borrow their timing).
     double lastEnd = juce::jmax(0.0, songLength);
     std::vector<std::pair<juce::ValueTree, LayerView>> layers;
     for (const auto& layer : getLayers())
@@ -970,14 +1054,12 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         view.id = layer[id].toString();
         view.name = layer[name].toString();
         view.kind = kindOf(layer);
-        view.source = layer[source].toString();
         view.visible = (bool)layer.getProperty(visible, true);
         view.opacity = juce::jlimit(0.0f, 1.0f, (float)layer.getProperty(opacity, 1.0f));
         layers.emplace_back(layer, std::move(view));
     }
     for (auto& [layer, view] : layers)
     {
-        if (view.kind == LayerKind::subject) continue;
         std::vector<ClipView> timed;
         int scriptIndex = 0;
         for (const auto& clip : layer)
@@ -1018,6 +1100,17 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 c.x = juce::jlimit(-4.0f, 4.0f, (float)clip.getProperty(x, 0.0f));
                 c.y = juce::jlimit(-4.0f, 4.0f, (float)clip.getProperty(y, 0.0f));
                 c.angle = (float)clip.getProperty(angle, 0.0f);
+                if (view.kind == LayerKind::video && isCutout(clip))
+                {
+                    c.cutout = true;
+                    c.mask = clipMask(clip);
+                    if (c.media >= 0)
+                    {
+                        const auto& mediaView = result->media[(size_t)c.media];
+                        const double last = c.out >= 0.0 ? juce::jmin(c.out, mediaView.info.duration) : mediaView.info.duration;
+                        c.roto = Roto::makePlan(mediaView.file, mediaView.info, clipBrush(clip), c.in, last);
+                    }
+                }
             }
             if (c.start >= 0.0) timed.push_back(std::move(c));
         }
@@ -1046,27 +1139,6 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         for (auto& c : view.clips)
             if (!std::isfinite(c.end)) c.end = juce::jmax(lastEnd, c.start + 1.0);
             else if (c.end <= c.start) c.end = c.start + 1.0e-3;
-    // Subject layers: their clips have their source clips' timing and media.
-    for (auto& [layer, view] : layers)
-    {
-        if (view.kind != LayerKind::subject) continue;
-        const LayerView* sourceLayer = nullptr;
-        for (const auto& [otherTree, other] : layers)
-            if (other.id == view.source) sourceLayer = &other;
-        if (sourceLayer == nullptr) continue;
-        for (const auto& clip : layer)
-        {
-            const int index = sourceLayer->clipIndex(clip[source].toString());
-            if (index < 0) continue;
-            ClipView c = sourceLayer->clips[(size_t)index];
-            c.id = clip[id].toString();
-            c.source = clip[source].toString();
-            c.look = clipLook(clip);
-            c.mask = clipMask(clip);
-            view.clips.push_back(std::move(c));
-        }
-        std::stable_sort(view.clips.begin(), view.clips.end(), [](const ClipView& a, const ClipView& b) { return a.start < b.start; });
-    }
     for (auto& [layer, view] : layers) result->layers.push_back(std::move(view));
     result->duration = lastEnd;
 
@@ -1185,6 +1257,64 @@ int TimingProject::relinkMissingMedia(const juce::File& projectFile)
     return found;
 }
 
+void TimingProject::migrateSubjects(juce::ValueTree& loaded)
+{
+    // Subject layers (Masking before Roto Brush: a subject followed the clip
+    // it was lifted from) become video tracks of cut-out clips: each its
+    // source clip's media, placement and timing, with its own look and outline.
+    auto layers = loaded.getChildWithName(Layers);
+    const auto findIn = [&](const juce::String& wanted) -> juce::ValueTree
+    {
+        for (const auto& layer : layers)
+            for (const auto& clip : layer)
+                if (clip.hasType(Clip) && clip[id].toString() == wanted) return clip;
+        return {};
+    };
+    const auto mediaDuration = [&](const juce::String& mediaId)
+    {
+        for (const auto& item : loaded.getChildWithName(Media))
+            if (item[id].toString() == mediaId) return (double)item.getProperty(duration, 0.0);
+        return 0.0;
+    };
+    for (auto layer : layers)
+    {
+        if (kindOf(layer) != LayerKind::subject) continue;
+        layer.setProperty(kind, TimingNames::layerKind(LayerKind::video), nullptr);
+        layer.setProperty(cutoutOf, layer[source].toString(), nullptr);
+        layer.removeProperty(source, nullptr);
+        for (int i = layer.getNumChildren(); --i >= 0;)
+        {
+            auto clip = layer.getChild(i);
+            const auto from = findIn(clip[source].toString());
+            if (!from.isValid() || TimingProject::kindOf(from.getParent()) == LayerKind::subject)
+            {
+                layer.removeChild(i, nullptr);
+                continue;
+            }
+            for (const auto& property : { media, TimingIds::in, out, speed, loop, fit, scale, x, y, angle, start, end, endSet })
+                if (from.hasProperty(property)) clip.setProperty(property, from[property], nullptr);
+                else clip.removeProperty(property, nullptr);
+            clip.removeProperty(source, nullptr);
+            // Where its clip ended (the next on its track, or its media's end): set, as it has a track of its own now.
+            const double clipStart = timeOf(from, start);
+            if (clipStart >= 0.0 && !(bool)from[endSet])
+            {
+                double shown = clipStart + clipSourceLength(timeOf(from, TimingIds::in, 0.0), timeOf(from, out, -1.0),
+                                                            mediaDuration(from[media].toString()))
+                                               / juce::jlimit(0.05, 16.0, (double)from.getProperty(speed, 1.0));
+                for (const auto& other : from.getParent())
+                    if (const double otherStart = timeOf(other, start); otherStart > clipStart) shown = juce::jmin(shown, otherStart);
+                if (std::isfinite(shown) && shown > clipStart)
+                {
+                    clip.setProperty(end, shown, nullptr);
+                    clip.setProperty(endSet, true, nullptr);
+                }
+            }
+            if (!clip.getChildWithName(TimingIds::Mask).isValid()) clip.appendChild(juce::ValueTree(TimingIds::Mask), nullptr);
+        }
+    }
+}
+
 juce::Result TimingProject::fromXml(const juce::XmlElement& xml)
 {
     if (!xml.hasTagName(TimingIds::TimingProject.toString()))
@@ -1213,6 +1343,7 @@ juce::Result TimingProject::fromXml(const juce::XmlElement& xml)
         for (auto child : node) mendIds(child);
     };
     mendIds(loaded);
+    migrateSubjects(loaded);
     tree.copyPropertiesAndChildrenFrom(loaded, nullptr);
     tree.setProperty(TimingIds::version, formatVersion, nullptr);
     undo.clearUndoHistory();

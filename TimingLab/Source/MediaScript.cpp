@@ -442,7 +442,7 @@ private:
         menu.addItem(2, here.size() > 1 ? "Clear their timing" : "Clear its timing", timed || here.size() > 1);
         menu.addSeparator();
         menu.addItem(3, "Subdivide...");
-        menu.addItem(4, "Mask its subject...", here.size() <= 1);
+        menu.addItem(4, "Cut out its subject (Roto Brush)...", here.size() <= 1);
         menu.addItem(5, "Edit its effects");
         menu.addSeparator();
         const auto file = TimingProject::mediaFile(context.mediaOf(clip));
@@ -510,6 +510,7 @@ public:
         for (auto* slider : { &lengthSlider, &similaritySlider })
         {
             slider->setSliderStyle(juce::Slider::LinearHorizontal);
+            slider->setScrollWheelEnabled(false);
             slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 58, 22);
             slider->setColour(juce::Slider::trackColourId, LyricTheme::accent);
             slider->setColour(juce::Slider::thumbColourId, LyricTheme::text);

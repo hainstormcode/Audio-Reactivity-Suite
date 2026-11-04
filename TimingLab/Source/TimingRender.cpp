@@ -150,6 +150,143 @@ std::vector<float> maskCover(const Mask& mask, double sourceTime, const juce::Af
     return cover;
 }
 
+namespace
+{
+// The mean of each (2r+1)-square of `in` (`width` x `height`), its edges held.
+std::vector<float> boxMean(const std::vector<float>& in, int width, int height, int r)
+{
+    std::vector<double> sums((size_t)(width + 1) * (size_t)(height + 1), 0.0);
+    for (int y = 0; y < height; ++y)
+    {
+        double row = 0.0;
+        for (int x = 0; x < width; ++x)
+        {
+            row += in[(size_t)y * (size_t)width + (size_t)x];
+            sums[(size_t)(y + 1) * (size_t)(width + 1) + (size_t)(x + 1)] = sums[(size_t)y * (size_t)(width + 1) + (size_t)(x + 1)] + row;
+        }
+    }
+    std::vector<float> out(in.size());
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            const int x1 = juce::jmax(0, x - r), x2 = juce::jmin(width, x + r + 1);
+            const int y1 = juce::jmax(0, y - r), y2 = juce::jmin(height, y + r + 1);
+            const auto at = [&](int xx, int yy) { return sums[(size_t)yy * (size_t)(width + 1) + (size_t)xx]; };
+            out[(size_t)y * (size_t)width + (size_t)x] = (float)((at(x2, y2) - at(x1, y2) - at(x2, y1) + at(x1, y1)) / (double)((x2 - x1) * (y2 - y1)));
+        }
+    return out;
+}
+
+// He, Sun and Tang's guided filter: `cover` follows the edges of `guide`
+// (both 0..1) within r pixels, where it is soft (only that part is worked).
+void guidedFilter(std::vector<float>& cover, const std::vector<float>& guide, int width, int height, int r, float eps)
+{
+    int x1 = width, y1 = height, x2 = -1, y2 = -1;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (const float v = cover[(size_t)y * (size_t)width + (size_t)x]; v > 0.01f && v < 0.99f)
+            {
+                x1 = juce::jmin(x1, x); x2 = juce::jmax(x2, x);
+                y1 = juce::jmin(y1, y); y2 = juce::jmax(y2, y);
+            }
+    if (x2 < 0) return;
+    const auto area = juce::Rectangle<int>(x1, y1, x2 - x1 + 1, y2 - y1 + 1).expanded(2 * r).getIntersection({ 0, 0, width, height });
+    const int w = area.getWidth(), h = area.getHeight();
+    const size_t n = (size_t)w * (size_t)h;
+    std::vector<float> I(n), p(n), II(n), Ip(n);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const size_t full = (size_t)(y + area.getY()) * (size_t)width + (size_t)(x + area.getX());
+            const size_t i = (size_t)y * (size_t)w + (size_t)x;
+            I[i] = guide[full];
+            p[i] = cover[full];
+            II[i] = I[i] * I[i];
+            Ip[i] = I[i] * p[i];
+        }
+    const auto meanI = boxMean(I, w, h, r), meanP = boxMean(p, w, h, r), meanII = boxMean(II, w, h, r), meanIp = boxMean(Ip, w, h, r);
+    std::vector<float> a(n), b(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const float variance = meanII[i] - meanI[i] * meanI[i];
+        a[i] = (meanIp[i] - meanI[i] * meanP[i]) / (variance + eps);
+        b[i] = meanP[i] - a[i] * meanI[i];
+    }
+    const auto meanA = boxMean(a, w, h, r), meanB = boxMean(b, w, h, r);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const size_t i = (size_t)y * (size_t)w + (size_t)x;
+            cover[(size_t)(y + area.getY()) * (size_t)width + (size_t)(x + area.getX())] = juce::jlimit(0.0f, 1.0f, meanA[i] * I[i] + meanB[i]);
+        }
+}
+}
+
+std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, const juce::AffineTransform& frameToOutput,
+                              int frameWidth, int frameHeight, const juce::Image& picture, const Mask& edge, int width, int height)
+{
+    std::vector<float> cover((size_t)juce::jmax(1, width) * (size_t)juce::jmax(1, height), 0.0f);
+    if ((int)matte.size() != grid.width * grid.height) return cover;
+    juce::Image small(juce::Image::SingleChannel, grid.width, grid.height, false, juce::SoftwareImageType());
+    {
+        juce::Image::BitmapData pixels(small, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < grid.height; ++y)
+        {
+            auto* row = pixels.getLinePointer(y);
+            for (int x = 0; x < grid.width; ++x) row[(size_t)x * (size_t)pixels.pixelStride] = matte[(size_t)y * (size_t)grid.width + (size_t)x];
+        }
+    }
+    const auto toOutput = juce::AffineTransform::scale((float)frameWidth / (float)grid.width, (float)frameHeight / (float)grid.height)
+                              .followedBy(frameToOutput);
+    juce::Image big(juce::Image::SingleChannel, juce::jmax(1, width), juce::jmax(1, height), true, juce::SoftwareImageType());
+    {
+        juce::Graphics g(big);
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.setColour(juce::Colours::white);
+        g.drawImageTransformed(small, toOutput, true);
+    }
+    {
+        const juce::Image::BitmapData pixels(big, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < height; ++y)
+        {
+            const auto* row = pixels.getLinePointer(y);
+            for (int x = 0; x < width; ++x) cover[(size_t)y * (size_t)width + (size_t)x] = row[(size_t)x * (size_t)pixels.pixelStride] / 255.0f;
+        }
+    }
+    // The edge snapped to the picture's (the matte is cut small): a guided
+    // filter over the picture's brightness, as far as a grid pixel reaches.
+    const float scaleUp = std::sqrt(std::abs(toOutput.getDeterminant()));
+    const int reach = juce::jlimit(1, 24, juce::roundToInt(scaleUp * 1.5f));
+    if (reach >= 2 && picture.isValid() && picture.getWidth() == width && picture.getHeight() == height)
+    {
+        std::vector<float> guide(cover.size());
+        const juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < height; ++y)
+        {
+            const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
+            for (int x = 0; x < width; ++x)
+                guide[(size_t)y * (size_t)width + (size_t)x] = (0.299f * row[x].getRed() + 0.587f * row[x].getGreen() + 0.114f * row[x].getBlue()) / 255.0f;
+        }
+        guidedFilter(cover, guide, width, height, reach, 2.0e-3f);
+    }
+    // Grown or shrunk (as far as `expand`), then feathered.
+    if (std::abs(edge.expand) > 1.0e-4f)
+    {
+        const int radius = juce::roundToInt(std::abs(edge.expand) * (float)height);
+        if (radius >= 1)
+        {
+            blurCover(cover, width, height, radius);
+            const bool grow = edge.expand > 0.0f;
+            for (auto& value : cover)
+                value = grow ? juce::jlimit(0.0f, 1.0f, value / 0.25f) : juce::jlimit(0.0f, 1.0f, (value - 0.75f) / 0.25f);
+        }
+    }
+    blurCover(cover, width, height, juce::roundToInt(edge.feather * (float)height));
+    if (edge.invert)
+        for (auto& value : cover) value = 1.0f - value;
+    return cover;
+}
+
 // --- The renderer ---------------------------------------------------------------------------------------
 
 Renderer::Renderer() = default;
@@ -221,8 +358,26 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     }
     if (masked)
     {
-        // A subject: only what its outline holds.
-        const auto cover = maskCover(clip.mask, sourceTime, toOutput, frame.getWidth(), frame.getHeight(), width, height);
+        // A cut-out: only its subject, as Roto Brush tracked it (nothing
+        // before it is tracked there), or as its outline drawn point by point.
+        std::vector<float> cover;
+        if (clip.roto != nullptr)
+        {
+            const auto frameIndex = Roto::frameAt(sourceTime, clip.roto->grid.fps);
+            auto matte = tracker->matte(*clip.roto, frameIndex);
+            // The export waits for a frame still being tracked (two minutes at most).
+            for (int waited = 0; matte == nullptr && request.waitForTracking && tracker->isBusy() && waited < 6000; ++waited)
+            {
+                juce::Thread::sleep(20);
+                matte = tracker->matte(*clip.roto, frameIndex);
+            }
+            if (matte != nullptr)
+                cover = matteCover(*matte, clip.roto->grid, toOutput, frame.getWidth(), frame.getHeight(), picture, clip.mask, width, height);
+            else
+                cover.assign((size_t)width * (size_t)height, clip.mask.invert ? 1.0f : 0.0f);
+        }
+        else
+            cover = maskCover(clip.mask, sourceTime, toOutput, frame.getWidth(), frame.getHeight(), width, height);
         juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readWrite);
         runRowsParallel([&](int y)
         {
@@ -275,10 +430,9 @@ juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView
     switch (layer.kind)
     {
         case LayerKind::text: return textClip(snapshot, layer, clip, request);
-        case LayerKind::subject: return videoClip(snapshot, clip, request, true);
         case LayerKind::audio: return {}; // Sound: no picture.
         case LayerKind::video:
-        default: return videoClip(snapshot, clip, request, false);
+        default: return videoClip(snapshot, clip, request, clip.cutout && clip.id != request.unmaskedClip);
     }
 }
 
@@ -299,7 +453,10 @@ juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerVie
             inputs.direction = transition.direction;
             inputs.time = request.time;
             inputs.length = transition.finish - transition.begin;
-            inputs.subject = layer.kind == LayerKind::subject;
+            // Cut-outs: the subject's own stages (Watercolor and Cut paper on its shape).
+            inputs.subject = (transition.fromClip < 0 || layer.clips[(size_t)transition.fromClip].cutout)
+                          && (transition.toClip < 0 || layer.clips[(size_t)transition.toClip].cutout)
+                          && (transition.fromClip >= 0 || transition.toClip >= 0);
             inputs.threads = request.threads;
             if (!inputs.first.isValid()) inputs.first = blank(request.width, request.height);
             if (!inputs.second.isValid()) inputs.second = blank(request.width, request.height);

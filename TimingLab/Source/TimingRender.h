@@ -13,8 +13,8 @@ struct AudioVisualFrame;
 // 1. each layer from the bottom up, its clip on show (two, combined, during
 //    a transition) laid over what is below: a video clip's picture placed in
 //    the frame through its Clip Effects; a lyric chunk through Lyric Video
-//    Maker's renderer, its background keyed out; a subject clip, its source's
-//    picture through its mask and then its own Clip Effects;
+//    Maker's renderer, its background keyed out; a cut-out (a video clip
+//    from Masking), only its subject, through its tracked matte;
 // 2. then Project Design over the whole picture: the background colour and
 //    backdrop under it, the camera, light leak, scene tint, vignette,
 //    letterbox and grade over it.
@@ -33,6 +33,8 @@ struct FrameRequest
     bool beatValid = false;
     int threads = 0;
     bool opaque = false;           // No alpha, whatever Project Design says (an export to MP4).
+    juce::String unmaskedClip;     // A cut-out shown whole (Masking paints on it).
+    bool waitForTracking = false;  // A cut-out's frame not tracked yet: wait for it (the export).
 };
 
 // Renders frames of a project's snapshot. It keeps its own video readers,
@@ -71,6 +73,7 @@ private:
         std::unique_ptr<VideoReader> reader;
     };
     std::list<OpenReader> readers; // Most recently used first.
+    juce::SharedResourcePointer<Roto::Tracker> tracker; // Cut-outs' tracked mattes.
     static constexpr size_t maximumReaders = 10;
     // The frame being rendered (a render, renderLayer or renderClip from outside).
     juce::int64 frameNumber = 0;
@@ -111,4 +114,9 @@ LookParams resolvedLook(const LookParams& clipLook, const LookParams& design, co
 // `frameWidth` x `frameHeight`).
 std::vector<float> maskCover(const Mask& mask, double sourceTime, const juce::AffineTransform& frameToOutput,
                              int frameWidth, int frameHeight, int width, int height);
+// A tracked matte's cover: scaled up from its grid onto the frame placed by
+// `frameToOutput`, its edge snapped to `picture` (the placed frame), then
+// grown or shrunk, feathered and inverted as `edge` says.
+std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, const juce::AffineTransform& frameToOutput,
+                              int frameWidth, int frameHeight, const juce::Image& picture, const Mask& edge, int width, int height);
 }

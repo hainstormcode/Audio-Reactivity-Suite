@@ -1,0 +1,1719 @@
+#include "RotoBrush.h"
+#include "Edition.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <deque>
+#include <limits>
+#include <numeric>
+
+namespace Roto
+{
+namespace
+{
+// Bumped when the cut changes: older cache files are not used.
+constexpr int algorithmVersion = 1;
+// The cut is made at most this many pixels across: thin outlines (drawn
+// animation, hair) survive it, and a frame takes some 30-60 ms.
+constexpr int gridSide = 640;
+
+// --- Hashing (names the cache files) -------------------------------------------------------------------
+
+struct Hasher
+{
+    juce::uint64 value = 1469598103934665603ull;
+    void bytes(const void* data, size_t size)
+    {
+        const auto* p = static_cast<const juce::uint8*>(data);
+        for (size_t i = 0; i < size; ++i) value = (value ^ p[i]) * 1099511628211ull;
+    }
+    template <typename T> void add(T v) { bytes(&v, sizeof v); }
+    void add(const juce::String& text) { bytes(text.toRawUTF8(), text.getNumBytesAsUTF8()); }
+    void add(const std::vector<Stroke>& strokes)
+    {
+        add((int)strokes.size());
+        for (const auto& stroke : strokes)
+        {
+            add((int)stroke.keep);
+            add(stroke.radius);
+            add((int)stroke.points.size());
+            for (const auto& point : stroke.points)
+            {
+                add(point.x);
+                add(point.y);
+            }
+        }
+    }
+};
+
+// --- Distances (Felzenszwalb and Huttenlocher's exact transform) -----------------------------------------
+
+void distance1d(const float* f, int n, float* d, int* v, float* z)
+{
+    int k = 0;
+    v[0] = 0;
+    z[0] = -1.0e20f;
+    z[1] = 1.0e20f;
+    for (int q = 1; q < n; ++q)
+    {
+        float s = ((f[q] + (float)q * q) - (f[v[k]] + (float)v[k] * v[k])) / (2.0f * (float)(q - v[k]));
+        while (s <= z[k] && k > 0)
+        {
+            --k;
+            s = ((f[q] + (float)q * q) - (f[v[k]] + (float)v[k] * v[k])) / (2.0f * (float)(q - v[k]));
+        }
+        if (s <= z[k]) { v[k] = q; z[k + 1] = 1.0e20f; continue; }
+        ++k;
+        v[k] = q;
+        z[k] = s;
+        z[k + 1] = 1.0e20f;
+    }
+    k = 0;
+    for (int q = 0; q < n; ++q)
+    {
+        while (z[k + 1] < (float)q) ++k;
+        const float dq = (float)(q - v[k]);
+        d[q] = dq * dq + f[v[k]];
+    }
+}
+
+// Each pixel's distance (in pixels) to the nearest one that is set.
+std::vector<float> distanceTo(const std::vector<juce::uint8>& set, int width, int height)
+{
+    const int n = juce::jmax(width, height);
+    std::vector<float> grid((size_t)width * (size_t)height), f((size_t)n), d((size_t)n), z((size_t)n + 1);
+    std::vector<int> v((size_t)n);
+    for (size_t i = 0; i < grid.size(); ++i) grid[i] = set[i] != 0 ? 0.0f : 1.0e20f;
+    for (int x = 0; x < width; ++x)
+    {
+        for (int y = 0; y < height; ++y) f[(size_t)y] = grid[(size_t)y * (size_t)width + (size_t)x];
+        distance1d(f.data(), height, d.data(), v.data(), z.data());
+        for (int y = 0; y < height; ++y) grid[(size_t)y * (size_t)width + (size_t)x] = d[(size_t)y];
+    }
+    for (int y = 0; y < height; ++y)
+    {
+        float* row = grid.data() + (size_t)y * (size_t)width;
+        std::copy(row, row + width, f.begin());
+        distance1d(f.data(), width, d.data(), v.data(), z.data());
+        for (int x = 0; x < width; ++x) row[x] = std::sqrt(juce::jmin(d[(size_t)x], 1.0e12f));
+    }
+    return grid;
+}
+
+// --- Colour models (Gaussian mixtures, as GrabCut has) -------------------------------------------------
+
+class Mixture
+{
+public:
+    // From samples (three a colour), `parts` Gaussians at most.
+    void fit(const std::vector<float>& samples, int wanted, juce::uint32 seed)
+    {
+        parts.clear();
+        const int n = (int)(samples.size() / 3);
+        if (n < 8)
+        {
+            Part broad;
+            for (int c = 0; c < 3; ++c) broad.mean[c] = n > 0 ? samples[(size_t)c] : 128.0;
+            setCovariance(broad, { 2500.0, 0, 0, 0, 2500.0, 0, 0, 0, 2500.0 });
+            broad.logWeight = 0.0;
+            parts.push_back(broad);
+            return;
+        }
+        const int k = juce::jlimit(1, wanted, n / 12);
+        // k-means++ seeds, then a few rounds of k-means.
+        juce::Random random((juce::int64)seed);
+        std::vector<std::array<double, 3>> centres;
+        const auto at = [&](int i) { return &samples[(size_t)i * 3]; };
+        {
+            const int first = random.nextInt(n);
+            centres.push_back({ at(first)[0], at(first)[1], at(first)[2] });
+        }
+        std::vector<double> nearest((size_t)n, 1.0e30);
+        while ((int)centres.size() < k)
+        {
+            double total = 0.0;
+            const auto& last = centres.back();
+            for (int i = 0; i < n; ++i)
+            {
+                const auto* s = at(i);
+                const double d = sq(s[0] - last[0]) + sq(s[1] - last[1]) + sq(s[2] - last[2]);
+                nearest[(size_t)i] = juce::jmin(nearest[(size_t)i], d);
+                total += nearest[(size_t)i];
+            }
+            if (total <= 1.0e-9) break;
+            double pick = random.nextDouble() * total;
+            int chosen = n - 1;
+            for (int i = 0; i < n; ++i)
+                if ((pick -= nearest[(size_t)i]) <= 0.0) { chosen = i; break; }
+            centres.push_back({ at(chosen)[0], at(chosen)[1], at(chosen)[2] });
+        }
+        std::vector<int> label((size_t)n, 0);
+        for (int round = 0; round < 6; ++round)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                const auto* s = at(i);
+                double best = 1.0e30;
+                for (size_t c = 0; c < centres.size(); ++c)
+                {
+                    const double d = sq(s[0] - centres[c][0]) + sq(s[1] - centres[c][1]) + sq(s[2] - centres[c][2]);
+                    if (d < best) { best = d; label[(size_t)i] = (int)c; }
+                }
+            }
+            std::vector<std::array<double, 4>> sums(centres.size(), { 0, 0, 0, 0 });
+            for (int i = 0; i < n; ++i)
+            {
+                auto& sum = sums[(size_t)label[(size_t)i]];
+                for (int c = 0; c < 3; ++c) sum[(size_t)c] += at(i)[c];
+                sum[3] += 1.0;
+            }
+            for (size_t c = 0; c < centres.size(); ++c)
+                if (sums[c][3] > 0.0)
+                    for (int j = 0; j < 3; ++j) centres[c][(size_t)j] = sums[c][(size_t)j] / sums[c][3];
+        }
+        // Each cluster a Gaussian.
+        for (size_t c = 0; c < centres.size(); ++c)
+        {
+            double count = 0.0;
+            std::array<double, 9> cov {};
+            for (int i = 0; i < n; ++i)
+            {
+                if (label[(size_t)i] != (int)c) continue;
+                const auto* s = at(i);
+                const double d[3] { s[0] - centres[c][0], s[1] - centres[c][1], s[2] - centres[c][2] };
+                for (int r = 0; r < 3; ++r)
+                    for (int q = 0; q < 3; ++q) cov[(size_t)(r * 3 + q)] += d[r] * d[q];
+                count += 1.0;
+            }
+            if (count < 1.0) continue;
+            for (auto& value : cov) value /= count;
+            for (int r = 0; r < 3; ++r) cov[(size_t)(r * 4)] += 16.0; // At least 4 levels of spread.
+            Part part;
+            for (int j = 0; j < 3; ++j) part.mean[j] = centres[c][(size_t)j];
+            setCovariance(part, cov);
+            part.logWeight = std::log(count / n);
+            parts.push_back(part);
+        }
+    }
+
+    // log p(colour).
+    float logLikelihood(const float* colour) const
+    {
+        double best = -1.0e30;
+        double terms[8];
+        int count = 0;
+        for (const auto& part : parts)
+        {
+            const double d0 = colour[0] - part.mean[0], d1 = colour[1] - part.mean[1], d2 = colour[2] - part.mean[2];
+            const auto& m = part.inverse;
+            const double q = d0 * (m[0] * d0 + m[1] * d1 + m[2] * d2) + d1 * (m[3] * d0 + m[4] * d1 + m[5] * d2)
+                           + d2 * (m[6] * d0 + m[7] * d1 + m[8] * d2);
+            const double value = part.logWeight + part.logNorm - 0.5 * q;
+            terms[count++] = value;
+            best = juce::jmax(best, value);
+        }
+        double sum = 0.0;
+        for (int i = 0; i < count; ++i) sum += std::exp(terms[i] - best);
+        return (float)juce::jmax(-80.0, best + std::log(juce::jmax(1.0e-300, sum)));
+    }
+
+private:
+    struct Part
+    {
+        double mean[3] {};
+        std::array<double, 9> inverse {};
+        double logNorm = 0.0, logWeight = 0.0;
+    };
+    std::vector<Part> parts;
+
+    static double sq(double v) { return v * v; }
+    static void setCovariance(Part& part, const std::array<double, 9>& c)
+    {
+        const double det = c[0] * (c[4] * c[8] - c[5] * c[7]) - c[1] * (c[3] * c[8] - c[5] * c[6]) + c[2] * (c[3] * c[7] - c[4] * c[6]);
+        const double safe = juce::jmax(det, 1.0e-6);
+        auto& m = part.inverse;
+        m[0] = (c[4] * c[8] - c[5] * c[7]) / safe;
+        m[1] = (c[2] * c[7] - c[1] * c[8]) / safe;
+        m[2] = (c[1] * c[5] - c[2] * c[4]) / safe;
+        m[3] = (c[5] * c[6] - c[3] * c[8]) / safe;
+        m[4] = (c[0] * c[8] - c[2] * c[6]) / safe;
+        m[5] = (c[2] * c[3] - c[0] * c[5]) / safe;
+        m[6] = (c[3] * c[7] - c[4] * c[6]) / safe;
+        m[7] = (c[1] * c[6] - c[0] * c[7]) / safe;
+        m[8] = (c[0] * c[4] - c[1] * c[3]) / safe;
+        part.logNorm = -0.5 * (3.0 * std::log(juce::MathConstants<double>::twoPi) + std::log(safe));
+    }
+};
+
+// Up to `wanted` colours of the pixels a mask picks (evenly spread).
+std::vector<float> samplesOf(const Picture& picture, const std::vector<juce::uint8>& pick, int wanted)
+{
+    size_t count = 0;
+    for (const auto value : pick) count += value != 0 ? 1 : 0;
+    std::vector<float> samples;
+    if (count == 0) return samples;
+    const size_t stride = juce::jmax<size_t>(1, count / (size_t)wanted);
+    samples.reserve((count / stride + 1) * 3);
+    size_t seen = 0;
+    for (size_t i = 0; i < pick.size(); ++i)
+        if (pick[i] != 0 && (seen++ % stride) == 0)
+            for (int c = 0; c < 3; ++c) samples.push_back(picture.rgb[i * 3 + (size_t)c]);
+    return samples;
+}
+
+// --- Max flow (Boykov and Kolmogorov's algorithm, as their maxflow library has it) --------------------
+
+class Graph
+{
+public:
+    explicit Graph(int nodeCount) : nodes((size_t)nodeCount) { arcs.reserve((size_t)nodeCount * 8); }
+
+    // > 0: towards the source (the subject); < 0: towards the sink.
+    void addTerminal(int i, int capacity) { nodes[(size_t)i].terminal += capacity; }
+    void addEdge(int i, int j, int capacity, int reverse)
+    {
+        const int a = (int)arcs.size();
+        arcs.push_back({ j, nodes[(size_t)i].first, a + 1, capacity });
+        nodes[(size_t)i].first = a;
+        arcs.push_back({ i, nodes[(size_t)j].first, a, reverse });
+        nodes[(size_t)j].first = a + 1;
+    }
+
+    juce::int64 solve()
+    {
+        juce::int64 flow = 0;
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            auto& node = nodes[i];
+            node.active = false;
+            node.stamp = 0;
+            if (node.terminal != 0)
+            {
+                node.sink = node.terminal < 0;
+                node.parent = terminalArc;
+                node.distance = 1;
+                activate((int)i);
+            }
+            else
+                node.parent = noArc;
+        }
+        int current = -1;
+        for (;;)
+        {
+            int i = current;
+            if (i >= 0 && nodes[(size_t)i].parent == noArc) i = -1;
+            if (i < 0 && (i = nextActive()) < 0) break;
+            int joining = -1;
+            auto& n = nodes[(size_t)i];
+            if (!n.sink)
+            {
+                for (int a = n.first; a >= 0; a = arcs[(size_t)a].next)
+                    if (arcs[(size_t)a].capacity > 0)
+                    {
+                        auto& j = nodes[(size_t)arcs[(size_t)a].head];
+                        if (j.parent == noArc)
+                        {
+                            j.sink = false;
+                            j.parent = arcs[(size_t)a].sister;
+                            j.stamp = n.stamp;
+                            j.distance = n.distance + 1;
+                            activate(arcs[(size_t)a].head);
+                        }
+                        else if (j.sink) { joining = a; break; }
+                        else if (j.stamp <= n.stamp && j.distance > n.distance)
+                        {
+                            j.parent = arcs[(size_t)a].sister;
+                            j.stamp = n.stamp;
+                            j.distance = n.distance + 1;
+                        }
+                    }
+            }
+            else
+            {
+                for (int a = n.first; a >= 0; a = arcs[(size_t)a].next)
+                    if (arcs[(size_t)arcs[(size_t)a].sister].capacity > 0)
+                    {
+                        auto& j = nodes[(size_t)arcs[(size_t)a].head];
+                        if (j.parent == noArc)
+                        {
+                            j.sink = true;
+                            j.parent = arcs[(size_t)a].sister;
+                            j.stamp = n.stamp;
+                            j.distance = n.distance + 1;
+                            activate(arcs[(size_t)a].head);
+                        }
+                        else if (!j.sink) { joining = arcs[(size_t)a].sister; break; }
+                        else if (j.stamp <= n.stamp && j.distance > n.distance)
+                        {
+                            j.parent = arcs[(size_t)a].sister;
+                            j.stamp = n.stamp;
+                            j.distance = n.distance + 1;
+                        }
+                    }
+            }
+            ++time;
+            if (joining >= 0)
+            {
+                current = i;
+                flow += augment(joining);
+                while (!orphans.empty())
+                {
+                    const int orphan = orphans.front();
+                    orphans.pop_front();
+                    adopt(orphan, nodes[(size_t)orphan].sink);
+                }
+            }
+            else
+                current = -1;
+        }
+        return flow;
+    }
+
+    // In the source's tree after solve(): the subject.
+    bool isSubject(int i) const { return nodes[(size_t)i].parent != noArc && !nodes[(size_t)i].sink; }
+
+private:
+    static constexpr int noArc = -1, terminalArc = -2, orphanArc = -3;
+    static constexpr int infiniteDistance = std::numeric_limits<int>::max() / 2;
+    struct Node
+    {
+        int first = -1, parent = noArc, stamp = 0, distance = 0, terminal = 0;
+        bool sink = false, active = false;
+    };
+    struct Arc
+    {
+        int head, next, sister, capacity;
+    };
+    std::vector<Node> nodes;
+    std::vector<Arc> arcs;
+    std::deque<int> queue, orphans;
+    int time = 0;
+
+    void activate(int i)
+    {
+        if (nodes[(size_t)i].active) return;
+        nodes[(size_t)i].active = true;
+        queue.push_back(i);
+    }
+    int nextActive()
+    {
+        while (!queue.empty())
+        {
+            const int i = queue.front();
+            queue.pop_front();
+            nodes[(size_t)i].active = false;
+            if (nodes[(size_t)i].parent != noArc) return i;
+        }
+        return -1;
+    }
+    void orphanFront(int i)
+    {
+        nodes[(size_t)i].parent = orphanArc;
+        orphans.push_front(i);
+    }
+    void orphanRear(int i)
+    {
+        nodes[(size_t)i].parent = orphanArc;
+        orphans.push_back(i);
+    }
+
+    int augment(int middle)
+    {
+        int bottleneck = arcs[(size_t)middle].capacity;
+        int i = arcs[(size_t)arcs[(size_t)middle].sister].head;
+        for (;;)
+        {
+            const int p = nodes[(size_t)i].parent;
+            if (p == terminalArc) break;
+            bottleneck = juce::jmin(bottleneck, arcs[(size_t)arcs[(size_t)p].sister].capacity);
+            i = arcs[(size_t)p].head;
+        }
+        bottleneck = juce::jmin(bottleneck, nodes[(size_t)i].terminal);
+        i = arcs[(size_t)middle].head;
+        for (;;)
+        {
+            const int p = nodes[(size_t)i].parent;
+            if (p == terminalArc) break;
+            bottleneck = juce::jmin(bottleneck, arcs[(size_t)p].capacity);
+            i = arcs[(size_t)p].head;
+        }
+        bottleneck = juce::jmin(bottleneck, -nodes[(size_t)i].terminal);
+
+        arcs[(size_t)arcs[(size_t)middle].sister].capacity += bottleneck;
+        arcs[(size_t)middle].capacity -= bottleneck;
+        i = arcs[(size_t)arcs[(size_t)middle].sister].head;
+        for (;;)
+        {
+            const int p = nodes[(size_t)i].parent;
+            if (p == terminalArc) break;
+            arcs[(size_t)p].capacity += bottleneck;
+            arcs[(size_t)arcs[(size_t)p].sister].capacity -= bottleneck;
+            if (arcs[(size_t)arcs[(size_t)p].sister].capacity == 0) orphanFront(i);
+            i = arcs[(size_t)p].head;
+        }
+        nodes[(size_t)i].terminal -= bottleneck;
+        if (nodes[(size_t)i].terminal == 0) orphanFront(i);
+        i = arcs[(size_t)middle].head;
+        for (;;)
+        {
+            const int p = nodes[(size_t)i].parent;
+            if (p == terminalArc) break;
+            arcs[(size_t)arcs[(size_t)p].sister].capacity += bottleneck;
+            arcs[(size_t)p].capacity -= bottleneck;
+            if (arcs[(size_t)p].capacity == 0) orphanFront(i);
+            i = arcs[(size_t)p].head;
+        }
+        nodes[(size_t)i].terminal += bottleneck;
+        if (nodes[(size_t)i].terminal == 0) orphanFront(i);
+        return bottleneck;
+    }
+
+    // An orphan finds a new parent in its tree, or becomes free.
+    void adopt(int i, bool sinkTree)
+    {
+        int best = noArc, bestDistance = infiniteDistance;
+        for (int a = nodes[(size_t)i].first; a >= 0; a = arcs[(size_t)a].next)
+        {
+            const bool open = sinkTree ? arcs[(size_t)a].capacity > 0 : arcs[(size_t)arcs[(size_t)a].sister].capacity > 0;
+            if (!open) continue;
+            int j = arcs[(size_t)a].head;
+            if (nodes[(size_t)j].sink != sinkTree || nodes[(size_t)j].parent == noArc) continue;
+            // How far j is from its terminal (through no orphan).
+            int d = 0;
+            for (;;)
+            {
+                if (nodes[(size_t)j].stamp == time) { d += nodes[(size_t)j].distance; break; }
+                const int p = nodes[(size_t)j].parent;
+                ++d;
+                if (p == terminalArc)
+                {
+                    nodes[(size_t)j].stamp = time;
+                    nodes[(size_t)j].distance = 1;
+                    break;
+                }
+                if (p == orphanArc) { d = infiniteDistance; break; }
+                j = arcs[(size_t)p].head;
+            }
+            if (d >= infiniteDistance) continue;
+            if (d < bestDistance) { best = a; bestDistance = d; }
+            for (j = arcs[(size_t)a].head; nodes[(size_t)j].stamp != time; j = arcs[(size_t)nodes[(size_t)j].parent].head)
+            {
+                nodes[(size_t)j].stamp = time;
+                nodes[(size_t)j].distance = d--;
+            }
+        }
+        if (best != noArc)
+        {
+            nodes[(size_t)i].parent = best;
+            nodes[(size_t)i].stamp = time;
+            nodes[(size_t)i].distance = bestDistance + 1;
+            return;
+        }
+        nodes[(size_t)i].parent = noArc;
+        for (int a = nodes[(size_t)i].first; a >= 0; a = arcs[(size_t)a].next)
+        {
+            const int j = arcs[(size_t)a].head;
+            auto& nj = nodes[(size_t)j];
+            if (nj.sink != sinkTree || nj.parent == noArc) continue;
+            const bool open = sinkTree ? arcs[(size_t)a].capacity > 0 : arcs[(size_t)arcs[(size_t)a].sister].capacity > 0;
+            if (open) activate(j);
+            if (nj.parent != terminalArc && nj.parent != orphanArc && arcs[(size_t)nj.parent].head == i) orphanRear(j);
+        }
+    }
+};
+
+// --- The cut of one frame ---------------------------------------------------------------------------------
+
+// What a pixel costs as the subject and as not (in nats), and the pixels held either way.
+struct Costs
+{
+    juce::Rectangle<int> area;            // The pixels cut (the rest: not the subject).
+    std::vector<float> subject, other;    // Per pixel of `area`.
+    std::vector<juce::uint8> hold;        // Per pixel of the whole frame: 1 the subject, 2 not.
+};
+
+constexpr float edgeWeight = 30.0f;
+constexpr float rimLean = 2.0f; // How much a stroke's rim leans its way (nats). // How much a cut costs between two like pixels (GrabCut's gamma, scaled to the grid).
+constexpr int scale = 64;           // Nats to the graph's whole numbers.
+constexpr int held = 1 << 24;
+
+Matte graphCut(const Picture& picture, const Costs& costs)
+{
+    const int width = picture.width, height = picture.height;
+    Matte matte((size_t)width * (size_t)height, 0);
+    const auto area = costs.area.getIntersection({ 0, 0, width, height });
+    if (area.isEmpty()) return matte;
+    const int aw = area.getWidth(), ah = area.getHeight();
+    const auto colour = [&](int x, int y) { return &picture.rgb[((size_t)y * (size_t)width + (size_t)x) * 3]; };
+    const auto difference = [&](int x1, int y1, int x2, int y2)
+    {
+        const float* a = colour(x1, y1);
+        const float* b = colour(x2, y2);
+        return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+    };
+    // beta: the inverse of twice the mean squared difference of neighbours.
+    double sum = 0.0;
+    juce::int64 count = 0;
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        for (int x = area.getX(); x < area.getRight(); ++x)
+        {
+            if (x + 1 < area.getRight()) { sum += difference(x, y, x + 1, y); ++count; }
+            if (y + 1 < area.getBottom()) { sum += difference(x, y, x, y + 1); ++count; }
+        }
+    const float beta = count > 0 && sum > 0.0 ? (float)(1.0 / (2.0 * sum / (double)count)) : 0.0f;
+
+    Graph graph(aw * ah);
+    const auto node = [&](int x, int y) { return (y - area.getY()) * aw + (x - area.getX()); };
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        for (int x = area.getX(); x < area.getRight(); ++x)
+        {
+            const size_t full = (size_t)y * (size_t)width + (size_t)x;
+            const size_t local = (size_t)node(x, y);
+            int terminal = 0;
+            if (costs.hold[full] == 1) terminal = held;
+            else if (costs.hold[full] == 2) terminal = -held;
+            else
+                terminal = juce::roundToInt(juce::jlimit(-2.0e5f, 2.0e5f, (costs.other[local] - costs.subject[local]) * (float)scale));
+            graph.addTerminal(node(x, y), terminal);
+            const auto link = [&](int x2, int y2, float distanceFactor)
+            {
+                const float w = edgeWeight * distanceFactor * std::exp(-beta * difference(x, y, x2, y2));
+                const int capacity = juce::roundToInt(w * (float)scale);
+                if (capacity > 0) graph.addEdge(node(x, y), node(x2, y2), capacity, capacity);
+            };
+            if (x + 1 < area.getRight()) link(x + 1, y, 1.0f);
+            if (y + 1 < area.getBottom())
+            {
+                link(x, y + 1, 1.0f);
+                if (x + 1 < area.getRight()) link(x + 1, y + 1, 0.7071f);
+                if (x > area.getX()) link(x - 1, y + 1, 0.7071f);
+            }
+        }
+    graph.solve();
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        for (int x = area.getX(); x < area.getRight(); ++x)
+            if (graph.isSubject(node(x, y))) matte[(size_t)y * (size_t)width + (size_t)x] = 255;
+    return matte;
+}
+
+// Pieces of the subject touching none of `anchor` go (stray specks), as do
+// tiny ones; small holes in it fill (unless `keepOpen` marks them).
+void tidy(Matte& matte, int width, int height, const std::vector<juce::uint8>& anchor, const std::vector<juce::uint8>* keepOpen)
+{
+    const size_t n = matte.size();
+    std::vector<int> label(n, -1);
+    std::vector<int> stack;
+    size_t subjectArea = 0;
+    for (const auto value : matte) subjectArea += value > 127 ? 1 : 0;
+    if (subjectArea == 0) return;
+    const size_t tinyPiece = juce::jmax<size_t>(6, subjectArea / 400);
+    const size_t smallHole = juce::jmax<size_t>(10, subjectArea / 300);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const bool pieces = pass == 0;
+        std::fill(label.begin(), label.end(), -1);
+        for (size_t seed = 0; seed < n; ++seed)
+        {
+            if (label[seed] >= 0 || (matte[seed] > 127) != pieces) continue;
+            std::vector<size_t> members;
+            bool anchored = false, border = false, open = false;
+            stack.assign(1, (int)seed);
+            label[seed] = 1;
+            while (!stack.empty())
+            {
+                const auto i = (size_t)stack.back();
+                stack.pop_back();
+                members.push_back(i);
+                anchored = anchored || anchor[i] != 0;
+                open = open || (keepOpen != nullptr && (*keepOpen)[i] != 0);
+                const int x = (int)(i % (size_t)width), y = (int)(i / (size_t)width);
+                if (x == 0 || y == 0 || x == width - 1 || y == height - 1) border = true;
+                const int nx[4] { x - 1, x + 1, x, x };
+                const int ny[4] { y, y, y - 1, y + 1 };
+                for (int k = 0; k < 4; ++k)
+                {
+                    if (nx[k] < 0 || ny[k] < 0 || nx[k] >= width || ny[k] >= height) continue;
+                    const size_t j = (size_t)ny[k] * (size_t)width + (size_t)nx[k];
+                    if (label[j] >= 0 || (matte[j] > 127) != pieces) continue;
+                    label[j] = 1;
+                    stack.push_back((int)j);
+                }
+            }
+            if (pieces && (!anchored || members.size() < tinyPiece))
+                for (const auto i : members) matte[i] = 0;
+            if (!pieces && !border && !open && members.size() < smallHole)
+                for (const auto i : members) matte[i] = 255;
+        }
+    }
+}
+
+// --- Motion (pyramidal Lucas-Kanade, on a grid of points around the subject) ----------------------------
+
+struct Pyramid
+{
+    std::vector<std::vector<float>> levels;
+    std::vector<int> widths, heights;
+    explicit Pyramid(const Picture& picture, int count)
+    {
+        levels.push_back(picture.grey);
+        widths.push_back(picture.width);
+        heights.push_back(picture.height);
+        for (int level = 1; level < count; ++level)
+        {
+            const int w = juce::jmax(1, widths.back() / 2), h = juce::jmax(1, heights.back() / 2);
+            const auto& from = levels.back();
+            const int fw = widths.back(), fh = heights.back();
+            std::vector<float> next((size_t)w * (size_t)h);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                {
+                    const int x0 = juce::jmin(fw - 1, x * 2), x1 = juce::jmin(fw - 1, x * 2 + 1);
+                    const int y0 = juce::jmin(fh - 1, y * 2), y1 = juce::jmin(fh - 1, y * 2 + 1);
+                    next[(size_t)y * (size_t)w + (size_t)x] = 0.25f * (from[(size_t)y0 * (size_t)fw + (size_t)x0] + from[(size_t)y0 * (size_t)fw + (size_t)x1]
+                                                                     + from[(size_t)y1 * (size_t)fw + (size_t)x0] + from[(size_t)y1 * (size_t)fw + (size_t)x1]);
+                }
+            levels.push_back(std::move(next));
+            widths.push_back(w);
+            heights.push_back(h);
+        }
+    }
+    float at(int level, float x, float y) const
+    {
+        const int w = widths[(size_t)level], h = heights[(size_t)level];
+        x = juce::jlimit(0.0f, (float)(w - 1), x);
+        y = juce::jlimit(0.0f, (float)(h - 1), y);
+        const int x0 = (int)x, y0 = (int)y;
+        const int x1 = juce::jmin(w - 1, x0 + 1), y1 = juce::jmin(h - 1, y0 + 1);
+        const float fx = x - (float)x0, fy = y - (float)y0;
+        const auto& p = levels[(size_t)level];
+        const float a = p[(size_t)y0 * (size_t)w + (size_t)x0], b = p[(size_t)y0 * (size_t)w + (size_t)x1];
+        const float c = p[(size_t)y1 * (size_t)w + (size_t)x0], d = p[(size_t)y1 * (size_t)w + (size_t)x1];
+        return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+    }
+};
+
+// For each pixel of `area` (in `next`), where it was in `previous`: the
+// offset (dx, dy) so that next(x, y) ~ previous(x + dx, y + dy).
+struct Motion
+{
+    juce::Rectangle<int> area;
+    int step = 4, columns = 0, rows = 0;
+    std::vector<float> dx, dy; // On the grid of points.
+    juce::Point<float> at(float x, float y) const
+    {
+        if (columns == 0 || rows == 0) return {};
+        const float gx = juce::jlimit(0.0f, (float)(columns - 1), (x - (float)area.getX()) / (float)step);
+        const float gy = juce::jlimit(0.0f, (float)(rows - 1), (y - (float)area.getY()) / (float)step);
+        const int x0 = (int)gx, y0 = (int)gy;
+        const int x1 = juce::jmin(columns - 1, x0 + 1), y1 = juce::jmin(rows - 1, y0 + 1);
+        const float fx = gx - (float)x0, fy = gy - (float)y0;
+        const auto blend = [&](const std::vector<float>& v)
+        {
+            const float a = v[(size_t)(y0 * columns + x0)], b = v[(size_t)(y0 * columns + x1)];
+            const float c = v[(size_t)(y1 * columns + x0)], d = v[(size_t)(y1 * columns + x1)];
+            return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+        };
+        return { blend(dx), blend(dy) };
+    }
+};
+
+Motion motionBetween(const Picture& previous, const Picture& next, juce::Rectangle<int> area, const Matte& previousMatte)
+{
+    Motion motion;
+    motion.area = area;
+    motion.columns = juce::jmax(1, area.getWidth() / motion.step + 1);
+    motion.rows = juce::jmax(1, area.getHeight() / motion.step + 1);
+    const size_t points = (size_t)motion.columns * (size_t)motion.rows;
+    motion.dx.assign(points, 0.0f);
+    motion.dy.assign(points, 0.0f);
+    std::vector<float> confidence(points, 0.0f);
+    const int levels = juce::jmin(next.width, next.height) >= 200 ? 4 : 3;
+    const Pyramid from(next, levels), to(previous, levels);
+    constexpr int radius = 4;
+    for (int row = 0; row < motion.rows; ++row)
+        for (int column = 0; column < motion.columns; ++column)
+        {
+            const float px = (float)(area.getX() + column * motion.step), py = (float)(area.getY() + row * motion.step);
+            float ux = 0.0f, uy = 0.0f, eigen = 0.0f;
+            for (int level = levels - 1; level >= 0; --level)
+            {
+                const float s = 1.0f / (float)(1 << level);
+                const float cx = px * s, cy = py * s;
+                ux *= level == levels - 1 ? 1.0f : 2.0f;
+                uy *= level == levels - 1 ? 1.0f : 2.0f;
+                float ixx = 0, ixy = 0, iyy = 0;
+                float values[(2 * radius + 1) * (2 * radius + 1)], gx[(2 * radius + 1) * (2 * radius + 1)], gy[(2 * radius + 1) * (2 * radius + 1)];
+                int k = 0;
+                for (int v = -radius; v <= radius; ++v)
+                    for (int u = -radius; u <= radius; ++u, ++k)
+                    {
+                        const float x = cx + (float)u, y = cy + (float)v;
+                        values[k] = from.at(level, x, y);
+                        gx[k] = 0.5f * (from.at(level, x + 1.0f, y) - from.at(level, x - 1.0f, y));
+                        gy[k] = 0.5f * (from.at(level, x, y + 1.0f) - from.at(level, x, y - 1.0f));
+                        ixx += gx[k] * gx[k];
+                        ixy += gx[k] * gy[k];
+                        iyy += gy[k] * gy[k];
+                    }
+                const float det = ixx * iyy - ixy * ixy;
+                const float trace = ixx + iyy;
+                eigen = 0.5f * (trace - std::sqrt(juce::jmax(0.0f, trace * trace - 4.0f * det))) / (float)k;
+                if (det < 1.0e-3f) continue;
+                for (int iteration = 0; iteration < 8; ++iteration)
+                {
+                    float bx = 0, by = 0;
+                    k = 0;
+                    for (int v = -radius; v <= radius; ++v)
+                        for (int u = -radius; u <= radius; ++u, ++k)
+                        {
+                            const float e = values[k] - to.at(level, cx + (float)u + ux, cy + (float)v + uy);
+                            bx += gx[k] * e;
+                            by += gy[k] * e;
+                        }
+                    const float stepX = (iyy * bx - ixy * by) / det, stepY = (ixx * by - ixy * bx) / det;
+                    ux += stepX;
+                    uy += stepY;
+                    if (std::abs(stepX) + std::abs(stepY) < 0.02f) break;
+                }
+            }
+            const size_t index = (size_t)(row * motion.columns + column);
+            motion.dx[index] = juce::jlimit(-80.0f, 80.0f, ux);
+            motion.dy[index] = juce::jlimit(-80.0f, 80.0f, uy);
+            confidence[index] = eigen;
+        }
+    // Which side of the subject's edge each point came from: the subject
+    // moves apart from what is behind it (a leg walking past the scenery), so
+    // points take their motion only from their own side's.
+    std::vector<juce::uint8> side(points, 0);
+    for (int row = 0; row < motion.rows; ++row)
+        for (int column = 0; column < motion.columns; ++column)
+        {
+            const size_t index = (size_t)(row * motion.columns + column);
+            const int sx = juce::jlimit(0, next.width - 1, juce::roundToInt((float)(area.getX() + column * motion.step) + motion.dx[index]));
+            const int sy = juce::jlimit(0, next.height - 1, juce::roundToInt((float)(area.getY() + row * motion.step) + motion.dy[index]));
+            side[index] = previousMatte[(size_t)sy * (size_t)next.width + (size_t)sx] > 127 ? 1 : 0;
+        }
+    // Smoothed: a median of each 3 x 3 (outliers go), then each point an
+    // average of its neighbours weighted by how sure they are (flat parts of
+    // the picture, where the motion cannot be seen, take their neighbours').
+    const auto median = [&](std::vector<float>& field)
+    {
+        auto copy = field;
+        for (int row = 0; row < motion.rows; ++row)
+            for (int column = 0; column < motion.columns; ++column)
+            {
+                float window[9];
+                int n = 0;
+                const auto own = side[(size_t)(row * motion.columns + column)];
+                for (int v = -1; v <= 1; ++v)
+                    for (int u = -1; u <= 1; ++u)
+                    {
+                        const int r = juce::jlimit(0, motion.rows - 1, row + v), c = juce::jlimit(0, motion.columns - 1, column + u);
+                        if (side[(size_t)(r * motion.columns + c)] == own) window[n++] = copy[(size_t)(r * motion.columns + c)];
+                    }
+                std::nth_element(window, window + n / 2, window + n);
+                field[(size_t)(row * motion.columns + column)] = window[n / 2];
+            }
+    };
+    median(motion.dx);
+    median(motion.dy);
+    std::vector<float> weights(points);
+    for (size_t i = 0; i < points; ++i) weights[i] = confidence[i] / (confidence[i] + 4.0f) + 1.0e-4f;
+    auto sx = motion.dx, sy = motion.dy;
+    for (int row = 0; row < motion.rows; ++row)
+        for (int column = 0; column < motion.columns; ++column)
+        {
+            float total = 0.0f, ax = 0.0f, ay = 0.0f;
+            for (int v = -2; v <= 2; ++v)
+                for (int u = -2; u <= 2; ++u)
+                {
+                    const int r = row + v, c = column + u;
+                    if (r < 0 || c < 0 || r >= motion.rows || c >= motion.columns) continue;
+                    const size_t j = (size_t)(r * motion.columns + c);
+                    const float w = weights[j] * std::exp(-(float)(u * u + v * v) / 4.0f)
+                                  * (side[j] == side[(size_t)(row * motion.columns + column)] ? 1.0f : 0.02f);
+                    total += w;
+                    ax += w * motion.dx[j];
+                    ay += w * motion.dy[j];
+                }
+            const size_t index = (size_t)(row * motion.columns + column);
+            sx[index] = ax / total;
+            sy[index] = ay / total;
+        }
+    motion.dx = std::move(sx);
+    motion.dy = std::move(sy);
+    return motion;
+}
+
+juce::Rectangle<int> boundsOf(const std::vector<juce::uint8>& mask, int width, int height)
+{
+    int x1 = width, y1 = height, x2 = -1, y2 = -1;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (mask[(size_t)y * (size_t)width + (size_t)x] != 0)
+            {
+                x1 = juce::jmin(x1, x);
+                x2 = juce::jmax(x2, x);
+                y1 = juce::jmin(y1, y);
+                y2 = juce::jmax(y2, y);
+            }
+    return x2 < 0 ? juce::Rectangle<int>() : juce::Rectangle<int>(x1, y1, x2 - x1 + 1, y2 - y1 + 1);
+}
+
+float meanRadius(const std::vector<Stroke>& strokes, int height)
+{
+    float sum = 0.0f;
+    int count = 0;
+    for (const auto& stroke : strokes)
+        if (stroke.keep) { sum += stroke.radius * (float)height; ++count; }
+    return count > 0 ? juce::jmax(1.0f, sum / (float)count) : 4.0f;
+}
+
+// --- Cache files of tracked frames ------------------------------------------------------------------------
+
+// A matte as runs: (value, length as a varint)...
+std::vector<juce::uint8> compress(const Matte& matte)
+{
+    std::vector<juce::uint8> out;
+    size_t i = 0;
+    while (i < matte.size())
+    {
+        const auto value = matte[i];
+        size_t run = 1;
+        while (i + run < matte.size() && matte[i + run] == value) ++run;
+        out.push_back(value);
+        auto length = run;
+        do
+        {
+            auto byte = (juce::uint8)(length & 0x7f);
+            length >>= 7;
+            if (length > 0) byte |= 0x80;
+            out.push_back(byte);
+        } while (length > 0);
+        i += run;
+    }
+    return out;
+}
+
+std::shared_ptr<Matte> decompress(const std::vector<juce::uint8>& runs, size_t size)
+{
+    auto matte = std::make_shared<Matte>(size, 0);
+    size_t at = 0, i = 0;
+    while (i < runs.size() && at < size)
+    {
+        const auto value = runs[i++];
+        size_t length = 0;
+        int shift = 0;
+        while (i < runs.size())
+        {
+            const auto byte = runs[i++];
+            length |= (size_t)(byte & 0x7f) << shift;
+            shift += 7;
+            if ((byte & 0x80) == 0) break;
+        }
+        const size_t end = juce::jmin(size, at + length);
+        std::fill(matte->begin() + (std::ptrdiff_t)at, matte->begin() + (std::ptrdiff_t)end, value);
+        at = end;
+    }
+    return matte;
+}
+
+juce::File& testingFolder()
+{
+    static juce::File folder;
+    return folder;
+}
+
+const char fileMagic[4] { 'R', 'T', 'O', '1' };
+}
+
+// --- The brush ---------------------------------------------------------------------------------------------
+
+bool Brush::empty() const
+{
+    for (const auto& key : keys)
+        for (const auto& stroke : key.strokes)
+            if (stroke.keep && !stroke.points.empty()) return false;
+    return true;
+}
+
+const Key* Brush::keyNear(double time, double fps) const
+{
+    const auto frame = frameAt(time, fps);
+    for (const auto& key : keys)
+        if (frameAt(key.time, fps) == frame) return &key;
+    return nullptr;
+}
+
+juce::String Brush::strokeToString(const Stroke& stroke)
+{
+    juce::StringArray parts;
+    for (const auto& point : stroke.points)
+        parts.add(juce::String(point.x, 4) + "," + juce::String(point.y, 4));
+    return parts.joinIntoString(" ");
+}
+
+Stroke Brush::strokeFromString(const juce::String& text)
+{
+    Stroke stroke;
+    for (const auto& pair : juce::StringArray::fromTokens(text, " ", ""))
+    {
+        if (!pair.contains(",")) continue;
+        const auto x = pair.upToFirstOccurrenceOf(",", false, false).getFloatValue();
+        const auto y = pair.fromFirstOccurrenceOf(",", false, false).getFloatValue();
+        if (std::isfinite(x) && std::isfinite(y)) stroke.points.push_back({ juce::jlimit(-1.0f, 2.0f, x), juce::jlimit(-1.0f, 2.0f, y) });
+    }
+    return stroke;
+}
+
+Grid gridFor(const VideoInfo& info)
+{
+    Grid grid;
+    const int w = juce::jmax(1, info.width), h = juce::jmax(1, info.height);
+    const float shrink = juce::jmin(1.0f, (float)gridSide / (float)juce::jmax(w, h));
+    grid.width = juce::jmax(16, juce::roundToInt((float)w * shrink));
+    grid.height = juce::jmax(16, juce::roundToInt((float)h * shrink));
+    grid.fps = info.frameRate > 1.0 && info.frameRate < 241.0 ? info.frameRate : 30.0;
+    return grid;
+}
+
+int Plan::spanOf(juce::int64 frame) const
+{
+    for (size_t i = 0; i < spans.size(); ++i)
+        if (spans[i].contains(frame)) return (int)i;
+    return -1;
+}
+
+std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& info, const Brush& brush, double inSeconds,
+                                     double outSeconds)
+{
+    if (brush.empty()) return nullptr;
+    auto plan = std::make_shared<Plan>();
+    plan->media = media;
+    plan->grid = gridFor(info);
+    const double fps = plan->grid.fps;
+    // One key a frame (strokes on one frame together), in time order.
+    auto sorted = brush.keys;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const Key& a, const Key& b) { return a.time < b.time; });
+    for (const auto& key : sorted)
+    {
+        if (key.strokes.empty()) continue;
+        const auto frame = frameAt(key.time, fps);
+        if (!plan->keyFrames.empty() && plan->keyFrames.back() == frame)
+            plan->keys.back().strokes.insert(plan->keys.back().strokes.end(), key.strokes.begin(), key.strokes.end());
+        else
+        {
+            plan->keys.push_back(key);
+            plan->keyFrames.push_back(frame);
+        }
+    }
+    // The base: the key painted first (else the first with the subject in it).
+    const auto baseFrame = brush.baseTime >= 0.0 ? frameAt(brush.baseTime, fps) : (juce::int64)-1;
+    for (size_t i = 0; i < plan->keys.size(); ++i)
+    {
+        const bool keeps = std::any_of(plan->keys[i].strokes.begin(), plan->keys[i].strokes.end(),
+                                       [](const Stroke& s) { return s.keep && !s.points.empty(); });
+        if (!keeps) continue;
+        if (plan->keyFrames[i] == baseFrame) { plan->base = (int)i; break; }
+        if (plan->base < 0) plan->base = (int)i;
+    }
+    if (plan->base < 0) return nullptr;
+    const double last = outSeconds > inSeconds ? outSeconds : inSeconds + 1.0 / fps;
+    plan->firstFrame = juce::jmin(frameAt(juce::jmax(0.0, inSeconds), fps), plan->keyFrames.front());
+    plan->lastFrame = juce::jmax(juce::jmax(plan->firstFrame, frameAt(last - 0.5 / fps, fps)), plan->keyFrames.back());
+
+    Hasher media0;
+    media0.add(media.getFullPathName());
+    media0.add(media.getSize());
+    media0.add(media.getLastModificationTime().toMilliseconds());
+    media0.add(plan->grid.width);
+    media0.add(plan->grid.height);
+    media0.add(fps);
+    media0.add(algorithmVersion);
+    const int n = (int)plan->keys.size(), b = plan->base;
+    const auto next = [](juce::uint64 previous, juce::int64 frame, const std::vector<Stroke>& strokes, int direction)
+    {
+        Hasher h;
+        h.add(previous);
+        h.add(frame);
+        h.add(direction);
+        h.add(strokes);
+        return h.value;
+    };
+    // On from the base, and the keys after it.
+    juce::uint64 hash = next(media0.value, plan->keyFrames[(size_t)b], plan->keys[(size_t)b].strokes, 0);
+    const juce::uint64 baseHash = hash;
+    for (int i = b; i < n; ++i)
+    {
+        if (i > b) hash = next(hash, plan->keyFrames[(size_t)i], plan->keys[(size_t)i].strokes, 1);
+        Span span;
+        span.hash = hash;
+        span.start = plan->keyFrames[(size_t)i];
+        span.direction = 1;
+        span.length = (i + 1 < n ? plan->keyFrames[(size_t)i + 1] : plan->lastFrame + 1) - span.start;
+        span.key = i;
+        span.fromBase = i == b;
+        plan->spans.push_back(span);
+    }
+    // Back from the base, and the keys before it.
+    {
+        Hasher h;
+        h.add(baseHash);
+        h.add(juce::String("back"));
+        hash = h.value;
+        Span span;
+        span.hash = hash;
+        span.start = plan->keyFrames[(size_t)b] - 1;
+        span.direction = -1;
+        span.length = span.start - (b > 0 ? plan->keyFrames[(size_t)b - 1] : plan->firstFrame - 1);
+        plan->spans.push_back(span);
+        for (int i = b - 1; i >= 0; --i)
+        {
+            hash = next(hash, plan->keyFrames[(size_t)i], plan->keys[(size_t)i].strokes, -1);
+            Span back;
+            back.hash = hash;
+            back.start = plan->keyFrames[(size_t)i];
+            back.direction = -1;
+            back.length = back.start - (i > 0 ? plan->keyFrames[(size_t)i - 1] : plan->firstFrame - 1);
+            back.key = i;
+            plan->spans.push_back(back);
+        }
+    }
+    Hasher whole;
+    for (const auto& span : plan->spans)
+    {
+        whole.add(span.hash);
+        whole.add(span.length);
+    }
+    plan->id = whole.value;
+    return plan;
+}
+
+// --- Pictures and strokes ----------------------------------------------------------------------------------
+
+Picture Picture::fromImage(const juce::Image& image, int width, int height)
+{
+    Picture picture;
+    picture.width = width;
+    picture.height = height;
+    juce::Image small(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+    {
+        juce::Graphics g(small);
+        g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
+        g.drawImage(image, juce::Rectangle<float>(0.0f, 0.0f, (float)width, (float)height), juce::RectanglePlacement::stretchToFit);
+    }
+    picture.rgb.resize((size_t)width * (size_t)height * 3);
+    picture.grey.resize((size_t)width * (size_t)height);
+    const juce::Image::BitmapData pixels(small, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < height; ++y)
+    {
+        const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
+        for (int x = 0; x < width; ++x)
+        {
+            auto p = row[x];
+            p.unpremultiply();
+            const size_t i = (size_t)y * (size_t)width + (size_t)x;
+            picture.rgb[i * 3] = p.getRed();
+            picture.rgb[i * 3 + 1] = p.getGreen();
+            picture.rgb[i * 3 + 2] = p.getBlue();
+            picture.grey[i] = 0.299f * p.getRed() + 0.587f * p.getGreen() + 0.114f * p.getBlue();
+        }
+    }
+    return picture;
+}
+
+void rasterise(const std::vector<Stroke>& strokes, int width, int height, std::vector<juce::uint8>& keep,
+               std::vector<juce::uint8>& remove)
+{
+    const size_t n = (size_t)width * (size_t)height;
+    keep.assign(n, 0);
+    remove.assign(n, 0);
+    // Later strokes over earlier ones (painting away part of what was painted
+    // in). Each stroke's middle half (2) is held as it says; its rim (1)
+    // leans that way but the colours can overrule it: strokes are painted
+    // roughly, and their edge often goes over the subject's.
+    juce::Image shape(juce::Image::SingleChannel, width, height, true, juce::SoftwareImageType());
+    for (const auto& stroke : strokes)
+    {
+        if (stroke.points.empty()) continue;
+        shape.clear(shape.getBounds());
+        const float r = juce::jmax(0.75f, stroke.radius * (float)height);
+        const auto at = [&](juce::Point<float> p) { return juce::Point<float>(p.x * (float)width, p.y * (float)height); };
+        const auto pathOf = [&](float radius)
+        {
+            juce::Path path;
+            if (stroke.points.size() == 1)
+                path.addEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(at(stroke.points[0])));
+            else
+            {
+                juce::Path line;
+                line.startNewSubPath(at(stroke.points[0]));
+                for (size_t i = 1; i < stroke.points.size(); ++i) line.lineTo(at(stroke.points[i]));
+                juce::PathStrokeType(radius * 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath(path, line);
+            }
+            return path;
+        };
+        {
+            juce::Graphics g(shape);
+            g.setColour(juce::Colour::greyLevel(0.5f));
+            g.fillPath(pathOf(r));
+            g.setColour(juce::Colours::white);
+            g.fillPath(pathOf(juce::jmax(0.6f, r * 0.5f)));
+        }
+        const juce::Image::BitmapData pixels(shape, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < height; ++y)
+        {
+            const auto* row = pixels.getLinePointer(y);
+            for (int x = 0; x < width; ++x)
+            {
+                const auto value = row[(size_t)x * (size_t)pixels.pixelStride];
+                if (value < 64) continue;
+                const juce::uint8 level = value > 191 ? 2 : 1;
+                const size_t i = (size_t)y * (size_t)width + (size_t)x;
+                keep[i] = stroke.keep ? level : 0;
+                remove[i] = stroke.keep ? 0 : level;
+            }
+        }
+    }
+}
+
+// --- The cut ---------------------------------------------------------------------------------------------
+
+Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes)
+{
+    const int width = picture.width, height = picture.height;
+    const size_t n = (size_t)width * (size_t)height;
+    std::vector<juce::uint8> keep, remove;
+    rasterise(strokes, width, height, keep, remove);
+    if (std::none_of(keep.begin(), keep.end(), [](juce::uint8 v) { return v != 0; })) return Matte(n, 0);
+    // How far each pixel is from what was painted in: the subject is near
+    // it (it was painted roughly inside), the far parts of the frame are not.
+    const auto distance = distanceTo(keep, width, height);
+    const float radius = meanRadius(strokes, height);
+    const float far = juce::jmax(4.0f * radius, 0.06f * (float)juce::jmax(width, height));
+    Costs costs;
+    costs.area = { 0, 0, width, height };
+    costs.hold.assign(n, 0);
+    for (size_t i = 0; i < n; ++i) costs.hold[i] = keep[i] == 2 ? 1 : remove[i] == 2 ? 2 : 0;
+    // First guess: the strokes, and the far parts as not.
+    Matte labels(n, 0);
+    std::vector<juce::uint8> unsure(n, 0);
+    for (size_t i = 0; i < n; ++i)
+    {
+        labels[i] = keep[i] == 2 ? 255 : 0;
+        unsure[i] = keep[i] != 2 && remove[i] != 2 && distance[i] < far ? 1 : 0;
+    }
+    Matte matte(n, 0);
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        std::vector<juce::uint8> subjectPick(n), otherPick(n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            subjectPick[i] = labels[i] > 127 ? 1 : 0;
+            otherPick[i] = labels[i] <= 127 && (pass > 0 || unsure[i] == 0) ? 1 : 0;
+        }
+        Mixture subject, other;
+        subject.fit(samplesOf(picture, subjectPick, 6000), 5, 17u + (juce::uint32)pass);
+        other.fit(samplesOf(picture, otherPick, 8000), 6, 29u + (juce::uint32)pass);
+        costs.subject.resize(n);
+        costs.other.resize(n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const float* c = &picture.rgb[i * 3];
+            costs.subject[i] = -subject.logLikelihood(c) + 3.0f * juce::jmax(0.0f, distance[i] - radius) / far
+                             + (remove[i] == 1 ? rimLean : 0.0f);
+            costs.other[i] = -other.logLikelihood(c) + (keep[i] == 1 ? rimLean : 0.0f);
+        }
+        matte = graphCut(picture, costs);
+        tidy(matte, width, height, keep, &remove);
+        labels = matte;
+    }
+    return matte;
+}
+
+bool isHardCut(const Picture& previous, const Picture& next)
+{
+    // Another shot (a cut in the video): its frames are not the same scene
+    // moved on, so the subject is not followed into it. Within a shot the
+    // colours stay alike (their histograms overlap by about 0.9) and the
+    // brightness changes by a few levels; across a cut the colours change
+    // (an overlap under 0.8) or the brightness by 25 levels or more.
+    if (previous.grey.size() != next.grey.size() || next.grey.empty()) return false;
+    std::array<double, 64> a {}, b {};
+    double difference = 0.0;
+    size_t count = 0;
+    const auto bin = [](const float* c) { return ((int)(c[0] / 64.0f) & 3) * 16 + ((int)(c[1] / 64.0f) & 3) * 4 + ((int)(c[2] / 64.0f) & 3); };
+    for (size_t i = 0; i < next.grey.size(); i += 5)
+    {
+        a[(size_t)bin(&previous.rgb[i * 3])] += 1.0;
+        b[(size_t)bin(&next.rgb[i * 3])] += 1.0;
+        difference += std::abs(next.grey[i] - previous.grey[i]);
+        ++count;
+    }
+    double overlap = 0.0;
+    for (size_t k = 0; k < a.size(); ++k) overlap += juce::jmin(a[k], b[k]);
+    overlap /= (double)count;
+    difference /= (double)count;
+    return overlap < 0.55 || (overlap < 0.85 && difference > 18.0);
+}
+
+std::vector<float> subjectColours(const Picture& picture, const Matte& matte)
+{
+    std::vector<juce::uint8> pick(matte.size());
+    for (size_t i = 0; i < matte.size(); ++i) pick[i] = matte[i] > 127 ? 1 : 0;
+    return samplesOf(picture, pick, 3000);
+}
+
+Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const Picture& next, const std::vector<Stroke>* strokes,
+                      const std::vector<float>* reference)
+{
+    const int width = next.width, height = next.height;
+    const size_t n = (size_t)width * (size_t)height;
+    std::vector<juce::uint8> keep(n, 0), remove(n, 0);
+    if (strokes != nullptr) rasterise(*strokes, width, height, keep, remove);
+    const auto before = boundsOf(previousMatte, width, height);
+    if (before.isEmpty() || isHardCut(previous, next))
+        return strokes != nullptr ? cutFromStrokes(next, *strokes) : Matte(n, 0);
+    const int reach = juce::jmax(16, juce::roundToInt(0.1f * (float)juce::jmax(width, height)));
+    const auto searched = before.expanded(reach).getIntersection({ 0, 0, width, height });
+    const auto motion = motionBetween(previous, next, searched, previousMatte);
+
+    // The previous cut, moved along the motion; with a key's strokes over it.
+    std::vector<juce::uint8> moved(n, 0), entering(n, 0);
+    for (int y = searched.getY(); y < searched.getBottom(); ++y)
+        for (int x = searched.getX(); x < searched.getRight(); ++x)
+        {
+            const auto d = motion.at((float)x, (float)y);
+            // Coming into the frame (from beyond its edge): nothing known of it.
+            if ((float)x + d.x < -0.5f || (float)y + d.y < -0.5f || (float)x + d.x > (float)width - 0.5f
+                || (float)y + d.y > (float)height - 0.5f)
+            {
+                entering[(size_t)y * (size_t)width + (size_t)x] = 1;
+                continue;
+            }
+            const float sx = juce::jlimit(0.0f, (float)(width - 1), (float)x + d.x);
+            const float sy = juce::jlimit(0.0f, (float)(height - 1), (float)y + d.y);
+            const int x0 = (int)sx, y0 = (int)sy;
+            const int x1 = juce::jmin(width - 1, x0 + 1), y1 = juce::jmin(height - 1, y0 + 1);
+            const float fx = sx - (float)x0, fy = sy - (float)y0;
+            const auto m = [&](int px, int py) { return (float)previousMatte[(size_t)py * (size_t)width + (size_t)px]; };
+            const float value = (m(x0, y0) * (1 - fx) + m(x1, y0) * fx) * (1 - fy) + (m(x0, y1) * (1 - fx) + m(x1, y1) * fx) * fy;
+            moved[(size_t)y * (size_t)width + (size_t)x] = value >= 127.5f ? 1 : 0;
+        }
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (keep[i] != 0) moved[i] = 1;
+        if (remove[i] != 0) moved[i] = 0;
+    }
+    auto shape = boundsOf(moved, width, height);
+    if (shape.isEmpty()) return Matte(n, 0);
+    // Signed distance from the moved edge (inside: positive).
+    std::vector<juce::uint8> outside(n);
+    for (size_t i = 0; i < n; ++i) outside[i] = moved[i] != 0 ? 0 : 1;
+    const auto toOutside = distanceTo(outside, width, height);
+    const auto toInside = distanceTo(moved, width, height);
+    const float band = juce::jmax(6.0f, 0.03f * (float)juce::jmax(width, height));
+    const float widerBand = strokes != nullptr ? band * 2.0f : band;
+
+    // Colour models from the previous frame: the subject, and what is around it.
+    std::vector<juce::uint8> subjectPick(n, 0), otherPick(n, 0);
+    const auto around = before.expanded(juce::roundToInt(band * 4.0f)).getIntersection({ 0, 0, width, height });
+    for (int y = around.getY(); y < around.getBottom(); ++y)
+        for (int x = around.getX(); x < around.getRight(); ++x)
+        {
+            const size_t i = (size_t)y * (size_t)width + (size_t)x;
+            (previousMatte[i] > 127 ? subjectPick : otherPick)[i] = 1;
+        }
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (keep[i] == 2) subjectPick[i] = 1;
+        if (remove[i] == 2) otherPick[i] = 1;
+    }
+    Mixture subject, other;
+    auto subjectSamples = samplesOf(previous, subjectPick, reference != nullptr ? 3000 : 6000);
+    if (reference != nullptr) subjectSamples.insert(subjectSamples.end(), reference->begin(), reference->end());
+    subject.fit(subjectSamples, 5, 41u);
+    other.fit(samplesOf(previous, otherPick, 8000), 6, 43u);
+    // How well the colours told the subject from its surroundings on the
+    // previous frame, near its edge: where they cannot, the moved shape decides.
+    int right = 0, total = 0;
+    {
+        std::vector<juce::uint8> previousOutside(n);
+        for (size_t i = 0; i < n; ++i) previousOutside[i] = previousMatte[i] > 127 ? 0 : 1;
+        const auto inDistance = distanceTo(previousOutside, width, height);
+        std::vector<juce::uint8> previousInside(n);
+        for (size_t i = 0; i < n; ++i) previousInside[i] = previousMatte[i] > 127 ? 1 : 0;
+        const auto outDistance = distanceTo(previousInside, width, height);
+        for (int y = around.getY(); y < around.getBottom(); y += 2)
+            for (int x = around.getX(); x < around.getRight(); x += 2)
+            {
+                const size_t i = (size_t)y * (size_t)width + (size_t)x;
+                const bool inside = previousMatte[i] > 127;
+                if ((inside ? inDistance[i] : outDistance[i]) > band) continue;
+                const float* c = &previous.rgb[i * 3];
+                right += (subject.logLikelihood(c) > other.logLikelihood(c)) == inside ? 1 : 0;
+                ++total;
+            }
+    }
+    const float accuracy = total > 0 ? (float)right / (float)total : 0.5f;
+    const float colourWeight = juce::jlimit(0.15f, 1.0f, (accuracy - 0.55f) / 0.35f);
+
+    Costs costs;
+    costs.area = shape.expanded(juce::roundToInt(widerBand) + 2).getIntersection({ 0, 0, width, height });
+    costs.hold.assign(n, 0);
+    for (size_t i = 0; i < n; ++i) costs.hold[i] = keep[i] == 2 ? 1 : remove[i] == 2 ? 2 : 0;
+    const size_t areaCount = (size_t)costs.area.getWidth() * (size_t)costs.area.getHeight();
+    costs.subject.resize(areaCount);
+    costs.other.resize(areaCount);
+    // Each pixel leans to where the moved shape has it (a cut of like
+    // pixels shrinks thin parts otherwise, frame after frame), more the
+    // further from its edge.
+    constexpr float tolerance = 0.5f, perPixel = 0.7f, lean = 0.6f;
+    size_t k = 0;
+    for (int y = costs.area.getY(); y < costs.area.getBottom(); ++y)
+        for (int x = costs.area.getX(); x < costs.area.getRight(); ++x, ++k)
+        {
+            const size_t i = (size_t)y * (size_t)width + (size_t)x;
+            const float* c = &next.rgb[i * 3];
+            // > 0 inside the moved shape, < 0 outside it.
+            const float signedDistance = moved[i] != 0 ? toOutside[i] : -toInside[i];
+            if (entering[i] != 0 && keep[i] == 0 && remove[i] == 0)
+            {
+                // Just come into the frame: the colours alone decide (a little against).
+                costs.subject[k] = -subject.logLikelihood(c) + lean * 0.5f;
+                costs.other[k] = -other.logLikelihood(c);
+                continue;
+            }
+            costs.subject[k] = -colourWeight * subject.logLikelihood(c) + perPixel * juce::jmax(0.0f, -signedDistance - tolerance)
+                             + (signedDistance < 0.0f ? lean : 0.0f) + (remove[i] == 1 ? rimLean : 0.0f);
+            costs.other[k] = -colourWeight * other.logLikelihood(c) + perPixel * juce::jmax(0.0f, signedDistance - tolerance)
+                           + (signedDistance > 0.0f ? lean : 0.0f) + (keep[i] == 1 ? rimLean : 0.0f);
+        }
+    auto matte = graphCut(next, costs);
+    tidy(matte, width, height, moved, strokes != nullptr ? &remove : nullptr);
+    return matte;
+}
+
+// --- The tracker ---------------------------------------------------------------------------------------------
+
+// A stretch's frames, compressed, and its cache file: "RTO1", the grid's
+// width and height, then each frame (its size, its runs), appended as cut.
+struct Tracker::SpanData
+{
+    juce::File file;
+    int width = 0, height = 0;
+    std::mutex lock;                             // frames, out
+    std::vector<std::vector<juce::uint8>> frames;
+    std::unique_ptr<juce::FileOutputStream> out;
+    std::mutex work;                             // One job cuts it at a time.
+
+    int count()
+    {
+        const std::lock_guard<std::mutex> guard(lock);
+        return (int)frames.size();
+    }
+
+    std::shared_ptr<const Matte> frame(int index)
+    {
+        std::vector<juce::uint8> runs;
+        {
+            const std::lock_guard<std::mutex> guard(lock);
+            if (index < 0 || index >= (int)frames.size()) return nullptr;
+            runs = frames[(size_t)index];
+        }
+        return decompress(runs, (size_t)width * (size_t)height);
+    }
+
+    void load()
+    {
+        if (!file.existsAsFile()) return;
+        juce::FileInputStream in(file);
+        char magic[4] {};
+        bool good = in.openedOk() && in.read(magic, 4) == 4 && std::equal(magic, magic + 4, fileMagic)
+                 && in.readInt() == width && in.readInt() == height;
+        while (good && !in.isExhausted())
+        {
+            const int size = in.readInt();
+            if (size <= 0 || size > width * height * 2 + 16) { good = false; break; }
+            std::vector<juce::uint8> runs((size_t)size);
+            if (in.read(runs.data(), size) != size) { good = false; break; }
+            frames.push_back(std::move(runs));
+        }
+        if (!good)
+        {
+            // Damaged (cut short): what was read is kept, written out again.
+            file.deleteFile();
+            auto kept = std::move(frames);
+            frames.clear();
+            for (auto& runs : kept) appendRuns(std::move(runs));
+        }
+    }
+
+    void append(const Matte& matte) { appendRuns(compress(matte)); }
+
+private:
+    void appendRuns(std::vector<juce::uint8> runs)
+    {
+        const std::lock_guard<std::mutex> guard(lock);
+        if (out == nullptr)
+        {
+            file.getParentDirectory().createDirectory();
+            const bool fresh = !file.existsAsFile() || file.getSize() == 0;
+            out = std::make_unique<juce::FileOutputStream>(file);
+            if (!out->openedOk()) out.reset();
+            else if (fresh)
+            {
+                out->write(fileMagic, 4);
+                out->writeInt(width);
+                out->writeInt(height);
+            }
+        }
+        if (out != nullptr)
+        {
+            out->writeInt((int)runs.size());
+            out->write(runs.data(), runs.size());
+            out->flush();
+        }
+        frames.push_back(std::move(runs));
+    }
+};
+
+struct Tracker::Job
+{
+    std::shared_ptr<const Plan> plan;
+    std::atomic<bool> cancelled { false };
+    std::atomic<int> running { 0 };
+    std::atomic<bool> backQueued { false };
+};
+
+Tracker::Tracker() = default;
+
+Tracker::~Tracker()
+{
+    {
+        const std::lock_guard<std::mutex> guard(jobsLock);
+        for (auto& [owner, job] : jobs) job->cancelled = true;
+    }
+    pool.removeAllJobs(true, 20000);
+}
+
+void Tracker::setCacheFolderForTesting(const juce::File& folder) { testingFolder() = folder; }
+
+juce::File Tracker::cacheFolder()
+{
+    if (testingFolder() != juce::File()) return testingFolder();
+#if JUCE_MAC
+    const auto base = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Caches");
+#elif JUCE_WINDOWS
+    const auto base = juce::File::getSpecialLocation(juce::File::windowsLocalAppData);
+#else
+    const auto base = juce::File::getSpecialLocation(juce::File::tempDirectory);
+#endif
+    return base.getChildFile("Hainstorm").getChildFile(Edition::productName).getChildFile("Roto");
+}
+
+std::shared_ptr<Tracker::SpanData> Tracker::spanData(juce::uint64 hash, const Grid& grid)
+{
+    const std::lock_guard<std::mutex> guard(spansLock);
+    auto& data = spans[hash];
+    if (data == nullptr)
+    {
+        data = std::make_shared<SpanData>();
+        data->width = grid.width;
+        data->height = grid.height;
+        data->file = cacheFolder().getChildFile(juce::String::toHexString((juce::int64)hash) + ".roto");
+        data->load();
+    }
+    return data;
+}
+
+std::shared_ptr<const Matte> Tracker::matte(const Plan& plan, juce::int64 frame)
+{
+    frame = juce::jlimit(plan.firstFrame, plan.lastFrame, frame);
+    const int index = plan.spanOf(frame);
+    if (index < 0) return nullptr;
+    const auto& span = plan.spans[(size_t)index];
+    return spanData(span.hash, plan.grid)->frame((int)((frame - span.start) * span.direction));
+}
+
+float Tracker::progress(const Plan& plan)
+{
+    juce::int64 done = 0, total = 0;
+    for (const auto& span : plan.spans)
+    {
+        if (span.length <= 0) continue;
+        total += span.length;
+        done += juce::jmin<juce::int64>(span.length, spanData(span.hash, plan.grid)->count());
+    }
+    return total > 0 ? (float)((double)done / (double)total) : 1.0f;
+}
+
+void Tracker::track(const std::shared_ptr<const Plan>& plan, const juce::String& owner)
+{
+    if (plan == nullptr) { stop(owner); return; }
+    std::shared_ptr<Job> job;
+    {
+        const std::lock_guard<std::mutex> guard(jobsLock);
+        if (auto found = jobs.find(owner); found != jobs.end())
+        {
+            if (found->second->plan->id == plan->id && !found->second->cancelled) return;
+            found->second->cancelled = true;
+        }
+        job = std::make_shared<Job>();
+        job->plan = plan;
+        jobs[owner] = job;
+    }
+    if (progress(*plan) >= 1.0f) return;
+    job->running = 1;
+    pool.addJob([this, job] { run(job, true); });
+}
+
+void Tracker::stop(const juce::String& owner)
+{
+    const std::lock_guard<std::mutex> guard(jobsLock);
+    if (auto found = jobs.find(owner); found != jobs.end())
+    {
+        found->second->cancelled = true;
+        jobs.erase(found);
+    }
+}
+
+bool Tracker::isTracking(const juce::String& owner) const
+{
+    const std::lock_guard<std::mutex> guard(jobsLock);
+    const auto found = jobs.find(owner);
+    return found != jobs.end() && found->second->running.load() > 0;
+}
+
+bool Tracker::isBusy() const
+{
+    const std::lock_guard<std::mutex> guard(jobsLock);
+    for (const auto& [owner, job] : jobs)
+        if (job->running.load() > 0) return true;
+    return false;
+}
+
+void Tracker::waitUntilIdle(int timeoutMs)
+{
+    const auto until = juce::Time::getMillisecondCounter() + (juce::uint32)timeoutMs;
+    while (isBusy() && juce::Time::getMillisecondCounter() < until)
+    {
+        if (juce::MessageManager::getInstanceWithoutCreating() != nullptr
+            && juce::MessageManager::getInstance()->isThisTheMessageThread())
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        else
+            juce::Thread::sleep(10);
+    }
+}
+
+void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
+{
+    const auto& plan = *job->plan;
+    const auto& grid = plan.grid;
+    struct Done
+    {
+        Tracker& tracker;
+        Job& job;
+        ~Done()
+        {
+            --job.running;
+            ++tracker.version;
+            tracker.sendChangeMessage();
+        }
+    } done { *this, *job };
+
+    juce::String error;
+    auto reader = VideoReader::open(plan.media, error);
+    if (reader == nullptr) return;
+    reader->setMaximumSize(grid.width, grid.height);
+    // Frames read forward one by one; read backward in runs, each read
+    // forward from a little before (a seek a run, not a frame).
+    std::map<juce::int64, Picture> cached;
+    const auto read = [&](juce::int64 frame, int direction)
+    {
+        if (const auto found = cached.find(frame); found != cached.end()) return found->second;
+        juce::Image image;
+        if (direction > 0)
+        {
+            cached.clear();
+            reader->readFrame(((double)frame + 0.25) / grid.fps, image);
+            return Picture::fromImage(image, grid.width, grid.height);
+        }
+        cached.clear();
+        const auto from = juce::jmax(plan.firstFrame, frame - 15);
+        for (auto f = from; f <= frame; ++f)
+        {
+            reader->readFrame(((double)f + 0.25) / grid.fps, image);
+            cached[f] = Picture::fromImage(image, grid.width, grid.height);
+        }
+        return cached[frame];
+    };
+    const auto queueBack = [&]
+    {
+        if (job->backQueued.exchange(true)) return;
+        ++job->running;
+        auto shared = job;
+        pool.addJob([this, shared] { run(shared, false); });
+    };
+    const auto cut = [&](const Span& span)
+    {
+        auto data = spanData(span.hash, grid);
+        const std::lock_guard<std::mutex> working(data->work);
+        int have = data->count();
+        if (have >= span.length) return true;
+        Picture previous;
+        Matte previousMatte;
+        std::vector<float> reference;
+        if (have == 0)
+        {
+            auto picture = read(span.start, span.direction);
+            Matte matte;
+            if (span.fromBase)
+                matte = cutFromStrokes(picture, plan.keys[(size_t)span.key].strokes);
+            else
+            {
+                const auto before = span.start - span.direction;
+                const auto beforeMatte = this->matte(plan, before);
+                if (beforeMatte == nullptr) return false;
+                const auto beforePicture = read(before, span.direction);
+                matte = cutFromPrevious(beforePicture, *beforeMatte, picture,
+                                        span.key >= 0 ? &plan.keys[(size_t)span.key].strokes : nullptr);
+            }
+            data->append(matte);
+            ++version;
+            sendChangeMessage();
+            reference = subjectColours(picture, matte);
+            previous = std::move(picture);
+            previousMatte = std::move(matte);
+            have = 1;
+        }
+        else
+        {
+            reference = subjectColours(read(span.start, span.direction), *data->frame(0));
+            previousMatte = *data->frame(have - 1);
+            previous = read(span.start + (have - 1) * span.direction, span.direction);
+        }
+        if (span.fromBase) queueBack();
+        for (juce::int64 i = have; i < span.length; ++i)
+        {
+            if (job->cancelled) return false;
+            const auto frame = span.start + i * span.direction;
+            auto picture = read(frame, span.direction);
+            auto matte = cutFromPrevious(previous, previousMatte, picture, nullptr, &reference);
+            data->append(matte);
+            ++version;
+            sendChangeMessage();
+            previous = std::move(picture);
+            previousMatte = std::move(matte);
+        }
+        return true;
+    };
+    for (const auto& span : plan.spans)
+    {
+        if (job->cancelled) return;
+        if ((span.direction > 0) != forward || span.length <= 0) continue;
+        if (!cut(span)) return;
+        if (span.fromBase) queueBack();
+    }
+}
+}

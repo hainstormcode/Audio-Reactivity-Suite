@@ -940,6 +940,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     // Without an alpha channel the picture is on its background, whatever
     // Project Design says.
     request.opaque = !armedSettings.alpha;
+    request.waitForTracking = true;
     if (armedVisuals) request.audio = visualFeed.snapshot();
     if (chunk.hasBeat)
     {

@@ -10,11 +10,12 @@
 //   shape and the safe-area guides), the background colour (or a
 //   transparent background), Scene & frame (backdrop, camera, frame, grade
 //   and LUT) and Movement (audio response, beat choreography, repetition).
-// - Masking: lifts a video clip's subject (a person, a thing) onto a subject
-//   layer above its own, cut out along an outline drawn on the preview and
-//   keyed through the clip (rotoscoping), with its feather, expand and
-//   invert. The subject is a clip of its own: effects and transitions
-//   (Cut paper and Watercolor suit it) go on it as on any clip.
+// - Masking: cuts a video clip's subject (a person, a thing) out, as After
+//   Effects' Roto Brush does: a copy of the clip on a video track above its
+//   own, showing only the subject, painted roughly on the preview and
+//   tracked through every frame (MaskEditor, RotoBrush.h), with its
+//   feather, expand and invert. The cut-out is a clip of its own: effects
+//   and transitions (Cut paper and Watercolor suit it) go on it as on any clip.
 class ProjectWindow final : public juce::Component, private juce::ChangeListener
 {
 public:
@@ -27,11 +28,16 @@ public:
 
     DesignPanel& getDesignPanel();
     MaskEditor& getMaskEditor() { return maskEditor; }
-    // Masking: lifts a video clip's subject (made the first time) and outlines it.
+    // Masking: cuts a video clip's subject out (a cut-out made of it; a
+    // cut-out itself: painted again) and paints it.
     void startMasking(const juce::String& clipId);
+    // The cut-out being painted, shown whole (unless it is shown alone), or empty.
+    juce::String getUnmaskedClip() const;
+    // More frames were tracked.
+    void trackingChanged();
     // Outlining now (the editor lies over the preview).
     bool isMasking() const;
-    // The layer the preview shows alone (Masking's "subject alone"), or empty.
+    // The layer the preview shows alone (Masking's "cut-out alone"), or empty.
     juce::String getSoloLayer() const;
     void setPlayhead(double seconds);
     void focusSearch();
@@ -53,7 +59,7 @@ private:
     TimingContext& context;
     TimingUI::TabStrip tabs { { "Project Design", "Masking" },
                               { "What the whole video shares: its frame, background, scene and movement",
-                                "Cut a video clip's subject out onto a layer of its own (rotoscoping)" } };
+                                "Cut a video clip's subject out (Roto Brush): paint it, and it is tracked through the clip" } };
     MaskEditor maskEditor;
     std::unique_ptr<DesignPage> design;
     std::unique_ptr<MaskingPage> masking;

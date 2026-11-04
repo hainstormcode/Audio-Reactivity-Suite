@@ -210,6 +210,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         slider.setRange(minimum, maximum, interval);
         slider.setValue(initial, juce::dontSendNotification);
         slider.setSliderStyle(juce::Slider::LinearHorizontal);
+        slider.setScrollWheelEnabled(false);
         slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 72, 28);
         slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
         slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);

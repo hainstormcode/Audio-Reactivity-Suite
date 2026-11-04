@@ -742,6 +742,14 @@ public:
 
     // --- Sliders ---------------------------------------------------------------------------------
 
+    // No slider takes the scroll wheel or a trackpad's scroll: scrolling
+    // over one scrolls what it is in (laid out here, so every slider is).
+    juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override
+    {
+        slider.setScrollWheelEnabled(false);
+        return LookAndFeel_V4::getSliderLayout(slider);
+    }
+
     void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPos, float minSliderPos, float maxSliderPos,
                           juce::Slider::SliderStyle style, juce::Slider& slider) override

@@ -14,6 +14,7 @@ constexpr int rowHeight = 36, sectionHeight = 26, labelWidth = 92, pad = 12;
 void styleSlider(juce::Slider& slider)
 {
     slider.setSliderStyle(juce::Slider::LinearHorizontal);
+    slider.setScrollWheelEnabled(false);
     slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 60, 23);
     slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
     slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
@@ -232,86 +233,92 @@ public:
         addAndMakeVisible(viewport);
         content.painter = [this](juce::Graphics& g) { paintContent(g); };
 
-        LyricTheme::setStyle(liftButton, LyricTheme::ButtonStyle::primary, "sparkle");
-        liftButton.setTooltip("Lifts the selected video clip's subject onto a layer above it: then draw its outline on the preview");
-        liftButton.onClick = [this]
+        LyricTheme::setStyle(cutButton, LyricTheme::ButtonStyle::primary, "sparkle");
+        cutButton.setTooltip("Cuts the selected video clip's subject out: a copy of the clip on a track above it, showing only the "
+                             "subject you paint on the preview");
+        cutButton.onClick = [this]
         {
             const auto primary = context.project.findClip(context.getPrimaryClip());
             if (primary.isValid()) owner.startMasking(primary[id].toString());
         };
         LyricTheme::setStyle(doneButton, LyricTheme::ButtonStyle::secondary);
-        doneButton.setTooltip("Stop outlining (the subject keeps its outline)");
+        doneButton.setTooltip("Stop painting (the cut-out keeps its strokes and goes on tracking)");
         doneButton.onClick = [this] { owner.maskEditor.edit({}); };
         LyricTheme::setStyle(goButton, LyricTheme::ButtonStyle::secondary, "play");
         goButton.onClick = [this] { owner.maskEditor.goToClip(); };
-        for (auto* button : { &previousButton, &addKeyButton, &deleteKeyButton, &nextButton })
+        for (auto* button : { &previousButton, &clearKeyButton, &nextButton })
             LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::secondary);
-        previousButton.setTooltip("The playhead to the key before");
-        nextButton.setTooltip("The playhead to the key after");
-        addKeyButton.setTooltip("A key here, holding the outline as it is now (moving the outline here does the same)");
-        deleteKeyButton.setTooltip("Removes the key at the playhead: the outline moves between the keys either side");
+        previousButton.setTooltip("The playhead to the frame painted before");
+        nextButton.setTooltip("The playhead to the frame painted after");
+        clearKeyButton.setTooltip("Takes away this frame's strokes (its cut comes from the frames either side again)");
         previousButton.onClick = [this] { owner.maskEditor.goToKey(-1); };
         nextButton.onClick = [this] { owner.maskEditor.goToKey(1); };
-        addKeyButton.onClick = [this] { owner.maskEditor.addKeyHere(); };
-        deleteKeyButton.onClick = [this] { owner.maskEditor.deleteKeyHere(); };
-        LyricTheme::setStyle(closeButton, LyricTheme::ButtonStyle::primary);
-        closeButton.onClick = [this] { owner.maskEditor.finishDrawing(); };
-        LyricTheme::setStyle(cancelButton, LyricTheme::ButtonStyle::quiet);
-        cancelButton.onClick = [this] { owner.maskEditor.cancelDrawing(); };
+        clearKeyButton.onClick = [this] { owner.maskEditor.clearKeyHere(); };
+
+        styleSlider(brushSlider);
+        brushSlider.setRange(MaskEditor::smallestBrush, MaskEditor::largestBrush, 1.0);
+        brushSlider.setSkewFactorFromMidPoint(16.0);
+        brushSlider.setDoubleClickReturnValue(true, 14.0);
+        brushSlider.textFromValueFunction = [](double value) { return juce::String(juce::roundToInt(value)) + " px"; };
+        brushSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+        brushSlider.setTooltip("The brush's size on the preview (also Command-drag sideways on it, or [ and ])");
+        brushSlider.onValueChange = [this] { owner.maskEditor.setBrushSize((float)brushSlider.getValue()); };
 
         for (auto* slider : { &featherSlider, &expandSlider })
         {
             styleSlider(*slider);
-            slider->onDragStart = [this] { context.project.beginGesture("Subject edge"); dragging = true; };
+            slider->onDragStart = [this] { context.project.beginGesture("Cut-out edge"); dragging = true; };
             slider->onDragEnd = [this] { dragging = false; context.project.endGesture(); };
         }
-        featherSlider.setRange(0.0, 0.1, 0.0005);
-        featherSlider.setSkewFactorFromMidPoint(0.015);
-        featherSlider.setDoubleClickReturnValue(true, 0.006);
+        featherSlider.setRange(0.0, 0.05, 0.0005);
+        featherSlider.setSkewFactorFromMidPoint(0.008);
+        featherSlider.setDoubleClickReturnValue(true, 0.0015);
         featherSlider.textFromValueFunction = [](double value) { return juce::String(value * 100.0, 1) + "%"; };
         featherSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
-        featherSlider.setTooltip("How soft the outline's edge is (a share of the frame's height)");
-        featherSlider.onValueChange = [this] { setMask([this](::Mask& mask) { mask.feather = (float)featherSlider.getValue(); }, "Subject feather"); };
-        expandSlider.setRange(-0.1, 0.1, 0.0005);
+        featherSlider.setTooltip("How soft the subject's edge is (a share of the frame's height)");
+        featherSlider.onValueChange = [this] { setMask([this](::Mask& mask) { mask.feather = (float)featherSlider.getValue(); }, "Cut-out feather"); };
+        expandSlider.setRange(-0.05, 0.05, 0.0005);
         expandSlider.setDoubleClickReturnValue(true, 0.0);
-        expandSlider.textFromValueFunction = [](double value) { return juce::String(value * 100.0, 1) + "%"; };
+        expandSlider.textFromValueFunction = [](double value) { return juce::String(std::abs(value) < 5.0e-4 ? 0.0 : value * 100.0, 1) + "%"; };
         expandSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
-        expandSlider.setTooltip("Grows the outline (or shrinks it, below 0) all round");
-        expandSlider.onValueChange = [this] { setMask([this](::Mask& mask) { mask.expand = (float)expandSlider.getValue(); }, "Subject expand"); };
+        expandSlider.setTooltip("Grows the subject's edge (or shrinks it, below 0) all round");
+        expandSlider.onValueChange = [this] { setMask([this](::Mask& mask) { mask.expand = (float)expandSlider.getValue(); }, "Cut-out expand"); };
         featherSlider.updateText();
         expandSlider.updateText();
-        for (auto* button : { &invertButton, &smoothButton, &aloneButton })
+        brushSlider.updateText();
+        for (auto* button : { &invertButton, &aloneButton })
             LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::toggle);
-        invertButton.setTooltip("Keep what is outside the outline instead");
-        smoothButton.setTooltip("Curves through the points (off: straight lines between them)");
-        aloneButton.setTooltip("The preview shows the subject alone, as it is cut out (over a checkerboard)");
-        invertButton.onClick = [this] { setMask([](::Mask& mask) { mask.invert = !mask.invert; }, "Invert the subject"); };
-        smoothButton.onClick = [this] { setMask([](::Mask& mask) { mask.smooth = !mask.smooth; }, "Smooth the outline"); };
+        invertButton.setTooltip("Keep everything but the subject instead");
+        aloneButton.setTooltip("The preview shows the cut-out as it is (over a checkerboard) instead of the frame you paint on");
+        invertButton.onClick = [this] { setMask([](::Mask& mask) { mask.invert = !mask.invert; }, "Invert the cut-out"); };
         aloneButton.setClickingTogglesState(true);
         LyricTheme::setStyle(clearButton, LyricTheme::ButtonStyle::quiet);
         LyricTheme::setStyle(removeButton, LyricTheme::ButtonStyle::quiet, "close");
-        clearButton.onClick = [this] { owner.maskEditor.clearOutline(); };
-        removeButton.onClick = [this] { removeSubject(); };
+        clearButton.setTooltip("Takes away every stroke (on every frame)");
+        clearButton.onClick = [this] { owner.maskEditor.clearAll(); };
+        removeButton.onClick = [this] { removeCutout(); };
         for (auto* component : std::initializer_list<juce::Component*> {
-                 &liftButton, &doneButton, &goButton, &previousButton, &addKeyButton, &deleteKeyButton, &nextButton, &closeButton,
-                 &cancelButton, &featherSlider, &expandSlider, &invertButton, &smoothButton, &aloneButton, &clearButton, &removeButton })
+                 &cutButton, &doneButton, &goButton, &previousButton, &clearKeyButton, &nextButton, &brushSlider,
+                 &featherSlider, &expandSlider, &invertButton, &aloneButton, &clearButton, &removeButton })
             content.addChildComponent(component);
         refresh();
     }
 
     bool showsAlone() const { return aloneButton.getToggleState(); }
 
-    // The outline editor's state changed: shown again when it differs in what the page shows.
+    // The brush's state changed: shown again when it differs in what the page shows.
     void stateChanged()
     {
         const auto state = owner.maskEditor.getState();
-        const int seen = (state.editing ? 1 : 0) | (state.onClip ? 2 : 0) | (state.hasOutline ? 4 : 0) | (state.drawing ? 8 : 0)
-                       | (state.keyHere ? 16 : 0);
-        const int tenths = state.keyHere ? juce::roundToInt(state.sourceTime * 10.0) : -1;
-        if (seen == lastSeen && state.keys == lastKeys && tenths == lastTenths) return;
+        const int seen = (state.editing ? 1 : 0) | (state.onClip ? 2 : 0) | (state.painted ? 4 : 0) | (state.keyHere ? 8 : 0)
+                       | (state.tracking ? 16 : 0) | (state.baseHere ? 32 : 0) | (state.oldOutline ? 64 : 0);
+        const int percent = juce::roundToInt(state.progress * 100.0f);
+        if (seen == lastSeen && state.keys == lastKeys && percent == lastPercent
+            && juce::roundToInt(owner.maskEditor.getBrushSize()) == juce::roundToInt(brushSlider.getValue()))
+            return;
         lastSeen = seen;
         lastKeys = state.keys;
-        lastTenths = tenths;
+        lastPercent = percent;
         refresh();
     }
 
@@ -321,34 +328,36 @@ public:
         const bool editing = state.editing;
         const auto primary = context.project.findClip(context.getPrimaryClip());
         const bool videoSelected = primary.isValid() && TimingProject::kindOf(primary.getParent()) == LayerKind::video;
-        liftButton.setVisible(!editing);
-        liftButton.setEnabled(videoSelected);
-        liftButton.setButtonText(videoSelected && context.project.subjectClipFor(primary[id].toString(), false).isNotEmpty()
-                                     ? "Outline its subject again" : "Lift the selected clip's subject");
+        cutButton.setVisible(!editing);
+        cutButton.setEnabled(videoSelected);
+        cutButton.setButtonText(videoSelected && TimingProject::isCutout(primary) ? "Paint the selected cut-out"
+                                                                                  : "Cut out the selected clip's subject");
         for (auto* component : std::initializer_list<juce::Component*> {
-                 &doneButton, &featherSlider, &expandSlider, &invertButton, &smoothButton, &aloneButton, &clearButton, &removeButton })
+                 &doneButton, &brushSlider, &featherSlider, &expandSlider, &invertButton, &aloneButton, &clearButton, &removeButton })
             component->setVisible(editing);
         goButton.setVisible(editing && !state.onClip);
-        for (auto* button : { &previousButton, &addKeyButton, &deleteKeyButton, &nextButton })
-            button->setVisible(editing && state.hasOutline && !state.drawing);
-        addKeyButton.setEnabled(state.onClip && !state.keyHere);
-        deleteKeyButton.setEnabled(state.keyHere && state.keys > 1);
-        closeButton.setVisible(editing && state.drawing);
-        cancelButton.setVisible(editing && state.drawing);
-        if (editing && !dragging)
+        for (auto* button : { &previousButton, &clearKeyButton, &nextButton })
+            button->setVisible(editing && state.painted);
+        clearKeyButton.setEnabled(state.keyHere);
+        clearButton.setEnabled(state.keys > 0);
+        if (editing)
         {
-            const auto mask = TimingProject::clipMask(context.project.findClip(owner.maskEditor.getSubject()));
-            featherSlider.setValue(mask.feather, juce::dontSendNotification);
-            expandSlider.setValue(mask.expand, juce::dontSendNotification);
-            invertButton.setToggleState(mask.invert, juce::dontSendNotification);
-            smoothButton.setToggleState(mask.smooth, juce::dontSendNotification);
+            brushSlider.setValue(owner.maskEditor.getBrushSize(), juce::dontSendNotification);
+            if (!dragging)
+            {
+                const auto mask = TimingProject::clipMask(context.project.findClip(owner.maskEditor.getSubject()));
+                featherSlider.setValue(mask.feather, juce::dontSendNotification);
+                expandSlider.setValue(mask.expand, juce::dontSendNotification);
+                invertButton.setToggleState(mask.invert, juce::dontSendNotification);
+            }
         }
-        // The subjects there are, to pick one up again.
-        subjects.clear();
+        // The cut-outs there are, to paint one again.
+        cutouts.clear();
         for (const auto& layer : context.project.getLayers())
-            if (TimingProject::kindOf(layer) == LayerKind::subject)
-                for (const auto& clip : layer) subjects.add(clip[id].toString());
-        rebuildSubjectButtons(editing);
+            if (TimingProject::kindOf(layer) == LayerKind::video)
+                for (const auto& clip : layer)
+                    if (TimingProject::isCutout(clip)) cutouts.add(clip[id].toString());
+        rebuildCutoutButtons(editing);
         layOut();
         content.repaint();
     }
@@ -364,17 +373,16 @@ private:
     TimingContext& context;
     juce::Viewport viewport;
     PaintedContent content;
-    juce::TextButton liftButton { "Lift the selected clip's subject" }, doneButton { "Done" }, goButton { "Go to the clip" };
-    juce::TextButton previousButton { "< Key" }, addKeyButton { "Add key" }, deleteKeyButton { "Delete key" }, nextButton { "Key >" };
-    juce::TextButton closeButton { "Close the outline" }, cancelButton { "Cancel" };
-    NonScrollSlider featherSlider, expandSlider;
-    juce::TextButton invertButton { "Invert" }, smoothButton { "Smooth" }, aloneButton { "Show the subject alone" };
-    juce::TextButton clearButton { "Clear the outline" }, removeButton { "Delete the subject" };
-    juce::StringArray subjects;
-    std::vector<std::unique_ptr<juce::TextButton>> subjectButtons;
+    juce::TextButton cutButton { "Cut out the selected clip's subject" }, doneButton { "Done" }, goButton { "Go to the clip" };
+    juce::TextButton previousButton { "< Painted" }, clearKeyButton { "Clear this frame" }, nextButton { "Painted >" };
+    NonScrollSlider brushSlider, featherSlider, expandSlider;
+    juce::TextButton invertButton { "Invert" }, aloneButton { "Show the cut-out alone" };
+    juce::TextButton clearButton { "Clear all strokes" }, removeButton { "Delete the cut-out" };
+    juce::StringArray cutouts;
+    std::vector<std::unique_ptr<juce::TextButton>> cutoutButtons;
     bool dragging = false;
-    int subjectsTop = 0, keysTop = 0, edgeTop = 0;
-    int lastSeen = -1, lastKeys = -1, lastTenths = -2;
+    int cutoutsTop = 0, brushTop = 0, framesTop = 0, edgeTop = 0;
+    int lastSeen = -1, lastKeys = -1, lastPercent = -1;
 
     void setMask(const std::function<void(::Mask&)>& change, const juce::String& step)
     {
@@ -385,40 +393,42 @@ private:
         context.project.setClipMask(subject, mask);
     }
 
-    void removeSubject()
+    void removeCutout()
     {
         const auto subject = owner.maskEditor.getSubject();
         const auto clip = context.project.findClip(subject);
         if (!clip.isValid()) return;
         const auto layerId = clip.getParent()[id].toString();
         owner.maskEditor.edit({});
-        context.project.beginTransaction("Delete a subject");
+        context.project.beginTransaction("Delete a cut-out");
         context.project.removeClip(subject);
-        // Its layer goes too when nothing is left on it.
-        if (const auto layer = context.project.findLayer(layerId); layer.isValid() && layer.getNumChildren() == 0)
+        // Its track goes too when it was made for cut-outs and nothing is left on it.
+        if (const auto layer = context.project.findLayer(layerId);
+            layer.isValid() && layer.getNumChildren() == 0 && layer[cutoutOf].toString().isNotEmpty())
             context.project.removeLayer(layerId);
         context.pruneSelection();
-        context.notice("Deleted the subject (Undo brings it back)");
+        context.notice("Deleted the cut-out (Undo brings it back)");
     }
 
-    void rebuildSubjectButtons(bool editing)
+    void rebuildCutoutButtons(bool editing)
     {
-        for (auto& button : subjectButtons) content.removeChildComponent(button.get());
-        subjectButtons.clear();
+        for (auto& button : cutoutButtons) content.removeChildComponent(button.get());
+        cutoutButtons.clear();
         if (editing) return;
-        for (const auto& subjectId : subjects)
+        for (const auto& clipId : cutouts)
         {
-            auto button = std::make_unique<juce::TextButton>(context.clipName(context.project.findClip(subjectId)));
+            const auto clip = context.project.findClip(clipId);
+            auto button = std::make_unique<juce::TextButton>(context.clipName(clip) + "  (" + clip.getParent()[name].toString() + ")");
             LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::secondary);
-            button->setTooltip("Outline this subject again");
-            button->onClick = [this, subjectId]
+            button->setTooltip("Paint this cut-out");
+            button->onClick = [this, clipId]
             {
-                context.selectClips({ subjectId });
-                owner.maskEditor.edit(subjectId);
-                owner.maskEditor.goToClip();
+                context.selectClips({ clipId });
+                owner.maskEditor.edit(clipId);
+                if (const auto state = owner.maskEditor.getState(); state.editing && !state.onClip) owner.maskEditor.goToClip();
             };
             content.addAndMakeVisible(*button);
-            subjectButtons.push_back(std::move(button));
+            cutoutButtons.push_back(std::move(button));
         }
     }
 
@@ -427,58 +437,53 @@ private:
         const int width = juce::jmax(120, viewport.getMaximumVisibleWidth());
         const int inner = width - pad * 2;
         const auto state = owner.maskEditor.getState();
-        int y = 82;
+        int y = 98;
         if (!state.editing)
         {
-            liftButton.setBounds(pad, y, inner, 34);
+            cutButton.setBounds(pad, y, inner, 34);
             y += 50;
-            subjectsTop = y;
+            cutoutsTop = y;
             y += sectionHeight + 4;
-            for (auto& button : subjectButtons)
+            for (auto& button : cutoutButtons)
             {
                 button->setBounds(pad, y, inner, 30);
                 y += 34;
             }
-            if (subjectButtons.empty()) y += 24;
+            if (cutoutButtons.empty()) y += 24;
             content.setSize(width, y + 12);
             return;
         }
-        // Outlining.
-        y = 70;
+        y = 76;
         doneButton.setBounds(width - pad - 70, 14, 70, 28);
         if (goButton.isVisible())
         {
             goButton.setBounds(pad, y, juce::jmin(inner, 160), 30);
             y += 40;
         }
-        if (closeButton.isVisible())
-        {
-            closeButton.setBounds(pad, y, inner * 3 / 5, 30);
-            cancelButton.setBounds(pad + inner * 3 / 5 + 6, y, inner - inner * 3 / 5 - 6, 30);
-            y += 40;
-        }
-        keysTop = y;
+        const int controlX = pad + labelWidth, controlWidth = width - pad - controlX;
+        brushTop = y;
+        y += sectionHeight;
+        brushSlider.setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
+        y += rowHeight;
+        framesTop = y;
         if (previousButton.isVisible())
         {
             y += sectionHeight;
-            auto keys = juce::Rectangle<int>(pad, y + 2, inner, 30);
-            const int each = keys.getWidth() / 4;
-            for (auto* button : { &previousButton, &addKeyButton, &deleteKeyButton, &nextButton })
-                button->setBounds(keys.removeFromLeft(each).reduced(2, 0));
+            auto row = juce::Rectangle<int>(pad, y + 2, inner, 30);
+            const int each = row.getWidth() / 3;
+            for (auto* button : { &previousButton, &clearKeyButton, &nextButton })
+                button->setBounds(row.removeFromLeft(each).reduced(2, 0));
             y += 40;
         }
         edgeTop = y;
         y += sectionHeight;
-        const int controlX = pad + labelWidth, controlWidth = width - pad - controlX;
         featherSlider.setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
         y += rowHeight;
         expandSlider.setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
         y += rowHeight;
         auto toggles = juce::Rectangle<int>(pad, y + 4, inner, rowHeight - 8);
-        invertButton.setBounds(toggles.removeFromLeft(inner / 2).reduced(2, 0));
-        smoothButton.setBounds(toggles.reduced(2, 0));
-        y += rowHeight;
-        aloneButton.setBounds(pad + 2, y + 4, inner - 4, rowHeight - 8);
+        invertButton.setBounds(toggles.removeFromLeft(inner / 3).reduced(2, 0));
+        aloneButton.setBounds(toggles.reduced(2, 0));
         y += rowHeight + 10;
         clearButton.setBounds(pad, y, inner / 2 - 3, 30);
         removeButton.setBounds(pad + inner / 2 + 3, y, inner - inner / 2 - 3, 30);
@@ -494,18 +499,19 @@ private:
         {
             g.setColour(LyricTheme::text);
             g.setFont(LyricTheme::Type::panelTitle());
-            g.drawText("Cut a subject out", pad, 12, width, 18, juce::Justification::centredLeft);
+            g.drawText("Cut a subject out (Roto Brush)", pad, 12, width, 18, juce::Justification::centredLeft);
             g.setColour(LyricTheme::muted);
             g.setFont(LyricTheme::Type::caption());
-            g.drawFittedText("Select a video clip, then lift its subject: it goes onto a layer above, cut out along an outline you "
-                             "draw on the preview and follow through the clip. Give it effects and transitions of its own.",
-                             pad, 32, width, 46, juce::Justification::topLeft, 3);
-            drawSection(g, { pad, subjectsTop, width, sectionHeight }, "SUBJECTS");
-            if (subjects.isEmpty())
+            g.drawFittedText("Select a video clip and cut its subject out: a copy of the clip goes on a track above it, showing only "
+                             "the subject. Paint roughly inside the subject on the preview; it is tracked through every frame. "
+                             "The cut-out is a clip like any other: move it, give it effects and transitions.",
+                             pad, 32, width, 62, juce::Justification::topLeft, 4);
+            drawSection(g, { pad, cutoutsTop, width, sectionHeight }, "CUT-OUTS");
+            if (cutouts.isEmpty())
             {
                 g.setColour(LyricTheme::subtle);
                 g.setFont(LyricTheme::Type::caption());
-                g.drawText("None yet", pad, subjectsTop + sectionHeight + 2, width, 20, juce::Justification::centredLeft);
+                g.drawText("None yet", pad, cutoutsTop + sectionHeight + 2, width, 20, juce::Justification::centredLeft);
             }
             return;
         }
@@ -516,14 +522,24 @@ private:
         g.setColour(LyricTheme::muted);
         g.setFont(LyricTheme::Type::caption());
         juce::String line;
-        if (!state.onClip) line = "The clip plays " + TimingUI::clock(state.clipStart) + " - " + TimingUI::clock(state.clipEnd) + ": go to it to draw";
-        else if (state.drawing) line = "Click around the subject; click the first point (or press Return) to close";
-        else if (!state.hasOutline) line = "Click around the subject on the preview, point by point";
-        else line = juce::String(state.keys) + (state.keys == 1 ? " key" : " keys") + "  /  "
-                  + (state.keyHere ? "a key here (" + TimingUI::clock(state.sourceTime) + " into the file)"
-                                   : juce::String("between keys: a change here keys it"));
-        g.drawFittedText(line, pad, 34, width, 30, juce::Justification::topLeft, 2);
-        if (previousButton.isVisible()) drawSection(g, { pad, keysTop, width, sectionHeight }, "KEYS");
+        if (!state.onClip) line = "The clip plays " + TimingUI::clock(state.clipStart) + " - " + TimingUI::clock(state.clipEnd) + ": go to it to paint";
+        else if (!state.painted) line = "Paint roughly inside the subject on the preview. Option (Alt): paint over what is not it";
+        else if (state.tracking) line = "Tracking through the clip: " + juce::String(juce::roundToInt(state.progress * 100.0f)) + "%";
+        else line = "Tracked through the clip. Paint on any frame to correct it from there on";
+        g.drawFittedText(line, pad, 34, width - 80, 36, juce::Justification::topLeft, 2);
+        if (state.painted && state.tracking)
+        {
+            const auto bar = juce::Rectangle<float>((float)pad, 66.0f, (float)width, 3.0f);
+            g.setColour(LyricTheme::borderSoft);
+            g.fillRoundedRectangle(bar, 1.5f);
+            g.setColour(LyricTheme::accent);
+            g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * state.progress), 1.5f);
+        }
+        drawSection(g, { pad, brushTop, width, sectionHeight }, "BRUSH");
+        drawRowLabel(g, { pad, brushTop + sectionHeight, width, rowHeight }, "Size");
+        if (previousButton.isVisible())
+            drawSection(g, { pad, framesTop, width, sectionHeight },
+                        juce::String(state.keys) + (state.keys == 1 ? " FRAME PAINTED" : " FRAMES PAINTED"));
         drawSection(g, { pad, edgeTop, width, sectionHeight }, "EDGE");
         drawRowLabel(g, { pad, edgeTop + sectionHeight, width, rowHeight }, "Feather");
         drawRowLabel(g, { pad, edgeTop + sectionHeight + rowHeight, width, rowHeight }, "Expand");
@@ -579,38 +595,48 @@ void ProjectWindow::startMasking(const juce::String& clipId)
 {
     const auto clip = context.project.findClip(clipId);
     if (!clip.isValid()) return;
-    const auto kind = TimingProject::kindOf(clip.getParent());
-    juce::String subject;
-    if (kind == LayerKind::subject) subject = clipId;
-    else if (kind == LayerKind::video)
-    {
-        const bool existed = context.project.subjectClipFor(clipId, false).isNotEmpty();
-        if (!existed) context.project.beginTransaction("Lift a subject");
-        subject = context.project.subjectClipFor(clipId, true);
-        if (!existed) context.notice("Lifted onto " + context.project.findClip(subject).getParent()[name].toString()
-                                     + ": now outline the subject on the preview");
-    }
-    else
+    if (TimingProject::kindOf(clip.getParent()) != LayerKind::video)
     {
         context.notice("Masking works on video clips: select one");
         return;
     }
-    showTab(maskingTab);
-    maskEditor.edit(subject);
-    context.selectClips({ subject });
-    const double start = context.sourceOf(context.project.findClip(subject))[TimingIds::start];
-    if (!std::isfinite(start) || start < 0.0)
-        context.notice("Time the clip first (Start timing in its media script): its subject shows where the clip plays");
-    else
+    juce::String cutout = clipId;
+    if (!TimingProject::isCutout(clip))
     {
-        const auto state = maskEditor.getState();
-        if (state.editing && !state.onClip) maskEditor.goToClip();
+        // As long as the clip shows now.
+        double shownEnd = -1.0;
+        const auto snapshot = context.processor.getSnapshot();
+        for (const auto& layer : snapshot->layers)
+            if (const int index = layer.clipIndex(clipId); index >= 0) shownEnd = layer.clips[(size_t)index].end;
+        context.project.beginTransaction("Cut out a subject");
+        cutout = context.project.cutOutClip(clipId, shownEnd);
+        if (cutout.isEmpty()) return;
+        context.notice("A cut-out of it on " + context.project.findClip(cutout).getParent()[name].toString()
+                       + ": paint roughly inside the subject on the preview");
     }
+    showTab(maskingTab);
+    maskEditor.edit(cutout);
+    context.selectClips({ cutout });
+    const double start = context.project.findClip(cutout)[TimingIds::start];
+    if (!std::isfinite(start) || start < 0.0)
+        context.notice("Time the clip first (Start timing in its media script): its cut-out shows where it plays");
+    else if (const auto state = maskEditor.getState(); state.editing && !state.onClip)
+        maskEditor.goToClip();
 }
 
 bool ProjectWindow::isMasking() const
 {
     return getTab() == maskingTab && isVisible() && maskEditor.getState().editing;
+}
+
+juce::String ProjectWindow::getUnmaskedClip() const
+{
+    return isMasking() && !masking->showsAlone() ? maskEditor.getSubject() : juce::String();
+}
+
+void ProjectWindow::trackingChanged()
+{
+    maskEditor.trackingChanged();
 }
 
 juce::String ProjectWindow::getSoloLayer() const

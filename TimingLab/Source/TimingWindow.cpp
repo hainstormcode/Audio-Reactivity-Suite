@@ -157,24 +157,19 @@ juce::String TimingContext::clipName(const juce::ValueTree& clip) const
             const auto words = clip[text].toString().trim();
             return words.isNotEmpty() ? words : juce::String("(empty line)");
         }
-        case LayerKind::subject:
-        {
-            const auto from = sourceOf(clip);
-            return "Subject of " + (from.isValid() && from != clip ? clipName(from) : juce::String("a missing clip"));
-        }
         case LayerKind::video:
         default:
         {
             const auto item = mediaOf(clip);
-            return item.isValid() ? item[name].toString() : juce::String("(missing media)");
+            const auto media = item.isValid() ? item[name].toString() : juce::String("(missing media)");
+            return TimingProject::isCutout(clip) ? "Cut-out of " + media : media;
         }
     }
 }
 
 juce::ValueTree TimingContext::sourceOf(const juce::ValueTree& clip) const
 {
-    if (!clip.isValid() || TimingProject::kindOf(clip.getParent()) != LayerKind::subject) return clip;
-    return project.findClip(clip[source].toString());
+    return clip;
 }
 
 juce::ValueTree TimingContext::mediaOf(const juce::ValueTree& clip) const

@@ -228,20 +228,58 @@ void checkProjectModel()
     require(project.getSnapshot(20.0)->transitions.size() == 2, "clips that no longer meet leave their transition unused");
     project.setClipTiming(a, 0.0);
 
-    // Masking: a subject clip, on a layer of its own right above the clip's.
-    const auto subject = project.subjectClipFor(a, true);
-    require(subject.isNotEmpty() && project.subjectClipFor(a, true) == subject, "a clip has one subject");
+    // Masking: a cut-out, a video clip of its own on a video track right above the clip's.
+    const auto subject = project.cutOutClip(a, 2.0);
     const auto subjectLayer = project.findClip(subject).getParent();
-    require(TimingProject::kindOf(subjectLayer) == LayerKind::subject && project.getLayers().indexOf(subjectLayer) == 1
-                && subjectLayer[TimingIds::source].toString() == videoLayer,
-            "the subject layer is right above the clip's layer");
+    require(subject.isNotEmpty() && TimingProject::isCutout(project.findClip(subject)) && !TimingProject::isCutout(project.findClip(a)),
+            "a cut-out is made of a clip");
+    require(TimingProject::kindOf(subjectLayer) == LayerKind::video && project.getLayers().indexOf(subjectLayer) == 1
+                && subjectLayer[TimingIds::cutoutOf].toString() == videoLayer,
+            "on a video track right above the clip's");
+    {
+        // Another of the same clip at the same moment: a track of its own (the first is taken then).
+        const auto second = project.cutOutClip(a, 2.0);
+        require(project.findClip(second).getParent() != subjectLayer, "a second cut-out at the same moment goes onto a track of its own");
+        project.removeLayer(project.findClip(second).getParent()[TimingIds::id].toString());
+    }
+    // Strokes: kept by frame, the first painted the base.
+    {
+        Roto::Stroke in, out;
+        in.points = { { 0.4f, 0.4f }, { 0.6f, 0.5f } };
+        in.radius = 0.05f;
+        out = in;
+        out.keep = false;
+        project.addRotoStroke(subject, 0.52, in);
+        project.addRotoStroke(subject, 0.52, in);
+        project.addRotoStroke(subject, 1.02, out);
+        auto brush = TimingProject::clipBrush(project.findClip(subject));
+        require(brush.keys.size() == 2 && brush.keys[0].strokes.size() == 2 && near(brush.baseTime, 0.52) && brush.keys[0].strokes[0] == in
+                    && !brush.keys[1].strokes[0].keep,
+                "strokes are kept by the frame they were painted on, the first the base");
+        const auto plan = Roto::makePlan(beach, info, brush, 0.0, 3.0);
+        require(plan != nullptr && plan->base == 0 && plan->spans.size() == 3 && plan->spans[0].fromBase && plan->spans[0].direction == 1
+                    && plan->spans[1].key == 1 && plan->spans[2].direction == -1,
+                "its tracking runs on from the base, through the next key, and back from the base");
+        // A stroke later on changes only what is after it.
+        auto more = brush;
+        more.keys[1].strokes.push_back(in);
+        const auto changed = Roto::makePlan(beach, info, more, 0.0, 3.0);
+        require(changed->spans[0].hash == plan->spans[0].hash && changed->spans[2].hash == plan->spans[2].hash
+                    && changed->spans[1].hash != plan->spans[1].hash,
+                "a correction re-tracks only the frames on from it");
+        project.clearRotoKey(subject, 0.52);
+        brush = TimingProject::clipBrush(project.findClip(subject));
+        require(brush.keys.size() == 1 && brush.baseTime < 0.0 && brush.empty(), "clearing the base's strokes leaves no base to track from");
+        project.clearRoto(subject);
+        require(TimingProject::clipBrush(project.findClip(subject)).keys.empty(), "and they all clear");
+    }
     Mask mask;
     mask.setKey(0.0, { { 0.2f, 0.2f }, { 0.8f, 0.2f }, { 0.5f, 0.9f } });
     mask.setKey(2.0, { { 0.3f, 0.2f }, { 0.9f, 0.2f }, { 0.6f, 0.9f } });
     mask.feather = 0.02f;
     mask.invert = true;
     project.setClipMask(subject, mask);
-    require(TimingProject::clipMask(project.findClip(subject)) == mask, "a mask is kept with its subject clip");
+    require(TimingProject::clipMask(project.findClip(subject)) == mask, "a cut-out keeps its edge and outline");
     const auto halfway = mask.outlineAt(1.0);
     require(halfway.size() == 3 && near(halfway[0].x, 0.25, 1.0e-5) && near(halfway[2].x, 0.55, 1.0e-5)
                 && mask.outlineAt(-1.0) == mask.keys[0].points && mask.outlineAt(5.0) == mask.keys[1].points,
@@ -252,10 +290,10 @@ void checkProjectModel()
     require(uneven.outlineAt(0.5).size() == 4, "outlines with different numbers of points still move between keys");
     snapshot = project.getSnapshot(20.0);
     const auto& subjects = snapshot->layers[1];
-    require(subjects.kind == LayerKind::subject && subjects.clips.size() == 1 && near(subjects.clips[0].start, 0.0)
+    require(subjects.kind == LayerKind::video && subjects.clips.size() == 1 && near(subjects.clips[0].start, 0.0)
                 && near(subjects.clips[0].end, 2.0) && subjects.clips[0].media == snapshot->layers[0].clips[0].media
-                && subjects.clips[0].mask == mask && near(subjects.clips[0].look.glow, 0.0),
-            "a subject clip has its source clip's timing and media, and its own look and mask");
+                && subjects.clips[0].cutout && subjects.clips[0].mask == mask && !snapshot->layers[0].clips[0].cutout,
+            "a cut-out has its clip's timing and media, and an edge of its own");
 
     // Subdivide: a clip becomes its pieces, in its place, playing where it played.
     const auto pieces = project.subdivideClip(c, { 1.5, 2.5, 9.0, 0.2 });
@@ -267,15 +305,15 @@ void checkProjectModel()
             "the pieces play where the clip played");
     require(project.findTransition(outOfC)[TimingIds::from].toString() == pieces.back(), "a transition out of a clip now leaves its last piece");
 
-    // Removing: a clip takes its transitions and subjects; a layer its subject layer.
+    // Removing: a clip takes its transitions (a cut-out of it is a clip of its own and stays).
     project.removeClip(b);
     require(!project.findTransition(ab).isValid(), "a removed clip takes its transitions");
     project.removeClip(a);
-    require(!project.findClip(subject).isValid() && !project.findTransition(intoA).isValid(), "a removed clip takes its subject");
-    project.subjectClipFor(c, true);
+    require(project.findClip(subject).isValid() && !project.findTransition(intoA).isValid(), "a cut-out stays when its clip goes");
+    project.removeLayer(subjectLayer[TimingIds::id].toString());
     project.removeLayer(videoLayer);
     require(project.getLayers().getNumChildren() == 1 && TimingProject::kindOf(project.getLayers().getChild(0)) == LayerKind::text,
-            "a removed layer takes its subject layer");
+            "a removed layer takes its clips");
     juce::ignoreUnused(untimed);
 
     // Layers: unique names, order, visibility.
@@ -327,7 +365,7 @@ void checkProjectModel()
         const auto clip = original.addVideoClip(layer, item, 0.5, 3.0);
         original.setClipTiming(clip, 1.0, 2.5);
         original.setClipControl(clip, controlNamed("scanlines"), 0.3f);
-        const auto subjectClip = original.subjectClipFor(clip, true);
+        const auto subjectClip = original.cutOutClip(clip, 2.5);
         original.setClipMask(subjectClip, mask);
         original.addTransition(layer, {}, clip, TransitionKind::paper, 0.7);
         original.setDesignControl(controlNamed("grade_contrast"), 1.3f);
@@ -340,7 +378,7 @@ void checkProjectModel()
         require(after->layers.size() == before->layers.size() && after->layers[0].clips.size() == 1
                     && near(after->layers[0].clips[0].start, 1.0) && near(after->layers[0].clips[0].end, 2.5)
                     && near(after->layers[0].clips[0].in, 0.5) && near(after->layers[0].clips[0].look.scanlines, 0.3)
-                    && after->layers[1].clips.size() == 1 && after->layers[1].clips[0].mask == mask
+                    && after->layers[1].clips.size() == 1 && after->layers[1].clips[0].mask == mask && after->layers[1].clips[0].cutout
                     && after->transitions.size() == 1 && after->transitions[0].kind == TransitionKind::paper
                     && near(after->design.effects.gradeContrast, 1.3) && after->drops.size() == 1
                     && (int)reopened.getSetting("frameFormat") == 2 && !reopened.getUndoManager().canUndo(),
@@ -356,6 +394,34 @@ void checkProjectModel()
         require(reopened.fromXml(*doubled).wasOk() && reopened.getLayers().getNumChildren() == layerCount
                     && reopened.getLayers().getChild(0)[TimingIds::id] != reopened.getLayers().getChild(layerCount - 1)[TimingIds::id],
                 "a project with doubled ids opens with them mended");
+    }
+    // A project from before cut-outs: its subject layer opens as a video
+    // track of cut-outs, each with its clip's media and timing.
+    {
+        TimingProject old;
+        const auto layer = old.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+        info.duration = 4.0;
+        const auto clip = old.addVideoClip(layer, old.addMedia(beach, info), 0.5, 3.0);
+        old.setClipTiming(clip, 1.0);
+        juce::ValueTree subjects(TimingIds::Layer);
+        subjects.setProperty(TimingIds::id, "subjects", nullptr);
+        subjects.setProperty(TimingIds::kind, "subject", nullptr);
+        subjects.setProperty(TimingIds::name, "Video 1 subject", nullptr);
+        subjects.setProperty(TimingIds::source, layer, nullptr);
+        juce::ValueTree subjectClip(TimingIds::Clip);
+        subjectClip.setProperty(TimingIds::id, "lifted", nullptr);
+        subjectClip.setProperty(TimingIds::source, clip, nullptr);
+        subjectClip.appendChild(juce::ValueTree(TimingIds::Mask), nullptr);
+        subjects.appendChild(subjectClip, nullptr);
+        old.getLayers().addChild(subjects, 1, nullptr);
+        TimingProject reopened;
+        require(reopened.fromXml(*old.toXml()).wasOk(), "a project with a subject layer opens");
+        const auto converted = reopened.findLayer("subjects");
+        const auto cutout = reopened.findClip("lifted");
+        require(TimingProject::kindOf(converted) == LayerKind::video && converted[TimingIds::cutoutOf].toString() == layer
+                    && TimingProject::isCutout(cutout) && cutout[TimingIds::media] == reopened.findClip(clip)[TimingIds::media]
+                    && near((double)cutout[TimingIds::start], 1.0) && (bool)cutout[TimingIds::endSet] && near((double)cutout[TimingIds::end], 3.5),
+                "its subject layer becomes a video track of cut-outs, each with its clip's media and timing");
     }
     std::cout << "Passed: projects save and open again as they were\n";
 }
@@ -810,9 +876,10 @@ void checkRendering(const juce::File& video)
         project.removeTransition(project.getTransitions().getChild(i)[TimingIds::id].toString());
     std::cout << "Passed: frames of clips, words over video, and every transition (exact at its ends)\n";
 
-    // A masked subject: only the left half, on its layer above; with the
-    // video layer hidden, the right half is the background.
-    const auto subject = project.subjectClipFor(first, true);
+    // A cut-out with an outline drawn point by point (a project from before
+    // Roto Brush): only the left half, on its track above; with the video
+    // layer hidden, the right half is the background.
+    const auto subject = project.cutOutClip(first, project.getSnapshot(0.0)->layers[0].clips[0].end);
     Mask left;
     left.setKey(0.0, { { -0.1f, -0.1f }, { 0.5f, -0.1f }, { 0.5f, 1.1f }, { -0.1f, 1.1f } });
     left.smooth = false;
@@ -822,7 +889,7 @@ void checkRendering(const juce::File& video)
     {
         const auto picture = frameAt(1.5);
         require(picture.getPixelAt(width / 4, height / 3).getBrightness() > 0.1f && brightnessAt(picture, width * 3 / 4, height / 3) < 0.01f,
-                "a subject shows only what its outline holds");
+                "a cut-out shows only what its outline holds");
         review(picture, "subject-left-half");
     }
     // Moving the outline between keys moves the subject.
@@ -833,11 +900,11 @@ void checkRendering(const juce::File& video)
         // way to the second key, so the outline spans 0.35 to 0.95 of the width.
         const auto picture = frameAt(1.75);
         require(brightnessAt(picture, width / 5, height / 3) < 0.01f && picture.getPixelAt(width * 4 / 5, height / 3).getBrightness() > 0.1f,
-                "the subject's outline moves between its keys");
+                "the outline moves between its keys");
     }
     project.setLayerVisible(videoLayer, true);
-    project.removeClip(subject);
-    std::cout << "Passed: a masked subject shows only what its outline holds, and follows its keys\n";
+    project.removeLayer(project.findClip(subject).getParent()[TimingIds::id].toString());
+    std::cout << "Passed: a cut-out drawn point by point shows only what its outline holds, and follows its keys\n";
 
     // Project Design over everything: zoom, vignette, letterbox, grade.
     {
@@ -1267,6 +1334,143 @@ void checkTempo()
 // Audio tracks: a video clip's sound ("Use its audio") on a track of its
 // own, extracted once, played with the timeline (past a song, or without
 // one), muted with its track, and into the export's blocks.
+// Roto Brush: strokes inside a subject on one frame, the subject cut and
+// tracked through the frames (against where it really is).
+void checkRoto()
+{
+    constexpr int w = 320, h = 180;
+    // A disc with a dark outline moving over a textured background, and a
+    // still block of another colour beside it.
+    const auto centreAt = [](double t) { return juce::Point<float>(80.0f + 4.0f * (float)t, 90.0f + 1.0f * (float)t); };
+    const auto picture = [&](int t)
+    {
+        Roto::Picture p;
+        p.width = w;
+        p.height = h;
+        p.rgb.resize((size_t)w * h * 3);
+        p.grey.resize((size_t)w * h);
+        juce::Random noise(7 + t);
+        const auto c = centreAt(t);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const float d = juce::Point<float>((float)x, (float)y).getDistanceFrom(c);
+                float r = 40.0f + (float)x * 0.2f + noise.nextFloat() * 20.0f, g = 70.0f + (float)y * 0.3f + noise.nextFloat() * 20.0f,
+                      b = 90.0f + 30.0f * std::sin((float)x * 0.2f) * std::cos((float)y * 0.15f);
+                if (x > 230 && x < 290 && y > 40 && y < 140) { r = 60.0f; g = 80.0f; b = 200.0f; }
+                if (d < 28.0f) { r = 210.0f + noise.nextFloat() * 15.0f; g = 70.0f; b = 50.0f + 20.0f * std::sin((float)x * 0.5f); }
+                else if (d < 30.0f) { r = g = b = 15.0f; }
+                const size_t i = (size_t)y * w + x;
+                p.rgb[i * 3] = r;
+                p.rgb[i * 3 + 1] = g;
+                p.rgb[i * 3 + 2] = b;
+                p.grey[i] = 0.299f * r + 0.587f * g + 0.114f * b;
+            }
+        return p;
+    };
+    const auto overlap = [&](const Roto::Matte& matte, juce::Point<float> c)
+    {
+        int both = 0, either = 0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const bool truth = juce::Point<float>((float)x, (float)y).getDistanceFrom(c) < 30.0f;
+                const bool cut = matte[(size_t)y * w + x] > 127;
+                both += truth && cut ? 1 : 0;
+                either += truth || cut ? 1 : 0;
+            }
+        return either > 0 ? (double)both / either : 0.0;
+    };
+    // Painted roughly: two strokes inside it, one going over its edge.
+    Roto::Stroke across, down;
+    across.points = { { (80.0f - 18.0f) / w, 90.0f / h }, { (80.0f + 34.0f) / w, 92.0f / h } };
+    across.radius = 6.0f / h;
+    down.points = { { 82.0f / w, 72.0f / h }, { 78.0f / w, 108.0f / h } };
+    down.radius = 6.0f / h;
+    auto current = picture(0);
+    auto matte = Roto::cutFromStrokes(current, { across, down });
+    const double first = overlap(matte, centreAt(0));
+    require(first > 0.9, "Roto Brush cuts the subject painted roughly inside it (" + juce::String(first, 3) + " of it)");
+    const auto reference = Roto::subjectColours(current, matte);
+    double worst = 1.0;
+    for (int t = 1; t <= 40; ++t)
+    {
+        auto next = picture(t);
+        matte = Roto::cutFromPrevious(current, matte, next, nullptr, &reference);
+        current = std::move(next);
+        worst = juce::jmin(worst, overlap(matte, centreAt(t)));
+    }
+    require(worst > 0.85, "and tracks it as it moves, frame after frame (at worst " + juce::String(worst, 3) + " of it)");
+    // Another shot: not followed into it.
+    {
+        auto other = picture(3);
+        for (size_t i = 0; i < other.grey.size(); ++i)
+        {
+            other.rgb[i * 3] = 20.0f + other.rgb[i * 3 + 2] * 0.2f;
+            other.rgb[i * 3 + 1] = 200.0f - other.rgb[i * 3 + 1] * 0.5f;
+            other.grey[i] = 0.299f * other.rgb[i * 3] + 0.587f * other.rgb[i * 3 + 1] + 0.114f * other.rgb[i * 3 + 2];
+        }
+        require(!Roto::isHardCut(picture(2), picture(3)) && Roto::isHardCut(picture(2), other), "a hard cut to another shot is told from motion");
+        const auto start = Roto::cutFromStrokes(picture(2), { across, down });
+        const auto after = Roto::cutFromPrevious(picture(2), start, other);
+        require(std::none_of(after.begin(), after.end(), [](juce::uint8 v) { return v > 0; }), "and tracking stops there");
+    }
+    // A stroke of what is not the subject takes that part away.
+    {
+        Roto::Stroke away;
+        away.keep = false;
+        away.points = { { 80.0f / w, 62.0f / h }, { 80.0f / w, 88.0f / h } };
+        away.radius = 4.0f / h;
+        const auto cut = Roto::cutFromStrokes(picture(0), { across, down, away });
+        require(cut[(size_t)70 * w + 80] == 0 && cut[(size_t)100 * w + 80] > 127, "a stroke of what is not it takes that part away");
+    }
+
+    // The tracker on a video file: from a base in the middle, both ways.
+    const auto ffmpeg = findFfmpeg();
+    if (ffmpeg == juce::File())
+    {
+        std::cout << "Passed: Roto Brush cuts and tracks a subject (skipped the video file: no ffmpeg)\n";
+        return;
+    }
+    const auto video = scratchFolder().getChildFile("disc.mp4");
+    const juce::String inside = "lt(hypot(X-(80+T*80)\\,Y-90)\\,30)";
+    const juce::String filter = "format=rgb24,geq=r='if(" + inside + "\\,215\\,40+X/6)':g='if(" + inside + "\\,70\\,70+Y/4)':b='if(" + inside
+                              + "\\,50\\,110)'";
+    require(runFfmpeg(ffmpeg, { "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=24:d=2", "-vf", filter, "-c:v", "libx264",
+                                "-pix_fmt", "yuv420p", video.getFullPathName() }),
+            "ffmpeg makes a video of a moving disc");
+    juce::String error;
+    auto reader = VideoReader::open(video, error);
+    require(reader != nullptr, "the disc video opens: " + error);
+    Roto::Brush brush;
+    Roto::Key key;
+    key.time = 1.0 + 0.5 / 24.0;
+    Roto::Stroke middle;
+    middle.points = { { 0.5f, 0.45f }, { 0.5f, 0.55f } };
+    middle.radius = 0.06f;
+    key.strokes = { middle };
+    brush.keys = { key };
+    brush.baseTime = key.time;
+    const auto plan = Roto::makePlan(video, reader->getInfo(), brush, 0.0, 2.0);
+    require(plan != nullptr && plan->grid.width == 320 && plan->frameCount() >= 47, "a plan for the clip's frames");
+    juce::SharedResourcePointer<Roto::Tracker> tracker;
+    tracker->track(plan, "disc");
+    tracker->waitUntilIdle();
+    require(tracker->progress(*plan) > 0.999f, "the tracker cuts every frame of the clip");
+    const auto atStart = tracker->matte(*plan, plan->firstFrame), atEnd = tracker->matte(*plan, plan->lastFrame);
+    const auto truthAt = [&](juce::int64 frame) { return juce::Point<float>(80.0f + 80.0f * (float)((double)frame / 24.0), 90.0f); };
+    require(atStart != nullptr && atEnd != nullptr && overlap(*atStart, truthAt(plan->firstFrame)) > 0.85
+                && overlap(*atEnd, truthAt(plan->lastFrame)) > 0.85,
+            "back to the clip's first frame and on to its last, the disc where it is ("
+                + juce::String(atStart != nullptr ? overlap(*atStart, truthAt(plan->firstFrame)) : 0.0, 3) + ", "
+                + juce::String(atEnd != nullptr ? overlap(*atEnd, truthAt(plan->lastFrame)) : 0.0, 3) + ")");
+    // Kept: another clip with the same strokes needs nothing cut again.
+    tracker->track(plan, "copy of the disc");
+    require(!tracker->isTracking("copy of the disc") && Roto::Tracker::cacheFolder().getNumberOfChildFiles(juce::File::findFiles) >= 2,
+            "the frames cut are kept, and nothing is cut twice");
+    std::cout << "Passed: Roto Brush cuts a subject painted roughly, tracks it both ways through a clip and keeps the cut\n";
+}
+
 void checkAudioTracks()
 {
     const auto ffmpeg = findFfmpeg();
@@ -1427,6 +1631,58 @@ void checkAudioTracks()
     require(std::abs((startOf(audioClip) - startOf(videoClip)) - offset) < 1.0e-6,
             "linked again, they move together keeping the offset (not snapped back)");
 
+    // Trimmed: linked clips keep their edges together.
+    const auto endOf = [&](const juce::String& clipId)
+    {
+        for (const auto& layer : context.processor.getSnapshot()->layers)
+            if (const int index = layer.clipIndex(clipId); index >= 0) return layer.clips[(size_t)index].end;
+        return -1.0;
+    };
+    {
+        const double videoEnd = endOf(videoClip), audioEnd = endOf(audioClip);
+        const auto edge = timeline.pointFor(videoLayer, videoEnd).translated(-2, 0);
+        drag(edge, edge.translated(-pixels(0.3), 0));
+        require(std::abs(endOf(videoClip) - (videoEnd - 0.3)) < 0.05 && std::abs((audioEnd - endOf(audioClip)) - (videoEnd - endOf(videoClip))) < 1.0e-6,
+                "trimming a linked clip's end trims its partner's by as much (" + juce::String(endOf(videoClip), 3) + ", "
+                    + juce::String(endOf(audioClip), 3) + ")");
+        const double videoStart = startOf(videoClip), audioStart = startOf(audioClip);
+        const auto start = timeline.pointFor(videoLayer, videoStart).translated(2, 0);
+        drag(start, start.translated(pixels(0.2), 0));
+        require(std::abs(startOf(videoClip) - (videoStart + 0.2)) < 0.05 && near(startOf(audioClip) - audioStart, startOf(videoClip) - videoStart),
+                "and its start, its partner's start");
+    }
+
+    // Dragging over empty space selects the clips in a rectangle; a click there selects nothing (the playhead stays).
+    {
+        context.clearSelection();
+        dispatch();
+        const auto from = timeline.pointFor(videoLayer, 0.05);
+        drag(from, timeline.pointFor(videoLayer, startOf(videoClip) + 0.2));
+        require(context.isSelected(videoClip) && context.isSelected(audioClip), "a rectangle dragged over a clip selects it (and its linked clip)");
+        const double playheadBefore = context.getPlayhead();
+        drag(from, from);
+        require(context.getSelectedClips().isEmpty() && near(context.getPlayhead(), playheadBefore),
+                "a click on empty space selects nothing and leaves the playhead where it is");
+    }
+
+    // Sliders do not take the scroll wheel (scrolling goes to what they are in).
+    {
+        LyricLookAndFeel look;
+        juce::Slider slider;
+        slider.setLookAndFeel(&look);
+        slider.setRange(0.0, 1.0);
+        slider.setValue(0.5);
+        slider.setBounds(0, 0, 200, 24);
+        juce::MouseWheelDetails wheel { 0.0f, 0.5f, false, false, false };
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        slider.mouseWheelMove(juce::MouseEvent(source, { 100.0f, 12.0f }, {}, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &slider, &slider, now, { 100.0f, 12.0f },
+                                               now, 0, false),
+                              wheel);
+        require(near(slider.getValue(), 0.5), "a slider is not moved by the scroll wheel");
+        slider.setLookAndFeel(nullptr);
+    }
+
     // The volume line: dragged up, louder; it catches at 100% and stops at 200%.
     context.clearSelection();
     dispatch();
@@ -1442,7 +1698,8 @@ void checkAudioTracks()
     project.getUndoManager().undo();
     require(near((float)project.findClip(audioClip)[TimingIds::gain], louder, 1.0e-4), "one Undo for a drag of it");
     paintWindow(*owner, "audio tracks");
-    std::cout << "Passed: audio tracks (a video clip's sound extracted and used, played with the timeline, muted, mixed into the export)\n";
+    std::cout << "Passed: audio tracks (a video clip's sound extracted and used, played with the timeline, muted, mixed into the export; "
+                 "linked clips moved and trimmed together; rectangle selection; sliders without the scroll wheel)\n";
 }
 
 void checkEditor(const juce::File& video)
@@ -1691,25 +1948,38 @@ void checkEditor(const juce::File& video)
             engine.setBeatOffset(0.0);
         }
 
-        // Masking: the subject lifted onto a layer of its own, outlined on the preview.
+        // Masking: a cut-out of the clip on a track above it, painted on the preview.
         context.maskClip(clips[0]);
         dispatch();
-        const auto subject = project.subjectClipFor(clips[0], false);
-        require(subject.isNotEmpty(), "Masking lifts a clip's subject onto a layer above it");
-        require(editor->getProjectWindow().getMaskEditor().getSubject() == subject && editor->getInspector() == 3,
-                "and opens Masking on it");
-        ::Mask mask;
-        mask.setKey(0.2, { { 0.2f, 0.2f }, { 0.8f, 0.2f }, { 0.8f, 0.8f }, { 0.2f, 0.8f } });
-        project.setClipMask(subject, mask);
+        const auto subject = editor->getProjectWindow().getMaskEditor().getSubject();
+        require(subject.isNotEmpty() && subject != clips[0] && TimingProject::isCutout(project.findClip(subject))
+                    && TimingProject::kindOf(project.findClip(subject).getParent()) == LayerKind::video,
+                "Masking cuts a clip's subject out onto a video track above it");
+        require(editor->getInspector() == 3, "and opens Masking on it");
         engine.setPlayPosition(0.5);
         dispatch(150);
-        require(editor->getProjectWindow().isMasking(), "the outline editor lies over the preview");
-        const auto state = editor->getProjectWindow().getMaskEditor().getState();
-        require(state.editing && state.onClip && state.hasOutline && state.keys == 1, "the outline editor sees the subject's outline");
+        require(editor->getProjectWindow().isMasking() && editor->getProjectWindow().getUnmaskedClip() == subject,
+                "the brush lies over the preview, the clip shown whole under it");
+        auto& brush = editor->getProjectWindow().getMaskEditor();
+        const auto area = brush.getLocalBounds().toFloat();
+        brush.paintStroke({ area.getCentre(), area.getCentre().translated(area.getWidth() * 0.1f, 0.0f) }, true);
+        dispatch();
+        const auto state = brush.getState();
+        require(state.editing && state.onClip && state.painted && state.keyHere && state.baseHere && state.keys == 1,
+                "a stroke painted on the preview is kept on this frame, where tracking starts");
+        juce::SharedResourcePointer<Roto::Tracker> tracker;
+        tracker->waitUntilIdle();
+        dispatch(100);
+        const auto tracked = brush.getState();
+        require(!tracked.tracking && tracked.progress > 0.999f, "and the cut-out is tracked through the clip");
         paintWindow(*editor, "masking");
         editor->showInspector(2);
         dispatch();
         paintWindow(*editor, "project design");
+        // (The cut-out goes again, with its track.)
+        brush.edit({});
+        project.removeLayer(project.findClip(subject).getParent()[TimingIds::id].toString());
+        dispatch();
     }
 
     // The lyric script: its lines are chunks of the text layer, timed by taps too.
@@ -1808,12 +2078,14 @@ int main()
     // A looks library of the checks' own, never the user's.
     PresetManager::setLibraryDirectoryForTesting(scratchFolder().getChildFile("Library"));
     ClipAudio::setCacheFolderForTesting(scratchFolder().getChildFile("Clip Audio"));
+    Roto::Tracker::setCacheFolderForTesting(scratchFolder().getChildFile("Roto"));
     int result = 0;
     try
     {
         checkIdentity();
         checkProjects();
         checkProjectModel();
+        checkRoto();
         checkVideoFiles();
         checkEditor(scratchFolder().getChildFile("shots.mp4"));
         checkExport(scratchFolder().getChildFile("shots.mp4"));

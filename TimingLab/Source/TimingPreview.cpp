@@ -30,7 +30,8 @@ void TimingPreview::setInputs(const Inputs& next)
     bool changed = false;
     {
         const std::lock_guard<std::mutex> lock(inputLock);
-        changed = next.snapshot != inputs.snapshot || next.time != inputs.time || next.soloLayer != inputs.soloLayer;
+        changed = next.snapshot != inputs.snapshot || next.time != inputs.time || next.soloLayer != inputs.soloLayer
+               || next.unmaskedClip != inputs.unmaskedClip || next.rotoVersion != inputs.rotoVersion;
         inputs = next;
     }
     if (changed) requestFrame();
@@ -130,7 +131,8 @@ void TimingPreview::run()
         const int renderHeight = juce::jlimit(2, 2160, juce::roundToInt((float)height * scale));
         // Nothing new to show: the frame on show stays.
         if (!playing.load() && drawn.snapshot == in.snapshot.get() && drawn.time == in.time && drawn.width == renderWidth
-            && drawn.height == renderHeight && drawn.solo == in.soloLayer)
+            && drawn.height == renderHeight && drawn.solo == in.soloLayer && drawn.unmasked == in.unmaskedClip
+            && drawn.rotoVersion == in.rotoVersion)
             continue;
 
         const double started = juce::Time::getMillisecondCounterHiRes();
@@ -146,6 +148,7 @@ void TimingPreview::run()
         request.beat = in.beat;
         request.beatValid = in.beatValid;
         request.threads = threads;
+        request.unmaskedClip = in.unmaskedClip;
         juce::Image frame;
         bool transparent = false;
         if (in.soloLayer.isNotEmpty())
@@ -176,6 +179,8 @@ void TimingPreview::run()
         drawn.height = renderHeight;
         drawn.quality = scale;
         drawn.solo = in.soloLayer;
+        drawn.unmasked = in.unmaskedClip;
+        drawn.rotoVersion = in.rotoVersion;
         triggerAsyncUpdate();
     }
 }

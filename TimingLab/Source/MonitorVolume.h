@@ -23,6 +23,7 @@ public:
         slider.setTitle("Monitor volume");
         slider.setComponentID("monitor_volume");
         slider.setSliderStyle(juce::Slider::LinearHorizontal);
+        slider.setScrollWheelEnabled(false);
         slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         slider.setRange(0.0, 1.0, 0.0);
         slider.setDoubleClickReturnValue(true, 1.0);

@@ -64,12 +64,11 @@ public:
     double getLength() const;
 
     // --- What a clip is ----------------------------------------------------------------------
-    // What the window calls a clip: its media's name, its words, or the
-    // subject lifted from a clip.
+    // What the window calls a clip: its media's name (a cut-out's: "Cut-out of" it) or its words.
     juce::String clipName(const juce::ValueTree& clip) const;
-    // A video clip's media item (a subject clip's: its source clip's).
+    // A video or audio clip's media item.
     juce::ValueTree mediaOf(const juce::ValueTree& clip) const;
-    // The clip a subject clip was lifted from (or the clip itself).
+    // (Projects from before cut-outs had subject clips of other clips: now each clip is its own.)
     juce::ValueTree sourceOf(const juce::ValueTree& clip) const;
 
     // --- Asked of the window (TimingEditor sets these) ------------------------------------
@@ -82,7 +81,7 @@ public:
     // Shows a tab of the Clip window (0 Clip Effects, 1 Transitions) or the
     // Project window (0 Project Design, 1 Masking).
     std::function<void(int)> showClipTab, showProjectTab;
-    // Masking: lifts a video clip's subject and opens Masking on it.
+    // Masking: cuts a video clip's subject out (a cut-out: paints it) and opens Masking on it.
     std::function<void(const juce::String& clipId)> maskClip;
     // The Looks library (applies to the selected clips; `save`: names and keeps the primary one's look).
     std::function<void(bool save)> openLooks;

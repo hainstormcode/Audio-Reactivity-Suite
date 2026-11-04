@@ -99,7 +99,9 @@ if(LYRICVST_BUILD_TESTS)
     add_executable(TimingLabChecks Tests/TimingLabChecks.cpp)
     # Tempo detection on audio files, for tuning it (not a test).
     add_executable(TimingLabTempoProbe Tests/TempoProbe.cpp)
-    foreach(tool TimingLabEditorSnapshot TimingLabChecks TimingLabTempoProbe)
+    # Roto Brush tracking on a video file, for tuning it (not a test).
+    add_executable(TimingLabRotoProbe Tests/RotoProbe.cpp)
+    foreach(tool TimingLabEditorSnapshot TimingLabChecks TimingLabTempoProbe TimingLabRotoProbe)
         target_link_libraries(${tool} PRIVATE TimingLab
             juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
         target_compile_features(${tool} PRIVATE cxx_std_20)

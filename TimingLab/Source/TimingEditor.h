@@ -142,7 +142,7 @@ private:
                                        { "The selected clips' own look: placement, playback and effects",
                                          "Transitions between clips: drag one onto the timeline",
                                          "What the whole video shares: frame, background, scene and movement",
-                                         "Cut a video clip's subject out onto a layer of its own (rotoscoping)" } };
+                                         "Cut a video clip's subject out (Roto Brush): paint it, and it is tracked through the clip" } };
     ClipWindow clipWindow;
     ProjectWindow projectWindow;
 
@@ -236,6 +236,13 @@ private:
     void layOutStageBar(juce::Rectangle<int> bar);
     void timerCallback() override;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    // Cut-outs' tracking (Roto Brush), kept up with the project: each
+    // painted cut-out tracked in the background as it is now.
+    juce::SharedResourcePointer<Roto::Tracker> tracker;
+    std::shared_ptr<const TimingSnapshot> trackedSnapshot;
+    juce::StringArray trackedClips;
+    int lastRotoVersion = -1;
+    void updateTracking(const std::shared_ptr<const TimingSnapshot>& snapshot);
     void feedPreview();
     void updateTransport();
     void updateTiming();

@@ -15,6 +15,7 @@ constexpr int rowHeight = 36, sectionHeight = 26, labelWidth = 92, pad = 12;
 void styleSlider(juce::Slider& slider)
 {
     slider.setSliderStyle(juce::Slider::LinearHorizontal);
+    slider.setScrollWheelEnabled(false);
     slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 60, 23);
     slider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
     slider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
@@ -321,7 +322,7 @@ public:
         addAndMakeVisible(resetButton);
     }
 
-    // The video clips the settings edit: those selected (a subject's, its source).
+    // The video clips the settings edit: those selected.
     juce::StringArray targets() const
     {
         juce::StringArray ids;
@@ -336,7 +337,7 @@ public:
     bool showsSubject() const
     {
         const auto primary = context.project.findClip(context.getPrimaryClip());
-        return primary.isValid() && TimingProject::kindOf(primary.getParent()) == LayerKind::subject;
+        return false; // (Each clip, a cut-out too, has settings of its own.)
     }
 
     void refresh()
@@ -495,10 +496,6 @@ public:
         content.addAndMakeVisible(search);
         content.addAndMakeVisible(settings);
 
-        macros.attach(context.processor.getAPVTS());
-        macros.onMenu = [this](const juce::String& controlId) { design.showMenuFor(controlId); };
-        content.addAndMakeVisible(macros);
-
         LyricTheme::setStyle(looksButton, LyricTheme::ButtonStyle::secondary, "looks");
         LyricTheme::setStyle(saveLookButton, LyricTheme::ButtonStyle::quiet);
         looksButton.setTooltip("Apply a look from the library to the selected clips");
@@ -510,7 +507,6 @@ public:
 
         design.attachToParameters(context.processor.getAPVTS());
         design.onSearchCleared = [this] { search.clear(); };
-        design.onRevealToolbarControl = [this](const juce::String& controlId) { macros.reveal(controlId); };
         design.onLayoutChanged = [this]
         {
             layOut();
@@ -529,7 +525,6 @@ public:
 
     ~EffectsPage() override
     {
-        macros.detach();
         design.detachFromParameters();
     }
 
@@ -601,7 +596,6 @@ private:
     Content content;
     ClickToFocusEditor search;
     ClipSettings settings;
-    QuickMacros macros { true };
     juce::TextButton looksButton { "Looks..." }, saveLookButton { "Save look..." };
     LayerKind shownKind = LayerKind::text;
     bool anySelected = false, filterSet = false;
@@ -618,7 +612,7 @@ private:
     {
         const int width = juce::jmax(120, viewport.getMaximumVisibleWidth());
         int y = headerHeight;
-        for (auto* component : std::initializer_list<juce::Component*> { &search, &settings, &macros, &looksButton, &saveLookButton, &design })
+        for (auto* component : std::initializer_list<juce::Component*> { &search, &settings, &looksButton, &saveLookButton, &design })
             component->setVisible(anySelected && !soundOnly);
         if (!anySelected)
         {
@@ -636,8 +630,7 @@ private:
             settings.setBounds(0, y, width, settings.getIdealHeight());
             y += settings.getHeight();
         }
-        macros.setBounds(pad - 10, y + 4, width - pad * 2 + 20, 3 * 42 + 12);
-        y += macros.getHeight() + 8;
+        y += 4;
         search.setBounds(pad, y + 2, width - pad * 2, 28);
         y += 36;
         design.setBounds(0, y, width, design.getContentHeight());
@@ -676,7 +669,7 @@ private:
         else
         {
             const auto layerName = primary.getParent()[name].toString();
-            detail = (kind == LayerKind::text ? "Lyric line on " : kind == LayerKind::subject ? "Subject on "
+            detail = (kind == LayerKind::text ? "Lyric line on " : TimingProject::isCutout(primary) ? "Cut-out on "
                       : kind == LayerKind::audio ? "Audio clip on " : "Video clip on ") + layerName;
             const double start = primary[TimingIds::start];
             detail << (std::isfinite(start) && start >= 0.0 ? "  /  starts " + TimingUI::clock(start) : juce::String("  /  untimed"));

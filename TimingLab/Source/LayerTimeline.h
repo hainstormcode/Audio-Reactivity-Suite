@@ -78,7 +78,7 @@ private:
         double time = 0.0;
         bool valid = false;
     };
-    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge, volume };
+    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge, volume, marquee };
 
     TimingContext& context;
     juce::TextButton addVideoButton { "Video layer" }, addTextButton { "Text layer" }, addAudioButton { "Audio layer" };
@@ -88,6 +88,7 @@ private:
     juce::String renamingLayer;
 
     std::shared_ptr<const TimingSnapshot> snapshot;
+    juce::SharedResourcePointer<Roto::Tracker> tracker; // Cut-outs' tracking (its progress on them).
     std::vector<Lane> lanes;
     int lanesHeight = 0, scrollY = 0;
     double viewStart = 0.0, pixelsPerSecond = 30.0;
@@ -133,6 +134,14 @@ private:
     int transitionEdge = 0;
     double transitionAnchor = 0.0;
     bool transitionAtCut = false;
+    // A selection rectangle being dragged over the lanes: its corners, as
+    // times and heights in the lanes' own space (so it holds while scrolling),
+    // and what was selected before it (Shift or Command: it adds to that).
+    double marqueeFromTime = 0.0, marqueeToTime = 0.0;
+    int marqueeFromY = 0, marqueeToY = 0;
+    juce::StringArray marqueeBase;
+    juce::Rectangle<float> marqueeBounds() const;
+    void updateMarquee();
     // Something dragged in from elsewhere: where it would go.
     Meeting transitionTarget;
     juce::String dropLayer;
@@ -187,6 +196,7 @@ private:
     void paintSong(juce::Graphics& g);
 
     void beginMove(const ClipView& clip, const Lane& lane, double mouseTime);
+    void beginMarquee(const juce::MouseEvent& e, double time);
     // `y`: where the pointer is (over another track of their kind, the clips go onto it).
     void dragMove(double mouseTime, int y, bool snapping);
     void dragTrim(double mouseTime, bool snapping);

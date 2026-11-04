@@ -6,7 +6,8 @@ video projects. It began as a copy of Lyric Video Maker and keeps its
 engine, its lyrics and its timing (tap Down Arrow while the song plays), and
 adds video: a media script whose clips are timed the same way,
 layers of video and text, effects per clip, transitions placed on the
-timeline, and masks that lift a subject onto a layer of its own.
+timeline, and Roto Brush cut-outs: a clip's subject cut out and tracked
+through its frames, as a clip of its own.
 
 ## Where the code is
 
@@ -41,9 +42,10 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 6. **Style.** Select clips (or lyric chunks): Clip Effects and Looks apply
    to them alone. Project Design sets what is the same for the whole video
    (the scene and frame, movement, the background colour).
-7. **Mask.** On a video clip, draw the subject's outline at a few moments
-   (Masking): the subject goes onto a new layer above the clip, so text can
-   sit between the subject and the background.
+7. **Cut out.** Right-click a video clip > Cut out its subject (Masking):
+   a copy of it goes on a video track above, showing only the subject you
+   paint roughly on the preview, tracked through the clip, so text can sit
+   between the subject and the background.
 8. **Export.**
 
 ## The window
@@ -56,7 +58,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 │                        │       ┌──────────────┐       │ the tab on show:            │
 │                        │       │   PREVIEW    │       │  the selected clips' look   │
 │                        │       └──────────────┘       │  (placement, playback,      │
-│ [● Start timing] [Subdivide clips]              │       │  quick macros, Looks,       │
+│ [● Start timing] [Subdivide clips]              │       │  Looks,                     │
 │ Down Arrow starts: beach                        │       │  the look stack), or the    │
 │  1 ▣ beach   0:00.0                             │       │  transitions, or Project    │
 │  2 ▣ street  next                               │       │  Design, or Masking         │
@@ -65,7 +67,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 ├ Timeline  [+ Video layer] [+ Text layer]                       −  Fit  +             │
 │ LAYERS     0:00   0:05   0:10 ...  (bars 1 2 3 below them; drops on the ruler)       │
 │ T  Lyrics    ▭▭▭▭ ▭▭▭ ▭▭▭▭                                                         │
-│ S  Subject   ▭▭▭▭▭▭▭▭                                                              │
+│ V  Video 1 cut-out  ▭▭▭▭     (a cut-out: dashed, dimmed)                           │
 │ V  Video 1   ▭▭▭▭◆▭▭▭▭▭◆▭▭▭      (◆ a transition)                                  │
 │ ♪  Song      the waveform                                                          │
 ├ Status bar: help and notices            LOW MID HIGH   LOAD 12%   About ───────────┤
@@ -85,8 +87,15 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   **Project** window (**Project Design** and **Masking**). Selecting a clip
   on the timeline or in a script shows it in Clip Effects; clicking a
   transition on the timeline opens Transitions; Masking draws on the stage.
-- **The quick macros** (Energy, Grit, Chaos) are clip settings in Timing
-  Lab, so they are in Clip Effects rather than in the app bar.
+- **No quick macros:** Lyric Video Maker's Energy, Grit and Chaos are not
+  in Timing Lab (a look from its library that has them shows without them).
+- **Sliders never take the scroll wheel** (or a trackpad's scroll):
+  scrolling over one scrolls the panel it is in.
+- **Selecting on the timeline:** click a clip (Command: add, Shift: a
+  range); drag over empty space (in the lanes or the song's) to draw a
+  rectangle selecting the clips it touches (Shift or Command: added to the
+  selection); a click on empty space selects nothing. Only the ruler at the
+  top moves the playhead.
 - **Keys:** Space plays (with nothing to play, it asks for a song), Home
   goes to the start, Left and Right step a frame (Shift: ten), Down Arrow
   times while timing is armed, Delete removes the selected clips (while
@@ -97,7 +106,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 - **Moving clips between tracks:** drag a clip (or the selected clips) up
   or down onto another track of its kind (video onto video, lyrics onto
   text); it goes into that track's script in time order, its transitions
-  stay behind (they belong to a track) and its masked subject goes with it.
+  stay behind (they belong to a track).
 - **Resizing the panels:** drag the edges between them (the timeline's top,
   the scripts' right edge, the right column's left edge); double-click an
   edge for its usual size. The sizes are kept for the next time.
@@ -113,9 +122,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 - **Media:** the video files the project's clips use (each one once, however
   many clips use it).
 - **Layers:** video layers and text layers, stacked: a layer covers the ones
-  below it. A **subject layer** is a video layer made by Masking: its clips
-  are the masked subjects of the clips of the layer below it, and follow
-  their timing.
+  below it. Projects from before cut-outs had **subject layers**; they
+  open as video tracks of cut-outs, each with its clip's media and timing.
 - **Clips:** a video clip is a stretch of a media file (its in and out
   points); a lyric chunk is a line of a text layer's lyric script. Each clip
   has its own look (Clip Effects) and its own place in time: it starts where
@@ -140,9 +148,9 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   pieces): dragged from the Transitions tab onto the meeting point of two
   touching clips (or lyric chunks), or onto the start or end of a clip to
   bring it in from nothing or take it out. They work on any layer, and on
-  masked subjects too. Drag a transition's edge on the timeline to make it
+  cut-outs too. Drag a transition's edge on the timeline to make it
   longer or shorter (a cut's grows both ways from its middle).
-- **Watercolor and Cut paper on a masked subject** are Lyric Video Maker's
+- **Watercolor and Cut paper on a cut-out** are Lyric Video Maker's
   lyric stages applied to the subject's silhouette (`SubjectStages.cpp`):
   the paint enters the subject at its own seep point and runs through it
   along the paper's fibres, a pale wet edge ahead of the colour and pigment
@@ -150,15 +158,50 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   is a card cut along its outline, flown in stop-motion from beyond the
   frame edge (scatter, tumble, its backing sheet below it) and laid flat.
   On whole clips they stay the frame-wide wash and torn pieces.
-- **Masking:** a mask is a closed outline drawn on a video clip's frames, at
-  keyframes; between keyframes its points move in straight lines. Feather,
-  expand and invert. The subject (inside the outline) is lifted onto a
-  subject layer above the clip's layer. On the preview: click around the
-  subject to draw the outline (a click on the first point closes it), drag
-  a point or the whole outline (a change between keys makes a key there),
-  double-click an edge to add a point, Option-click (Alt-click) a point to
-  remove it; the Masking tab steps between keys, adds and deletes them, and
-  can show the subject alone.
+- **Masking (Roto Brush)**, as After Effects' Roto Brush works
+  (`RotoBrush.cpp`, `MaskEditor.cpp`). Cut out its subject (a video clip's
+  right-click menu, its media script menu, or the Masking tab) makes a
+  **cut-out**: a copy of the clip (its media, placement, look and timing)
+  on a video track right above its own (the one made for that track's
+  cut-outs when it is free then), showing only its subject, transparent
+  elsewhere. It is a clip like any other: move it, trim it, give it effects
+  and transitions; the clip it came from stays as it was.
+  - **Paint** roughly inside the subject on the preview (the clip shows
+    whole under the brush); Option (Alt) paints over what is not it.
+    Command-drag sideways, or [ and ], sizes the brush. The frame is cut
+    along the subject's edge and shown: the rest dimmed, the edge magenta.
+  - **The cut:** graph cut of the frame (Boykov-Kolmogorov max flow), each
+    pixel's colour against colour models of the subject and of the rest
+    (Gaussian mixtures, refined over three passes as GrabCut does), the
+    edge drawn where neighbours differ. A stroke's middle is held as
+    painted; its rim leans that way but the colours decide there (strokes
+    go over the edge). Frames are cut at most 640 pixels across (thin
+    outlines of drawn animation and hair survive), some 30-60 ms each.
+  - **Tracking** runs in the background from the first frame painted (the
+    base) to both ends of the clip: each frame's cut is moved along the
+    picture's motion (pyramidal Lucas-Kanade on points around the subject,
+    smoothed on each side of its edge apart, so a leg moves apart from the
+    scenery) and cut again there: the moved shape near where it was, the
+    colours (held to the base's, so it does not grow into what drifts in)
+    deciding the exact edge. What comes into the frame from its edge is
+    left to the colours. Tracking stops at a hard cut (another shot): paint
+    that shot too, or Subdivide the clip first.
+  - **Corrections:** strokes on another frame correct the cut there (added
+    to the shape that arrived) and on from it, away from the base; only
+    those frames are tracked again. The Masking tab steps between the
+    frames painted, clears one, or all; the timeline shows them as ticks and
+    tracking's progress as a line along the cut-out.
+  - **The edge:** feather, expand (or shrink) and invert; the matte is
+    scaled up to the frame with its edge snapped to the picture's (a guided
+    filter). Show the cut-out alone shows it as it is.
+  - **Kept:** each stretch of tracking is kept compressed in the cache
+    folder, named for what it depends on (the file, the strokes up to it),
+    so nothing is tracked twice (copies of a cut-out share it) and a
+    project opened elsewhere tracks again by itself. The export waits for
+    a frame still being tracked.
+  - Projects from before Roto Brush keep their outlines drawn point by
+    point (keyed, moving in straight lines between keys) until a stroke is
+    painted.
 - **The song's tempo** is found when a song is imported (in the
   background, `TempoDetection.cpp`): its BPM, and where bar 1's downbeat
   falls, so the beats line up with the song rather than with 0:00. The BPM
@@ -211,7 +254,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   is made if there is none), at the same moment, from the same point of the
   file, at the same speed and as long as the clip shows, **linked** to it:
   the two select together and move together (either one dragged, or
-  quantized), shown "(linked)". Right-click either > Unlink to move them on
+  quantized), and trim together (an edge of either dragged, the other's
+  moves by as much), shown "(linked)". Right-click either > Unlink to move them on
   their own; Link again keeps where each is now and moves them together
   from there (it never snaps the audio back). Copied together, the copies
   are linked to each other. Audio clips move, trim, copy, paste and
@@ -235,8 +279,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
      Effects (light, lens, visualizers);
    - a lyric chunk: Lyric Video Maker's renderer with the chunk's look, its
      background keyed out;
-   - a subject clip: the source clip's frame through its mask, then its own
-     Clip Effects.
+   - a cut-out: its frame through its tracked matte (nothing where it is
+     not tracked yet), then its Clip Effects.
 3. Scene & frame over the whole picture: camera, light leak, scene tint,
    vignette, letterbox, grade and LUT.
 
@@ -274,7 +318,14 @@ the soundtrack.
   clip-only edits, transitions and media dropped on the timeline, masking,
   undo, the export page). With `REVIEW_DIR` set it saves pictures of the
   window. `TimingLabEditorSnapshot` draws the window to a PNG (see the top
-  of `TimingLab/Tests/EditorSnapshot.cpp`).
+  of `TimingLab/Tests/EditorSnapshot.cpp`; its `masking` scenario paints
+  strokes, tracks them and shows the cut-out). `TimingLabRotoProbe video
+  start frames "x,y x,y|..." radius out.png` tracks strokes on a video file
+  and writes a sheet of the frames cut (Roto Brush was tuned with it on
+  drawn animation and on drone footage).
+- The checks' Roto Brush: a disc painted roughly and tracked as it moves
+  (against where it really is), a hard cut, strokes taking parts away, the
+  tracker on a video both ways from a base in its middle, and the cache.
 
 ## Status
 

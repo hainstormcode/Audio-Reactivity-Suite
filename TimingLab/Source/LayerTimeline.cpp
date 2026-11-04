@@ -740,7 +740,7 @@ void LayerTimeline::paintNames(juce::Graphics& g)
         g.setFont(LyricTheme::ui(12.0f, true));
         g.drawText(lane.name, text.removeFromTop(text.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
         juce::String detail = lane.kind == LayerKind::video ? "Video" : lane.kind == LayerKind::text ? "Text"
-                            : lane.kind == LayerKind::audio ? "Audio" : "Subjects";
+                            : "Audio";
         if (lane.opacity < 0.995f) detail << "  /  " << juce::roundToInt(lane.opacity * 100.0f) << "%";
         if (!lane.visible) detail << (lane.kind == LayerKind::audio ? "  /  muted" : "  /  hidden");
         const bool pasteHere = context.getPasteLayer() == lane.layerId;
@@ -801,8 +801,7 @@ void LayerTimeline::paintLane(juce::Graphics& g, const Lane& lane)
             g.setFont(LyricTheme::Type::caption());
             g.drawText(lane.kind == LayerKind::video ? "Time this layer's clips (media script), or drop video files here"
                        : lane.kind == LayerKind::text ? "Time this layer's lines (lyric script)"
-                       : lane.kind == LayerKind::audio ? "Video clips' sound: right-click a video clip > Use its audio"
-                                                      : "Subjects lifted in Masking show here",
+                                                      : "Video clips' sound: right-click a video clip > Use its audio",
                        area.reduced(12, 0), juce::Justification::centredLeft, true);
         }
     }
@@ -920,9 +919,9 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
                         g.drawImage(still, juce::Rectangle<float>(x, strip.getY(), tileWidth, tileHeight),
                                     juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
                 }
-                if (lane.kind == LayerKind::subject)
+                if (clip.cutout)
                 {
-                    // A subject: its outline's cut-out feel (the parts outside dimmed).
+                    // A cut-out: dimmed, as only its subject shows.
                     g.setColour(juce::Colours::black.withAlpha(0.35f));
                     g.fillRect(strip);
                 }
@@ -946,12 +945,28 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
     if (lane.kind == LayerKind::text) g.drawFittedText(title, label.toNearestInt(), juce::Justification::centredLeft, 2, 0.85f);
     else g.drawText(title, label, juce::Justification::centredLeft, true);
 
-    // Subjects: their keys, as ticks along the bottom.
-    if (lane.kind == LayerKind::subject && !clip.mask.keys.empty())
+    // Cut-outs: the frames painted, as ticks along the bottom, and how far
+    // tracking has gone, as a line under them while it runs.
+    if (clip.cutout)
     {
+        std::vector<double> painted;
+        if (clip.roto != nullptr)
+            for (const auto& key : clip.roto->keys) painted.push_back(key.time);
+        else
+            for (const auto& key : clip.mask.keys) painted.push_back(key.time);
+        if (clip.roto != nullptr)
+            if (const float done = tracker->progress(*clip.roto); done < 0.999f)
+            {
+                const auto bar = juce::Rectangle<float>(bounds.getX() + 2.0f, bounds.getBottom() - 3.0f, bounds.getWidth() - 4.0f, 2.0f);
+                g.setColour(juce::Colours::black.withAlpha(0.5f));
+                g.fillRect(bar);
+                g.setColour(LyricTheme::accent);
+                g.fillRect(bar.withWidth(bar.getWidth() * done));
+            }
         g.setColour(LyricTheme::success);
-        for (const auto& key : clip.mask.keys)
+        for (const auto keyTime : painted)
         {
+            const struct { double time; } key { keyTime };
             const double at = clip.start + (key.time - clip.in) / juce::jmax(0.01, clip.speed);
             if (at < clip.start - 1.0e-6 || at > clip.end + 1.0e-6) continue;
             const float x = timeToX(at);
@@ -969,8 +984,9 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
         g.fillRect(bounds.getRight() - 3.0f, bounds.getY() + 3.0f, 2.0f, bounds.getHeight() - 6.0f);
     }
     g.setColour(isSelected ? LyricTheme::accent : hovered ? LyricTheme::borderStrong : LyricTheme::border);
-    if (lane.kind == LayerKind::subject && !isSelected)
+    if (clip.cutout && !isSelected)
     {
+        // A cut-out: a dashed outline.
         const float dashes[] { 4.0f, 3.0f };
         juce::Path dashed;
         juce::PathStrokeType(1.0f).createDashedStroke(dashed, shape, dashes, 2);
@@ -1110,6 +1126,14 @@ void LayerTimeline::paintOverChildren(juce::Graphics& g)
         g.setColour(LyricTheme::warning.withAlpha(0.8f));
         g.fillRect(x - 0.5f, area.getY(), 1.0f, area.getHeight());
     }
+    if (drag == Drag::marquee && dragMoved)
+    {
+        const auto box = marqueeBounds().getIntersection(lanesArea().toFloat().getUnion(songArea().toFloat()));
+        g.setColour(LyricTheme::accent.withAlpha(0.12f));
+        g.fillRect(box);
+        g.setColour(LyricTheme::accent.withAlpha(0.8f));
+        g.drawRect(box, 1.0f);
+    }
     if (timingArmed)
     {
         const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - armedSince) * 0.001;
@@ -1172,8 +1196,11 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
         tip = "Click to show this layer's script. Drag to reorder layers (the top one is drawn over the others); "
               "double-click to rename; the eye hides it; right-click for more";
     else if (songArea().contains(pos))
-        tip = context.host() != nullptr && context.host()->hasAudio() ? "Click to move the playhead; right-click to replace or remove the song"
-                                                                      : "Click to choose the song";
+        tip = context.host() != nullptr && context.host()->hasAudio()
+                  ? "Drag to select clips (the ruler at the top moves the playhead); right-click to replace or remove the song"
+                  : "Click to choose the song";
+    else if (lanesArea().contains(pos))
+        tip = "Drag to select the clips in a rectangle (Shift: add to the selection); click to select nothing";
     setMouseCursor(cursor);
     if (tip != getTooltip()) setTooltip(tip);
     if (clipUnder != hoverClip || edge != hoverEdge || transitionUnder != hoverTransition || transitionSide != hoverTransitionEdge
@@ -1249,7 +1276,7 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         layerTarget = -1;
         // The paste target: the track clicked (clicked again, none).
         wasPasteLayer = context.getPasteLayer() == lane.layerId;
-        if (lane.kind != LayerKind::subject && !wasPasteLayer)
+        if (!wasPasteLayer)
         {
             context.setPasteLayer(lane.layerId);
             context.notice("Pasting onto " + lane.name + " (click its name again, or Escape, to paste each clip onto its own track)");
@@ -1306,8 +1333,7 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
             if (onChooseSong) onChooseSong();
             return;
         }
-        drag = Drag::scrub;
-        context.seek(time);
+        beginMarquee(e, time);
         return;
     }
     if (!lanesArea().contains(pos)) return;
@@ -1371,10 +1397,43 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         if (const int index = laneAt(pos.y); index >= 0) showLayerMenu(lanes[(size_t)index].layerId);
         return;
     }
-    // Empty: nothing selected, the playhead here.
-    context.clearSelection();
-    drag = Drag::scrub;
-    context.seek(time);
+    // Empty: a click lets go of the selection; a drag draws a rectangle
+    // that selects the clips it touches (Shift or Command: adding to them).
+    beginMarquee(e, time);
+}
+
+void LayerTimeline::beginMarquee(const juce::MouseEvent& e, double time)
+{
+    const bool adding = e.mods.isShiftDown() || e.mods.isCommandDown();
+    marqueeBase = adding ? context.getSelectedClips() : juce::StringArray();
+    if (!adding) context.clearSelection();
+    marqueeFromTime = marqueeToTime = time;
+    marqueeFromY = marqueeToY = e.getPosition().y - lanesArea().getY() + scrollY;
+    drag = Drag::marquee;
+}
+
+juce::Rectangle<float> LayerTimeline::marqueeBounds() const
+{
+    const float x1 = timeToX(marqueeFromTime), x2 = timeToX(marqueeToTime);
+    const float y1 = (float)(lanesArea().getY() + marqueeFromY - scrollY), y2 = (float)(lanesArea().getY() + marqueeToY - scrollY);
+    return juce::Rectangle<float>(juce::Point<float>(x1, y1), juce::Point<float>(x2, y2));
+}
+
+void LayerTimeline::updateMarquee()
+{
+    if (snapshot == nullptr) return;
+    const double t1 = juce::jmin(marqueeFromTime, marqueeToTime), t2 = juce::jmax(marqueeFromTime, marqueeToTime);
+    const int y1 = juce::jmin(marqueeFromY, marqueeToY), y2 = juce::jmax(marqueeFromY, marqueeToY);
+    auto chosen = marqueeBase;
+    for (const auto& lane : lanes)
+    {
+        if (lane.top + lane.height <= y1 || lane.top >= y2) continue;
+        if (const auto* view = layerView(lane.layerId))
+            for (const auto& clip : view->clips)
+                if (clip.end > t1 && clip.start < t2) chosen.addIfNotAlreadyThere(clip.id);
+    }
+    if (chosen.isEmpty()) context.clearSelection();
+    else context.selectClips(chosen);
 }
 
 void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mouseTime)
@@ -1389,8 +1448,7 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
     for (const auto& other : view->clips)
         if (other.id == clip.id || (drag == Drag::move && context.isSelected(other.id)))
             moving.push_back({ other.id, other.start, other.end, other.endSet });
-    // Linked clips (an audio clip and its video) move in time with them.
-    if (drag != Drag::move) return;
+    // Linked clips (an audio clip and its video) move, and trim, in time with them.
     const auto movingNow = moving;
     for (const auto& m : movingNow)
         for (const auto& linkedId : context.project.linkedClips(m.clipId))
@@ -1448,6 +1506,17 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
         case Drag::scrub:
             context.seek(juce::jmax(0.0, time));
             break;
+        case Drag::marquee:
+        {
+            // Near the top or bottom, the lanes scroll along.
+            if (pos.y > area.getBottom() - 12) vertical.setCurrentRangeStart(scrollY + 8);
+            else if (pos.y < area.getY() + 12 && scrollY > 0) vertical.setCurrentRangeStart(juce::jmax(0, scrollY - 8));
+            marqueeToTime = juce::jmax(0.0, time);
+            marqueeToY = juce::jlimit(0, juce::jmax(0, lanesHeight), pos.y - area.getY() + scrollY);
+            updateMarquee();
+            repaint();
+            break;
+        }
         case Drag::volume:
         {
             if (!gestureOpen)
@@ -1548,7 +1617,7 @@ void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
     {
         const auto& lane = lanes[(size_t)index];
         const auto from = context.project.findLayer(dragLayer);
-        if (lane.layerId != dragLayer && from.isValid() && lane.kind == TimingProject::kindOf(from) && lane.kind != LayerKind::subject)
+        if (lane.layerId != dragLayer && from.isValid() && lane.kind == TimingProject::kindOf(from))
         {
             bool movedAll = true;
             for (const auto& m : moving)
@@ -1577,16 +1646,25 @@ void LayerTimeline::dragTrim(double mouseTime, bool snapping)
 {
     const auto primary = std::find_if(moving.begin(), moving.end(), [this](const Moving& m) { return m.clipId == dragClip; });
     if (primary == moving.end()) return;
-    const double edge = snap(mouseTime - grabOffset, { dragClip }, snapping);
+    juce::StringArray ids;
+    for (const auto& m : moving) ids.add(m.clipId);
+    double edge = snap(mouseTime - grabOffset, ids, snapping);
+    // The clip and its linked partners keep their edges together: the edge
+    // goes no further than any of them can take it.
     if (drag == Drag::trimStart)
     {
-        const double start = juce::jlimit(0.0, juce::jmax(0.0, primary->end - 0.05), edge);
-        context.project.setClipTiming(dragClip, start, primary->endSet ? primary->end : -1.0);
+        double delta = edge - primary->start;
+        for (const auto& m : moving)
+            delta = juce::jlimit(-m.start, juce::jmax(-m.start, m.end - 0.05 - m.start), delta);
+        for (const auto& m : moving)
+            context.project.setClipTiming(m.clipId, m.start + delta, m.endSet ? m.end : -1.0);
     }
     else
     {
-        const double end = juce::jmax(primary->start + 0.05, edge);
-        context.project.setClipTiming(dragClip, primary->start, end);
+        double delta = edge - primary->end;
+        for (const auto& m : moving) delta = juce::jmax(delta, m.start + 0.05 - m.end);
+        for (const auto& m : moving)
+            context.project.setClipTiming(m.clipId, m.start, m.end + delta);
     }
     repaint();
 }
@@ -1871,15 +1949,14 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     menu.addSectionHeader(context.clipName(clip));
     menu.addItem(1, count > 1 ? "Edit their effects" : "Edit its effects");
     menu.addItem(2, "Go to its start");
-    menu.addItem(3, count > 1 ? "Clear their timing" : "Clear its timing", kind != LayerKind::subject);
-    menu.addItem(4, "End where the next clip starts", (bool)clip[endSet] && kind != LayerKind::subject);
+    menu.addItem(3, count > 1 ? "Clear their timing" : "Clear its timing");
+    menu.addItem(4, "End where the next clip starts", (bool)clip[endSet]);
     if (kind == LayerKind::video)
     {
         menu.addSeparator();
         menu.addItem(5, "Subdivide...");
-        menu.addItem(6, "Mask its subject...", count == 1);
+        menu.addItem(6, TimingProject::isCutout(clip) ? "Paint its subject (Masking)" : "Cut out its subject (Roto Brush)...", count == 1);
     }
-    if (kind == LayerKind::subject) menu.addItem(6, "Edit its outline (Masking)");
     if (kind == LayerKind::video)
     {
         // Its sound onto an audio track (of each selected video clip).
@@ -1903,7 +1980,7 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
         menu.addSubMenu(count > 1 ? "Their volume" : "Its volume", volumes);
     }
     menu.addSeparator();
-    const bool copiable = kind != LayerKind::subject;
+    const bool copiable = true;
     menu.addItem(8, "Cut\tCmd-X", copiable);
     menu.addItem(9, "Copy\tCmd-C", copiable);
     menu.addItem(10, "Paste at the playhead\tCmd-V");
@@ -1932,8 +2009,7 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
                 if (c.openSubdivide) c.openSubdivide();
                 break;
             case 6:
-                if (kind == LayerKind::subject) { if (c.showProjectTab) c.showProjectTab(1); }
-                else if (c.maskClip) c.maskClip(clipId);
+                if (c.maskClip) c.maskClip(clipId);
                 break;
             case 7: safe->removeSelected(); break;
             case 13: safe->useSelectedClipsAudio(); break;
@@ -2039,7 +2115,7 @@ void LayerTimeline::showLayerMenu(const juce::String& layerId)
     menu.addItem(3, "Move up", index < count - 1);
     menu.addItem(4, "Move down", index > 0);
     menu.addSeparator();
-    menu.addItem(5, "Clear this layer's timing", layer.getNumChildren() > 0 && TimingProject::kindOf(layer) != LayerKind::subject);
+    menu.addItem(5, "Clear this layer's timing", layer.getNumChildren() > 0);
     menu.addSeparator();
     menu.addItem(6, "Add a video layer above");
     menu.addItem(7, "Add a text layer above");

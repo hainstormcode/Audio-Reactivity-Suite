@@ -2,49 +2,58 @@
 
 #include "TimingWindow.h"
 
-// Masking's outline editor, laid over the preview's frame while a subject
-// is being outlined: the subject's outline at the playhead, with its points
-// as handles (rotoscoping). With no outline yet, each click adds a point and
-// a click on the first point (or Return) closes it. After that, drag a point
-// to move it, drag inside to move the whole outline, double-click an edge to
-// add a point, Option-click (Alt-click) a point to remove it. An edit at a
-// moment without a key makes a key there; between keys the outline moves
-// point by point, so a moving subject is followed by keying it every so often.
+// Masking's brush (Roto Brush), laid over the preview's frame while a
+// cut-out is painted: paint roughly inside the subject (Option, or Alt:
+// paint over what is not it), and the frame is cut along the subject's edge
+// and tracked through the clip (RotoBrush.h). The cut shows as the rest of
+// the frame dimmed, its edge in magenta. Strokes on another frame correct
+// the cut there and on from it. Command-drag sideways, or [ and ], sizes the
+// brush.
 class MaskEditor final : public juce::Component, public juce::SettableTooltipClient, private juce::ChangeListener
 {
 public:
     explicit MaskEditor(TimingContext& context);
     ~MaskEditor() override;
 
-    // The subject clip being outlined (empty: none).
-    void edit(const juce::String& subjectClipId);
+    // The cut-out being painted (empty: none).
+    void edit(const juce::String& cutoutClipId);
     juce::String getSubject() const { return subject; }
-    // The playhead (the outline shown follows it).
+    // The playhead (the frame painted follows it).
     void setPlayhead(double seconds);
+    // More frames were tracked.
+    void trackingChanged();
 
-    // Where the outlining is, for the Masking panel.
+    // Where the painting is, for the Masking panel.
     struct State
     {
-        bool editing = false;     // A subject is being outlined (and its clip is on the timeline).
+        bool editing = false;     // A cut-out is being painted (and it is on the timeline).
         bool onClip = false;      // The playhead is inside the clip.
-        bool hasOutline = false;  // It has an outline (a key with three points or more).
-        bool drawing = false;     // A first outline is being drawn.
-        bool keyHere = false;     // A key is at the playhead.
+        bool painted = false;     // It has strokes with the subject in them.
+        bool keyHere = false;     // This frame has strokes.
+        bool baseHere = false;    // ... and tracking starts from it.
+        bool tracking = false;    // Tracking is running.
+        bool oldOutline = false;  // An outline drawn point by point (before Roto Brush) and no strokes.
         int keys = 0;
+        float progress = 0.0f;    // How much of the clip is tracked.
         double sourceTime = 0.0;  // The playhead, in seconds into the clip's file.
         double clipStart = 0.0, clipEnd = 0.0;
     };
     State getState() const;
     std::function<void()> onStateChanged;
 
+    // The brush's radius on screen (pixels).
+    float getBrushSize() const { return brushSize; }
+    void setBrushSize(float pixels);
+    static constexpr float smallestBrush = 2.0f, largestBrush = 120.0f;
+
     // The panel's buttons.
-    void addKeyHere();
-    void deleteKeyHere();
+    void clearKeyHere();
+    void clearAll();
     void goToKey(int direction); // -1 previous, 1 next.
-    void clearOutline();
-    void finishDrawing();
-    void cancelDrawing();
     void goToClip();
+
+    // A stroke as the brush would paint it, from points on the overlay (the checks).
+    void paintStroke(const std::vector<juce::Point<float>>& viewPoints, bool keep);
 
     void paint(juce::Graphics& g) override;
     void mouseMove(const juce::MouseEvent& e) override;
@@ -52,39 +61,44 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
-    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void modifierKeysChanged(const juce::ModifierKeys& modifiers) override;
     bool keyPressed(const juce::KeyPress& key) override;
 
 private:
-    // How the subject's clip lies in the frame now.
+    // How the cut-out lies in the frame now.
     struct Mapping
     {
         bool valid = false, onClip = false;
         juce::AffineTransform toView; // From shares of the media's upright frame to this component.
         ClipView clip;
-        double sourceTime = 0.0, mediaDuration = 0.0;
+        double sourceTime = 0.0, fps = 30.0;
+        juce::int64 frame = 0;
+        double keyTime = 0.0;          // The frame's middle (where its strokes are kept).
+        float frameHeight = 1.0f;      // The frame's height on screen.
     };
 
     TimingContext& context;
+    juce::SharedResourcePointer<Roto::Tracker> tracker;
     juce::String subject;
     double playhead = 0.0;
-    std::vector<juce::Point<float>> drawing; // A first outline, as shares of the frame, before it is closed.
+    float brushSize = 14.0f;
     juce::Point<float> mouse;
     bool mouseInside = false;
-    int hoverPoint = -1, dragPoint = -1;
-    bool dragShape = false, gestureOpen = false;
-    juce::Point<float> dragFrom;
-    std::vector<juce::Point<float>> dragOriginal;
+    // A stroke being painted (shares of the frame), and a brush being sized.
+    std::vector<juce::Point<float>> painting;
+    bool paintingKeep = true, sizing = false;
+    float sizingFrom = 0.0f;
+    // The cut shown (rebuilt for another frame or plan).
+    juce::Image dimmed;
+    juce::Path edge;
+    juce::uint64 shownPlan = 0;
+    juce::int64 shownFrame = -1;
+    bool shownCut = false;
 
     Mapping mapping() const;
-    ::Mask mask() const;
     juce::ValueTree subjectClip() const;
-    std::vector<juce::Point<float>> outlineNow(const Mapping& map) const;
-    juce::Point<float> toView(juce::Point<float> share, const Mapping& map) const;
-    juce::Point<float> toShare(juce::Point<float> view, const Mapping& map) const;
-    int pointAt(juce::Point<float> view, const std::vector<juce::Point<float>>& outline, const Mapping& map) const;
-    void setOutline(std::vector<juce::Point<float>> points, const juce::String& step);
-    void endGesture();
+    void updateCut(const Mapping& map);
+    void commitStroke(const Mapping& map, std::vector<juce::Point<float>> points, bool keep);
     void stateChanged();
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override;

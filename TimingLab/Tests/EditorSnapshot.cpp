@@ -104,11 +104,43 @@ int main(int argc, char* argv[])
     else if (scenario == "design") editor.showInspector(2);
     else if (scenario == "masking" && video.isNotEmpty())
     {
+        // A cut-out of the first clip, painted at the playhead (SNAPSHOT_STROKES:
+        // "x,y x,y|x,y ..." as shares of the frame, "-" first: not the subject;
+        // SNAPSHOT_RADIUS: their radius, a share of its height), tracked.
+        // SNAPSHOT_CUTOUT=1: the cut-out as it shows, its clip's track hidden.
         context.maskClip(video);
-        const auto subject = timing.subjectClipFor(video, false);
-        ::Mask mask;
-        mask.setKey(0.0, { { 0.3f, 0.2f }, { 0.7f, 0.25f }, { 0.75f, 0.8f }, { 0.5f, 0.9f }, { 0.25f, 0.75f } });
-        timing.setClipMask(subject, mask);
+        dispatch(200);
+        auto& brush = editor.getProjectWindow().getMaskEditor();
+        const auto subject = brush.getSubject();
+        const auto strokes = get("SNAPSHOT_STROKES").isNotEmpty() ? get("SNAPSHOT_STROKES") : juce::String("0.5,0.3 0.5,0.7|0.4,0.5 0.6,0.5");
+        const float radius = get("SNAPSHOT_RADIUS").isNotEmpty() ? get("SNAPSHOT_RADIUS").getFloatValue() : 0.03f;
+        const auto snapshot = processor->getSnapshot();
+        double keyTime = 0.0;
+        for (const auto& layer : snapshot->layers)
+            if (const int index = layer.clipIndex(subject); index >= 0)
+                if (const auto* media = snapshot->mediaOf(layer.clips[(size_t)index]))
+                {
+                    const auto& clip = layer.clips[(size_t)index];
+                    const auto fps = Roto::gridFor(media->info).fps;
+                    keyTime = ((double)Roto::frameAt(clip.sourceTimeAt(engine.getPlayPosition(), media->info.duration), fps) + 0.5) / fps;
+                }
+        for (auto part : juce::StringArray::fromTokens(strokes, "|", ""))
+        {
+            part = part.trim();
+            auto stroke = Roto::Brush::strokeFromString(part.startsWith("-") ? part.substring(1) : part);
+            stroke.keep = !part.startsWith("-");
+            stroke.radius = radius;
+            timing.beginTransaction("Paint");
+            timing.addRotoStroke(subject, keyTime, stroke);
+        }
+        dispatch(200);
+        juce::SharedResourcePointer<Roto::Tracker> tracker;
+        tracker->waitUntilIdle(300000);
+        if (get("SNAPSHOT_CUTOUT") == "1")
+        {
+            brush.edit({});
+            timing.setLayerVisible(timing.findClip(video).getParent()[TimingIds::id].toString(), false);
+        }
     }
     else if (scenario == "lyric") editor.getScripts().showTab(ScriptPanel::lyricTab);
     else if (scenario == "media") editor.getScripts().showTab(ScriptPanel::mediaTab);

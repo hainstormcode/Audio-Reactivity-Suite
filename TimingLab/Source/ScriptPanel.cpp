@@ -61,8 +61,9 @@ void ScriptPanel::lyricsChangedElsewhere()
 
 void ScriptPanel::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
-    // (The processor has brought the lyric script up to date by now: it hears the project first.)
-    if (source == &context.project) lyricsChangedElsewhere();
+    // (The processor has brought the lyric script up to date by now: it hears
+    // the project first. Another text layer chosen shows its lines at once.)
+    lyricsChangedElsewhere();
     if (source == &context)
     {
         // A lyric chunk selected elsewhere (the timeline): its line here.

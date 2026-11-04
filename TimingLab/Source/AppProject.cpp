@@ -61,7 +61,7 @@ juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, co
         if (auto xml = session.createXml())
             root.addChildElement(xml.release());
     juce::MemoryBlock state;
-    processor.getStateInformation(state);
+    processor.getStateForProjectFile(state, file);
     root.createNewChildElement("PluginState")->addTextElement(state.toBase64Encoding());
 
     // Written beside the project first, then put in its place in one step
@@ -100,6 +100,8 @@ juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, App
     const auto root = readProject(file, state, error);
     if (root == nullptr) return juce::Result::fail(error);
     processor.setStateInformation(state.getData(), (int)state.getSize());
+    // Videos moved with the project's folder (or copied with it) are found there.
+    processor.getProject().relinkMissingMedia(file);
 
     if (const auto* session = root->getChildByName("Session"))
         missingAudio = engine.setSessionState(juce::ValueTree::fromXml(*session), file);

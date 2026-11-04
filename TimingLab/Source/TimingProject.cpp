@@ -849,9 +849,65 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
 
 // --- Files -------------------------------------------------------------------------------------------
 
-std::unique_ptr<juce::XmlElement> TimingProject::toXml() const
+std::unique_ptr<juce::XmlElement> TimingProject::toXml(const juce::File& projectFile) const
 {
-    return tree.createXml();
+    auto xml = tree.createXml();
+    if (xml == nullptr || projectFile == juce::File()) return xml;
+    const auto folder = projectFile.getParentDirectory();
+    if (auto* media = xml->getChildByName(Media.toString()))
+        for (auto* item : media->getChildWithTagNameIterator(Item.toString()))
+        {
+            const auto file = juce::File::isAbsolutePath(item->getStringAttribute(path.toString()))
+                                  ? juce::File(item->getStringAttribute(path.toString())) : juce::File();
+            // Forward slashes: the project opens on the Mac and on Windows.
+            if (file != juce::File()) item->setAttribute(relative.toString(), file.getRelativePathFrom(folder).replaceCharacter('\\', '/'));
+        }
+    return xml;
+}
+
+int TimingProject::relinkMissingMedia(const juce::File& projectFile)
+{
+    if (projectFile == juce::File()) return 0;
+    const auto folder = projectFile.getParentDirectory();
+    int found = 0;
+    for (auto item : getMedia())
+    {
+        const auto file = mediaFile(item);
+        if (file.existsAsFile()) continue;
+        juce::File candidate;
+        if (const auto saved = item[relative].toString(); saved.isNotEmpty())
+            candidate = folder.getChildFile(saved.replaceCharacter('\\', '/'));
+        if (!candidate.existsAsFile())
+        {
+            // By name: beside the project, or in a folder in it (as a copy of the folder has them).
+            const auto name = file.getFileName().isNotEmpty() ? file.getFileName()
+                                                              : item[path].toString().fromLastOccurrenceOf("/", false, false)
+                                                                                     .fromLastOccurrenceOf("\\", false, false);
+            if (name.isNotEmpty())
+            {
+                candidate = folder.getChildFile(name);
+                // Then a folder in it, and a folder in that (never deeper: a
+                // project saved in a big folder is not searched through).
+                for (const auto& sub : folder.findChildFiles(juce::File::findDirectories, false))
+                {
+                    if (candidate.existsAsFile()) break;
+                    candidate = sub.getChildFile(name);
+                    for (const auto& deeper : sub.findChildFiles(juce::File::findDirectories, false))
+                    {
+                        if (candidate.existsAsFile()) break;
+                        candidate = deeper.getChildFile(name);
+                    }
+                }
+            }
+        }
+        if (candidate.existsAsFile())
+        {
+            // (Not an edit: the project is as it was saved, its files found.)
+            item.setProperty(path, candidate.getFullPathName(), nullptr);
+            ++found;
+        }
+    }
+    return found;
 }
 
 juce::Result TimingProject::fromXml(const juce::XmlElement& xml)

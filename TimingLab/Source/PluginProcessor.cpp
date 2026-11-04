@@ -141,9 +141,14 @@ juce::AudioProcessorEditor* LyricVSTAudioProcessor::createEditor()
 
 void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    getStateForProjectFile(destData, {});
+}
+
+void LyricVSTAudioProcessor::getStateForProjectFile(juce::MemoryBlock& destData, const juce::File& projectFile)
+{
     juce::XmlElement state("TimingLabState");
     if (auto* quality = parameters.getRawParameterValue("render_scale")) state.setAttribute("previewQuality", (double)quality->load());
-    state.addChildElement(project.toXml().release());
+    state.addChildElement(project.toXml(projectFile).release());
     copyXmlToBinary(state, destData);
 }
 

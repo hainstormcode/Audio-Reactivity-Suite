@@ -15,7 +15,7 @@
 //
 //   TimingProject version
 //     Media
-//       Item id path name duration width height fps rotation codec audio
+//       Item id path name duration width height fps rotation codec audio [relative]
 //     Layers                              (bottom first)
 //       Layer id kind name visible opacity [source]
 //         Clip id start end [endSet]      (in script order)
@@ -43,7 +43,7 @@ TIMING_ID(source) TIMING_ID(media) TIMING_ID(in) TIMING_ID(out) TIMING_ID(start)
 TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TIMING_ID(y) TIMING_ID(angle)
 TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID(expand) TIMING_ID(invert)
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
-TIMING_ID(amount) TIMING_ID(direction)
+TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative)
 #undef TIMING_ID
 }
 
@@ -170,7 +170,13 @@ public:
 
     // --- Files ---------------------------------------------------------------------------------
     static constexpr int formatVersion = 1;
-    std::unique_ptr<juce::XmlElement> toXml() const;
+    // With `projectFile`, each media item also says where its file is from
+    // the project's folder ("relative"), so a folder moved with its videos
+    // still finds them (relinkMissingMedia).
+    std::unique_ptr<juce::XmlElement> toXml(const juce::File& projectFile = {}) const;
+    // Media files not where they were: found from the project's folder (as
+    // saved beside it, or by name in it), and pointed at there. How many.
+    int relinkMissingMedia(const juce::File& projectFile);
     // Replaces the project with one read from XML (clears undo).
     juce::Result fromXml(const juce::XmlElement& xml);
     // Back to a new project.

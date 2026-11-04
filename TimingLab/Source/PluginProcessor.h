@@ -59,6 +59,9 @@ public:
     // is converted: its script a lyric layer, its look each line's).
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
+    // The state as a project file keeps it: its media also found from the
+    // file's folder (TimingProject::toXml).
+    void getStateForProjectFile(juce::MemoryBlock& destData, const juce::File& projectFile);
 
     TimingProject& getProject() { return project; }
     const TimingProject& getProject() const { return project; }

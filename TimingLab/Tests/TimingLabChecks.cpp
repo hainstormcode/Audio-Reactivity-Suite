@@ -954,6 +954,43 @@ void checkExport(const juce::File& video)
     std::cout << "Passed: an export without a song renders the timeline (clips where they were timed)\n";
 }
 
+// A project saved beside its videos, the folder moved: the videos are found.
+void checkMovedProject(const juce::File& video)
+{
+    if (!video.existsAsFile()) return;
+    const auto first = scratchFolder().getChildFile("Moving/first");
+    const auto moved = scratchFolder().getChildFile("Moving/moved");
+    first.deleteRecursively();
+    moved.deleteRecursively();
+    require(first.getChildFile("media").createDirectory().wasOk(), "a project folder is made");
+    const auto clipFile = first.getChildFile("media/shots.mp4");
+    require(video.copyFileTo(clipFile), "a video goes into the project's folder");
+    const auto nested = first.getChildFile("media/b-roll/more.mp4");
+    require(nested.getParentDirectory().createDirectory().wasOk() && video.copyFileTo(nested), "and one in a folder in that");
+    const auto projectFile = first.getChildFile("moving.timinglab");
+    {
+        auto processor = LyricVSTAudioProcessor::createForApp();
+        AppEngine engine(*processor);
+        juce::String error;
+        const auto reader = VideoReader::open(clipFile, error);
+        require(reader != nullptr, "the copied video opens: " + error);
+        processor->getProject().addMedia(clipFile, reader->getInfo());
+        processor->getProject().addMedia(nested, reader->getInfo());
+        require(AppProject::save(projectFile, *processor, engine).wasOk(), "the project saves");
+    }
+    require(first.moveFileTo(moved), "the folder moves");
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    juce::File missing;
+    require(AppProject::load(moved.getChildFile("moving.timinglab"), *processor, engine, missing).wasOk(), "the moved project opens");
+    const auto media = processor->getProject().getMedia();
+    require(media.getNumChildren() == 2 && TimingProject::mediaFile(media.getChild(0)) == moved.getChildFile("media/shots.mp4")
+                && TimingProject::mediaFile(media.getChild(1)) == moved.getChildFile("media/b-roll/more.mp4"),
+            "its videos are found where the folder went");
+    require(!processor->getProject().getUndoManager().canUndo(), "finding them is not an edit to undo");
+    std::cout << "Passed: a project folder moved with its videos finds them\n";
+}
+
 // Lets the message loop run: change messages, the window's timer, stills.
 void dispatch(int milliseconds = 80)
 {
@@ -1122,6 +1159,7 @@ int main()
         checkVideoFiles();
         checkEditor(scratchFolder().getChildFile("shots.mp4"));
         checkExport(scratchFolder().getChildFile("shots.mp4"));
+        checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

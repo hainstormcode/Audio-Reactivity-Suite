@@ -118,11 +118,14 @@ int main(int argc, char* argv[])
         if (video.isNotEmpty()) context.selectClips({ video });
         if (context.openLooks) context.openLooks(false);
     }
-    // The preview's frame and the stills come from threads of their own.
-    for (int i = 0; i < 30; ++i) dispatch(100);
-
+    // The preview's frame and the stills come from threads of their own, and
+    // the stills are asked for as the window paints (off screen, only here):
+    // paint, wait, paint again.
     juce::Image picture(juce::Image::ARGB, width, height, true);
+    for (int pass = 0; pass < 3; ++pass)
     {
+        for (int i = 0; i < 12; ++i) dispatch(100);
+        picture.clear(picture.getBounds());
         juce::Graphics g(picture);
         editor.paintEntireComponent(g, true);
     }

@@ -31,9 +31,11 @@ public:
         juce::String error;    // Why it cannot be read.
     };
     Facts factsOf(const juce::File& file);
-    // A picture of the file at `seconds`, `height` pixels high (its shape
-    // kept): invalid while it is being made.
+    // A picture of the file at `seconds`, at least `height` pixels high (up
+    // to 240; its shape kept: drawn to size by the caller), invalid while it
+    // is being made.
     juce::Image thumbnail(const juce::File& file, double seconds, int height);
+    static constexpr int smallHeight = 120, largeHeight = 240;
     // The file changed or went: read it again when next asked.
     void forget(const juce::File& file);
 

@@ -3,7 +3,9 @@
 
 MediaService::MediaService() : juce::Thread("Video thumbnails")
 {
-    startThread(juce::Thread::Priority::background);
+    // Low, not background: macOS keeps background threads waiting while
+    // anything else runs, and the stills then came seconds late.
+    startThread(juce::Thread::Priority::low);
 }
 
 MediaService::~MediaService()
@@ -31,7 +33,10 @@ MediaService::Facts MediaService::factsOf(const juce::File& file)
 
 juce::Image MediaService::thumbnail(const juce::File& file, double seconds, int height)
 {
-    const Key key { file.getFullPathName(), juce::jmax(0, juce::roundToInt(seconds * 100.0) * 10), juce::jlimit(8, 1080, height) };
+    // Made at one of two sizes (drawn smaller): a reader decodes a file at
+    // one size at a time, and a new size starts it again.
+    const int made = height <= smallHeight ? smallHeight : largeHeight;
+    const Key key { file.getFullPathName(), juce::jmax(0, juce::roundToInt(seconds * 100.0) * 10), made };
     {
         const std::lock_guard<std::mutex> guard(lock);
         if (const auto found = pictures.find(key); found != pictures.end()) return found->second;

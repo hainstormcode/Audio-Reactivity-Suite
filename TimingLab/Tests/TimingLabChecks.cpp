@@ -12,6 +12,7 @@
 #include "../Source/TimingProject.h"
 #include "../Source/TimingRender.h"
 #include "../Source/TimingTransitions.h"
+#include "../Source/PresetManager.h"
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
@@ -601,7 +602,8 @@ void checkVideoFiles()
         require(facts.known && facts.readable && facts.info.width == testWidth && std::abs(facts.info.duration - 3.0) < 0.05,
                 "the service reads a file's facts");
         const auto picture = service.thumbnail(video, 1.25, 45);
-        require(picture.isValid() && picture.getHeight() == 46 && picture.getWidth() == 80,
+        // (Made 120 high, but never larger than the file: this one is 160 x 90.)
+        require(picture.isValid() && picture.getHeight() == testHeight && picture.getWidth() == testWidth,
                 "the service makes a thumbnail (" + juce::String(picture.getWidth()) + " x " + juce::String(picture.getHeight()) + ")");
         // The frame on show at 1.25 s: frame 37 (red, with the bits saying 37).
         require(frameNumberIn(picture.rescaled(testWidth, testHeight, juce::Graphics::highResamplingQuality),
@@ -1150,6 +1152,8 @@ int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     AppMode::setStandalone(true);
+    // A looks library of the checks' own, never the user's.
+    PresetManager::setLibraryDirectoryForTesting(scratchFolder().getChildFile("Library"));
     int result = 0;
     try
     {

@@ -34,7 +34,9 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
    pick files, drag slots to reorder. **Subdivide Clips** cuts a clip into pieces of a set length, or
    finds its hard cuts (Auto) and makes a slot of each shot.
 3. **Write the lyrics** in the lyric script, as in Lyric Video Maker
-   (Enter makes the line, and typing carries on in the next box).
+   (Enter makes the line, and typing carries on in the next box). A
+   layer's first line starts with the factory look Tuff; each new line
+   after it takes the look of the line before.
 4. **Time them.** Start timing, play, and tap Down Arrow: each tap starts
    the next slot of the script on show (the next clip, or the next line).
 5. **Arrange.** On the timeline, layers stack video and text; drag clip
@@ -296,7 +298,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   goes right after it, and the playhead moves to its end, so pasting again
   lays the next copy after it. Duplicate puts copies right after the
   selection. Click a track's name on the left and pastes go onto that track
-  (its name says "Pastes here"; click it again, or Escape, for each clip's
+  (it is outlined; click it again, or Escape, for each clip's
   own track). The clipboard is the app's: clips paste into another project
   too (their video file comes with them). A video clip keeps the length it
   showed; a lyric line shows until the next, as lines do. The renderer pools

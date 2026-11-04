@@ -749,8 +749,7 @@ void LayerTimeline::paintNames(juce::Graphics& g)
         if (lane.opacity < 0.995f) detail << "  /  " << juce::roundToInt(lane.opacity * 100.0f) << "%";
         if (!lane.visible) detail << (lane.kind == LayerKind::audio ? "  /  muted" : "  /  hidden");
         const bool pasteHere = context.getPasteLayer() == lane.layerId;
-        if (pasteHere) detail = "Pastes here (Cmd-V)";
-        g.setColour(pasteHere ? LyricTheme::accent : LyricTheme::subtle);
+        g.setColour(LyricTheme::subtle);
         g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
         g.drawText(detail, text, juce::Justification::topLeft, true);
         if (pasteHere)

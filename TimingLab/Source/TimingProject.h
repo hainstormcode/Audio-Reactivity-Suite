@@ -203,6 +203,8 @@ public:
 
     // The default look of a layer kind's clips.
     static LookParams defaultLookFor(LayerKind kind);
+    // A new lyric's look (the first of its layer; the rest take the one before's): the factory look Tuff.
+    static const LookParams& firstLyricLook();
 
     // --- Keyframes (Clip Effects) -------------------------------------------------------------
     // A clip's keyframed settings (a look control's id, or scale, x, y, angle, alpha),

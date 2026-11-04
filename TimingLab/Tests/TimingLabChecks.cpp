@@ -371,6 +371,14 @@ void checkProjectModel()
     require(project.getDrops().size() == 2 && near(project.getDrops()[0].time, 2.0) && project.getDrops()[0].kind == 3, "drops are kept in time order");
     std::cout << "Passed: the project model (timing, looks and design, transitions, subjects and masks, subdivide, layers)\n";
 
+    // A new lyric starts with the factory look Tuff (its clip settings).
+    {
+        TimingProject fresh;
+        const auto layer = fresh.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+        const auto look = fresh.clipLook(fresh.findClip(fresh.addTextClip(layer, "Tuff")));
+        require(near(look.scanlines, 0.6f) && near(look.textSize, 178.69f, 0.01f) && near(look.textBrightness, 0.25f),
+                "a new lyric starts with the look Tuff");
+    }
     // Undo and redo.
     {
         TimingProject edits;
@@ -382,7 +390,9 @@ void checkProjectModel()
         edits.beginTransaction("Look");
         edits.setClipControl(chunk, controlNamed("glow"), 0.1f);
         edits.beginTransaction();
-        require(edits.getUndoManager().undo() && near(edits.clipLook(edits.findClip(chunk)).glow, 0.5), "undo takes a look edit back");
+        require(near(edits.clipLook(edits.findClip(chunk)).glow, 0.1f), "a look edit");
+        require(edits.getUndoManager().undo() && near(edits.clipLook(edits.findClip(chunk)).glow, TimingProject::firstLyricLook().glow),
+                "undo takes a look edit back");
         require(edits.getUndoManager().undo() && (double)edits.findClip(chunk)[TimingIds::start] < 0.0, "undo takes timing back");
         require(edits.getUndoManager().undo() && !edits.findClip(chunk).isValid(), "undo takes an added clip back");
         require(edits.getUndoManager().redo() && edits.getUndoManager().redo() && near((double)edits.findClip(chunk)[TimingIds::start], 4.0),
@@ -841,7 +851,7 @@ void checkRendering(const juce::File& video)
     // A lyric over the video: the words bright in the middle, the video around them.
     const auto words = project.addTextClip(lyricLayer, "HELLO");
     project.setClipTiming(words, 1.0);
-    auto wordsLook = project.clipLook(project.findClip(words));
+    auto wordsLook = TimingLooks::defaultTextLook(); // (Plain, not Tuff: the words at full light.)
     wordsLook.textSize = 120.0f;
     wordsLook.glow = 0.0f;
     wordsLook.bloom = 0.0f;
@@ -851,6 +861,14 @@ void checkRendering(const juce::File& video)
         float brightest = 0.0f;
         for (int x = width / 4; x < width * 3 / 4; ++x) brightest = juce::jmax(brightest, brightnessAt(picture, x, height / 2));
         require(brightest > 0.9f, "the words show over the video (brightest " + juce::String(brightest) + ")");
+        // (Review: a new lyric's look, Tuff, over the video.)
+        project.setClipLook(words, TimingProject::firstLyricLook());
+        auto large = request;
+        large.width = 960;
+        large.height = 540;
+        large.time = 1.5;
+        review(renderer.render(*project.getSnapshot(10.0), large), "tuff-over-video");
+        project.setClipLook(words, wordsLook);
         require(numberIn(picture) == 15, "the video goes on around the words");
         review(picture, "words-over-video");
     }
@@ -2365,6 +2383,35 @@ void checkEditor(const juce::File& video)
         dispatch();
         require(lyrics.getNumEvents() == 2, "and Undo takes it back");
     }
+    // Removing an untimed line removes it alone (not the untimed line after it).
+    {
+        lyrics.addEvent(1, "Untimed one");
+        lyrics.addEvent(2, "Untimed two");
+        lyrics.addEvent(3, "Untimed three");
+        dispatch(100);
+        std::vector<juce::Button*> removers;
+        std::function<void(juce::Component&)> find = [&](juce::Component& c)
+        {
+            if (auto* button = dynamic_cast<juce::Button*>(&c); button != nullptr && button->getButtonText() == juce::String::charToString(0x00d7))
+                removers.push_back(button);
+            for (auto* child : c.getChildren()) find(*child);
+        };
+        find(editor->getScripts().getLyricEditor());
+        const int before = lyrics.getNumEvents();
+        int index = -1;
+        for (int i = 0; i < before; ++i)
+            if (lyrics.getEvents()[(size_t)i].text == "Untimed two") index = i;
+        require(index >= 0 && (int)removers.size() >= before, "each lyric line has a remove button");
+        removers[(size_t)index]->triggerClick();
+        dispatch(200);
+        juce::StringArray left;
+        for (const auto& event : lyrics.getEvents()) left.add(event.text);
+        require(lyrics.getNumEvents() == before - 1 && !left.contains("Untimed two") && left.contains("Untimed one") && left.contains("Untimed three"),
+                "removing an untimed line removes only it (" + left.joinIntoString(", ") + ")");
+        for (int i = lyrics.getNumEvents(); --i >= 0;)
+            if (lyrics.getEvents()[(size_t)i].text.startsWith("Untimed")) lyrics.removeEvent(i);
+        dispatch(100);
+    }
     // Typing lyrics: Enter makes the line, and typing carries on in the next box.
     {
         owner->addToDesktop(0);
@@ -2449,6 +2496,7 @@ void checkTextWatercolor()
     const auto lyricLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
     const auto line = project.addTextClip(lyricLayer, "Paint the town");
     project.setClipTiming(line, 1.0);
+    project.setClipLook(line, TimingLooks::defaultTextLook()); // (Plain words, not Tuff's CRT: the paint alone.)
     project.addTransition(lyricLayer, {}, line, TransitionKind::watercolor, 1.6);
     TimingRender::Renderer renderer;
     TimingRender::FrameRequest request;
@@ -2475,6 +2523,13 @@ void checkTextWatercolor()
     };
     std::vector<juce::Image> moments;
     for (const double t : { 1.02, 1.3, 1.6, 2.0, 2.4, 2.58, 3.0 }) moments.push_back(frameAt(t));
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
+    {
+        juce::Image strip(juce::Image::ARGB, width, height * (int)moments.size(), true);
+        juce::Graphics g(strip);
+        for (size_t i = 0; i < moments.size(); ++i) g.drawImageAt(moments[i], 0, (int)i * height);
+        review(strip, "text-watercolor");
+    }
     const int plain = painted(moments.back());
     require(plain > 100, "a lyric shows after its Watercolor transition (" + juce::String(plain) + ")");
     require(painted(moments[0]) < plain / 4, "Watercolor on a lyric: hardly any paint at its start");
@@ -2485,13 +2540,6 @@ void checkTextWatercolor()
         for (int x = 0; x < width; x += 2)
             if (std::abs(moments[3].getPixelAt(x, y).getBrightness() - moments.back().getPixelAt(x, y).getBrightness()) > 0.08f) ++differs;
     require(differs > 50, "on the way, it is watercolor, not the plain letters (" + juce::String(differs) + ")");
-    if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
-    {
-        juce::Image strip(juce::Image::ARGB, width, height * (int)moments.size(), true);
-        juce::Graphics g(strip);
-        for (size_t i = 0; i < moments.size(); ++i) g.drawImageAt(moments[i], 0, (int)i * height);
-        review(strip, "text-watercolor");
-    }
     std::cout << "Passed: Watercolor on a lyric (Lyric Video Maker's paint, soaking in)\n";
 }
 

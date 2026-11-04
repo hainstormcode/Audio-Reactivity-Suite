@@ -234,7 +234,7 @@ LyricLineEditorComponent::LyricLineEditorComponent()
     addRowWidgets.numberBtn->setTitle("Add lyric lines");
     addRowWidgets.numberBtn->setDescription("Move focus to the field for adding lyrics.");
     addRowWidgets.numberBtn->setTooltip("Add a lyric line");
-    addRowWidgets.numberBtn->onClick = [this] { focusAddRow(); };
+    addRowWidgets.numberBtn->onPress = [this] { focusAddRow(); };
     listContent.addAndMakeVisible(addRowWidgets.numberBtn.get());
 
     addRowWidgets.textEditor = std::make_unique<NavTextEditor>();
@@ -360,7 +360,7 @@ void LyricLineEditorComponent::appendRowWidgets(int i)
     row.numberBtn->setButtonText(juce::String(i + 1));
 
     const int capturedIndex = i;
-    row.numberBtn->onClick = [this, capturedIndex]
+    row.numberBtn->onPress = [this, capturedIndex]
     {
         grabKeyboardFocus();
         selectRow(capturedIndex, false);
@@ -396,7 +396,7 @@ void LyricLineEditorComponent::appendRowWidgets(int i)
 
     row.deleteBtn = std::make_unique<MinimalButton>(MinimalButton::Kind::remove);
     row.deleteBtn->setButtonText(juce::String::charToString(0x00d7));
-    row.deleteBtn->onClick = [this, capturedIndex] { handleDelete(capturedIndex); };
+    row.deleteBtn->onPress = [this, capturedIndex] { handleDelete(capturedIndex); };
     listContent.addAndMakeVisible(row.deleteBtn.get());
 
     rows.push_back(std::move(row));

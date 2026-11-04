@@ -1,4 +1,5 @@
 #include "TimingProject.h"
+#include "PresetManager.h"
 #include <algorithm>
 #include <functional>
 #include <limits>
@@ -405,6 +406,19 @@ void TimingProject::setLinked(const juce::String& clipId, bool link)
         if (findClip(other)[partner].toString() == clipId) setClipProperty(other, linked, link);
 }
 
+const LookParams& TimingProject::firstLyricLook()
+{
+    // The factory look Tuff's clip settings (its scene and frame are the project's).
+    static const LookParams look = []
+    {
+        const auto base = TimingLooks::defaultTextLook();
+        for (const auto& preset : PresetManager::getBuiltInPresets())
+            if (preset.name == "Tuff") return TimingLooks::appliedTo(base, preset.look, true);
+        return base;
+    }();
+    return look;
+}
+
 juce::String TimingProject::addTextClip(const juce::String& layerId, const juce::String& words, int index)
 {
     auto layer = findLayer(layerId);
@@ -416,9 +430,18 @@ juce::String TimingProject::addTextClip(const juce::String& layerId, const juce:
     clip.setProperty(start, -1.0, &undo);
     clip.setProperty(end, -1.0, &undo);
     const int at = index < 0 || index > layer.getNumChildren() ? layer.getNumChildren() : index;
-    // The look of the chunk before it, so a styled lyric stays styled as it grows.
+    // The look of the chunk before it, so a styled lyric stays styled as it
+    // grows; the first starts with the factory look Tuff.
     const auto before = at > 0 ? layer.getChild(at - 1).getChildWithName(Look) : juce::ValueTree();
-    clip.appendChild(before.isValid() ? before.createCopy() : juce::ValueTree(Look), &undo);
+    if (before.isValid())
+        clip.appendChild(before.createCopy(), &undo);
+    else
+    {
+        juce::ValueTree look(Look);
+        TimingLooks::write(look, firstLyricLook(), defaultLookFor(LayerKind::text), nullptr,
+                           [](const LookControl& control) { return TimingLooks::isClipControl(control); });
+        clip.appendChild(look, &undo);
+    }
     layer.addChild(clip, at, &undo);
     return clipId;
 }

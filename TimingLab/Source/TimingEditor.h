@@ -8,7 +8,6 @@
 #include "LayerTimeline.h"
 #include "LooksLibrary.h"
 #include "LyricLookAndFeel.h"
-#include "MediaPool.h"
 #include "MediaService.h"
 #include "MonitorVolume.h"
 #include "PresetManager.h"
@@ -34,7 +33,7 @@ private:
 // Timing Lab's window (TIMING_LAB.md, "The window"):
 //
 //   app bar:   mark, Project, Import, Looks         Preview quality, Auto, Export video
-//   left:      the media pool over the scripts (Lyric script | Media script)
+//   left:      the scripts (Lyric script | Media script)
 //   middle:    the preview, the transport under it
 //   right:     Clip Effects | Transitions    Project Design | Masking
 //   bottom:    the timeline: every layer, the song, the ruler
@@ -43,7 +42,7 @@ private:
 // A clip selected anywhere (a script, the timeline) is the one Clip Effects
 // edits. Timing is the scripts': Start timing, play, Down Arrow for each
 // line or clip in turn. Files dropped anywhere come in: videos into the
-// media pool (onto the media script or a video layer: there, in order), a
+// media script (onto a slot or a video layer: there, in order), a
 // song, a project, looks.
 class TimingEditor final : public juce::AudioProcessorEditor,
                            public juce::DragAndDropContainer,
@@ -87,10 +86,13 @@ public:
     LayerTimeline& getTimeline() { return timeline; }
     ClipWindow& getClipWindow() { return clipWindow; }
     ProjectWindow& getProjectWindow() { return projectWindow; }
-    MediaPool& getMediaPool() { return pool; }
     TimingPreview& getPreview() { return preview; }
     bool isTimingArmed() const { return timingArmed; }
     void setTimingArmed(bool armed);
+    // Down Arrow while timing is armed (the window, or the app's content
+    // around it, was sent the key): times the next line or clip, once per
+    // press. False when not armed (the key is someone else's then).
+    bool timingKeyPressed();
     // A timing tap now (Down Arrow), on the script on show.
     void recordTimingTap(double time);
     // The right column's tab: 0 Clip Effects, 1 Transitions, 2 Project Design, 3 Masking.
@@ -116,7 +118,6 @@ private:
     juce::TextButton exportButton { "Export video" };
 
     // The panels.
-    MediaPool pool;
     ScriptPanel scripts;
     TimingPreview preview;
     LayerTimeline timeline;
@@ -138,7 +139,10 @@ private:
     // Timing: each script's Start timing, and the line under its tools.
     juce::TextButton lyricTimingButton { "Start timing" }, mediaTimingButton { "Start timing" };
     juce::Label lyricHint, mediaHint;
-    bool timingArmed = false, timingPlaybackObserved = false, wasDownDown = false;
+    bool timingArmed = false, timingPlaybackObserved = false, wasDownDown = false, recordingTap = false;
+    bool keysAreOurs() const;
+    void tapNow();
+    void pollTimingKey();
     double armedAt = 0.0;
 
     // The status bar.
@@ -165,7 +169,7 @@ private:
 
     struct Regions
     {
-        juce::Rectangle<int> appBar, status, left, pool, scripts, stage, preview, stageBar, right, inspectorHeader, inspector, timeline;
+        juce::Rectangle<int> appBar, status, left, scripts, stage, preview, stageBar, right, inspectorHeader, inspector, timeline;
     };
     Regions regions() const;
 

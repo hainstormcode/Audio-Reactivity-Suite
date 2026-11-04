@@ -20,6 +20,11 @@ struct Inputs
     float amount = 1.0f;         // Strength: static, tearing, bleed, scatter.
     float direction = 0.0f;      // Degrees: 0 the next picture comes from the left, 90 from the top.
     double time = 0.0;           // Timeline seconds (the CRT channel's snow).
+    double length = 0.5;         // Seconds the transition lasts.
+    // The pictures are masked subjects (a subject layer): Watercolor and Cut
+    // paper are then Lyric Video Maker's stage effects on their silhouettes
+    // (SubjectStages), not the whole-frame washes and torn pieces.
+    bool subject = false;
     int threads = 0;
 };
 

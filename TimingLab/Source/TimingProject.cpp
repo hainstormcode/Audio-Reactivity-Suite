@@ -364,8 +364,13 @@ void TimingProject::removeClip(const juce::String& clipId)
                 if (other[source].toString() == clipId) subjects.add(other[id].toString());
     for (const auto& subject : subjects) removeClip(subject);
     removeTransitionsTouching(clipId);
+    const auto mediaId = clip[media].toString();
     auto layer = clip.getParent();
     layer.removeChild(clip, &undo);
+    // A video file no clip uses any more leaves the project with its last clip
+    // (there is no pool to keep it in).
+    if (mediaId.isNotEmpty() && clipsUsing(mediaId) == 0)
+        if (auto item = findMedia(mediaId); item.isValid()) getMedia().removeChild(item, &undo);
 }
 
 void TimingProject::moveClip(const juce::String& clipId, int newIndex)

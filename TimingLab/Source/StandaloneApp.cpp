@@ -76,6 +76,10 @@ public:
             else host.setPlaying(!host.isPlaying());
             return true;
         }
+        // Down Arrow times the next line or clip while timing is armed.
+        if (key.isKeyCode(juce::KeyPress::downKey) && !key.getModifiers().isAnyModifierKeyDown())
+            if (auto* timingEditor = getEditor(); timingEditor != nullptr && timingEditor->timingKeyPressed())
+                return true;
         if (key == juce::KeyPress::homeKey)
         {
             host.setPlayPosition(0.0);

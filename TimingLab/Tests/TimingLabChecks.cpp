@@ -12,6 +12,7 @@
 #include "../Source/TimingProject.h"
 #include "../Source/TimingRender.h"
 #include "../Source/TimingTransitions.h"
+#include "../Source/SubjectStages.h"
 #include "../Source/PresetManager.h"
 #include <iostream>
 #include <stdexcept>
@@ -956,6 +957,85 @@ void checkExport(const juce::File& video)
     std::cout << "Passed: an export without a song renders the timeline (clips where they were timed)\n";
 }
 
+// Watercolor and Cut paper on a masked subject: Lyric Video Maker's lyric
+// stages on its silhouette.
+void checkSubjectStages()
+{
+    juce::Image subject(juce::Image::ARGB, 320, 180, true, juce::SoftwareImageType());
+    {
+        juce::Graphics g(subject);
+        g.setColour(juce::Colour(0xffd02020));
+        g.fillEllipse(110.0f, 40.0f, 100.0f, 100.0f);
+    }
+    const auto alphaAt = [](const juce::Image& image, int x, int y) { return image.getPixelAt(x, y).getAlpha(); };
+    require(alphaAt(SubjectStages::watercolor(subject, 0.0f, 1.0f, 0.0f, 2), 160, 90) == 0, "Watercolor: nothing of the subject before it starts");
+    const auto settled = SubjectStages::watercolor(subject, 1.0f, 1.0f, 0.0f, 2);
+    require(settled.getPixelAt(160, 90) == subject.getPixelAt(160, 90) && alphaAt(settled, 5, 5) == 0, "Watercolor: all of it, exactly, at its end");
+    const auto half = SubjectStages::watercolor(subject, 0.4f, 1.0f, 0.0f, 2);
+    int painted = 0, unpainted = 0;
+    for (int y = 45; y < 136; y += 3)
+        for (int x = 115; x < 206; x += 3)
+            if (subject.getPixelAt(x, y).getAlpha() > 250) (alphaAt(half, x, y) > 128 ? painted : unpainted)++;
+    require(painted > 10 && unpainted > 10, "Watercolor: on the way, the paint has soaked into part of the subject (from its seep point), not all of it ("
+                + juce::String(painted) + " / " + juce::String(unpainted) + ")");
+    require(alphaAt(half, 5, 5) == 0 && alphaAt(half, 315, 175) == 0, "Watercolor: nothing far from the subject");
+
+    const auto card = [&](double elapsed, bool leaving)
+    {
+        juce::Image frame(juce::Image::ARGB, 320, 180, true, juce::SoftwareImageType());
+        juce::Graphics g(frame);
+        SubjectStages::cutPaperCard(g, subject, elapsed, 1.0, leaving, 1.0f, 0.0f);
+        return frame;
+    };
+    const auto landed = card(1.0, false);
+    require(landed.getPixelAt(160, 90).getRed() > 150 && landed.getPixelAt(160, 90).getAlpha() > 250,
+            "Cut paper: the card lands where the subject is");
+    require(alphaAt(card(0.0, false), 160, 90) == 0, "Cut paper: it starts beyond the frame's edge");
+    const auto flying = card(0.5, false);
+    require(alphaAt(flying, 160, 90) < 250 || flying.getPixelAt(160, 90) != landed.getPixelAt(160, 90),
+            "Cut paper: on the way it is somewhere else (posed, stop-motion)");
+    require(card(0.25, false).getPixelAt(100, 90) == card(0.26, false).getPixelAt(100, 90), "Cut paper: a pose holds (stop-motion)");
+    int left = 0;
+    const auto gone = card(1.0, true);
+    for (int y = 0; y < 180; y += 4)
+        for (int x = 0; x < 320; x += 4) left += alphaAt(gone, x, y) > 0 ? 1 : 0;
+    require(left == 0, "Cut paper: leaving, it is gone by the end");
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
+    {
+        // A person-shaped subject with a picture in it, at moments of each stage.
+        juce::Image figure(juce::Image::ARGB, 320, 180, true, juce::SoftwareImageType());
+        {
+            juce::Graphics g(figure);
+            juce::Path body;
+            body.addEllipse(140.0f, 22.0f, 40.0f, 44.0f);
+            body.addRoundedRectangle(118.0f, 62.0f, 84.0f, 110.0f, 30.0f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff2f7de1), 120.0f, 20.0f, juce::Colour(0xffe8a33d), 200.0f, 170.0f, false));
+            g.fillPath(body);
+            g.setColour(juce::Colours::white.withAlpha(0.8f));
+            for (int i = 0; i < 6; ++i) g.fillRect(124.0f, 80.0f + (float)i * 14.0f, 72.0f, 4.0f);
+        }
+        const float moments[] { 0.12f, 0.25f, 0.4f, 0.55f, 0.75f, 0.95f };
+        juce::Image sheet(juce::Image::ARGB, 320 * 6, 360, true, juce::SoftwareImageType());
+        juce::Graphics g(sheet);
+        g.fillAll(juce::Colour(0xff3a4a40)); // The video under the subject.
+        for (int i = 0; i < 6; ++i)
+        {
+            g.drawImageAt(SubjectStages::watercolor(figure, moments[i], 1.0f, 0.0f, 2), i * 320, 0);
+            juce::Image frame(juce::Image::ARGB, 320, 180, true, juce::SoftwareImageType());
+            {
+                juce::Graphics f(frame);
+                SubjectStages::cutPaperCard(f, figure, moments[i] * 1.2, 1.2, false, 1.0f, 0.0f);
+            }
+            g.drawImageAt(frame, i * 320, 180);
+        }
+        juce::FileOutputStream out(juce::File(folder).getChildFile("subject-stages.png"));
+        out.setPosition(0);
+        out.truncate();
+        juce::PNGImageFormat().writeImageToStream(sheet, out);
+    }
+    std::cout << "Passed: Watercolor and Cut paper on a masked subject (its silhouette soaks in; its card flies in, posed)\n";
+}
+
 // A project saved beside its videos, the folder moved: the videos are found.
 void checkMovedProject(const juce::File& video)
 {
@@ -1033,20 +1113,31 @@ void checkEditor(const juce::File& video)
 
     if (video.existsAsFile())
     {
-        // Into the media script's slots, in order (one file, twice: one item in the pool).
-        editor->importVideos({ video, video }, mediaLayer, -1, -1.0);
+        // An import goes straight into the media script's slots, in order (one
+        // file, twice: one media item).
+        editor->importVideos({ video, video }, {}, -1, -1.0);
         dispatch();
-        require(project.getMedia().getNumChildren() == 1, "a file imported twice is one item of the media pool");
+        require(project.getMedia().getNumChildren() == 1, "a file imported twice is one media item");
         auto& script = editor->getScripts().getMediaEditor();
         auto clips = script.getClips();
         require(clips.size() == 2, "both clips went into the media script's slots");
         require(script.getFirstUntimed() == 0, "the first slot is the next to time");
 
-        // Timing taps: the media script's clips, in order.
+        // Timing taps: Down Arrow pressed while playing times the media
+        // script's next clip, once a press (held, it times nothing more).
         editor->getScripts().showTab(ScriptPanel::mediaTab);
         editor->setTimingArmed(true);
-        editor->recordTimingTap(0.0);
-        editor->recordTimingTap(1.5);
+        dispatch(120); // (Armed without a song, the timeline plays on: a silent clock.)
+        engine.setPlaying(true);
+        require(engine.isPlaying(), "timing without a song plays");
+        require(editor->timingKeyPressed(), "Down Arrow is timing's while it is armed");
+        require(script.getFirstUntimed() == 1, "one press times one clip (not every clip at once)");
+        editor->timingKeyPressed(); // Still held.
+        require(script.getFirstUntimed() == 1, "a held Down Arrow times nothing more");
+        dispatch(); // Let go.
+        engine.setPlayPosition(1.5);
+        editor->timingKeyPressed();
+        engine.setPlaying(false);
         dispatch();
         require(near((double)project.findClip(clips[0])[TimingIds::start], 0.0) && near((double)project.findClip(clips[1])[TimingIds::start], 1.5),
                 "Down Arrow taps time the media script's clips in their order");
@@ -1088,15 +1179,42 @@ void checkEditor(const juce::File& video)
         dispatch();
         timeline.itemDropped(Source(TimingUI::transitionDrag(TransitionKind::dissolve), nullptr, timeline.pointFor(mediaLayer, 4.5)));
         require(project.findTransitionAt(mediaLayer, clips[1], {}).isValid(), "one dragged onto a clip's last moment takes it out to nothing");
-        const auto mediaId = project.getMedia().getChild(0)[TimingIds::id].toString();
-        timeline.itemDropped(Source(TimingUI::mediaDrag(mediaId), nullptr, timeline.pointFor(mediaLayer, 7.0)));
+        const auto dropAt = timeline.pointFor(mediaLayer, 7.0);
+        timeline.filesDropped({ video.getFullPathName() }, dropAt.x, dropAt.y);
         dispatch();
         const auto dropped = context.getPrimaryClip();
         require(project.findLayer(mediaLayer).getNumChildren() == 3 && std::abs((double)project.findClip(dropped)[TimingIds::start] - 7.0) < 0.2,
-                "a media tile dropped on a video layer is a clip there, at that moment");
+                "a video file dropped on a video layer is a clip there, at that moment");
         require(project.findLayer(mediaLayer).indexOf(project.findClip(dropped)) == 2, "and comes after the clips before it in the script");
         project.removeClip(dropped);
         dispatch();
+        require(project.getMedia().getNumChildren() == 1, "its file stays while other clips use it");
+
+        // A transition's edge dragged: longer (a cut grows both ways from its middle).
+        const auto drag = [&](juce::Point<int> from, juce::Point<int> to)
+        {
+            auto source = juce::Desktop::getInstance().getMainMouseSource();
+            const auto mods = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+            const auto now = juce::Time::getCurrentTime();
+            const auto event = [&](juce::Point<int> at, bool dragged)
+            {
+                return juce::MouseEvent(source, at.toFloat(), mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, now,
+                                        from.toFloat(), now, 1, dragged);
+            };
+            timeline.mouseDown(event(from, false));
+            timeline.mouseDrag(event(from + (to - from) / 2, true));
+            timeline.mouseDrag(event(to, true));
+            timeline.mouseUp(event(to, true));
+        };
+        dispatch();
+        drag(timeline.pointFor(mediaLayer, 1.8), timeline.pointFor(mediaLayer, 2.1));
+        const double dragged = project.findTransitionAt(mediaLayer, clips[0], clips[1])[TimingIds::duration];
+        require(std::abs(dragged - 1.2) < 0.05, "dragging a transition's edge changes its length (" + juce::String(dragged, 3) + " s)");
+        project.getUndoManager().beginNewTransaction();
+        project.getUndoManager().undo();
+        dispatch();
+        require(std::abs((double)project.findTransitionAt(mediaLayer, clips[0], clips[1])[TimingIds::duration] - 0.6) < 1.0e-6,
+                "and one Undo puts it back");
 
         // Masking: the subject lifted onto a layer of its own, outlined on the preview.
         context.maskClip(clips[0]);
@@ -1138,6 +1256,19 @@ void checkEditor(const juce::File& video)
     dispatch();
     require((double)project.findLayer(context.getLyricLayer()).getChild(0)[TimingIds::start] < 0.0, "Undo takes a timing tap back");
 
+    if (video.existsAsFile())
+    {
+        // A file leaves the project with its last clip (there is no pool to keep it).
+        juce::StringArray all;
+        for (const auto& clip : project.findLayer(context.getMediaLayer())) all.add(clip[TimingIds::id].toString());
+        project.beginTransaction("Remove");
+        for (const auto& clipId : all) project.removeClip(clipId);
+        require(project.getMedia().getNumChildren() == 0, "a file no clip uses leaves the project");
+        project.getUndoManager().beginNewTransaction();
+        project.getUndoManager().undo();
+        require(project.getMedia().getNumChildren() == 1, "and Undo brings it back with its clips");
+        dispatch();
+    }
     editor->setSize(1000, 660);
     dispatch();
     paintWindow(*editor, "the smallest window");
@@ -1164,6 +1295,7 @@ int main()
         checkEditor(scratchFolder().getChildFile("shots.mp4"));
         checkExport(scratchFolder().getChildFile("shots.mp4"));
         checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
+        checkSubjectStages();
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

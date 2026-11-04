@@ -36,7 +36,7 @@ private:
     LyricManager& lyrics;
     TimingUI::TabStrip tabs { { "Lyric script", "Media script" },
                               { "The words: one line a lyric chunk on a text layer, timed with Down Arrow",
-                                "The video clips in order: drag clips from the media pool into its slots, then time them with Down Arrow" } };
+                                "The video clips in order: drop video files into its slots (or click one), then time them with Down Arrow" } };
     juce::TextButton layerButton;
     LyricLineEditorComponent lyricEditor;
     MediaScriptEditor mediaEditor;

@@ -64,7 +64,7 @@ void TimingMeters::paint(juce::Graphics& g)
 // --- Construction ------------------------------------------------------------------------------------------------
 
 TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
-    : AudioProcessorEditor(&p), processor(p), context(p, media, hoverHelp), pool(context),
+    : AudioProcessorEditor(&p), processor(p), context(p, media, hoverHelp),
       scripts(context, p.getLyricManager()), timeline(context), clipWindow(context), projectWindow(context)
 {
     setLookAndFeel(&lookAndFeel);
@@ -111,8 +111,6 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
         addAndMakeVisible(component);
 
     // The panels.
-    pool.onImport = [this] { importMedia(); };
-    addAndMakeVisible(pool);
     addAndMakeVisible(scripts);
     for (auto* button : { &lyricTimingButton, &mediaTimingButton })
     {
@@ -179,7 +177,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
         addAndMakeVisible(component);
 
     // The status bar.
-    hoverHelp.setDefaultText("Import video, put it in the Media script's slots, time it with Down Arrow; style each clip in Clip Effects");
+    hoverHelp.setDefaultText("Import video into the Media script's slots, time it with Down Arrow; style each clip in Clip Effects");
     addAndMakeVisible(hoverHelp);
     addAndMakeVisible(meters);
     loadLabel.setFont(LyricTheme::Type::caption());
@@ -294,10 +292,7 @@ TimingEditor::Regions TimingEditor::regions() const
     r.stageBar = bounds.removeFromBottom(stageBarHeight);
     bounds.removeFromBottom(divider);
     r.preview = bounds;
-    auto left = r.left;
-    r.pool = left.removeFromTop(juce::jlimit(150, 300, juce::roundToInt(left.getHeight() * 0.36)));
-    left.removeFromTop(divider);
-    r.scripts = left;
+    r.scripts = r.left;
     auto right = r.right;
     r.inspectorHeader = right.removeFromTop(inspectorHeaderHeight);
     r.inspector = right;
@@ -311,7 +306,7 @@ void TimingEditor::resized()
     if (colourPicker != nullptr) colourPicker->setBounds(getLocalBounds());
     exportPanel.setBounds(getLocalBounds());
     const bool main = !showExport;
-    for (auto* component : std::initializer_list<juce::Component*> { &pool, &scripts, &timeline, &inspectorTabs })
+    for (auto* component : std::initializer_list<juce::Component*> { &scripts, &timeline, &inspectorTabs })
         component->setVisible(main && !focusMode);
     clipWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() < 2);
     projectWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() >= 2);
@@ -325,7 +320,6 @@ void TimingEditor::resized()
     if (!main) return;
 
     layOutAppBar(r.appBar);
-    pool.setBounds(r.pool);
     scripts.setBounds(r.scripts);
     preview.setBounds(r.preview);
     layOutStageBar(r.stageBar);
@@ -430,6 +424,8 @@ void TimingEditor::paintOverChildren(juce::Graphics& g)
 
 bool TimingEditor::keyPressed(const juce::KeyPress& key)
 {
+    if (key.isKeyCode(juce::KeyPress::downKey) && !key.getModifiers().isAnyModifierKeyDown() && timingKeyPressed())
+        return true;
     if (key == juce::KeyPress::escapeKey)
     {
         if (focusMode)
@@ -564,6 +560,7 @@ void TimingEditor::timerCallback()
     projectWindow.setPlayhead(now);
     feedPreview();
     updateTransport();
+    pollTimingKey();
     updateTiming();
     updateLoad();
     auto& analyzer = processor.getAnalyzer();
@@ -616,9 +613,9 @@ void TimingEditor::feedPreview()
     for (const auto& layer : inputs.snapshot->layers) empty = empty && layer.clips.empty();
     preview.setPlaceholder(!empty ? juce::String()
                                   : processor.getProject().getMedia().getNumChildren() == 0
-                                        ? "Drop video files anywhere (or click Import), put them in the Media script's slots, "
-                                          "then time them: Start timing, play, and tap Down Arrow for each clip"
-                                        : "Put clips in the Media script's slots (drag them from the media pool), then time them: "
+                                        ? "Drop video files anywhere (or click Import): they go into the Media script's slots in order. "
+                                          "Then time them: Start timing, play, and tap Down Arrow for each clip"
+                                        : "Put clips in the Media script's slots, then time them: "
                                           "Start timing, play, and tap Down Arrow for each clip");
 }
 
@@ -689,6 +686,9 @@ void TimingEditor::setTimingArmed(bool armed)
 
 void TimingEditor::recordTimingTap(double time)
 {
+    // (Timing selects the clip, which tells the window, which must not time again.)
+    if (recordingTap) return;
+    const juce::ScopedValueSetter<bool> recording(recordingTap, true);
     if (scripts.getTab() == ScriptPanel::lyricTab)
     {
         auto& manager = processor.getLyricManager();
@@ -709,6 +709,48 @@ void TimingEditor::recordTimingTap(double time)
     context.notice("Timed clip " + juce::String(index + 1) + " of " + juce::String(clips.size()) + " at " + TimingUI::clock(time));
 }
 
+bool TimingEditor::keysAreOurs() const
+{
+    // Taps only reach timing when no text field, menu or slider has the keyboard.
+    auto* focused = juce::Component::getCurrentlyFocusedComponent();
+    bool ours = focused != nullptr && (focused == this || isParentOf(focused) || focused->isParentOf(this))
+             && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown() && !showExport && looksOverlay == nullptr
+             && colourPicker == nullptr;
+    for (auto* component = focused; ours && component != nullptr && component != this; component = component->getParentComponent())
+        if (dynamic_cast<juce::TextEditor*>(component) != nullptr || dynamic_cast<juce::ComboBox*>(component) != nullptr
+            || dynamic_cast<juce::Slider*>(component) != nullptr)
+            ours = false;
+    return ours;
+}
+
+void TimingEditor::tapNow()
+{
+    // Once per press: held down (or repeating), it times nothing more.
+    if (wasDownDown) return;
+    wasDownDown = true;
+    auto* app = processor.getAppHost();
+    if (!timingArmed || app == nullptr || !app->isPlaying()) return;
+    // Where the song is at the press, not at the window's last tick.
+    recordTimingTap(app->getPlayPosition());
+}
+
+bool TimingEditor::timingKeyPressed()
+{
+    if (!timingArmed || showExport || looksOverlay != nullptr || colourPicker != nullptr) return false;
+    tapNow();
+    return true;
+}
+
+void TimingEditor::pollTimingKey()
+{
+    // The key press itself times (timingKeyPressed); this catches a press the
+    // window was not sent (its keys elsewhere, outside any text field), and
+    // notices the key let go.
+    const bool down = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
+    if (!down) wasDownDown = false;
+    else if (!wasDownDown && keysAreOurs()) tapNow();
+}
+
 void TimingEditor::updateTiming()
 {
     // Armed, and the song stopped after playing: timing is done for now.
@@ -717,18 +759,7 @@ void TimingEditor::updateTiming()
         if (playing) timingPlaybackObserved = true;
         else if (timingPlaybackObserved) setTimingArmed(false);
     }
-    // Taps only reach timing when no text field, menu or slider has the keyboard.
-    auto* focused = juce::Component::getCurrentlyFocusedComponent();
-    bool ours = focused != nullptr && (focused == this || isParentOf(focused))
-             && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown() && !showExport && looksOverlay == nullptr
-             && colourPicker == nullptr;
-    for (auto* component = focused; ours && component != nullptr && component != this; component = component->getParentComponent())
-        if (dynamic_cast<juce::TextEditor*>(component) != nullptr || dynamic_cast<juce::ComboBox*>(component) != nullptr
-            || dynamic_cast<juce::Slider*>(component) != nullptr)
-            ours = false;
-    const bool down = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
-    if (timingArmed && ours && down && !wasDownDown && playing) recordTimingTap(playhead);
-    wasDownDown = down;
+    const bool ours = keysAreOurs();
 
     const bool canPlay = processor.getAppHost() != nullptr && processor.getAppHost()->canPlay();
     const auto playHint = processor.getAppHost() != nullptr && processor.getAppHost()->hasAudio() ? juce::String("press Space")
@@ -759,7 +790,7 @@ void TimingEditor::updateTiming()
         const auto clips = script.getClips();
         const int next = script.getFirstUntimed();
         juce::String text;
-        if (clips.isEmpty()) text = "Drag clips from the media pool into the slots, in order";
+        if (clips.isEmpty()) text = "Drop video files into the slots (or click one), in order";
         else if (timingArmed)
         {
             if (next < 0) text = "Every clip is timed";
@@ -841,14 +872,23 @@ void TimingEditor::importVideos(const juce::Array<juce::File>& files, const juce
     }
     juce::MouseCursor::hideWaitCursor();
     juce::StringArray clips;
-    const auto layer = project.findLayer(layerId);
+    // Every import goes into a media script: the one shown, unless a layer was named.
+    auto targetLayer = layerId;
+    if (!project.findLayer(targetLayer).isValid() || TimingProject::kindOf(project.findLayer(targetLayer)) != LayerKind::video)
+        targetLayer = context.getMediaLayer();
+    if (targetLayer.isEmpty() && !imported.empty())
+    {
+        targetLayer = project.addLayer(LayerKind::video, "Video 1", 0);
+        context.setMediaLayer(targetLayer);
+    }
+    const auto layer = project.findLayer(targetLayer);
     if (layer.isValid() && TimingProject::kindOf(layer) == LayerKind::video)
     {
         int at = index;
         double time = start;
         for (const auto& [mediaId, length] : imported)
         {
-            const auto clipId = project.addVideoClip(layerId, mediaId, 0.0, -1.0, at);
+            const auto clipId = project.addVideoClip(targetLayer, mediaId, 0.0, -1.0, at);
             if (clipId.isEmpty()) continue;
             clips.add(clipId);
             if (at >= 0) ++at;
@@ -858,12 +898,16 @@ void TimingEditor::importVideos(const juce::Array<juce::File>& files, const juce
                 time += length > 0.0 ? length : 1.0;
             }
         }
-        if (!clips.isEmpty()) context.selectClips(clips);
+        if (!clips.isEmpty())
+        {
+            context.selectClips(clips);
+            scripts.showTab(ScriptPanel::mediaTab);
+        }
     }
     juce::String said;
     if (!imported.empty())
         said = "Imported " + juce::String((int)imported.size()) + ((int)imported.size() == 1 ? " file" : " files")
-             + (clips.isEmpty() ? juce::String(" into the media pool") : layer.isValid() ? " into " + layer[name].toString() : juce::String());
+             + (layer.isValid() ? " into " + layer[name].toString() : juce::String());
     if (!problems.isEmpty()) said << (said.isEmpty() ? "" : "; ") << problems[0] << (problems.size() > 1 ? " (and " + juce::String(problems.size() - 1) + " more)" : "");
     if (said.isNotEmpty()) context.notice(said);
 }
@@ -1180,7 +1224,7 @@ void TimingEditor::updateExportChecklist()
                                             : ExportPanel::ChecklistItem { juce::String(lines - linesTimed) + " of " + juce::String(lines)
                                                                                + " lyric lines are not timed and will not appear", Level::warning });
     if (missing > 0)
-        items.push_back({ juce::String(missing) + (missing == 1 ? " clip's file is" : " clips' files are") + " missing: find them in the media pool", Level::warning });
+        items.push_back({ juce::String(missing) + (missing == 1 ? " clip's file is" : " clips' files are") + " missing: right-click them in the media script to find them", Level::warning });
     if (emptySubjects > 0)
         items.push_back({ juce::String(emptySubjects) + (emptySubjects == 1 ? " subject has" : " subjects have") + " no outline yet and show nothing (Masking)", Level::warning });
     const auto settings = exportPanel.getSettings();

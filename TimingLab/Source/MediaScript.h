@@ -7,10 +7,11 @@
 // The media script: a video layer's clips in order, each in an order slot.
 // The order is what the timing taps follow (Start timing, then Down Arrow
 // at each moment the next clip should start), as the lyric script's lines
-// are. Clips come into a slot from the media pool (drag a tile onto a slot:
-// it goes in before it, or into the empty slot at the end), from Finder or
-// File Explorer (drop files, or click the empty slot to choose them); slots
-// are dragged to reorder. Subdivide Clips cuts the clips into shorter ones:
+// are. Clips come into a slot from Finder or File Explorer (drop files onto a
+// slot: they go in before it, or into the empty slot at the end), or click
+// the empty slot to choose them; slots are dragged to reorder. Every
+// import (the Import button, files dropped anywhere on the window) comes in
+// here. Subdivide Clips cuts the clips into shorter ones:
 // pieces of a set length, or Auto, at the video's hard cuts (frames much
 // less alike than the shot's frames usually are: CutDetection).
 class MediaScriptEditor final : public juce::Component,

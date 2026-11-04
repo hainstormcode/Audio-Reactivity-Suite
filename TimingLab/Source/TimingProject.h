@@ -6,7 +6,7 @@
 #include "TimingSnapshot.h"
 #include <memory>
 
-// Timing Lab's project (TIMING_LAB.md): the media pool, the layers and their
+// Timing Lab's project (TIMING_LAB.md): the media (its video files), the layers and their
 // clips (video clips, lyric chunks, masked subjects), the transitions, the
 // Project Design and the drops. It is a ValueTree, so every edit goes through
 // one UndoManager (Undo and Redo), the window's parts listen to it, and it
@@ -67,7 +67,7 @@ public:
     // Changes with every edit (and undo, redo, load).
     int getVersion() const { return editVersion; }
 
-    // --- The media pool ----------------------------------------------------------------
+    // --- The media: one item a video file, used by clips ----------------------------------
     juce::ValueTree getMedia() const { return tree.getChildWithName(TimingIds::Media); }
     juce::ValueTree findMedia(const juce::String& id) const;
     juce::ValueTree findMediaFor(const juce::File& file) const;
@@ -107,7 +107,8 @@ public:
     // A lyric chunk at `index` in a lyric layer's script, with the look of
     // the chunk before it (the layer's first: the default).
     juce::String addTextClip(const juce::String& layerId, const juce::String& text, int index = -1);
-    // Removes a clip with the transitions touching it and its subjects.
+    // Removes a clip with the transitions touching it and its subjects (and
+    // its video file's item, when no other clip uses it).
     void removeClip(const juce::String& id);
     // Moves a clip to another place in its layer's script.
     void moveClip(const juce::String& id, int newIndex);

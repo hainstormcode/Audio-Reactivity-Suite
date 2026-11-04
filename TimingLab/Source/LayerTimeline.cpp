@@ -279,6 +279,31 @@ const TransitionView* LayerTimeline::transitionAt(juce::Point<int> point) const
     return nullptr;
 }
 
+const TransitionView* LayerTimeline::transitionEdgeAt(juce::Point<int> point, int& edge) const
+{
+    edge = 0;
+    const int index = laneAt(point.y);
+    if (index < 0 || snapshot == nullptr || !lanesArea().contains(point)) return nullptr;
+    const auto& lane = lanes[(size_t)index];
+    const auto area = laneBounds(lane).toFloat();
+    if ((float)point.y < area.getY() + 3.0f || (float)point.y > area.getBottom() - 3.0f) return nullptr;
+    const TransitionView* best = nullptr;
+    float bestDistance = 5.0f;
+    for (const auto& transition : snapshot->transitions)
+    {
+        if (transition.layer != lane.layerId) continue;
+        const float x1 = timeToX(transition.begin), x2 = timeToX(transition.finish);
+        // (A narrow band: its edges only, the badge between them stays clickable.)
+        if (x2 - x1 < 10.0f) continue;
+        if (transition.fromClip >= 0)
+            if (const float d = std::abs((float)point.x - x1); d < bestDistance) { bestDistance = d; best = &transition; edge = -1; }
+        if (transition.toClip >= 0)
+            if (const float d = std::abs((float)point.x - x2); d < bestDistance) { bestDistance = d; best = &transition; edge = 1; }
+    }
+    if (best == nullptr) edge = 0;
+    return best;
+}
+
 int LayerTimeline::dropMarkerAt(juce::Point<int> point) const
 {
     if (snapshot == nullptr || !rulerArea().contains(point)) return -1;
@@ -652,7 +677,7 @@ void LayerTimeline::paintLane(juce::Graphics& g, const Lane& lane)
         {
             g.setColour(LyricTheme::subtle);
             g.setFont(LyricTheme::Type::caption());
-            g.drawText(lane.kind == LayerKind::video ? "Time this layer's clips (media script), or drop clips here from the media pool"
+            g.drawText(lane.kind == LayerKind::video ? "Time this layer's clips (media script), or drop video files here"
                        : lane.kind == LayerKind::text ? "Time this layer's lines (lyric script)"
                                                       : "Subjects lifted in Masking show here",
                        area.reduced(12, 0), juce::Justification::centredLeft, true);
@@ -793,6 +818,16 @@ void LayerTimeline::paintTransitions(juce::Graphics& g, const Lane& lane)
         g.fillRoundedRectangle(band, 4.0f);
         g.setColour(LyricTheme::accent.withAlpha(isSelected ? 1.0f : 0.7f));
         g.drawRoundedRectangle(band, 4.0f, isSelected ? 1.6f : 1.0f);
+        // Its draggable edges, under the pointer (or being dragged).
+        const bool dragging = drag == Drag::transitionEdge && transition.id == dragTransition;
+        if ((hovered && hoverTransitionEdge != 0) || dragging)
+            for (const int side : { -1, 1 })
+            {
+                if ((side < 0 && transition.fromClip < 0) || (side > 0 && transition.toClip < 0)) continue;
+                const float x = side < 0 ? x1 + 1.0f : x2 - 4.0f;
+                g.setColour(LyricTheme::text);
+                g.fillRoundedRectangle(x, band.getCentreY() - 9.0f, 3.0f, 18.0f, 1.5f);
+            }
         // The badge: a bow tie (two clips meeting).
         const auto badge = juce::Rectangle<float>(20.0f, 20.0f).withCentre({ (x1 + x2) * 0.5f, area.getCentreY() });
         g.setColour(isSelected ? LyricTheme::accent : LyricTheme::elevated);
@@ -881,7 +916,7 @@ void LayerTimeline::paintOverChildren(juce::Graphics& g)
                            juce::Justification::centredLeft, false);
             }
     // Snapped: the line it snapped to.
-    if (snappedTo >= 0.0 && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd) && dragMoved)
+    if (snappedTo >= 0.0 && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd || drag == Drag::transitionEdge) && dragMoved)
     {
         const auto area = lanesArea().toFloat();
         const float x = timeToX(snappedTo);
@@ -912,7 +947,15 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
     int edge = 0;
     juce::String tip;
     auto cursor = juce::MouseCursor::NormalCursor;
-    if (const auto* transition = transitionAt(pos))
+    int transitionSide = 0;
+    if (const auto* edged = transitionEdgeAt(pos, transitionSide))
+    {
+        transitionUnder = edged->id;
+        tip = TimingNames::transitionTitle(edged->kind) + " (" + TimingUI::length(edged->finish - edged->begin)
+            + "): drag its edge to make it longer or shorter";
+        cursor = juce::MouseCursor::LeftRightResizeCursor;
+    }
+    else if (const auto* transition = transitionAt(pos))
     {
         transitionUnder = transition->id;
         tip = TimingNames::transitionTitle(transition->kind) + " (" + TimingUI::length(transition->finish - transition->begin)
@@ -939,11 +982,12 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
                                                                       : "Click to choose the song";
     setMouseCursor(cursor);
     if (tip != getTooltip()) setTooltip(tip);
-    if (clipUnder != hoverClip || edge != hoverEdge || transitionUnder != hoverTransition)
+    if (clipUnder != hoverClip || edge != hoverEdge || transitionUnder != hoverTransition || transitionSide != hoverTransitionEdge)
     {
         hoverClip = clipUnder;
         hoverEdge = edge;
         hoverTransition = transitionUnder;
+        hoverTransitionEdge = transitionSide;
         repaint(lanesArea());
     }
 }
@@ -1049,6 +1093,20 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
     }
     if (!lanesArea().contains(pos)) return;
 
+    int transitionSide = 0;
+    if (const auto* edged = transitionEdgeAt(pos, transitionSide); edged != nullptr && !e.mods.isPopupMenu())
+    {
+        dragTransition = edged->id;
+        transitionEdge = transitionSide;
+        // Measured from where it is anchored: a cut's middle (it grows both
+        // ways), or the clip's first or last moment (from or to nothing).
+        transitionAtCut = edged->fromClip >= 0 && edged->toClip >= 0;
+        transitionAnchor = transitionAtCut ? (edged->begin + edged->finish) * 0.5 : edged->fromClip < 0 ? edged->begin : edged->finish;
+        drag = Drag::transitionEdge;
+        context.selectTransition(dragTransition);
+        if (context.showClipTab) context.showClipTab(1);
+        return;
+    }
     if (const auto* transition = transitionAt(pos))
     {
         const auto transitionId = transition->id;
@@ -1125,6 +1183,25 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
         case Drag::scrub:
             context.seek(juce::jmax(0.0, time));
             break;
+        case Drag::transitionEdge:
+        {
+            if (!gestureOpen)
+            {
+                context.project.beginGesture("Transition length");
+                gestureOpen = true;
+            }
+            double length = transitionAtCut ? 2.0 * std::abs(time - transitionAnchor)
+                          : transitionEdge > 0 ? time - transitionAnchor : transitionAnchor - time;
+            // Snapped to the playhead, the clips' edges and the drops, as the clips are.
+            const double edgeTime = transitionAtCut ? transitionAnchor + transitionEdge * length * 0.5
+                                                    : transitionAnchor + transitionEdge * length;
+            const double snappedEdge = snap(edgeTime, {}, !e.mods.isAltDown());
+            if (snappedTo >= 0.0)
+                length = transitionAtCut ? 2.0 * std::abs(snappedEdge - transitionAnchor) : std::abs(snappedEdge - transitionAnchor);
+            context.project.setTransitionProperty(dragTransition, TimingIds::duration, juce::jlimit(0.04, 8.0, length));
+            repaint();
+            break;
+        }
         case Drag::move:
         case Drag::trimStart:
         case Drag::trimEnd:
@@ -1335,8 +1412,7 @@ bool LayerTimeline::keyPressed(const juce::KeyPress& key)
 
 bool LayerTimeline::isInterestedInDragSource(const SourceDetails& details)
 {
-    return TimingUI::dragged(details.description, "media").isNotEmpty()
-        || TimingUI::dragged(details.description, "transition").isNotEmpty()
+    return TimingUI::dragged(details.description, "transition").isNotEmpty()
         || context.project.findClip(TimingUI::dragged(details.description, "clip")).isValid();
 }
 
@@ -1355,8 +1431,7 @@ void LayerTimeline::itemDragMove(const SourceDetails& details)
         const auto& lane = lanes[(size_t)index];
         const auto clipId = TimingUI::dragged(details.description, "clip");
         const auto clip = context.project.findClip(clipId);
-        const bool fits = TimingUI::dragged(details.description, "media").isNotEmpty() ? lane.kind == LayerKind::video
-                                                                                         : clip.isValid() && clip.getParent()[id].toString() == lane.layerId;
+        const bool fits = clip.isValid() && clip.getParent()[id].toString() == lane.layerId;
         if (fits)
         {
             dropLayer = lane.layerId;
@@ -1403,27 +1478,6 @@ void LayerTimeline::itemDropped(const SourceDetails& details)
         return;
     }
     if (layerId.isEmpty() || time < 0.0) return;
-    if (const auto mediaId = TimingUI::dragged(details.description, "media"); mediaId.isNotEmpty())
-    {
-        // In the script after the last clip that starts before it, so the
-        // script's order stays the timeline's.
-        const auto layer = context.project.findLayer(layerId);
-        int lastBefore = -1, firstAfter = -1;
-        for (int i = 0; i < layer.getNumChildren(); ++i)
-        {
-            const double start = layer.getChild(i)[TimingIds::start];
-            if (!std::isfinite(start) || start < 0.0) continue;
-            if (start <= time) lastBefore = i;
-            else if (firstAfter < 0) firstAfter = i;
-        }
-        const int index = lastBefore >= 0 ? lastBefore + 1 : firstAfter >= 0 ? firstAfter : -1;
-        context.project.beginTransaction("Add a clip at " + TimingUI::clock(time));
-        const auto clipId = context.project.addVideoClip(layerId, mediaId, 0.0, -1.0, index);
-        if (clipId.isEmpty()) return;
-        context.project.setClipTiming(clipId, time);
-        context.selectClips({ clipId });
-        return;
-    }
     if (const auto clipId = TimingUI::dragged(details.description, "clip"); clipId.isNotEmpty())
     {
         const auto clip = context.project.findClip(clipId);

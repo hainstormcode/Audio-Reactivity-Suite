@@ -11,7 +11,7 @@
 #include <set>
 
 // What the window shows of video files: their facts (length, size, frame
-// rate) and small pictures of them (the media pool, the media script's
+// rate) and small pictures of them (the media script's
 // slots, the timeline's clips). Both are made on a thread of the service's
 // own and kept; asking for one that is not ready asks for it, and listeners
 // (ChangeListener) hear when it is. The message thread asks; nothing waits.

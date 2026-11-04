@@ -4,7 +4,7 @@ The third app of the suite (after Lyric Video Maker and Audio Playground):
 an app only (no VST3 or AU), on the Mac and on Windows, for music videos and
 video projects. It began as a copy of Lyric Video Maker and keeps its
 engine, its lyrics and its timing (tap Down Arrow while the song plays), and
-adds video: a media pool, a media script whose clips are timed the same way,
+adds video: a media script whose clips are timed the same way,
 layers of video and text, effects per clip, transitions placed on the
 timeline, and masks that lift a subject onto a layer of its own.
 
@@ -25,11 +25,12 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 
 ## The workflow
 
-1. **Bring in the media and the song.** Drop video files on the media pool
-   (or Import media), and the song on the audio track.
+1. **Bring in the clips and the song.** Drop video files on the media
+   script's slots (or anywhere on the window, or Import): they go straight
+   into the script, in order. The song goes on the audio track.
 2. **Put the clips in order.** The media script is a list of order slots:
-   drag clips from the pool into the slots (or click an empty slot and pick
-   a file). **Subdivide Clips** cuts a clip into pieces of a set length, or
+   drop files onto a slot (they go in before it), click the empty slot to
+   pick files, drag slots to reorder. **Subdivide Clips** cuts a clip into pieces of a set length, or
    finds its hard cuts (Auto) and makes a slot of each shot.
 3. **Write the lyrics** in the lyric script, as in Lyric Video Maker.
 4. **Time them.** Start timing, play, and tap Down Arrow: each tap starts
@@ -50,11 +51,11 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 ```
 ┌ App bar ───────────────────────────────────────────────────────────────────────────┐
 │ ▮▮▮▮ TL  Project ▾  [+ Import] [Looks]     Preview quality ━● 50% [Auto] [Export]   │
-├ Media ─────────────────┬ Stage ───────────────────────┬ Clip Effects  Transitions ‖ │
-│ Media  4 files  [+]    │                              │   Project Design  Masking   │
-│ ▣ ▣ ▣ (stills)         │       ┌──────────────┐       │ the tab on show:            │
-├────────────────────────┤       │   PREVIEW    │       │  the selected clips' look   │
-│ Lyric script  Media script 3/7  Video 1 ▾       │       │  (placement, playback,      │
+├ Scripts ───────────────┬ Stage ───────────────────────┬ Clip Effects  Transitions ‖ │
+│ Lyric script  Media script 3/7  Video 1 ▾       │       │   Project Design  Masking   │
+│                        │       ┌──────────────┐       │ the tab on show:            │
+│                        │       │   PREVIEW    │       │  the selected clips' look   │
+│                        │       └──────────────┘       │  (placement, playback,      │
 │ [● Start timing] [Subdivide clips]              │       │  quick macros, Looks,       │
 │ Down Arrow starts: beach                        │       │  the look stack), or the    │
 │  1 ▣ beach   0:00.0                             │       │  transitions, or Project    │
@@ -70,10 +71,10 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 ├ Status bar: help and notices            LOW MID HIGH   LOAD 12%   About ───────────┤
 ```
 
-- **Left, top to bottom, is the order of work:** what you have (the media
-  pool), how it is ordered (the script), then the stage and the timeline.
-  The pool sits right above the media script, so a clip is dragged a short
-  way into its slot.
+- **Left is the order of work:** the scripts, each a whole column tall. There
+  is no media pool: every import goes straight into the media script shown
+  (a missing file is found again from its slot's right-click menu, and a
+  file leaves the project with its last clip).
 - **The script panel** shows one script at a time: the tabs at its top
   switch between the **Lyric script** and the **Media script** (each with how
   much of it is timed), and the menu beside them picks the layer the script
@@ -94,8 +95,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 
 ## Concepts
 
-- **Media pool:** the video files of the project (shown with a thumbnail,
-  length and size). A file can be used by any number of clips.
+- **Media:** the video files the project's clips use (each one once, however
+  many clips use it).
 - **Layers:** video layers and text layers, stacked: a layer covers the ones
   below it. A **subject layer** is a video layer made by Masking: its clips
   are the masked subjects of the clips of the layer below it, and follow
@@ -124,7 +125,16 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   pieces): dragged from the Transitions tab onto the meeting point of two
   touching clips (or lyric chunks), or onto the start or end of a clip to
   bring it in from nothing or take it out. They work on any layer, and on
-  masked subjects too.
+  masked subjects too. Drag a transition's edge on the timeline to make it
+  longer or shorter (a cut's grows both ways from its middle).
+- **Watercolor and Cut paper on a masked subject** are Lyric Video Maker's
+  lyric stages applied to the subject's silhouette (`SubjectStages.cpp`):
+  the paint enters the subject at its own seep point and runs through it
+  along the paper's fibres, a pale wet edge ahead of the colour and pigment
+  crowding at the moving edge, with a bleed halo around it; or the subject
+  is a card cut along its outline, flown in stop-motion from beyond the
+  frame edge (scatter, tumble, its backing sheet below it) and laid flat.
+  On whole clips they stay the frame-wide wash and torn pieces.
 - **Masking:** a mask is a closed outline drawn on a video clip's frames, at
   keyframes; between keyframes its points move in straight lines. Feather,
   expand and invert. The subject (inside the outline) is lifted onto a
@@ -194,12 +204,12 @@ Built in phases (see the git log):
 
 1. The app itself: a copy of Lyric Video Maker with its own identity
    (name, bundle, project files `.timinglab`, library folder, icon).
-2. Video files: the readers, the media pool.
+2. Video files: the readers (the media pool it began with was removed later).
 3. The project: layers, clips, transitions, masks and Project Design,
    saved in `.timinglab`, with undo.
 4. Rendering: video clips and their effects, layers, the project pass,
    transitions (with Watercolor and Cut paper), masks.
-5. The window: the media pool, the two scripts and timing, Subdivide Clips,
+5. The window: the two scripts and timing, Subdivide Clips,
    the layered timeline, the right column (Clip Effects, Transitions,
    Project Design, Masking), the stage, the Looks library, the export page.
 6. Export without a song, the installers and the build scripts.

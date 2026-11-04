@@ -276,6 +276,8 @@ juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerVie
             inputs.amount = transition.amount;
             inputs.direction = transition.direction;
             inputs.time = request.time;
+            inputs.length = transition.finish - transition.begin;
+            inputs.subject = layer.kind == LayerKind::subject;
             inputs.threads = request.threads;
             if (!inputs.first.isValid()) inputs.first = blank(request.width, request.height);
             if (!inputs.second.isValid()) inputs.second = blank(request.width, request.height);

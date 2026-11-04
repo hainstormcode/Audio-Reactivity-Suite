@@ -5,7 +5,7 @@
 // The timeline: every layer of the project, top layer first (the top one
 // is drawn over the others), each a lane of its timed clips, with the song
 // under them and the time ruler over them. Clips are selected (Clip Effects
-// edits them), moved and trimmed here; a clip dropped from the media pool
+// edits them), moved and trimmed here; video files dropped
 // onto a video layer goes in at that moment, a transition dragged from the
 // Transitions tab goes onto the cut between two clips that touch, or onto a
 // clip's first or last moment (in from nothing, out to nothing). The ruler
@@ -76,7 +76,7 @@ private:
         double time = 0.0;
         bool valid = false;
     };
-    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan };
+    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge };
 
     TimingContext& context;
     juce::TextButton addVideoButton { "Video layer" }, addTextButton { "Text layer" };
@@ -107,6 +107,12 @@ private:
     // Under the pointer.
     juce::String hoverClip, hoverTransition;
     int hoverEdge = 0; // -1 the clip's start, 1 its end.
+    int hoverTransitionEdge = 0; // -1 a transition's beginning, 1 its end.
+    // A transition's edge being dragged: which, and the moment it is measured from.
+    juce::String dragTransition;
+    int transitionEdge = 0;
+    double transitionAnchor = 0.0;
+    bool transitionAtCut = false;
     // Something dragged in from elsewhere: where it would go.
     Meeting transitionTarget;
     juce::String dropLayer;
@@ -128,6 +134,10 @@ private:
     // The clip under a point (with the edge it is near: -1 start, 1 end).
     const ClipView* clipAt(juce::Point<int> point, int* edge = nullptr, const Lane** laneOut = nullptr) const;
     const TransitionView* transitionAt(juce::Point<int> point) const;
+    // A transition's edge under a point that can be dragged to lengthen or
+    // shorten it (-1 its beginning, 1 its end; a transition from or to
+    // nothing keeps its clip's end where it is).
+    const TransitionView* transitionEdgeAt(juce::Point<int> point, int& edge) const;
     int dropMarkerAt(juce::Point<int> point) const;
     Meeting meetingNear(juce::Point<int> point) const;
     double snap(double time, const juce::StringArray& ignoring, bool allowed);

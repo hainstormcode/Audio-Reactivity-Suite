@@ -1,4 +1,5 @@
 #include "TimingTransitions.h"
+#include "SubjectStages.h"
 #include "RenderKit.h"
 #include "Transitions.h"
 #include <algorithm>
@@ -369,6 +370,36 @@ juce::Image combine(TransitionKind kind, const Inputs& in)
     if (!filled.second.isValid()) filled.second = blank(width, height);
     const int threads = renderThreadCount(in.threads);
     const float p = juce::jlimit(0.0f, 1.0f, in.progress);
+    if (in.subject && (kind == TransitionKind::watercolor || kind == TransitionKind::paper))
+    {
+        auto result = blank(width, height);
+        juce::Graphics g(result);
+        const double elapsed = p * in.length;
+        if (kind == TransitionKind::watercolor)
+        {
+            // As a new lyric soaks in over the last one, which is gone at
+            // once but for a fading stain.
+            if (!in.fromNothing)
+            {
+                if (in.toNothing)
+                    g.drawImageAt(SubjectStages::watercolor(filled.first, 1.0f - p, in.amount, in.direction + 180.0f, in.threads), 0, 0);
+                else
+                {
+                    g.setOpacity(1.0f - smoothstep(0.0f, 0.35f, p));
+                    g.drawImageAt(filled.first, 0, 0);
+                    g.setOpacity(1.0f);
+                }
+            }
+            if (!in.toNothing) g.drawImageAt(SubjectStages::watercolor(filled.second, p, in.amount, in.direction, in.threads), 0, 0);
+            return result;
+        }
+        // Cut paper: the last card leaves underneath on the new one's
+        // stop-motion clock, gone halfway through its arrival.
+        if (!in.fromNothing)
+            SubjectStages::cutPaperCard(g, filled.first, elapsed, in.toNothing ? in.length : in.length * 0.5, true, in.amount, in.direction);
+        if (!in.toNothing) SubjectStages::cutPaperCard(g, filled.second, elapsed, in.length, false, in.amount, in.direction);
+        return result;
+    }
     switch (kind)
     {
         case TransitionKind::swipe: return swipe(filled);

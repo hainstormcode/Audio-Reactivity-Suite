@@ -68,7 +68,7 @@ public:
     juce::ValueTree sourceOf(const juce::ValueTree& clip) const;
 
     // --- Asked of the window (TimingEditor sets these) ------------------------------------
-    // Video files into the pool, and (with a layer) into its script at
+    // Video files into a media script: the layer's (the one shown, without one) at
     // `index` (-1: the end); from `start` on the timeline, one after
     // another, when it is not below 0 (dropped on the timeline).
     std::function<void(const juce::Array<juce::File>& files, const juce::String& layerId, int index, double start)> importVideos;
@@ -98,10 +98,9 @@ private:
 namespace TimingUI
 {
 // What is dragged inside the window (DragAndDropContainer descriptions).
-inline juce::String mediaDrag(const juce::String& mediaId) { return "media:" + mediaId; }
 inline juce::String clipDrag(const juce::String& clipId) { return "clip:" + clipId; }
 inline juce::String transitionDrag(TransitionKind kind) { return "transition:" + TimingNames::transitionKind(kind); }
-// The id in a description of that kind ("media", "clip", "transition"), or empty.
+// The id in a description of that kind ("clip", "transition"), or empty.
 inline juce::String dragged(const juce::var& description, const juce::String& kind)
 {
     const auto text = description.toString();

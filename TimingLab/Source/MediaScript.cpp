@@ -99,7 +99,7 @@ public:
         text.removeFromLeft(6);
         g.setColour(target ? LyricTheme::text : LyricTheme::muted);
         g.setFont(LyricTheme::Type::label());
-        g.drawFittedText(clips.isEmpty() ? "Drop a video clip here from the media pool, or click to choose files"
+        g.drawFittedText(clips.isEmpty() ? "Drop video files here (Finder, File Explorer), or click to choose them"
                                          : "Drop the next clip here, or click to choose files",
                          text, juce::Justification::centredLeft, 2, 0.9f);
         // Where a drag would put the clip: a line between the slots.
@@ -211,11 +211,10 @@ public:
         return false;
     }
 
-    // --- Dragging in: media tiles, slots, files ---------------------------------------------
+    // --- Dragging in: slots, files -------------------------------------------------------
 
     bool isInterestedInDragSource(const SourceDetails& details) override
     {
-        if (TimingUI::dragged(details.description, "media").isNotEmpty()) return true;
         return clips.contains(TimingUI::dragged(details.description, "clip"));
     }
     void itemDragEnter(const SourceDetails& details) override { itemDragMove(details); }
@@ -225,19 +224,6 @@ public:
     {
         const int index = indexForDrop(details.localPosition);
         setDropIndex(-1);
-        const auto layerId = context.getMediaLayer();
-        if (const auto mediaId = TimingUI::dragged(details.description, "media"); mediaId.isNotEmpty())
-        {
-            const auto item = context.project.findMedia(mediaId);
-            context.project.beginTransaction("Add a clip to the media script");
-            const auto clipId = context.project.addVideoClip(layerId, mediaId, 0.0, -1.0, index);
-            if (clipId.isNotEmpty())
-            {
-                context.selectClips({ clipId });
-                context.notice("Slot " + juce::String(index + 1) + ": " + item[name].toString());
-            }
-            return;
-        }
         const auto clipId = TimingUI::dragged(details.description, "clip");
         const int from = clips.indexOf(clipId);
         if (from < 0) return;
@@ -395,6 +381,37 @@ private:
         return image;
     }
 
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    // A missing file found again (moved, renamed): every clip of it keeps it.
+    void findFile(const juce::String& mediaId)
+    {
+        const auto item = context.project.findMedia(mediaId);
+        if (!item.isValid()) return;
+        const auto was = TimingProject::mediaFile(item);
+        auto start = was.getParentDirectory();
+        while (!start.isDirectory() && start != start.getParentDirectory()) start = start.getParentDirectory();
+        chooser = std::make_unique<juce::FileChooser>("Find " + was.getFileName(), start, VideoReader::fileWildcard());
+        juce::Component::SafePointer<Slots> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [safe, mediaId](const juce::FileChooser& fc)
+                             {
+                                 const auto file = fc.getResult();
+                                 if (safe == nullptr || !file.existsAsFile()) return;
+                                 juce::String error;
+                                 const auto reader = VideoReader::open(file, error);
+                                 if (reader == nullptr)
+                                 {
+                                     safe->context.notice(file.getFileName() + ": " + error);
+                                     return;
+                                 }
+                                 safe->context.media.forget(file);
+                                 safe->context.project.beginTransaction("Find a media file");
+                                 safe->context.project.relinkMedia(mediaId, file, reader->getInfo());
+                                 safe->context.notice("Found it: " + file.getFileName());
+                             });
+    }
+
     juce::StringArray selectedHere() const
     {
         juce::StringArray here;
@@ -410,8 +427,8 @@ private:
         context.project.beginTransaction(here.size() == 1 ? "Remove a clip" : "Remove clips");
         for (const auto& clipId : here) context.project.removeClip(clipId);
         context.pruneSelection();
-        context.notice(here.size() == 1 ? juce::String("Removed the clip from the script (its file stays in the media pool)")
-                                        : "Removed " + juce::String(here.size()) + " clips from the script (their files stay in the media pool)");
+        context.notice(here.size() == 1 ? juce::String("Removed the clip from the script (Undo brings it back)")
+                                        : "Removed " + juce::String(here.size()) + " clips from the script (Undo brings them back)");
     }
 
     void showMenu(const juce::String& clipId)
@@ -436,6 +453,8 @@ private:
                         "Show the file in Finder"
                        #endif
                         ), file.existsAsFile());
+        const auto item = context.mediaOf(clip);
+        if (item.isValid() && !file.existsAsFile()) menu.addItem(8, "Find the missing file...");
         menu.addSeparator();
         menu.addItem(7, here.size() > 1 ? "Remove " + juce::String(here.size()) + " clips from the script" : juce::String("Remove from the script"));
         juce::Component::SafePointer<Slots> safe(this);
@@ -457,6 +476,7 @@ private:
                 case 5: if (c.showClipTab) c.showClipTab(0); break;
                 case 6: file.revealToUser(); break;
                 case 7: safe->removeSelected(); break;
+                case 8: safe->findFile(c.mediaOf(c.project.findClip(clipId))[id].toString()); break;
                 default: break;
             }
         });
@@ -812,7 +832,7 @@ void MediaScriptEditor::findCuts(float similarity)
     }
     if (job->targets.empty())
     {
-        context.notice("Their files are missing: find them in the media pool first");
+        context.notice("Their files are missing: right-click a slot to find its file");
         return;
     }
     cutJob = std::move(job);

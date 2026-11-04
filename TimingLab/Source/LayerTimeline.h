@@ -150,6 +150,7 @@ private:
     // shades the clip's corner. -1: the fade in, 1: the fade out.
     juce::Rectangle<float> fadeHandle(const juce::Rectangle<float>& bounds, const ClipView& clip, int side) const;
     bool fadeHandleAt(juce::Point<int> point, juce::String& clipId, int& side) const;
+    bool songSelected = false, marqueeFromSong = false;
     juce::String fadeClip;
     int fadeSide = 0;
     double fadeClipStart = 0.0, fadeClipEnd = 0.0, fadeFrom = 0.0, fadeDownTime = 0.0;
@@ -166,6 +167,15 @@ public:
     juce::Point<int> keyMarkPoint(const juce::String& clipId, double time) const;
     // Where a clip's fade handle is (-1: the fade in's, 1: the fade out's).
     juce::Point<int> fadeHandlePoint(const juce::String& clipId, int side) const;
+    // The song selected (clicked: its name, or its waveform). Right-click
+    // its name: replace, remove, find the tempo; its waveform: those and
+    // bar 1 at the playhead.
+    bool isSongSelected() const { return songSelected; }
+    void selectSong(bool selected);
+    // The song's menu (`onWave`: from its waveform, with bar 1).
+    void showSongMenu(bool onWave);
+    // Its items, run as chosen (the checks): 1 replace, 2 remove, 3 tempo, 4 bar 1 at the playhead.
+    void songMenuChosen(int choice);
     // The keyframe selected (its clip, or empty; and its moment from the clip's start).
     juce::String getSelectedKeyClip() const { return selectedKey.clipId; }
     double getSelectedKeyTime() const { return selectedKey.time; }
@@ -197,6 +207,9 @@ public:
     // Where the song's volume line is (the checks drag it), and its end.
     juce::Point<int> songLinePoint(double seconds) const;
     juce::Point<int> songEndPoint() const;
+    // A point on the song's waveform (away from its volume line), and on its name.
+    juce::Point<int> songWavePoint(double seconds) const;
+    juce::Point<int> songNamePoint() const { return songNameArea().getCentre().withX(40); }
     // A track's name's bottom edge (the checks drag it) and its solo button.
     juce::Point<int> laneBottomPoint(const juce::String& layerId) const;
     juce::Point<int> soloPoint(const juce::String& layerId) const;

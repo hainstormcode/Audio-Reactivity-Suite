@@ -1199,7 +1199,17 @@ private:
         require(remove != nullptr, "Visible row has no delete button");
         row->grabKeyboardFocus(); // Editing a line, then deleting it.
         require(row->hasKeyboardFocus(true), "Script row could not take focus");
-        remove->onClick();
+        const int count = manager.getNumEvents();
+        {
+            // A real click (juce::Button's whole click: its action must run once).
+            const juce::Point<float> middle = remove->getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent press { juce::Desktop::getInstance().getMainMouseSource(), middle,
+                juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, remove, remove, now, middle, now, 1, false };
+            remove->setTriggeredOnMouseDown(true);
+            static_cast<juce::Component*>(remove)->mouseDown(press);
+        }
+        require(manager.getNumEvents() == count - 1, "Deleting a script line removed " + juce::String(count - manager.getNumEvents()) + " lines");
         require(script->getViewPositionY() > before - 100,
                 "Deleting a script line jumped the list towards the top");
         while (manager.getNumEvents() > original)

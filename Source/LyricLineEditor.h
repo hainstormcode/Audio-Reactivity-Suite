@@ -55,11 +55,14 @@ private:
         void paintButton(juce::Graphics&, bool isMouseOverButton,
                          bool isButtonDown) override;
         void setSelected(bool shouldBeSelected);
-        std::function<void()> onMenu; // Right-click.
+        // A click, and a right-click. (Not juce::Button::onClick: the
+        // button calls that after clicked() as well, so a click would act
+        // twice: the remove button removed the line after too.)
+        std::function<void()> onPress, onMenu;
         void clicked(const juce::ModifierKeys& modifiers) override
         {
-            if (modifiers.isPopupMenu() && onMenu) onMenu();
-            else if (onClick) onClick();
+            if (modifiers.isPopupMenu()) { if (onMenu) onMenu(); }
+            else if (onPress) onPress();
         }
 
     private:

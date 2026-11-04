@@ -123,7 +123,11 @@ LayerTimeline::~LayerTimeline()
 void LayerTimeline::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
     if (source == &context.project) refresh();
-    else repaint();
+    else
+    {
+        if (songSelected && !context.getSelectedClips().isEmpty()) songSelected = false; // Clips selected instead.
+        repaint();
+    }
 }
 
 void LayerTimeline::refresh()
@@ -1107,7 +1111,7 @@ void LayerTimeline::paintSong(juce::Graphics& g)
 {
     const auto area = songArea();
     const juce::Rectangle<int> name(0, area.getY(), nameWidth, area.getHeight());
-    g.setColour(LyricTheme::panel);
+    g.setColour(songSelected ? LyricTheme::panel.brighter(0.08f) : LyricTheme::panel);
     g.fillRect(name);
     g.setColour(LyricTheme::canvas.darker(0.1f));
     g.fillRect(area);
@@ -1191,6 +1195,13 @@ void LayerTimeline::paintSong(juce::Graphics& g)
         g.setFont(LyricTheme::Type::caption());
         g.drawText(tag, box, juce::Justification::centred, false);
     }
+    if (songSelected)
+    {
+        // Selected: outlined, as a selected clip is.
+        g.setColour(LyricTheme::accent);
+        g.drawRect(juce::Rectangle<float>((float)area.getX(), (float)area.getY() + 1.0f,
+                                          juce::jmin(endX, (float)area.getRight()) - (float)area.getX(), (float)area.getHeight() - 2.0f), 1.5f);
+    }
 }
 
 float LayerTimeline::songGainNow() const { return juce::jlimit(0.0f, maximumGain, (float)context.project.getSetting("songGain", 1.0f)); }
@@ -1223,6 +1234,14 @@ bool LayerTimeline::songLineAt(juce::Point<int> point) const
 juce::Point<int> LayerTimeline::songLinePoint(double seconds) const
 {
     return { juce::roundToInt(timeToX(seconds)), juce::roundToInt(volumeLineY(songWave(), songGainNow())) };
+}
+
+juce::Point<int> LayerTimeline::songWavePoint(double seconds) const
+{
+    const auto area = songArea();
+    const int lineY = juce::roundToInt(volumeLineY(songWave(), songGainNow()));
+    const int y = std::abs(lineY - (area.getY() + 8)) > 8 ? area.getY() + 8 : area.getBottom() - 8;
+    return { juce::roundToInt(timeToX(seconds)), y };
 }
 
 juce::Point<int> LayerTimeline::songEndPoint() const { return { juce::roundToInt(timeToX(songLengthNow())), songArea().getCentreY() }; }
@@ -1439,6 +1458,9 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
     drag = Drag::none;
     snappedTo = -1.0;
     const double time = juce::jmax(0.0, xToTime((float)pos.x));
+    // The song selected: a click anywhere else lets it go.
+    marqueeFromSong = false;
+    if (songSelected && !songArea().contains(pos) && !songNameArea().contains(pos)) selectSong(false);
     // A selected keyframe: a click anywhere but on a keyframe lets it go.
     if (KeyMark hit; selectedKey.clipId.isNotEmpty() && (e.mods.isPopupMenu() || !keyMarkAt(pos, hit)))
     {
@@ -1464,16 +1486,27 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         context.seek(time);
         return;
     }
-    // The song's name: its solo button.
+    // The song's name: its solo button; else a click selects the song, a right-click its menu.
     if (songNameArea().contains(pos))
     {
-        if (soloBox(songNameArea().reduced(10, 0).withTrimmedRight(-24)).contains(pos) && context.host() != nullptr && context.host()->hasAudio())
+        const bool hasSong = context.host() != nullptr && context.host()->hasAudio();
+        if (e.mods.isPopupMenu())
+        {
+            if (hasSong) selectSong(true);
+            showSongMenu(false);
+            return;
+        }
+        if (soloBox(songNameArea().reduced(10, 0).withTrimmedRight(-24)).contains(pos) && hasSong)
         {
             const bool soloed = (bool)context.project.getSetting("songSolo", false);
             context.project.beginTransaction(soloed ? "Unsolo the song" : "Solo the song");
             context.project.setSetting("songSolo", !soloed, true);
             repaint();
         }
+        else if (hasSong)
+            selectSong(true);
+        else if (onChooseSong)
+            onChooseSong();
         return;
     }
     if (namesArea().contains(pos) && !e.mods.isPopupMenu())
@@ -1547,32 +1580,8 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         const bool hasSong = app != nullptr && app->hasAudio();
         if (e.mods.isPopupMenu())
         {
-            juce::PopupMenu menu;
-            menu.addItem(1, hasSong ? "Replace the song..." : "Choose the song...");
-            menu.addItem(2, "Remove the song", hasSong);
-            menu.addSeparator();
-            menu.addItem(3, "Find the tempo again", hasSong && !app->isDetectingTempo());
-            menu.addItem(4, "Bar 1 starts here", hasSong && app->getTempo() > 0.0);
-            juce::Component::SafePointer<LayerTimeline> safe(this);
-            const double clicked = juce::jmax(0.0, time);
-            menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, clicked](int choice)
-            {
-                if (safe == nullptr) return;
-                if (choice == 1 && safe->onChooseSong) safe->onChooseSong();
-                if (choice == 2 && safe->onRemoveSong) safe->onRemoveSong();
-                auto* host = safe->context.host();
-                if (host == nullptr) return;
-                if (choice == 3)
-                {
-                    host->detectTempo();
-                    safe->context.notice("Finding the song's tempo...");
-                }
-                if (choice == 4)
-                {
-                    host->setBeatOffset(clicked);
-                    safe->context.notice("Bar 1 now starts at " + TimingUI::clock(clicked, true));
-                }
-            });
+            if (hasSong) selectSong(true);
+            showSongMenu(true);
             return;
         }
         if (!hasSong)
@@ -1592,7 +1601,9 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
             volumeFromY = pos.y;
             return;
         }
+        // A click selects the song; a drag selects the clips in a rectangle.
         beginMarquee(e, time);
+        marqueeFromSong = true;
         return;
     }
     if (!lanesArea().contains(pos)) return;
@@ -1987,6 +1998,7 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
         }
         case Drag::marquee:
         {
+            if (songSelected) selectSong(false); // (A rectangle dragged from the song: clips, not the song.)
             // Near the top or bottom, the lanes scroll along.
             if (pos.y > area.getBottom() - 12) vertical.setCurrentRangeStart(scrollY + 8);
             else if (pos.y < area.getY() + 12 && scrollY > 0) vertical.setCurrentRangeStart(juce::jmax(0, scrollY - 8));
@@ -2212,9 +2224,63 @@ void LayerTimeline::endGesture()
     context.project.endGesture();
 }
 
+void LayerTimeline::selectSong(bool selected)
+{
+    if (selected) context.clearSelection();
+    if (songSelected == selected) return;
+    songSelected = selected;
+    repaint();
+}
+
+void LayerTimeline::showSongMenu(bool onWave)
+{
+    auto* app = context.host();
+    const bool hasSong = app != nullptr && app->hasAudio();
+    juce::PopupMenu menu;
+    menu.addItem(1, hasSong ? "Replace the song..." : "Choose the song...");
+    menu.addItem(2, "Remove the song", hasSong);
+    menu.addSeparator();
+    menu.addItem(3, "Find the tempo again", hasSong && !app->isDetectingTempo());
+    if (onWave) menu.addItem(4, "Bar 1 starts at the playhead", hasSong && app->getTempo() > 0.0);
+    juce::Component::SafePointer<LayerTimeline> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe](int choice)
+    {
+        if (safe != nullptr) safe->songMenuChosen(choice);
+    });
+}
+
+void LayerTimeline::songMenuChosen(int choice)
+{
+    if (choice == 1 && onChooseSong) onChooseSong();
+    if (choice == 2 && onRemoveSong)
+    {
+        selectSong(false);
+        onRemoveSong();
+    }
+    auto* host = context.host();
+    if (host == nullptr) return;
+    if (choice == 3)
+    {
+        host->detectTempo();
+        context.notice("Finding the song's tempo...");
+    }
+    if (choice == 4)
+    {
+        // Where the playhead is (not where the menu was opened).
+        const double at = juce::jmax(0.0, context.getPlayhead());
+        host->setBeatOffset(at);
+        context.notice("Bar 1 now starts at " + TimingUI::clock(at, true));
+        repaint();
+    }
+}
+
 void LayerTimeline::mouseUp(const juce::MouseEvent& e)
 {
     const auto wasDrag = drag;
+    // A click on the song's waveform (no rectangle dragged): the song selected.
+    if (wasDrag == Drag::marquee && marqueeFromSong && !dragMoved && context.host() != nullptr && context.host()->hasAudio())
+        selectSong(true);
+    marqueeFromSong = false;
     drag = Drag::none;
     endGesture();
     snappedTo = -1.0;

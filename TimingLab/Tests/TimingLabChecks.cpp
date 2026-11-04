@@ -1973,6 +1973,23 @@ void checkAudioTracks()
         project.setSetting("songEnd", -1.0, true);
         dispatch();
     }
+    // The song selects: clicked on its waveform or its name; a click elsewhere lets it go.
+    {
+        const auto wave = timeline.songWavePoint(0.8);
+        drag(wave, wave);
+        require(timeline.isSongSelected(), "a click on the song's waveform selects the song");
+        drag(timeline.pointFor(videoLayer, 0.05), timeline.pointFor(videoLayer, 0.05));
+        require(!timeline.isSongSelected(), "a click elsewhere lets it go");
+        drag(timeline.songNamePoint(), timeline.songNamePoint());
+        require(timeline.isSongSelected(), "a click on the song's name selects it too");
+        // Bar 1 at the playhead (not where the menu was opened).
+        context.seek(1.25);
+        timeline.songMenuChosen(4);
+        require(near(engine.getBeatOffset(), 1.25, 1.0e-6), "bar 1 starts at the playhead (" + juce::String(engine.getBeatOffset(), 3) + ")");
+        engine.setBeatOffset(0.0);
+        timeline.selectSong(false);
+        dispatch();
+    }
 
     // Sliders do not take the scroll wheel (scrolling goes to what they are in).
     {

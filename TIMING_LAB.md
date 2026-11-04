@@ -269,8 +269,10 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   falls, so the beats line up with the song rather than with 0:00. The BPM
   field under the preview shows it (type another to change it), the
   timeline draws the beats (bar lines stronger, bar numbers on the ruler),
-  and the beat effects count from bar 1. The song's right-click menu finds
-  the tempo again, or puts bar 1 where it was clicked. A saved project
+  and the beat effects count from bar 1. The song selects like a clip (click
+  its name or its waveform); right-click its name to replace or remove it
+  or find the tempo again, or its waveform for those and **Bar 1 starts at
+  the playhead**. A saved project
   keeps both, and is not analysed again when opened.
   How (`TempoDetection.cpp`, tuned on real songs with `TimingLabTempoProbe`):
   onset envelopes (spectral flux) at about 11 kHz; the strongest repeating

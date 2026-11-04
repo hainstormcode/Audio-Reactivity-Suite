@@ -35,6 +35,9 @@ void paintStageMark(juce::Graphics& g, LookStage stage, juce::Rectangle<float> a
 
 }
 
+// Keyframes take sliders' values (not toggles or choices).
+static bool ClipKeysAllowed(const LookControl& control) { return !control.stepped(); }
+
 // --- One control on a page ------------------------------------------------------
 
 struct DesignPanel::ControlRow
@@ -45,6 +48,7 @@ struct DesignPanel::ControlRow
     std::unique_ptr<juce::ToggleButton> toggle;
     std::unique_ptr<juce::ComboBox> combo;
     std::unique_ptr<ColourSwatchButton> swatch; // Colours: opens the picker.
+    std::unique_ptr<KeyDiamond> key;             // Keyframes (when the panel has them).
     float swatchValue = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sliderAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachment;
@@ -774,7 +778,15 @@ void DesignPanel::updateVisibility()
         const bool visible = rowVisible(*row) && parameters != nullptr;
         row->label->setVisible(visible);
         row->component().setVisible(visible);
+        if (row->key != nullptr) row->key->setVisible(visible);
     }
+}
+
+void DesignPanel::refreshKeyframes()
+{
+    if (!keyframeState) return;
+    for (auto& row : rows)
+        if (row->key != nullptr) row->key->setState(keyframeState(row->id()));
 }
 
 void DesignPanel::rebuildResults()
@@ -937,10 +949,25 @@ void DesignPanel::resized()
     {
         fromImageButton.setBounds(r.removeFromTop(26));
     };
-    layout.control = [labelWidth](ControlRow& row, juce::Rectangle<int> r, const juce::String&)
+    layout.control = [this, labelWidth](ControlRow& row, juce::Rectangle<int> r, const juce::String&)
     {
         row.label->setBounds(9, r.getY() + 6, labelWidth, 27);
-        row.component().setBounds(labelWidth + 14, r.getY() + 5, juce::jmax(40, r.getWidth() - labelWidth - 23), 30);
+        int x = labelWidth + 14;
+        if (keyframeState && row.slider != nullptr && row.control != nullptr && ClipKeysAllowed(*row.control))
+        {
+            if (row.key == nullptr)
+            {
+                row.key = std::make_unique<KeyDiamond>();
+                const juce::String controlId = row.control->id;
+                row.key->onClick = [this, controlId] { if (onKeyframeClicked) onKeyframeClicked(controlId); };
+                addChildComponent(*row.key);
+                row.key->setState(keyframeState(controlId));
+            }
+            row.key->setBounds(x - 4, r.getY() + 10, 18, 20);
+            row.key->setVisible(row.component().isVisible());
+            x += 16;
+        }
+        row.component().setBounds(x, r.getY() + 5, juce::jmax(40, r.getWidth() - x - 9), 30);
     };
     walk(layout);
 }

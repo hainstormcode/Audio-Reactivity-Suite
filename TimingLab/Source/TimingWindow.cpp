@@ -22,10 +22,14 @@ void TimingContext::selectClips(const juce::StringArray& clipIds)
     // Linked clips are selected together (after those asked for: the first stays the one shown).
     for (int i = 0; i < kept.size(); ++i)
         for (const auto& other : project.linkedClips(kept[i])) kept.addIfNotAlreadyThere(other);
-    if (kept == selectedClips && selectedTransition.isEmpty()) return;
+    juce::StringArray chosen;
+    for (const auto& id : clipIds)
+        if (kept.contains(id)) chosen.addIfNotAlreadyThere(id);
+    if (kept == selectedClips && chosen == chosenClips && selectedTransition.isEmpty()) return;
     selectedClips = kept;
+    chosenClips = chosen;
     selectedTransition.clear();
-    processor.setEditingClips(selectedClips);
+    processor.setEditingClips(chosenClips);
     changed();
 }
 
@@ -67,6 +71,7 @@ void TimingContext::clearSelection()
 {
     if (selectedClips.isEmpty() && selectedTransition.isEmpty()) return;
     selectedClips.clear();
+    chosenClips.clear();
     selectedTransition.clear();
     processor.setEditingClips({});
     changed();
@@ -80,8 +85,12 @@ void TimingContext::pruneSelection()
     const bool transitionGone = selectedTransition.isNotEmpty() && !project.findTransition(selectedTransition).isValid();
     if (kept == selectedClips && !transitionGone) return;
     selectedClips = kept;
+    juce::StringArray chosen;
+    for (const auto& id : chosenClips)
+        if (project.findClip(id).isValid()) chosen.add(id);
+    chosenClips = chosen;
     if (transitionGone) selectedTransition.clear();
-    processor.setEditingClips(selectedClips);
+    processor.setEditingClips(chosenClips);
     changed();
 }
 

@@ -81,6 +81,19 @@ public:
     const juce::AudioProcessorValueTreeState& getAPVTS() const { return parameters; }
     // A look applied to the clips being edited (their clip settings only).
     void applyLookToEditingClips(const LookParams& look, const juce::String& name);
+    // The playhead (the window's): a keyframed control is edited, and shown,
+    // at it (the edit a key there).
+    void setEditPlayhead(double seconds);
+    double getEditPlayhead() const { return editPlayhead; }
+    // Keyframes on a clip control or placement setting (Clip Effects' diamonds):
+    // 0 none, 1 keyframed, 2 a key at the playhead (of the first clip edited).
+    int keyframeState(const juce::String& param) const;
+    // A diamond clicked: keyframes started (a key at the playhead with the
+    // value now), a key added at the playhead, or the key there removed
+    // (the last one gone: no longer keyframed). For the clips being edited.
+    void toggleKeyframe(const juce::String& param);
+    // A placement setting edited (keyed: a key at the playhead).
+    void setPlacement(const juce::String& clipId, const juce::String& param, float value);
 
     // --- The song, as the plug-in hears it ------------------------------------------------
     AudioAnalyzer& getAnalyzer() { return analyzer; }
@@ -133,6 +146,7 @@ private:
     AppHost* appHost = nullptr;
     juce::AudioProcessorValueTreeState parameters;
     juce::StringArray editingClips;
+    double editPlayhead = 0.0;
     bool loadingParameters = false;
     bool syncingLyrics = false;
     int lastProjectVersion = -1;

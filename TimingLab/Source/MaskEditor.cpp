@@ -11,15 +11,112 @@ namespace
 const juce::Colour paintInColour { 0xff5fd35f }, paintOutColour { 0xffff5a5a }, edgeColour { 0xffff4dff };
 }
 
+// The live cut: the frame cut again from the strokes so far, on a thread
+// of its own (the newest asked for; those asked while it works are skipped).
+class MaskEditor::LiveCut final : public juce::Thread
+{
+public:
+    struct Job
+    {
+        juce::File media;
+        Roto::Grid grid;
+        juce::int64 frame = 0, before = -1;
+        std::vector<Roto::Stroke> strokes;
+        std::shared_ptr<const Roto::Matte> beforeMatte; // A neighbour's cut (or this frame's own) to correct; else from the strokes alone.
+        int serial = 0;
+    };
+
+    explicit LiveCut(MaskEditor& editor) : juce::Thread("Roto Brush live cut"), owner(&editor) { startThread(); }
+    ~LiveCut() override
+    {
+        signalThreadShouldExit();
+        notify();
+        stopThread(5000);
+    }
+
+    void ask(Job job)
+    {
+        {
+            const std::lock_guard<std::mutex> guard(lock);
+            pending = std::move(job);
+            waiting = true;
+        }
+        notify();
+    }
+
+    void run() override
+    {
+        while (!threadShouldExit())
+        {
+            Job job;
+            {
+                std::unique_lock<std::mutex> guard(lock);
+                if (!waiting)
+                {
+                    guard.unlock();
+                    wait(-1);
+                    continue;
+                }
+                job = std::move(pending);
+                waiting = false;
+            }
+            if (job.media != file || reader == nullptr)
+            {
+                juce::String error;
+                reader = VideoReader::open(job.media, error);
+                file = job.media;
+                pictures.clear();
+            }
+            if (reader == nullptr) continue;
+            reader->setMaximumSize(job.grid.width, job.grid.height);
+            const auto read = [&](juce::int64 frame) -> const Roto::Picture&
+            {
+                if (const auto found = pictures.find(frame); found != pictures.end()) return found->second;
+                if (pictures.size() > 3) pictures.clear();
+                juce::Image image;
+                reader->readFrame(((double)frame + 0.25) / job.grid.fps, image);
+                return pictures[frame] = Roto::Picture::fromImage(image, job.grid.width, job.grid.height);
+            };
+            const auto picture = read(job.frame);
+            auto matte = job.beforeMatte != nullptr ? Roto::cutFromPrevious(read(job.before), *job.beforeMatte, picture, &job.strokes)
+                                                    : Roto::cutFromStrokes(picture, job.strokes, 2);
+            auto result = std::make_shared<const Roto::Matte>(std::move(matte));
+            juce::MessageManager::callAsync([safe = owner, frame = job.frame, grid = job.grid, result]
+            {
+                if (safe == nullptr) return;
+                safe->liveMatte = result;
+                safe->liveFrame = frame;
+                safe->liveGrid = grid;
+                safe->shownFrame = -1; // Shown again.
+                safe->repaint();
+            });
+        }
+    }
+
+private:
+    juce::Component::SafePointer<MaskEditor> owner;
+    std::mutex lock;
+    Job pending;
+    bool waiting = false;
+    juce::File file;
+    std::unique_ptr<VideoReader> reader;
+    std::map<juce::int64, Roto::Picture> pictures;
+};
+
 MaskEditor::MaskEditor(TimingContext& c) : context(c)
 {
+    live = std::make_unique<LiveCut>(*this);
     setTitle("Roto Brush");
     setWantsKeyboardFocus(true);
     setMouseClickGrabsKeyboardFocus(true);
     context.project.addChangeListener(this);
 }
 
-MaskEditor::~MaskEditor() { context.project.removeChangeListener(this); }
+MaskEditor::~MaskEditor()
+{
+    live.reset();
+    context.project.removeChangeListener(this);
+}
 
 void MaskEditor::changeListenerCallback(juce::ChangeBroadcaster*)
 {
@@ -49,6 +146,8 @@ void MaskEditor::edit(const juce::String& cutoutClipId)
 {
     subject = cutoutClipId;
     painting.clear();
+    liveMatte = nullptr;
+    liveFrame = -1;
     sizing = false;
     shownFrame = -1;
     repaint();
@@ -83,7 +182,7 @@ MaskEditor::Mapping MaskEditor::mapping() const
     {
         const int index = layer.clipIndex(subject);
         if (index < 0) continue;
-        const auto& clip = layer.clips[(size_t)index];
+        const auto clip = layer.clips[(size_t)index].keyedAt(playhead); // (Its placement keyframed: where it is now.)
         const auto* media = snapshot->mediaOf(clip);
         if (media == nullptr || media->info.width <= 0 || media->info.height <= 0) return map;
         map.valid = true;
@@ -194,36 +293,84 @@ void MaskEditor::goToClip()
 
 // --- Painting ------------------------------------------------------------------------------------------------
 
-void MaskEditor::updateCut(const Mapping& map)
+void MaskEditor::showMatte(const Roto::Matte& matte, const Roto::Grid& grid)
 {
-    const auto planId = map.clip.roto != nullptr ? map.clip.roto->id : 0;
-    if (planId == shownPlan && map.frame == shownFrame && (shownCut || planId == 0)) return;
-    shownPlan = planId;
-    shownFrame = map.frame;
-    shownCut = false;
-    dimmed = {};
-    edge.clear();
-    if (map.clip.roto == nullptr) return;
-    const auto matte = tracker->matte(*map.clip.roto, map.frame);
-    if (matte == nullptr) return;
     shownCut = true;
-    const auto& grid = map.clip.roto->grid;
     const int w = grid.width, h = grid.height;
     dimmed = juce::Image(juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
     {
         juce::Image::BitmapData pixels(dimmed, juce::Image::BitmapData::writeOnly);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x)
-                if ((*matte)[(size_t)y * (size_t)w + (size_t)x] <= 127) pixels.setPixelColour(x, y, juce::Colours::black.withAlpha(0.55f));
+                if (matte[(size_t)y * (size_t)w + (size_t)x] <= 127) pixels.setPixelColour(x, y, juce::Colours::black.withAlpha(0.55f));
     }
     // The edge: between each pixel in and its neighbour out.
-    const auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && (*matte)[(size_t)y * (size_t)w + (size_t)x] > 127; };
+    edge.clear();
+    const auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && matte[(size_t)y * (size_t)w + (size_t)x] > 127; };
     for (int y = 0; y <= h; ++y)
         for (int x = 0; x <= w; ++x)
         {
             if (in(x, y) != in(x - 1, y) && y < h) { edge.startNewSubPath((float)x, (float)y); edge.lineTo((float)x, (float)y + 1.0f); }
             if (in(x, y) != in(x, y - 1) && x < w) { edge.startNewSubPath((float)x, (float)y); edge.lineTo((float)x + 1.0f, (float)y); }
         }
+}
+
+void MaskEditor::updateCut(const Mapping& map)
+{
+    const auto planId = map.clip.roto != nullptr ? map.clip.roto->id : 0;
+    // The live cut while painting, and after, until tracking has this frame
+    // for the strokes as they are now.
+    const auto tracked = map.clip.roto != nullptr ? tracker->matte(*map.clip.roto, map.frame) : nullptr;
+    const bool useLive = liveMatte != nullptr && liveFrame == map.frame
+                      && (!painting.empty() || planId == livePlan || tracked == nullptr);
+    const auto key = useLive ? ~(juce::uint64)liveSerial : planId;
+    if (key == shownPlan && map.frame == shownFrame && (shownCut || (!useLive && tracked == nullptr && planId == 0))) return;
+    shownPlan = key;
+    shownFrame = map.frame;
+    shownCut = false;
+    dimmed = {};
+    edge.clear();
+    if (useLive) showMatte(*liveMatte, liveGrid);
+    else if (tracked != nullptr) showMatte(*tracked, map.clip.roto->grid);
+    if (!useLive && liveFrame != map.frame) liveMatte = nullptr;
+}
+
+void MaskEditor::askLiveCut(const Mapping& map)
+{
+    if (!map.valid || painting.empty()) return;
+    const auto snapshot = context.processor.getSnapshot();
+    const auto* media = snapshot->mediaOf(map.clip);
+    if (media == nullptr) return;
+    LiveCut::Job job;
+    job.media = media->file;
+    job.grid = map.clip.roto != nullptr ? map.clip.roto->grid : Roto::gridFor(media->info);
+    job.frame = map.frame;
+    const auto brush = TimingProject::clipBrush(subjectClip());
+    if (const auto* key = brush.keyNear(map.sourceTime, map.fps)) job.strokes = key->strokes;
+    Roto::Stroke stroke;
+    stroke.keep = paintingKeep;
+    stroke.radius = brushSize / map.frameHeight;
+    stroke.points = painting;
+    job.strokes.push_back(stroke);
+    // A correction (a frame other than the base): the cut there (that
+    // arrived from the frame before it, towards the base) with the strokes.
+    if (const auto& plan = map.clip.roto; plan != nullptr && plan->base >= 0 && plan->keyFrames[(size_t)plan->base] != map.frame)
+    {
+        const int toward = map.frame > plan->keyFrames[(size_t)plan->base] ? -1 : 1;
+        if (auto before = tracker->matte(*plan, map.frame + toward); before != nullptr)
+        {
+            job.before = map.frame + toward;
+            job.beforeMatte = before;
+        }
+        else if (auto own = tracker->matte(*plan, map.frame); own != nullptr)
+        {
+            job.before = map.frame;
+            job.beforeMatte = own;
+        }
+    }
+    job.serial = ++liveSerial;
+    livePlan = map.clip.roto != nullptr ? map.clip.roto->id : 0;
+    live->ask(std::move(job));
 }
 
 void MaskEditor::paint(juce::Graphics& g)
@@ -251,9 +398,9 @@ void MaskEditor::paint(juce::Graphics& g)
     }
     // The cut: the rest of the frame dimmed, the subject's edge in magenta.
     updateCut(map);
-    if (map.clip.roto != nullptr && shownCut)
+    if (shownCut && dimmed.isValid())
     {
-        const auto& grid = map.clip.roto->grid;
+        const struct { int width, height; } grid { dimmed.getWidth(), dimmed.getHeight() };
         const auto gridToView = juce::AffineTransform::scale(1.0f / (float)grid.width, 1.0f / (float)grid.height).followedBy(map.toView);
         g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
         g.drawImageTransformed(dimmed, gridToView);
@@ -264,24 +411,24 @@ void MaskEditor::paint(juce::Graphics& g)
         g.setColour(edgeColour);
         g.strokePath(line, juce::PathStrokeType(1.3f));
     }
-    // This frame's strokes, and the one being painted.
-    const auto drawStroke = [&](const std::vector<juce::Point<float>>& points, float radius, bool keep, float alpha)
+    // This frame's strokes, and the one being painted: thin lines where they
+    // went (the selection itself shows what they took in).
+    const auto drawStroke = [&](const std::vector<juce::Point<float>>& points, bool keep, float alpha)
     {
         if (points.empty()) return;
-        juce::Path line, shape;
+        juce::Path line;
         line.startNewSubPath(points.front().transformedBy(map.toView));
         for (size_t i = 1; i < points.size(); ++i) line.lineTo(points[i].transformedBy(map.toView));
-        if (points.size() == 1)
-            shape.addEllipse(juce::Rectangle<float>(radius * 2.0f, radius * 2.0f).withCentre(points.front().transformedBy(map.toView)));
-        else
-            juce::PathStrokeType(radius * 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath(shape, line);
+        if (points.size() == 1) line.lineTo(points.front().transformedBy(map.toView).translated(0.5f, 0.0f));
+        g.setColour(juce::Colours::black.withAlpha(alpha * 0.6f));
+        g.strokePath(line, juce::PathStrokeType(2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour((keep ? paintInColour : paintOutColour).withAlpha(alpha));
-        g.fillPath(shape);
+        g.strokePath(line, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     };
     const auto brush = TimingProject::clipBrush(subjectClip());
     if (const auto* key = brush.keyNear(map.sourceTime, map.fps))
-        for (const auto& stroke : key->strokes) drawStroke(stroke.points, stroke.radius * map.frameHeight, stroke.keep, 0.32f);
-    drawStroke(painting, brushSize, paintingKeep, 0.5f);
+        for (const auto& stroke : key->strokes) drawStroke(stroke.points, stroke.keep, 0.7f);
+    drawStroke(painting, paintingKeep, 1.0f);
     // The brush.
     if (mouseInside && !sizing)
     {
@@ -302,9 +449,12 @@ void MaskEditor::paint(juce::Graphics& g)
     }
     // What to do now.
     const auto state = getState();
-    if (!state.painted)
+    if (!painting.empty())
+        chip(paintingKeep ? "Drag over the subject: the selection grows as you go" : "Drag over what is not the subject: the selection shrinks",
+             LyricTheme::text);
+    else if (!state.painted)
         chip(state.oldOutline ? "Painting replaces the outline drawn point by point: paint inside the subject"
-                              : "Paint roughly inside the subject (Option: paint over what is not it). Command-drag or [ ] sizes the brush",
+                              : "Drag inside the subject: the selection grows as you go (Option: over what is not it). Command-drag or [ ] sizes the brush",
              LyricTheme::text);
     else if (!shownCut)
         chip(state.tracking ? "Tracking... " + juce::String(juce::roundToInt(state.progress * 100.0f)) + "%" : "Not tracked here yet",
@@ -348,6 +498,7 @@ void MaskEditor::mouseDown(const juce::MouseEvent& e)
     }
     paintingKeep = !e.mods.isAltDown();
     painting = { e.position.transformedBy(map.toView.inverted()) };
+    askLiveCut(map);
     repaint();
 }
 
@@ -364,7 +515,10 @@ void MaskEditor::mouseDrag(const juce::MouseEvent& e)
     if (!map.valid) return;
     const auto last = painting.back().transformedBy(map.toView);
     if (last.getDistanceFrom(e.position) >= juce::jmax(1.5f, brushSize * 0.25f))
+    {
         painting.push_back(e.position.transformedBy(map.toView.inverted()));
+        askLiveCut(map);
+    }
     repaint();
 }
 

@@ -32,8 +32,12 @@ public:
     const juce::StringArray& getSelectedClips() const { return selectedClips; }
     juce::String getPrimaryClip() const { return selectedClips[0]; }
     bool isSelected(const juce::String& clipId) const { return selectedClips.contains(clipId); }
-    // (Linked clips come with them: an audio clip and its video.)
+    // (Linked clips come with them: an audio clip and its video, a cut-out
+    // and its clip. They move and trim together, but effects, looks and
+    // Delete go to the clips chosen.)
     void selectClips(const juce::StringArray& clipIds);
+    // The clips chosen, without the linked ones that came with them.
+    const juce::StringArray& getChosenClips() const { return chosenClips; }
     // A click on a clip: alone; with Command, added or taken out; with
     // Shift, the clips of `range` (its layer's, in order) from the primary
     // one to it.
@@ -94,7 +98,7 @@ public:
     void notice(const juce::String& text);
 
 private:
-    juce::StringArray selectedClips;
+    juce::StringArray selectedClips, chosenClips;
     juce::String selectedTransition, pasteLayer;
     juce::String mediaLayer;
     void changed() { sendSynchronousChangeMessage(); }

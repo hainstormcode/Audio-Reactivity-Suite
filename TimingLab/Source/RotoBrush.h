@@ -128,7 +128,8 @@ struct Picture
 
 // --- The cut (exposed for the checks) ----------------------------------------------------------
 // A frame cut from its strokes alone.
-Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes);
+// (`passes`: of refining the colour models; fewer is quicker, for the live cut while painting.)
+Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes, int passes = 3);
 // The next frame's cut: the previous frame's moved along the motion between
 // them and cut again; `strokes` (a key's, or none) correct it.
 // `reference`: the subject's colours where its stretch of tracking began

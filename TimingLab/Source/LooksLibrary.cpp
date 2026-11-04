@@ -188,7 +188,7 @@ void LooksLibrary::selectedRowsChanged(int)
     sourceLabel.setText(preset.isFactory ? "HAINSTORM COLLECTION" : "YOUR COLLECTION", juce::dontSendNotification);
     const auto file = presets.getPresetFile(look);
     const bool yours = !preset.isFactory && file.existsAsFile();
-    const auto selected = context.getSelectedClips();
+    const auto selected = context.getChosenClips();
     juce::String detail = yours ? "Saved " + file.getLastModificationTime().formatted("%b %d, %Y")
                                 : juce::String("Included with ") + Edition::productName;
     detail << "   /   " << (selected.isEmpty() ? juce::String("Select clips to apply it to")
@@ -254,7 +254,7 @@ void LooksLibrary::applySelected()
     if (closing) return;
     const auto look = selectedName();
     if (look.isEmpty()) return;
-    const auto selected = context.getSelectedClips();
+    const auto selected = context.getChosenClips();
     if (selected.isEmpty())
     {
         context.notice("Select the clips to dress first (on the timeline or in a script), then apply a look");

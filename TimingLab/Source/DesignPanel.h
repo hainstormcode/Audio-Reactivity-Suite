@@ -26,6 +26,37 @@ public:
     }
 };
 
+// A keyframe diamond (Timing Lab's Clip Effects): hollow when the setting is
+// not keyframed, outlined when it is, filled when a key is at the playhead.
+class KeyDiamond final : public juce::Button
+{
+public:
+    KeyDiamond() : juce::Button("Keyframe") { setTooltip("Keyframes: click to key this setting at the playhead (or remove the key there)"); }
+    void setState(int newState)
+    {
+        if (newState == state) return;
+        state = newState;
+        setTooltip(state == 0 ? "Keyframe this setting: a key at the playhead (then each change at another moment keys it there)"
+                   : state == 2 ? "A key at the playhead: click to remove it" : "Keyframed: click to add a key at the playhead");
+        repaint();
+    }
+    int getState() const { return state; }
+    void paintButton(juce::Graphics& g, bool over, bool down) override
+    {
+        const auto box = getLocalBounds().toFloat().withSizeKeepingCentre(10.0f, 10.0f);
+        juce::Path diamond;
+        diamond.addQuadrilateral(box.getCentreX(), box.getY(), box.getRight(), box.getCentreY(), box.getCentreX(), box.getBottom(), box.getX(),
+                                 box.getCentreY());
+        const auto colour = state == 0 ? juce::Colour(0xff8a8f9c) : juce::Colour(0xffa98bff);
+        if (state == 2) { g.setColour(colour); g.fillPath(diamond); }
+        g.setColour(colour.withAlpha(over || down ? 1.0f : state == 0 ? 0.55f : 0.9f));
+        g.strokePath(diamond, juce::PathStrokeType(1.3f));
+    }
+
+private:
+    int state = 0;
+};
+
 // A text field (with Cmd-Backspace) that only takes keyboard focus when
 // clicked: moving around the editor never lands in it (and highlights it)
 // on its own.
@@ -151,6 +182,13 @@ public:
     // shows a clip's, Project Design the project's). Randomise, Vary and the
     // search keep to them too. Unset: every one.
     void setFilter(std::function<bool(LookPage)> pages, std::function<bool(const LookControl&)> controls);
+
+    // Timing Lab: keyframes. Set, each slider has a diamond before it (its
+    // state: 0 none, 1 keyframed, 2 a key at the playhead); clicked, it is told.
+    std::function<int(const juce::String& id)> keyframeState;
+    std::function<void(const juce::String& id)> onKeyframeClicked;
+    // The diamonds' states again (the playhead moved, a key changed).
+    void refreshKeyframes();
 
 private:
     class StackRow;

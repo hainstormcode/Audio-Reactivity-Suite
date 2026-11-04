@@ -1179,7 +1179,7 @@ void rasterise(const std::vector<Stroke>& strokes, int width, int height, std::v
 
 // --- The cut ---------------------------------------------------------------------------------------------
 
-Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes)
+Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes, int passes)
 {
     const int width = picture.width, height = picture.height;
     const size_t n = (size_t)width * (size_t)height;
@@ -1204,7 +1204,7 @@ Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes)
         unsure[i] = keep[i] != 2 && remove[i] != 2 && distance[i] < far ? 1 : 0;
     }
     Matte matte(n, 0);
-    for (int pass = 0; pass < 3; ++pass)
+    for (int pass = 0; pass < juce::jmax(1, passes); ++pass)
     {
         std::vector<juce::uint8> subjectPick(n), otherPick(n);
         for (size_t i = 0; i < n; ++i)

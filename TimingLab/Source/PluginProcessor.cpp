@@ -261,7 +261,7 @@ void LyricVSTAudioProcessor::loadEditingLook()
     const juce::ScopedValueSetter<bool> guard(loadingParameters, true);
     const auto primary = editingClips.isEmpty() ? juce::ValueTree() : project.findClip(editingClips[0]);
     const auto kind = primary.isValid() ? TimingProject::kindOf(primary.getParent()) : LayerKind::text;
-    const auto clipLook = primary.isValid() ? project.clipLook(primary) : TimingProject::defaultLookFor(kind);
+    const auto clipLook = primary.isValid() ? project.keyedLook(primary, editPlayhead) : TimingProject::defaultLookFor(kind);
     const auto design = project.getDesign();
     for (const auto& control : lookControls)
         setParameterValue(parameters, control.id, TimingLooks::isProjectControl(control) ? control.get(design) : control.get(clipLook));
@@ -293,8 +293,73 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& parameterId, f
         if (!clip.isValid()) continue;
         // A setting about words does nothing to a video clip.
         if (TimingProject::kindOf(clip.getParent()) != LayerKind::text && !TimingLooks::appliesToVideo(*control)) continue;
-        project.setClipControl(clipId, *control, value);
+        // Keyframed: a key at the playhead.
+        if (TimingProject::isKeyed(clip, control->id))
+            project.setClipKey(clipId, control->id, editPlayhead - juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0)), value);
+        else
+            project.setClipControl(clipId, *control, value);
     }
+}
+
+void LyricVSTAudioProcessor::setEditPlayhead(double seconds)
+{
+    if (seconds == editPlayhead) return;
+    editPlayhead = seconds;
+    // The controls show the keyframed values here.
+    const auto primary = editingClips.isEmpty() ? juce::ValueTree() : project.findClip(editingClips[0]);
+    if (primary.getChildWithName(TimingIds::Keys).getNumChildren() > 0) loadEditingLook();
+}
+
+int LyricVSTAudioProcessor::keyframeState(const juce::String& param) const
+{
+    const auto primary = editingClips.isEmpty() ? juce::ValueTree() : project.findClip(editingClips[0]);
+    if (!primary.isValid()) return 0;
+    const double local = editPlayhead - juce::jmax(0.0, (double)primary.getProperty(TimingIds::start, 0.0));
+    for (const auto& track : TimingProject::clipKeys(primary))
+        if (track.param == param)
+        {
+            for (const auto& key : track.keys)
+                if (std::abs(key.time - local) < 0.01) return 2;
+            return 1;
+        }
+    return 0;
+}
+
+void LyricVSTAudioProcessor::toggleKeyframe(const juce::String& param)
+{
+    const auto state = keyframeState(param);
+    const auto* control = ClipKeys::isPlacement(param) ? nullptr : findControl(param);
+    if (!ClipKeys::isPlacement(param) && (control == nullptr || !ClipKeys::keyable(*control))) return;
+    project.beginTransaction(state == 2 ? "Remove a keyframe" : "Add a keyframe");
+    for (const auto& clipId : editingClips)
+    {
+        const auto clip = project.findClip(clipId);
+        if (!clip.isValid()) continue;
+        if (control != nullptr && TimingProject::kindOf(clip.getParent()) != LayerKind::text && !TimingLooks::appliesToVideo(*control)) continue;
+        if (control == nullptr && TimingProject::kindOf(clip.getParent()) != LayerKind::video) continue;
+        const double local = editPlayhead - juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0));
+        const float now = control != nullptr ? control->get(project.keyedLook(clip, editPlayhead))
+                                             : project.keyedPlacement(clip, param, editPlayhead);
+        if (state == 2)
+        {
+            project.removeClipKey(clipId, param, local);
+            // The last key gone: no longer keyframed (it keeps the value it had here).
+            if (!TimingProject::isKeyed(project.findClip(clipId), param)) project.stopKeying(clipId, param, now);
+        }
+        else
+            project.setClipKey(clipId, param, local, now);
+    }
+    loadEditingLook();
+}
+
+void LyricVSTAudioProcessor::setPlacement(const juce::String& clipId, const juce::String& param, float value)
+{
+    const auto clip = project.findClip(clipId);
+    if (!clip.isValid()) return;
+    if (TimingProject::isKeyed(clip, param))
+        project.setClipKey(clipId, param, editPlayhead - juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0)), value);
+    else
+        project.setClipProperty(clipId, juce::Identifier(param), value);
 }
 
 void LyricVSTAudioProcessor::audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int)

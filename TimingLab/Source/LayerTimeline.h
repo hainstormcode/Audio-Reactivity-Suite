@@ -81,7 +81,6 @@ private:
     enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge, volume, marquee };
 
     TimingContext& context;
-    juce::TextButton addVideoButton { "Video layer" }, addTextButton { "Text layer" }, addAudioButton { "Audio layer" };
     juce::TextButton zoomOutButton, fitButton { "Fit" }, zoomInButton;
     juce::ScrollBar horizontal { false }, vertical { true };
     std::unique_ptr<juce::TextEditor> renameEditor;
@@ -127,6 +126,16 @@ private:
     }
     static constexpr float maximumGain = 2.0f;
     const ClipView* volumeLineAt(juce::Point<int> point) const;
+    // A clip's keyframes, as diamonds near its top (one for each moment
+    // keyed, of any setting): purple linear, yellow smooth. The one under a
+    // point: its clip and moment (seconds from the clip's start).
+    struct KeyMark { juce::String clipId; double time = 0.0; bool smooth = false; juce::Point<float> at; };
+    std::vector<KeyMark> keyMarks(const Lane& lane, const ClipView& clip) const;
+    bool keyMarkAt(juce::Point<int> point, KeyMark& found) const;
+public:
+    // Where a clip's keyframe is drawn (the checks click it).
+    juce::Point<int> keyMarkPoint(const juce::String& clipId, double time) const;
+private:
     int hoverEdge = 0; // -1 the clip's start, 1 its end.
     int hoverTransitionEdge = 0; // -1 a transition's beginning, 1 its end.
     // A transition's edge being dragged: which, and the moment it is measured from.
@@ -215,6 +224,8 @@ public:
 private:
     void clearSelectedTiming();
     void addLayer(LayerKind kind, int index = -1);
+    // Right-click below the layers' names: a new video, text or audio layer.
+    void showAddLayerMenu();
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;

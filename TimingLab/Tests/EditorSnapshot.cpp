@@ -9,6 +9,7 @@
 // another. SNAPSHOT_SONG=<audio>: with that song. SNAPSHOT_LYRICS=<a|b|c>:
 // lyric lines, timed two seconds apart. SNAPSHOT_TIME=<seconds>: the playhead.
 #include "../Source/TimingEditor.h"
+#include "../Source/TimingRender.h"
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
 
@@ -124,6 +125,40 @@ int main(int argc, char* argv[])
                     const auto fps = Roto::gridFor(media->info).fps;
                     keyTime = ((double)Roto::frameAt(clip.sourceTimeAt(engine.getPlayPosition(), media->info.duration), fps) + 0.5) / fps;
                 }
+        if (get("SNAPSHOT_LIVE") == "1")
+        {
+            // Mid-stroke: the first stroke dragged with the mouse, not let go (the live cut shows).
+            editor.getProjectWindow().getMaskEditor();
+            auto& overlay = brush;
+            dispatch(300);
+            const auto snapshotNow = processor->getSnapshot();
+            juce::AffineTransform toView;
+            for (const auto& layer : snapshotNow->layers)
+                if (const int index = layer.clipIndex(subject); index >= 0)
+                    if (const auto* media = snapshotNow->mediaOf(layer.clips[(size_t)index]))
+                        toView = juce::AffineTransform::scale((float)media->info.width, (float)media->info.height)
+                                     .followedBy(TimingRender::placement(layer.clips[(size_t)index], media->info.width, media->info.height,
+                                                                         overlay.getWidth(), overlay.getHeight()));
+            auto points = Roto::Brush::strokeFromString(strokes.upToFirstOccurrenceOf("|", false, false)).points;
+            auto source = juce::Desktop::getInstance().getMainMouseSource();
+            const auto now = juce::Time::getCurrentTime();
+            const auto at = [&](juce::Point<float> share) { return share.transformedBy(toView); };
+            const auto event = [&](juce::Point<float> p, bool dragged)
+            {
+                return juce::MouseEvent(source, p, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &overlay, &overlay, now,
+                                        at(points.front()), now, 1, dragged);
+            };
+            if (const auto size = get("SNAPSHOT_BRUSH"); size.isNotEmpty()) overlay.setBrushSize(size.getFloatValue());
+            overlay.mouseDown(event(at(points.front()), false));
+            for (size_t i = 1; i < points.size(); ++i)
+                for (int k = 1; k <= 8; ++k)
+                {
+                    overlay.mouseDrag(event(at(points[i - 1] + (points[i] - points[i - 1]) * ((float)k / 8.0f)), true));
+                    dispatch(30);
+                }
+            dispatch(1500);
+        }
+        else
         for (auto part : juce::StringArray::fromTokens(strokes, "|", ""))
         {
             part = part.trim();

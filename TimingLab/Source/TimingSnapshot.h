@@ -1,10 +1,12 @@
 #pragma once
 
+#include "LookControls.h"
 #include "LookParams.h"
 #include "LyricManager.h"
 #include "RotoBrush.h"
 #include "TimingMask.h"
 #include "VideoReader.h"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -75,6 +77,56 @@ struct MediaView
     VideoInfo info;
 };
 
+// Keyframes (Clip Effects): a setting's value at moments of a clip, in
+// seconds from its start (so they move with it). Between two keys the value
+// moves in a straight line, unless a key is smooth: then it eases out of
+// and into that key (a curve, flat at the key).
+struct Keyframe
+{
+    double time = 0.0;
+    float value = 0.0f;
+    bool smooth = false;
+    bool operator==(const Keyframe& other) const { return time == other.time && value == other.value && smooth == other.smooth; }
+};
+
+struct KeyTrack
+{
+    juce::String param;                  // A look control's id, or a placement: scale, x, y, angle.
+    const LookControl* control = nullptr; // The look control (null: a placement).
+    std::vector<Keyframe> keys;          // In time order.
+
+    float valueAt(double time) const
+    {
+        if (keys.empty()) return 0.0f;
+        if (time <= keys.front().time) return keys.front().value;
+        if (time >= keys.back().time) return keys.back().value;
+        size_t i = 0;
+        while (i + 2 < keys.size() && keys[i + 1].time <= time) ++i;
+        const auto& a = keys[i];
+        const auto& b = keys[i + 1];
+        const double t = (time - a.time) / std::max(1.0e-9, b.time - a.time);
+        // Cubic Hermite on the share of the way: a slope of 1 at a linear key
+        // (straight through), 0 at a smooth one (eased).
+        const double m0 = a.smooth ? 0.0 : 1.0, m1 = b.smooth ? 0.0 : 1.0;
+        const double t2 = t * t, t3 = t2 * t;
+        const double f = (-2.0 * t3 + 3.0 * t2) + m0 * (t3 - 2.0 * t2 + t) + m1 * (t3 - t2);
+        return (float)(a.value + (b.value - a.value) * f);
+    }
+};
+
+namespace ClipKeys
+{
+// The placement settings that take keyframes (beside the look's controls).
+inline const juce::StringArray& placements()
+{
+    static const juce::StringArray names { "scale", "x", "y", "angle" };
+    return names;
+}
+inline bool isPlacement(const juce::String& param) { return placements().contains(param); }
+// Look controls that take keyframes: those with a slider (not toggles or choices).
+inline bool keyable(const LookControl& control) { return !control.stepped(); }
+}
+
 struct ClipView
 {
     juce::String id;
@@ -103,6 +155,24 @@ struct ClipView
     std::shared_ptr<const Roto::Plan> roto;
 
     LookParams look;                 // Clip Effects (the project's design is merged at render).
+    std::vector<KeyTrack> keys;      // Keyframed settings (their values here: at the clip's start).
+
+    // The clip at a moment of the timeline: its keyframed settings at their values then.
+    ClipView keyedAt(double time) const
+    {
+        ClipView at = *this;
+        const double local = time - start;
+        for (const auto& track : keys)
+        {
+            const float value = track.valueAt(local);
+            if (track.control != nullptr) track.control->ref(at.look) = value;
+            else if (track.param == "scale") at.scale = std::clamp(value, 0.05f, 20.0f);
+            else if (track.param == "x") at.x = std::clamp(value, -4.0f, 4.0f);
+            else if (track.param == "y") at.y = std::clamp(value, -4.0f, 4.0f);
+            else if (track.param == "angle") at.angle = value;
+        }
+        return at;
+    }
 
     double length() const { return end - start; }
     // Seconds into the media at a moment of the timeline. Before the clip

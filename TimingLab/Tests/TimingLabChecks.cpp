@@ -236,6 +236,28 @@ void checkProjectModel()
     require(TimingProject::kindOf(subjectLayer) == LayerKind::video && project.getLayers().indexOf(subjectLayer) == 1
                 && subjectLayer[TimingIds::cutoutOf].toString() == videoLayer,
             "on a video track right above the clip's");
+    require(project.linkedClips(a).contains(subject) && project.linkedClips(subject).contains(a), "linked to its clip");
+    // Keyframes: linear between keys, eased at a smooth one; they move with the clip.
+    {
+        project.setClipKey(subject, "scale", 0.0, 1.0f);
+        project.setClipKey(subject, "scale", 2.0, 2.0f);
+        project.setClipKey(subject, "glow", 1.0, 0.8f);
+        const auto keyedSnapshot = project.getSnapshot(20.0);
+        const auto& view = keyedSnapshot->layers[1].clips[0];
+        require(view.keys.size() == 2 && near(view.keyedAt(view.start + 0.5).scale, 1.25, 1.0e-4) && near(view.keyedAt(view.start + 5.0).scale, 2.0)
+                    && near(view.keyedAt(view.start + 3.0).look.glow, 0.8, 1.0e-5),
+                "keyframed settings move in straight lines between keys, holding past the last");
+        project.setKeysSmooth(subject, 0.0, true);
+        project.setKeysSmooth(subject, 2.0, true);
+        const auto smoothSnapshot = project.getSnapshot(20.0);
+        const auto& eased = smoothSnapshot->layers[1].clips[0];
+        require(near(eased.keyedAt(eased.start + 0.5).scale, 1.15625, 1.0e-4) && near(eased.keyedAt(eased.start + 1.0).scale, 1.5, 1.0e-4),
+                "smooth keys ease into and out of them");
+        project.stopKeying(subject, "scale", 1.3f);
+        project.stopKeying(subject, "glow", 0.0f);
+        require(!TimingProject::isKeyed(project.findClip(subject), "scale") && near((float)project.findClip(subject)[TimingIds::scale], 1.3f),
+                "a setting no longer keyframed keeps its value");
+    }
     {
         // Another of the same clip at the same moment: a track of its own (the first is taken then).
         const auto second = project.cutOutClip(a, 2.0);
@@ -1040,7 +1062,7 @@ void checkSubjectStages()
     require(alphaAt(SubjectStages::watercolor(subject, 0.0f, 1.0f, 0.0f, 2), 160, 90) == 0, "Watercolor: nothing of the subject before it starts");
     const auto settled = SubjectStages::watercolor(subject, 1.0f, 1.0f, 0.0f, 2);
     require(settled.getPixelAt(160, 90) == subject.getPixelAt(160, 90) && alphaAt(settled, 5, 5) == 0, "Watercolor: all of it, exactly, at its end");
-    const auto half = SubjectStages::watercolor(subject, 0.4f, 1.0f, 0.0f, 2);
+    const auto half = SubjectStages::watercolor(subject, 0.15f, 1.0f, 0.0f, 2);
     int painted = 0, unpainted = 0;
     for (int y = 45; y < 136; y += 3)
         for (int x = 115; x < 206; x += 3)
@@ -1048,6 +1070,23 @@ void checkSubjectStages()
     require(painted > 10 && unpainted > 10, "Watercolor: on the way, the paint has soaked into part of the subject (from its seep point), not all of it ("
                 + juce::String(painted) + " / " + juce::String(unpainted) + ")");
     require(alphaAt(half, 5, 5) == 0 && alphaAt(half, 315, 175) == 0, "Watercolor: nothing far from the subject");
+    {
+        // The ink keeps spreading past the edge for most of the transition,
+        // then draws back into the subject.
+        int haloMid = 0, haloEnd = 0;
+        const auto mid = SubjectStages::watercolor(subject, 0.6f, 1.0f, 0.0f, 2);
+        const auto end = SubjectStages::watercolor(subject, 0.97f, 1.0f, 0.0f, 2);
+        for (int a = 0; a < 360; a += 10)
+        {
+            const float angle = juce::degreesToRadians((float)a);
+            const int x = 160 + juce::roundToInt(std::cos(angle) * 54.0f), y = 90 + juce::roundToInt(std::sin(angle) * 54.0f);
+            haloMid += alphaAt(mid, x, y);
+            haloEnd += alphaAt(end, x, y);
+        }
+        require(haloMid > 36 * 8 && haloEnd < haloMid / 6,
+                "Watercolor: a bleed halo past the subject's edge mid-way, drawn back into it by the end (" + juce::String(haloMid) + ", "
+                    + juce::String(haloEnd) + ")");
+    }
 
     const auto card = [&](double elapsed, bool leaving)
     {
@@ -1665,6 +1704,31 @@ void checkAudioTracks()
                 "a click on empty space selects nothing and leaves the playhead where it is");
     }
 
+    // Keyframes on the timeline: diamonds near a clip's top; a click makes one smooth (yellow), again linear (purple).
+    {
+        project.beginTransaction("Keys");
+        project.setClipKey(videoClip, "scale", 0.3, 1.0f);
+        project.setClipKey(videoClip, "scale", 0.8, 1.5f);
+        dispatch();
+        const auto mark = timeline.keyMarkPoint(videoClip, 0.3);
+        const auto smoothAt = [&](double time)
+        {
+            for (const auto& track : TimingProject::clipKeys(project.findClip(videoClip)))
+                for (const auto& key : track.keys)
+                    if (std::abs(key.time - time) < 0.01) return key.smooth;
+            return false;
+        };
+        require(mark.y > 0 && !smoothAt(0.3), "a clip's keyframe shows on the timeline, linear at first");
+        const auto top = timeline.pointFor(videoLayer, startOf(videoClip) + 0.3);
+        require(mark.y < top.y, "near the clip's top");
+        drag(mark, mark);
+        require(smoothAt(0.3) && !smoothAt(0.8), "clicked, it is smooth");
+        drag(mark, mark);
+        require(!smoothAt(0.3), "clicked again, linear");
+        project.stopKeying(videoClip, "scale", 1.0f);
+        dispatch();
+    }
+
     // Sliders do not take the scroll wheel (scrolling goes to what they are in).
     {
         LyricLookAndFeel look;
@@ -1962,8 +2026,25 @@ void checkEditor(const juce::File& video)
                 "the brush lies over the preview, the clip shown whole under it");
         auto& brush = editor->getProjectWindow().getMaskEditor();
         const auto area = brush.getLocalBounds().toFloat();
-        brush.paintStroke({ area.getCentre(), area.getCentre().translated(area.getWidth() * 0.1f, 0.0f) }, true);
-        dispatch();
+        {
+            // Painted with the mouse: the selection is cut live as it goes, and the stroke kept on mouse up.
+            auto source = juce::Desktop::getInstance().getMainMouseSource();
+            const auto now = juce::Time::getCurrentTime();
+            const auto from = area.getCentre();
+            const auto event = [&](juce::Point<float> at, bool dragged)
+            {
+                return juce::MouseEvent(source, at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &brush, &brush, now,
+                                        from, now, 1, dragged);
+            };
+            brush.mouseDown(event(from, false));
+            for (int i = 1; i <= 6; ++i)
+            {
+                brush.mouseDrag(event(from.translated(area.getWidth() * 0.02f * (float)i, 0.0f), true));
+                dispatch(40);
+            }
+            brush.mouseUp(event(from.translated(area.getWidth() * 0.12f, 0.0f), true));
+            dispatch();
+        }
         const auto state = brush.getState();
         require(state.editing && state.onClip && state.painted && state.keyHere && state.baseHere && state.keys == 1,
                 "a stroke painted on the preview is kept on this frame, where tracking starts");
@@ -1972,6 +2053,24 @@ void checkEditor(const juce::File& video)
         dispatch(100);
         const auto tracked = brush.getState();
         require(!tracked.tracking && tracked.progress > 0.999f, "and the cut-out is tracked through the clip");
+
+        // Keyframes from the controls: a diamond starts them, an edit at another moment keys it there.
+        processor->setEditPlayhead(0.5);
+        processor->toggleKeyframe("scale");
+        require(processor->keyframeState("scale") == 2 && TimingProject::isKeyed(project.findClip(subject), "scale"),
+                "a placement's diamond keys it at the playhead");
+        processor->setEditPlayhead(1.5);
+        require(processor->keyframeState("scale") == 1, "elsewhere it shows keyframed, no key there");
+        project.beginTransaction("Scale");
+        processor->setPlacement(subject, "scale", 2.0f);
+        const auto keyedTrack = TimingProject::clipKeys(project.findClip(subject));
+        require(keyedTrack.size() == 1 && keyedTrack[0].keys.size() == 2 && near(keyedTrack[0].keys[1].value, 2.0f),
+                "an edit at another moment makes a key there");
+        processor->toggleKeyframe("glow");
+        processor->setEditPlayhead(0.5);
+        processor->getAPVTS().getParameter("glow")->setValueNotifyingHost(processor->getAPVTS().getParameter("glow")->convertTo0to1(1.2f));
+        dispatch();
+        require(TimingProject::clipKeys(project.findClip(subject)).size() == 2, "a look control keyframes too (its diamond, then an edit)");
         paintWindow(*editor, "masking");
         editor->showInspector(2);
         dispatch();

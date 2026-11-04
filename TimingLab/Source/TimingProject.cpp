@@ -360,10 +360,10 @@ juce::StringArray TimingProject::partnerClips(const juce::String& clipId) const
     const auto clip = findClip(clipId);
     if (!clip.isValid()) return found;
     if (const auto other = clip[partner].toString(); other.isNotEmpty() && findClip(other).isValid()) found.add(other);
+    // (Audio clips name the video clip their sound came from; cut-outs, the clip they were cut from.)
     for (const auto& layer : getLayers())
-        if (kindOf(layer) == LayerKind::audio)
-            for (const auto& audioClip : layer)
-                if (audioClip[partner].toString() == clipId) found.addIfNotAlreadyThere(audioClip[id].toString());
+        for (const auto& other : layer)
+            if (other[partner].toString() == clipId) found.addIfNotAlreadyThere(other[id].toString());
     return found;
 }
 
@@ -373,7 +373,7 @@ juce::StringArray TimingProject::linkedClips(const juce::String& clipId) const
     const auto clip = findClip(clipId);
     for (const auto& other : partnerClips(clipId))
     {
-        // The link is the audio clip's (the one that names its partner).
+        // The link is the clip's that names its partner (the audio clip, the cut-out).
         const auto audioSide = (bool)clip[linked] && clip[partner].toString() == other ? clip : findClip(other);
         if ((bool)audioSide[linked]) found.add(other);
     }
@@ -731,6 +731,125 @@ std::vector<juce::String> TimingProject::subdivideClip(const juce::String& clipI
     return pieces;
 }
 
+// --- Keyframes -----------------------------------------------------------------------------------------
+
+std::vector<KeyTrack> TimingProject::clipKeys(const juce::ValueTree& clip)
+{
+    std::vector<KeyTrack> tracks;
+    for (const auto& node : clip.getChildWithName(Keys))
+    {
+        if (!node.hasType(Track)) continue;
+        KeyTrack track;
+        track.param = node[param].toString();
+        if (!ClipKeys::isPlacement(track.param))
+        {
+            track.control = findControl(track.param);
+            if (track.control == nullptr || !ClipKeys::keyable(*track.control)) continue;
+        }
+        for (const auto& key : node)
+            if (key.hasType(Key))
+                track.keys.push_back({ juce::jmax(0.0, timeOf(key, TimingIds::time, 0.0)), (float)key.getProperty(value, 0.0f),
+                                       (bool)key.getProperty(smooth, false) });
+        std::sort(track.keys.begin(), track.keys.end(), [](const Keyframe& a, const Keyframe& b) { return a.time < b.time; });
+        if (!track.keys.empty()) tracks.push_back(std::move(track));
+    }
+    return tracks;
+}
+
+bool TimingProject::isKeyed(const juce::ValueTree& clip, const juce::String& wanted)
+{
+    for (const auto& node : clip.getChildWithName(Keys))
+        if (node[param].toString() == wanted && node.getNumChildren() > 0) return true;
+    return false;
+}
+
+void TimingProject::setClipKey(const juce::String& clipId, const juce::String& wanted, double time, float newValue)
+{
+    auto clip = findClip(clipId);
+    if (!clip.isValid()) return;
+    time = juce::jmax(0.0, time);
+    auto keys = clip.getChildWithName(Keys);
+    if (!keys.isValid())
+    {
+        keys = juce::ValueTree(Keys);
+        clip.appendChild(keys, &undo);
+    }
+    juce::ValueTree track;
+    for (auto node : keys)
+        if (node[param].toString() == wanted) track = node;
+    if (!track.isValid())
+    {
+        track = juce::ValueTree(Track);
+        track.setProperty(param, wanted, nullptr);
+        keys.appendChild(track, &undo);
+    }
+    for (auto key : track)
+        if (std::abs(timeOf(key, TimingIds::time, -1.0) - time) < 0.01)
+        {
+            key.setProperty(value, newValue, &undo);
+            return;
+        }
+    // In time order.
+    int index = track.getNumChildren();
+    for (int i = 0; i < track.getNumChildren(); ++i)
+        if (timeOf(track.getChild(i), TimingIds::time, 0.0) > time) { index = i; break; }
+    juce::ValueTree key(Key);
+    key.setProperty(TimingIds::time, time, nullptr);
+    key.setProperty(value, newValue, nullptr);
+    // Smooth like the keys already at this moment (of other settings).
+    for (const auto& other : keys)
+        for (const auto& otherKey : other)
+            if (std::abs(timeOf(otherKey, TimingIds::time, -1.0) - time) < 0.01 && (bool)otherKey[smooth]) key.setProperty(smooth, true, nullptr);
+    track.addChild(key, index, &undo);
+}
+
+void TimingProject::removeClipKey(const juce::String& clipId, const juce::String& wanted, double time)
+{
+    auto keys = findClip(clipId).getChildWithName(Keys);
+    for (auto track : keys)
+        if (track[param].toString() == wanted)
+            for (int i = track.getNumChildren(); --i >= 0;)
+                if (std::abs(timeOf(track.getChild(i), TimingIds::time, -1.0) - time) < 0.01) track.removeChild(i, &undo);
+}
+
+void TimingProject::stopKeying(const juce::String& clipId, const juce::String& wanted, float keptValue)
+{
+    auto clip = findClip(clipId);
+    auto keys = clip.getChildWithName(Keys);
+    for (int i = keys.getNumChildren(); --i >= 0;)
+        if (keys.getChild(i)[param].toString() == wanted) keys.removeChild(i, &undo);
+    if (ClipKeys::isPlacement(wanted)) setClipProperty(clipId, juce::Identifier(wanted), keptValue);
+    else if (const auto* control = findControl(wanted)) setClipControl(clipId, *control, keptValue);
+}
+
+void TimingProject::setKeysSmooth(const juce::String& clipId, double time, bool smoothKeys)
+{
+    for (auto track : findClip(clipId).getChildWithName(Keys))
+        for (auto key : track)
+            if (std::abs(timeOf(key, TimingIds::time, -1.0) - time) < 0.01)
+            {
+                if (smoothKeys) key.setProperty(smooth, true, &undo);
+                else key.removeProperty(smooth, &undo);
+            }
+}
+
+LookParams TimingProject::keyedLook(const juce::ValueTree& clip, double timelineTime) const
+{
+    auto look = clipLook(clip);
+    const double local = timelineTime - juce::jmax(0.0, timeOf(clip, start, 0.0));
+    for (const auto& track : clipKeys(clip))
+        if (track.control != nullptr) track.control->ref(look) = track.valueAt(local);
+    return look;
+}
+
+float TimingProject::keyedPlacement(const juce::ValueTree& clip, const juce::String& wanted, double timelineTime) const
+{
+    const double local = timelineTime - juce::jmax(0.0, timeOf(clip, start, 0.0));
+    for (const auto& track : clipKeys(clip))
+        if (track.param == wanted) return track.valueAt(local);
+    return (float)clip.getProperty(juce::Identifier(wanted), wanted == "scale" ? 1.0f : 0.0f);
+}
+
 // --- Cut-outs (Masking) --------------------------------------------------------------------------------
 
 bool TimingProject::isCutout(const juce::ValueTree& clip)
@@ -771,8 +890,9 @@ juce::String TimingProject::cutOutClip(const juce::String& videoClipId, double s
     auto copy = clip.createCopy();
     const auto copyId = newId();
     copy.setProperty(id, copyId, nullptr);
-    copy.removeProperty(partner, nullptr);
-    copy.removeProperty(linked, nullptr);
+    // Linked to its clip: they move and trim together until unlinked.
+    copy.setProperty(partner, videoClipId, nullptr);
+    copy.setProperty(linked, true, nullptr);
     for (const auto& part : { TimingIds::Mask, TimingIds::Roto })
         if (auto old = copy.getChildWithName(part); old.isValid()) copy.removeChild(old, nullptr);
     juce::ValueTree edge(TimingIds::Mask);
@@ -1072,6 +1192,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
             c.endSet = (bool)clip[endSet] && timeOf(clip, end) >= 0.0;
             c.end = c.endSet ? timeOf(clip, end) : -1.0;
             c.look = clipLook(clip);
+            c.keys = clipKeys(clip);
             if (view.kind == LayerKind::text)
             {
                 c.text = clip[text].toString();
@@ -1295,6 +1416,8 @@ void TimingProject::migrateSubjects(juce::ValueTree& loaded)
                 if (from.hasProperty(property)) clip.setProperty(property, from[property], nullptr);
                 else clip.removeProperty(property, nullptr);
             clip.removeProperty(source, nullptr);
+            clip.setProperty(partner, from[id].toString(), nullptr);
+            clip.setProperty(linked, true, nullptr);
             // Where its clip ended (the next on its track, or its media's end): set, as it has a track of its own now.
             const double clipStart = timeOf(from, start);
             if (clipStart >= 0.0 && !(bool)from[endSet])

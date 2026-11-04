@@ -89,11 +89,19 @@ juce::Image watercolor(const juce::Image& subject, float progress, float amount,
 
     // The stage as Lyric Video Maker sets it, the soak over the transition:
     // the absorb time is the transition's, so `progress` is elapsed / absorb.
-    const float bleed = juce::jlimit(0.0f, 1.0f, preset("ink_bleed") * juce::jlimit(0.0f, 2.0f, amount));
+    // (A subject is larger than a letter: its bleed reaches further.)
+    const float bleed = juce::jlimit(0.0f, 1.0f, preset("ink_bleed") * 1.8f * juce::jlimit(0.0f, 2.0f, amount));
     const float paperTooth = preset("ink_paper");
     const float typeScale = 1.0f;
     const float pixelWidth = juce::jmax(0.65f, 700.0f / (float)height);
-    const float elapsed = progress, absorb = 1.0f;
+    // Lyric Video Maker's clock: the ink soaks in over its absorb time (here
+    // the first 45% of the transition), then goes on spreading into the paper
+    // (wet, a bleed halo growing), and near the end it all draws back into the
+    // subject: by the last frame it is exactly the subject.
+    constexpr float absorbShare = 0.5f;
+    const float elapsed = progress / absorbShare, absorb = 1.0f;
+    const float retract = smooth(0.72f, 1.0f, progress);   // The halo and the wash drawn back in.
+    const float clear = smooth(0.80f, 1.0f, progress);     // The ink giving way to the picture itself.
     const float seed = 37.0f;
     const float directionX = std::cos(juce::degreesToRadians(direction));
     const float directionY = std::sin(juce::degreesToRadians(direction));
@@ -123,9 +131,15 @@ juce::Image watercolor(const juce::Image& subject, float progress, float amount,
         g.drawImage(subject, spread.getBounds().toFloat());
     }
     spread = spread.rescaled(width, height, juce::Graphics::highResamplingQuality);
-
-    // At the end it is exactly the subject (the clip goes on as it is).
-    const float settle = smooth(0.82f, 1.0f, progress);
+    // Inside, the pigment is the subject's colours, a little softened (a wash, not a print).
+    auto washed = blank(juce::jmax(1, width / 4), juce::jmax(1, height / 4));
+    {
+        juce::Graphics g(washed);
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImage(subject, washed.getBounds().toFloat());
+    }
+    washed = washed.rescaled(width, height, juce::Graphics::highResamplingQuality);
+    const juce::Image::BitmapData softened(washed, juce::Image::BitmapData::readOnly);
     const juce::Image::BitmapData source(subject, juce::Image::BitmapData::readOnly);
     const juce::Image::BitmapData bled(spread, juce::Image::BitmapData::readOnly);
     juce::Image::BitmapData out(result, juce::Image::BitmapData::writeOnly);
@@ -148,7 +162,7 @@ juce::Image watercolor(const juce::Image& subject, float progress, float amount,
             const int label = field.seepLabel(u, v);
             const bool labelled = label >= 0 && label < (int)delays.size();
             const float delay = labelled ? delays[(size_t)label] : 0.45f;
-            const float letterTime = juce::jlimit(0.0f, 1.0f, (progress - delay) / (1.0f - delay));
+            const float letterTime = juce::jlimit(0.0f, 1.0f, (elapsed - delay) / (1.0f - delay));
             const float spreadNow = std::sqrt(letterTime);
             const float feather = (fibre - 0.5f) * 0.18f + (flow - 0.5f) * 0.1f
                                 + (noise(gx * 0.28f + seed, gy * 0.28f + 5.0f) - 0.5f) * 0.12f;
@@ -156,14 +170,14 @@ juce::Image watercolor(const juce::Image& subject, float progress, float amount,
             const float reveal = smooth(-0.08f, 0.1f, seepFront);
             const float water = smooth(-0.08f, 0.1f, seepFront + 0.2f);
             const float rim = (seepFront - 0.08f) / 0.1f;
-            const float wetRim = std::exp(-rim * rim) * (1.0f - letterTime * 0.8f) * water;
+            const float wetRim = std::exp(-rim * rim) * (1.0f - letterTime * 0.8f) * water * (1.0f - retract);
             float around = delay;
             if (rawDistance > 0.0f)
                 around = labelled ? delay + (meanDelay - delay) * smooth(6.0f, 26.0f, rawDistance) : meanDelay;
             const float letterClock = (elapsed / absorb - around) / juce::jmax(0.05f, 1.0f - around);
             const float outside = smooth(0.08f, 0.95f, letterClock);
             const float outReveal = rawDistance > 0.0f ? outside : reveal;
-            const float outWater = rawDistance > 0.0f ? outside : water;
+            const float outWater = (rawDistance > 0.0f ? outside : water) * (1.0f - retract);
 
             float density = 0.0f;
             if (rawDistance <= 190.0f * typeScale)
@@ -178,7 +192,9 @@ juce::Image watercolor(const juce::Image& subject, float progress, float amount,
                 const float distance = rawDistance + ((flow - 0.5f) * 3.8f + (fine - 0.5f) * 1.2f) * roughness;
                 const float pools = noise(gx * 0.022f + seed + 13.0f, gy * 0.022f + 41.0f);
                 const float capillary = noise(gx * 0.11f + seed, gy * 0.045f + 11.0f);
-                const float radius = typeScale * (0.6f + bleed * (5.0f + 24.0f * std::sqrt(soaked))) * (0.45f + pools * 1.15f);
+                // Drawn back in at the end: the halo's reach shrinks to the edge.
+                const float radius = typeScale * (0.6f + bleed * (8.0f + 40.0f * std::sqrt(soaked))) * (0.45f + pools * 1.15f)
+                                   * (1.0f - retract) + 0.05f;
                 const float warped = field.sample(u + (pools - 0.5f) * radius * 0.35f / (float)field.width,
                                                   v + (capillary - 0.5f) * radius * 0.45f / 700.0f);
                 const float washDistance = warped + (flow - 0.5f) * radius * 0.38f + (capillary - 0.5f) * radius * 0.24f;
@@ -196,19 +212,41 @@ juce::Image watercolor(const juce::Image& subject, float progress, float amount,
             // darker where pigment crowds the moving edge, and past the edge
             // its colour bled into the paper, translucent.
             const bool insideSubject = rawDistance <= 0.0f;
-            const auto own = (insideSubject ? in[px] : soft[px]).getUnpremultiplied();
-            float alpha = juce::jlimit(0.0f, 1.0f, density / 0.78f);
-            if (!insideSubject) alpha *= 0.55f;
-            const float darker = 1.0f - 0.35f * wetRim;
-            float r = (float)own.getRed() / 255.0f * darker, gr = (float)own.getGreen() / 255.0f * darker,
-                  b = (float)own.getBlue() / 255.0f * darker;
-            // Settling: into exactly the subject.
             const auto exact = in[px].getUnpremultiplied();
+            // The pigment: inside, the subject's colours as a soft wash (its
+            // own detail faint in it, granulating in the paper's tooth);
+            // outside, its colour bled into the paper, translucent.
+            const auto wash = softened.getPixelColour(px, py);
+            const auto bledColour = soft[px].getUnpremultiplied();
+            const float detail = 0.45f;
+            const float grain = 1.0f - 0.07f * (tooth - 0.5f) - 0.05f * (fibre - 0.5f);
+            float r, gr, b;
+            if (insideSubject)
+            {
+                r = ((float)exact.getRed() * detail + wash.getFloatRed() * 255.0f * (1.0f - detail)) / 255.0f;
+                gr = ((float)exact.getGreen() * detail + wash.getFloatGreen() * 255.0f * (1.0f - detail)) / 255.0f;
+                b = ((float)exact.getBlue() * detail + wash.getFloatBlue() * 255.0f * (1.0f - detail)) / 255.0f;
+            }
+            else
+            {
+                r = (float)bledColour.getRed() / 255.0f;
+                gr = (float)bledColour.getGreen() / 255.0f;
+                b = (float)bledColour.getBlue() / 255.0f;
+            }
+            // Darker where pigment crowds the moving edge.
+            const float darker = (1.0f - 0.4f * wetRim) * grain;
+            r *= darker;
+            gr *= darker;
+            b *= darker;
+            float alpha = juce::jlimit(0.0f, 1.0f, density / 0.78f);
+            if (insideSubject) alpha *= (float)in[px].getAlpha() / 255.0f + 0.0f;
+            else alpha = juce::jmin(1.0f, alpha * 1.6f);
+            // The end: the ink gives way to exactly the subject.
             const float exactAlpha = (float)in[px].getAlpha() / 255.0f;
-            alpha = alpha + (exactAlpha - alpha) * settle;
-            r = r + ((float)exact.getRed() / 255.0f - r) * settle;
-            gr = gr + ((float)exact.getGreen() / 255.0f - gr) * settle;
-            b = b + ((float)exact.getBlue() / 255.0f - b) * settle;
+            alpha = alpha + (exactAlpha - alpha) * clear;
+            r = r + ((float)exact.getRed() / 255.0f - r) * clear;
+            gr = gr + ((float)exact.getGreen() / 255.0f - gr) * clear;
+            b = b + ((float)exact.getBlue() / 255.0f - b) * clear;
             const auto byte = [](float value) { return (juce::uint8)juce::jlimit(0, 255, juce::roundToInt(value * 255.0f)); };
             row[px].setARGB(byte(alpha), byte(r * alpha), byte(gr * alpha), byte(b * alpha));
         }

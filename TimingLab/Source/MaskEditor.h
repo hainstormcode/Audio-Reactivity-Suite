@@ -3,9 +3,10 @@
 #include "TimingWindow.h"
 
 // Masking's brush (Roto Brush), laid over the preview's frame while a
-// cut-out is painted: paint roughly inside the subject (Option, or Alt:
-// paint over what is not it), and the frame is cut along the subject's edge
-// and tracked through the clip (RotoBrush.h). The cut shows as the rest of
+// cut-out is painted: drag roughly inside the subject (Option, or Alt: over
+// what is not it) and the selection grows as you drag (the frame cut again
+// a few times a second, in the background), then it is tracked through the
+// clip (RotoBrush.h). The cut shows as the rest of
 // the frame dimmed, its edge in magenta. Strokes on another frame correct
 // the cut there and on from it. Command-drag sideways, or [ and ], sizes the
 // brush.
@@ -94,10 +95,21 @@ private:
     juce::uint64 shownPlan = 0;
     juce::int64 shownFrame = -1;
     bool shownCut = false;
+    // The live cut while painting: worked out in the background from the
+    // strokes so far, shown until tracking has the frame.
+    class LiveCut;
+    std::unique_ptr<LiveCut> live;
+    std::shared_ptr<const Roto::Matte> liveMatte;
+    juce::int64 liveFrame = -1;
+    juce::uint64 livePlan = 0;   // The plan when it was asked for (tracking's own replaces it once it differs).
+    int liveSerial = 0;
+    Roto::Grid liveGrid;
 
     Mapping mapping() const;
     juce::ValueTree subjectClip() const;
     void updateCut(const Mapping& map);
+    void showMatte(const Roto::Matte& matte, const Roto::Grid& grid);
+    void askLiveCut(const Mapping& map);
     void commitStroke(const Mapping& map, std::vector<juce::Point<float>> points, bool keep);
     void stateChanged();
 

@@ -64,7 +64,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 │  2 ▣ street  next                               │       │  Design, or Masking         │
 │  + drop the next clip                           │       │                             │
 │                        │ [▶ Play] 0:14 / 3:19 BPM ♪ ━  ⤢ │                             │
-├ Timeline  [+ Video layer] [+ Text layer]                       −  Fit  +             │
+├ Timeline   (right-click the layers' names to add layers)       −  Fit  +             │
 │ LAYERS     0:00   0:05   0:10 ...  (bars 1 2 3 below them; drops on the ruler)       │
 │ T  Lyrics    ▭▭▭▭ ▭▭▭ ▭▭▭▭                                                         │
 │ V  Video 1 cut-out  ▭▭▭▭     (a cut-out: dashed, dimmed)                           │
@@ -91,6 +91,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   in Timing Lab (a look from its library that has them shows without them).
 - **Sliders never take the scroll wheel** (or a trackpad's scroll):
   scrolling over one scrolls the panel it is in.
+- **Layers** are added from the right-click menu of the layers' names (on
+  a layer: above or below it; below them all: a video, text or audio layer).
 - **Selecting on the timeline:** click a clip (Command: add, Shift: a
   range); drag over empty space (in the lanes or the song's) to draw a
   rectangle selecting the clips it touches (Shift or Command: added to the
@@ -137,6 +139,17 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   their end (hold the last frame, or loop). A video clip shows only the
   pages that do something to video. Lyric Video Maker's Medium stage
   (Watercolor, Cut-Paper Stage) is not there: those are transitions here.
+- **Keyframes:** every slider of Clip Effects, and the placement (scale,
+  position, rotation), has a diamond before it. Click it to keyframe the
+  setting (a key at the playhead with its value now); then any change at
+  another moment keys it there, and the controls show the keyed values as
+  the playhead moves (a filled diamond: a key here; click it to remove it;
+  the last one gone, the setting keeps its value). Keys are kept from the
+  clip's start, so they move with it. Between keys values move in straight
+  lines; on the timeline a clip's keys show as diamonds near its top
+  (Masking's painted frames stay ticks at its bottom): click one to make it
+  smooth (yellow: eased into and out of, every setting keyed at that
+  moment), again for linear (purple).
 - **Project Design:** Scene & frame (backdrop, camera, frame, grade),
   Movement (audio response, beat choreography, repetition) and the
   background colour (and transparency), once for the whole video.
@@ -150,11 +163,15 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   bring it in from nothing or take it out. They work on any layer, and on
   cut-outs too. Drag a transition's edge on the timeline to make it
   longer or shorter (a cut's grows both ways from its middle).
-- **Watercolor and Cut paper on a cut-out** are Lyric Video Maker's
-  lyric stages applied to the subject's silhouette (`SubjectStages.cpp`):
-  the paint enters the subject at its own seep point and runs through it
-  along the paper's fibres, a pale wet edge ahead of the colour and pigment
-  crowding at the moving edge, with a bleed halo around it; or the subject
+- **Watercolor and Cut paper on a cut-out** (and Watercolor on lyrics) are
+  Lyric Video Maker's lyric stages applied to the subject's silhouette
+  (`SubjectStages.cpp`): the ink enters the subject at its own seep point
+  and runs through it along the paper's fibres, a pale wet edge ahead of
+  the colour and pigment crowding at the moving edge, over the first half
+  of the transition; it stays wet and goes on bleeding into the paper
+  around it (a soft halo of its colours, pooled and granulating), and from
+  about three quarters of the way the halo and wash draw back into the
+  subject, which is exactly itself on the last frame; or the subject
   is a card cut along its outline, flown in stop-motion from beyond the
   frame edge (scatter, tumble, its backing sheet below it) and laid flat.
   On whole clips they stay the frame-wide wash and torn pieces.
@@ -164,12 +181,16 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   **cut-out**: a copy of the clip (its media, placement, look and timing)
   on a video track right above its own (the one made for that track's
   cut-outs when it is free then), showing only its subject, transparent
-  elsewhere. It is a clip like any other: move it, trim it, give it effects
-  and transitions; the clip it came from stays as it was.
-  - **Paint** roughly inside the subject on the preview (the clip shows
-    whole under the brush); Option (Alt) paints over what is not it.
-    Command-drag sideways, or [ and ], sizes the brush. The frame is cut
-    along the subject's edge and shown: the rest dimmed, the edge magenta.
+  elsewhere. It is a clip like any other: give it effects and transitions;
+  it is **linked** to the clip it came from (they select, move and trim
+  together; right-click > Unlink to move it on its own). Effects, looks and
+  Delete go only to the clips you chose, not the linked ones that came along.
+  - **Paint** by dragging roughly inside the subject on the preview (the
+    clip shows whole under the brush); Option (Alt) drags over what is not
+    it. The selection grows as you drag: the frame is cut again from the
+    strokes so far a few times a second, in the background, and shown (the
+    rest dimmed, the edge magenta); the strokes themselves show as thin
+    lines. Command-drag sideways, or [ and ], sizes the brush.
   - **The cut:** graph cut of the frame (Boykov-Kolmogorov max flow), each
     pixel's colour against colour models of the subject and of the rest
     (Gaussian mixtures, refined over three passes as GrabCut does), the
@@ -248,7 +269,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   moved clips, their edges, transitions' edges and drops snap to the beats
   (to whole bars when zoomed far out). The playhead, other clips' edges and
   drops nearby still take priority. Hold Alt (Option) to place one freely.
-- **Audio tracks** (+ Audio layer, at the bottom by the song): the sound of
+- **Audio tracks** (right-click the layers' names > Audio track, at the bottom by the song): the sound of
   video files, in their own orange (the song is blue). Right-click a video
   clip > **Use its audio**: its sound goes onto the first audio track (one
   is made if there is none), at the same moment, from the same point of the

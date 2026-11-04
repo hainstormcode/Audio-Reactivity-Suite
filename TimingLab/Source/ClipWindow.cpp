@@ -248,7 +248,7 @@ public:
         scale.setDoubleClickReturnValue(true, 1.0);
         scale.textFromValueFunction = [](double value) { return percent(value); };
         scale.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
-        scale.onValueChange = [this] { apply(TimingIds::scale, (float)rows[scaleRow].slider->getValue(), "Clip scale"); };
+        scale.onValueChange = [this] { applyPlacement("scale", (float)rows[scaleRow].slider->getValue(), "Clip scale"); };
         for (const int index : { (int)xRow, (int)yRow })
         {
             auto& slider = *rows[(size_t)index].slider;
@@ -258,7 +258,7 @@ public:
             slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
             slider.onValueChange = [this, index]
             {
-                apply(index == xRow ? TimingIds::x : TimingIds::y, (float)rows[(size_t)index].slider->getValue(), "Clip position");
+                applyPlacement(index == xRow ? "x" : "y", (float)rows[(size_t)index].slider->getValue(), "Clip position");
             };
         }
         auto& angle = *rows[angleRow].slider;
@@ -266,7 +266,20 @@ public:
         angle.setDoubleClickReturnValue(true, 0.0);
         angle.textFromValueFunction = [](double value) { return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + juce::String::fromUTF8("\xc2\xb0"); };
         angle.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
-        angle.onValueChange = [this] { apply(TimingIds::angle, (float)rows[angleRow].slider->getValue(), "Clip rotation"); };
+        angle.onValueChange = [this] { applyPlacement("angle", (float)rows[angleRow].slider->getValue(), "Clip rotation"); };
+        // Keyframes on the placement.
+        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow })
+        {
+            auto& row = rows[(size_t)index];
+            row.key = std::make_unique<KeyDiamond>();
+            const juce::String param = placementParam(index);
+            row.key->onClick = [this, param]
+            {
+                context.processor.toggleKeyframe(param);
+                refresh();
+            };
+            addAndMakeVisible(*row.key);
+        }
         auto& speed = *rows[speedRow].slider;
         speed.setRange(0.1, 8.0, 0.01);
         speed.setSkewFactorFromMidPoint(1.0);
@@ -326,7 +339,7 @@ public:
     juce::StringArray targets() const
     {
         juce::StringArray ids;
-        for (const auto& clipId : context.getSelectedClips())
+        for (const auto& clipId : context.getChosenClips())
         {
             const auto clip = context.sourceOf(context.project.findClip(clipId));
             if (clip.isValid() && TimingProject::kindOf(clip.getParent()) == LayerKind::video) ids.addIfNotAlreadyThere(clip[id].toString());
@@ -351,10 +364,14 @@ public:
         for (size_t i = 0; i < fitButtons.size(); ++i)
             fitButtons[i]->setToggleState((i == 0 && (fitName == "fill" || fitName.isEmpty())) || (i == 1 && fitName == "fit")
                                               || (i == 2 && fitName == "stretch"), juce::dontSendNotification);
-        rows[scaleRow].slider->setValue((double)clip.getProperty(TimingIds::scale, 1.0f), juce::dontSendNotification);
-        rows[xRow].slider->setValue((double)clip.getProperty(TimingIds::x, 0.0f), juce::dontSendNotification);
-        rows[yRow].slider->setValue((double)clip.getProperty(TimingIds::y, 0.0f), juce::dontSendNotification);
-        rows[angleRow].slider->setValue((double)clip.getProperty(TimingIds::angle, 0.0f), juce::dontSendNotification);
+        // (Keyframed: their values at the playhead.)
+        const double at = context.processor.getEditPlayhead();
+        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow })
+        {
+            const auto param = placementParam(index);
+            rows[(size_t)index].slider->setValue(context.project.keyedPlacement(clip, param, at), juce::dontSendNotification);
+            rows[(size_t)index].key->setState(context.processor.keyframeState(param));
+        }
         rows[speedRow].slider->setValue((double)clip.getProperty(TimingIds::speed, 1.0), juce::dontSendNotification);
         auto& in = *rows[inRow].slider;
         auto& out = *rows[outRow].slider;
@@ -411,7 +428,8 @@ public:
         y += rowHeight;
         for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow })
         {
-            rows[(size_t)index].slider->setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
+            rows[(size_t)index].key->setBounds(controlX - 4, y + 8, 18, 20);
+            rows[(size_t)index].slider->setBounds(controlX + 16, y + 3, controlWidth - 16, rowHeight - 6);
             y += rowHeight;
         }
         y += sectionHeight;
@@ -436,12 +454,26 @@ private:
     {
         juce::String title;
         std::unique_ptr<NonScrollSlider> slider;
+        std::unique_ptr<KeyDiamond> key; // Placement: keyframes.
     };
+    static juce::String placementParam(int index)
+    {
+        return index == scaleRow ? "scale" : index == xRow ? "x" : index == yRow ? "y" : "angle";
+    }
     TimingContext& context;
     std::vector<std::unique_ptr<juce::TextButton>> fitButtons;
     std::vector<Row> rows;
     juce::TextButton holdButton { "Hold last frame" }, loopButton { "Loop" }, resetButton { "Reset placement" };
     bool dragging = false;
+
+    // A placement setting: keyframed, a key at the playhead.
+    void applyPlacement(const juce::String& param, float value, const juce::String& step)
+    {
+        if (!dragging) context.project.beginTransaction(step);
+        for (const auto& clipId : targets()) context.processor.setPlacement(clipId, param, value);
+        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow })
+            rows[(size_t)index].key->setState(context.processor.keyframeState(placementParam(index)));
+    }
 
     void apply(const juce::Identifier& property, const juce::var& value, const juce::String& step)
     {
@@ -506,6 +538,12 @@ public:
         content.addAndMakeVisible(saveLookButton);
 
         design.attachToParameters(context.processor.getAPVTS());
+        design.keyframeState = [this](const juce::String& controlId) { return context.processor.keyframeState(controlId); };
+        design.onKeyframeClicked = [this](const juce::String& controlId)
+        {
+            context.processor.toggleKeyframe(controlId);
+            design.refreshKeyframes();
+        };
         design.onSearchCleared = [this] { search.clear(); };
         design.onLayoutChanged = [this]
         {
@@ -552,6 +590,7 @@ public:
                                  return TimingLooks::isClipControl(control) && (words || TimingLooks::appliesToVideo(control));
                              });
         }
+        design.refreshKeyframes();
         settings.refresh();
         layOut();
         content.repaint();
@@ -560,7 +599,14 @@ public:
     void projectChanged()
     {
         settings.refresh();
+        design.refreshKeyframes();
         content.repaint();
+    }
+
+    void playheadMoved()
+    {
+        settings.refresh();
+        design.refreshKeyframes();
     }
 
     void focusSearch()
@@ -641,7 +687,7 @@ private:
     void paintHeader(juce::Graphics& g)
     {
         auto area = juce::Rectangle<int>(pad, 8, content.getWidth() - pad * 2, headerHeight - 12);
-        const auto& selected = context.getSelectedClips();
+        const auto& selected = context.getChosenClips();
         const auto primary = context.project.findClip(context.getPrimaryClip());
         if (!primary.isValid())
         {
@@ -1075,6 +1121,13 @@ void ClipWindow::showTab(int tab)
     transitions->setVisible(tab == transitionsTab);
 }
 
+void ClipWindow::setPlayhead(double seconds)
+{
+    if (seconds == context.processor.getEditPlayhead()) return;
+    context.processor.setEditPlayhead(seconds);
+    effects->playheadMoved();
+}
+
 void ClipWindow::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
     if (source == &context)
@@ -1087,7 +1140,7 @@ void ClipWindow::changeListenerCallback(juce::ChangeBroadcaster* source)
         effects->projectChanged();
         transitions->refresh();
     }
-    const int count = context.getSelectedClips().size();
+    const int count = context.getChosenClips().size();
     tabs.setDetail(effectsTab, count > 1 ? juce::String(count) : juce::String());
 }
 

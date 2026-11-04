@@ -28,6 +28,8 @@ public:
     std::function<void(const ColourSpec&)> onPickColour;
     // Typed control search (Command-F).
     void focusSearch();
+    // The playhead moved: keyframed settings show their values there.
+    void setPlayhead(double seconds);
 
     // The window's own tabs (the main window can show them in a strip of its own instead).
     void setTabsShown(bool shown);

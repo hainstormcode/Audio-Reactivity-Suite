@@ -27,6 +27,9 @@
 //           Look  (control id = value, where different from the kind's default)
 //           Mask  feather expand invert smooth   (a cut-out's edge)
 //             Key time points                  (an outline drawn point by point, before Roto Brush)
+//           Keys                               (keyframes: each a setting's values over the clip)
+//             Track param
+//               Key time value [smooth]        (time: seconds from the clip's start)
 //           Roto  base                         (the strokes: base, the key tracking starts from)
 //             Key time
 //               Stroke keep radius points
@@ -50,7 +53,7 @@ TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
 TIMING_ID(partner) TIMING_ID(linked) TIMING_ID(Roto) TIMING_ID(Stroke) TIMING_ID(base) TIMING_ID(keep) TIMING_ID(radius)
-TIMING_ID(cutoutOf)
+TIMING_ID(cutoutOf) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
 #undef TIMING_ID
 }
 
@@ -195,6 +198,24 @@ public:
 
     // The default look of a layer kind's clips.
     static LookParams defaultLookFor(LayerKind kind);
+
+    // --- Keyframes (Clip Effects) -------------------------------------------------------------
+    // A clip's keyframed settings (a look control's id, or scale, x, y, angle),
+    // each a track of keys at seconds from the clip's start.
+    static std::vector<KeyTrack> clipKeys(const juce::ValueTree& clip);
+    static bool isKeyed(const juce::ValueTree& clip, const juce::String& param);
+    // A key of a setting at `time` (seconds from the clip's start; one within
+    // a hundredth of a second is replaced, keeping whether it is smooth).
+    void setClipKey(const juce::String& id, const juce::String& param, double time, float value);
+    void removeClipKey(const juce::String& id, const juce::String& param, double time);
+    // A setting no longer keyframed: it keeps `value` (its value at the playhead).
+    void stopKeying(const juce::String& id, const juce::String& param, float value);
+    // The keys of every setting at a moment of the clip made smooth (eased) or linear.
+    void setKeysSmooth(const juce::String& id, double time, bool smooth);
+    // The clip's look at a moment of the timeline, its keyframed controls at their values then.
+    LookParams keyedLook(const juce::ValueTree& clip, double timelineTime) const;
+    // A placement setting's value at a moment of the timeline (keyed or not).
+    float keyedPlacement(const juce::ValueTree& clip, const juce::String& param, double timelineTime) const;
 
     // --- Cut-outs (Masking) -------------------------------------------------------------------
     // A cut-out is a video clip of its own, showing only its subject

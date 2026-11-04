@@ -67,17 +67,6 @@ LayerTimeline::LayerTimeline(TimingContext& c) : context(c)
     setWantsKeyboardFocus(true);
     setMouseClickGrabsKeyboardFocus(true);
 
-    for (auto* button : { &addVideoButton, &addTextButton, &addAudioButton })
-    {
-        LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::quiet, "plus");
-        addAndMakeVisible(button);
-    }
-    addVideoButton.setTooltip("Add a video layer on top: video clips in an order of their own (a media script of its own)");
-    addTextButton.setTooltip("Add a text layer on top: lyric chunks of its own (a lyric script of its own)");
-    addVideoButton.onClick = [this] { addLayer(LayerKind::video); };
-    addTextButton.onClick = [this] { addLayer(LayerKind::text); };
-    addAudioButton.setTooltip("Add an audio track at the bottom: video clips' sound (right-click a video clip > Use its audio)");
-    addAudioButton.onClick = [this] { addLayer(LayerKind::audio, 0); };
 
     LyricTheme::setStyle(zoomOutButton, LyricTheme::ButtonStyle::quiet, "minus", true);
     LyricTheme::setStyle(fitButton, LyricTheme::ButtonStyle::quiet, "fit");
@@ -565,11 +554,6 @@ void LayerTimeline::resized()
 {
     auto header = getLocalBounds().removeFromTop(headerHeight).reduced(8, 6);
     header.removeFromLeft(96); // The title.
-    addVideoButton.setBounds(header.removeFromLeft(112));
-    header.removeFromLeft(4);
-    addTextButton.setBounds(header.removeFromLeft(104));
-    header.removeFromLeft(4);
-    addAudioButton.setBounds(header.removeFromLeft(112));
     zoomInButton.setBounds(header.removeFromRight(30));
     header.removeFromRight(2);
     fitButton.setBounds(header.removeFromRight(58));
@@ -933,7 +917,7 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
     if (lane.kind == LayerKind::text) label = bounds.reduced(7.0f, 3.0f);
     juce::String title;
     if (const auto tree = context.project.findClip(clip.id); tree.isValid()) title = context.clipName(tree);
-    if (lane.kind == LayerKind::audio && clip.linked) title << "  (linked)";
+    if ((lane.kind == LayerKind::audio || clip.cutout) && clip.linked) title << "  (linked)";
     if (lane.kind != LayerKind::text)
     {
         const float textWidth = juce::jmin(label.getWidth(), (float)juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), title) + 10.0f);
@@ -975,6 +959,18 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
                                   x - 4.0f, bounds.getBottom() - 5.0f);
             g.fillPath(tick);
         }
+    }
+
+    // Keyframes: diamonds near the top (purple linear, yellow smooth).
+    for (const auto& mark : keyMarks(lane, clip))
+    {
+        juce::Path diamond;
+        const float r = 4.5f;
+        diamond.addQuadrilateral(mark.at.x, mark.at.y - r, mark.at.x + r, mark.at.y, mark.at.x, mark.at.y + r, mark.at.x - r, mark.at.y);
+        g.setColour(juce::Colours::black.withAlpha(0.6f));
+        g.strokePath(diamond, juce::PathStrokeType(2.4f));
+        g.setColour(mark.smooth ? juce::Colour(0xffffd23f) : juce::Colour(0xffa98bff));
+        g.fillPath(diamond);
     }
 
     // A hand-set end: a bracket.
@@ -1173,6 +1169,12 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
             + "): click to edit it in Transitions; right-click to change or remove it";
         cursor = juce::MouseCursor::PointingHandCursor;
     }
+    else if (KeyMark mark; keyMarkAt(pos, mark))
+    {
+        clipUnder = mark.clipId;
+        cursor = juce::MouseCursor::PointingHandCursor;
+        tip = mark.smooth ? "A smooth keyframe (eased): click to make it linear" : "A keyframe (linear): click to make it smooth (eased)";
+    }
     else if (const auto* line = volumeLineAt(pos))
     {
         clipUnder = line->id;
@@ -1194,7 +1196,9 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
                                      : "Click or drag to move the playhead. Right-click to add a drop (flash, zoom punch, glitch, glow burst) here";
     else if (namesArea().contains(pos) && laneAt(pos.y) >= 0)
         tip = "Click to show this layer's script. Drag to reorder layers (the top one is drawn over the others); "
-              "double-click to rename; the eye hides it; right-click for more";
+              "double-click to rename; the eye hides it; right-click for more (and to add layers)";
+    else if (namesArea().contains(pos))
+        tip = "Right-click to add a video, text or audio layer";
     else if (songArea().contains(pos))
         tip = context.host() != nullptr && context.host()->hasAudio()
                   ? "Drag to select clips (the ruler at the top moves the playhead); right-click to replace or remove the song"
@@ -1256,7 +1260,12 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
     if (namesArea().contains(pos))
     {
         const int index = laneAt(pos.y);
-        if (index < 0) return;
+        if (index < 0)
+        {
+            // Below the layers: new ones.
+            if (e.mods.isPopupMenu()) showAddLayerMenu();
+            return;
+        }
         const auto& lane = lanes[(size_t)index];
         if (e.mods.isPopupMenu())
         {
@@ -1358,6 +1367,15 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         context.selectTransition(transitionId);
         if (context.showClipTab) context.showClipTab(1);
         if (e.mods.isPopupMenu()) showTransitionMenu(transitionId);
+        return;
+    }
+    if (KeyMark mark; !e.mods.isPopupMenu() && keyMarkAt(pos, mark))
+    {
+        // A keyframe: linear or smooth (every setting's key at that moment).
+        context.project.beginTransaction(mark.smooth ? "Linear keyframe" : "Smooth keyframe");
+        context.project.setKeysSmooth(mark.clipId, mark.time, !mark.smooth);
+        context.notice(mark.smooth ? "Linear keyframe: the values move straight to and from it"
+                                   : "Smooth keyframe: the values ease into and out of it");
         return;
     }
     if (const auto* line = volumeLineAt(pos); line != nullptr && !e.mods.isPopupMenu())
@@ -1472,6 +1490,53 @@ juce::Point<int> LayerTimeline::volumeLinePoint(const juce::String& clipId, doub
                 const auto& clip = view->clips[(size_t)index];
                 return { juce::roundToInt(timeToX(seconds)), juce::roundToInt(volumeLineY(waveArea(clipBounds(lane, clip)), clip.gain)) };
             }
+    return {};
+}
+
+std::vector<LayerTimeline::KeyMark> LayerTimeline::keyMarks(const Lane& lane, const ClipView& clip) const
+{
+    std::vector<KeyMark> marks;
+    if (clip.keys.empty()) return marks;
+    const auto bounds = clipBounds(lane, clip);
+    const float y = bounds.getY() + juce::jmin(20.0f, bounds.getHeight() * 0.45f);
+    for (const auto& track : clip.keys)
+        for (const auto& key : track.keys)
+        {
+            const auto already = std::find_if(marks.begin(), marks.end(), [&](const KeyMark& m) { return std::abs(m.time - key.time) < 0.01; });
+            if (already != marks.end())
+            {
+                already->smooth = already->smooth || key.smooth;
+                continue;
+            }
+            const float x = timeToX(clip.start + key.time);
+            if (x < bounds.getX() - 1.0f || x > bounds.getRight() + 1.0f) continue;
+            marks.push_back({ clip.id, key.time, key.smooth, { x, y } });
+        }
+    return marks;
+}
+
+bool LayerTimeline::keyMarkAt(juce::Point<int> point, KeyMark& found) const
+{
+    for (const auto& lane : lanes)
+        if (laneBounds(lane).contains(point))
+            if (const auto* view = layerView(lane.layerId))
+                for (const auto& clip : view->clips)
+                    for (const auto& mark : keyMarks(lane, clip))
+                        if (mark.at.getDistanceFrom(point.toFloat()) <= 6.0f)
+                        {
+                            found = mark;
+                            return true;
+                        }
+    return false;
+}
+
+juce::Point<int> LayerTimeline::keyMarkPoint(const juce::String& clipId, double time) const
+{
+    for (const auto& lane : lanes)
+        if (const auto* view = layerView(lane.layerId))
+            if (const int index = view->clipIndex(clipId); index >= 0)
+                for (const auto& mark : keyMarks(lane, view->clips[(size_t)index]))
+                    if (std::abs(mark.time - time) < 0.01) return mark.at.roundToInt();
     return {};
 }
 
@@ -1920,7 +1985,8 @@ void LayerTimeline::filesDropped(const juce::StringArray& files, int x, int y)
 
 void LayerTimeline::removeSelected()
 {
-    const auto selected = context.getSelectedClips();
+    // The clips chosen (not those that came along linked: a cut-out's clip stays).
+    const auto selected = context.getChosenClips();
     if (selected.isEmpty()) return;
     context.project.beginTransaction(selected.size() == 1 ? "Remove a clip" : "Remove clips");
     for (const auto& clipId : selected) context.project.removeClip(clipId);
@@ -1969,7 +2035,9 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     const bool isLinked = !context.project.linkedClips(clipId).isEmpty();
     if (!partners.isEmpty() && (kind == LayerKind::audio || kind == LayerKind::video))
         menu.addItem(14, kind == LayerKind::audio ? (isLinked ? "Unlink from its video" : "Link to its video")
-                                                  : (isLinked ? "Unlink its audio" : "Link its audio"));
+                         : TimingProject::isCutout(clip) && clip[TimingIds::partner].toString().isNotEmpty()
+                             ? (isLinked ? "Unlink from its clip" : "Link to its clip")
+                             : (isLinked ? "Unlink its audio and cut-outs" : "Link its audio and cut-outs"));
     if (kind == LayerKind::audio)
     {
         menu.addSeparator();
@@ -2119,6 +2187,7 @@ void LayerTimeline::showLayerMenu(const juce::String& layerId)
     menu.addSeparator();
     menu.addItem(6, "Add a video layer above");
     menu.addItem(7, "Add a text layer above");
+    menu.addItem(9, "Add an audio track below");
     menu.addSeparator();
     menu.addItem(8, "Delete this layer");
     juce::Component::SafePointer<LayerTimeline> safe(this);
@@ -2150,6 +2219,7 @@ void LayerTimeline::showLayerMenu(const juce::String& layerId)
             }
             case 6: safe->addLayer(LayerKind::video, index + 1); break;
             case 7: safe->addLayer(LayerKind::text, index + 1); break;
+            case 9: safe->addLayer(LayerKind::audio, index); break;
             case 8:
             {
                 const auto doomed = project.findLayer(layerId);
@@ -2219,6 +2289,23 @@ void LayerTimeline::showRulerMenu(double time, int marker)
             project.setDrops(drops);
         }
         else if (choice == 3) safe->context.seek(time);
+    });
+}
+
+void LayerTimeline::showAddLayerMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader("Add a layer");
+    menu.addItem(1, "Video layer (on top)");
+    menu.addItem(2, "Text layer (on top)");
+    menu.addItem(3, "Audio track (at the bottom)");
+    juce::Component::SafePointer<LayerTimeline> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe](int choice)
+    {
+        if (safe == nullptr) return;
+        if (choice == 1) safe->addLayer(LayerKind::video);
+        if (choice == 2) safe->addLayer(LayerKind::text);
+        if (choice == 3) safe->addLayer(LayerKind::audio, 0);
     });
 }
 

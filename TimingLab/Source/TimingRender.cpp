@@ -424,9 +424,12 @@ juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& 
                                 request.quality, request.threads, false, context);
 }
 
-juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request)
+juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& unkeyed, const FrameRequest& request)
 {
     const Frame frame(*this);
+    // Its keyframed settings at their values now.
+    const ClipView keyed = unkeyed.keys.empty() ? ClipView() : unkeyed.keyedAt(request.time);
+    const ClipView& clip = unkeyed.keys.empty() ? unkeyed : keyed;
     switch (layer.kind)
     {
         case LayerKind::text: return textClip(snapshot, layer, clip, request);
@@ -454,9 +457,11 @@ juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerVie
             inputs.time = request.time;
             inputs.length = transition.finish - transition.begin;
             // Cut-outs: the subject's own stages (Watercolor and Cut paper on its shape).
-            inputs.subject = (transition.fromClip < 0 || layer.clips[(size_t)transition.fromClip].cutout)
-                          && (transition.toClip < 0 || layer.clips[(size_t)transition.toClip].cutout)
-                          && (transition.fromClip >= 0 || transition.toClip >= 0);
+            // Lyrics: Watercolor soaks into the letters, as Lyric Video Maker's does.
+            inputs.subject = ((transition.fromClip < 0 || layer.clips[(size_t)transition.fromClip].cutout)
+                              && (transition.toClip < 0 || layer.clips[(size_t)transition.toClip].cutout)
+                              && (transition.fromClip >= 0 || transition.toClip >= 0))
+                          || (layer.kind == LayerKind::text && transition.kind == TransitionKind::watercolor);
             inputs.threads = request.threads;
             if (!inputs.first.isValid()) inputs.first = blank(request.width, request.height);
             if (!inputs.second.isValid()) inputs.second = blank(request.width, request.height);

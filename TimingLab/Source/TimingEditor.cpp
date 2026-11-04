@@ -730,6 +730,7 @@ void TimingEditor::timerCallback()
     playing = isPlaying;
     timeline.setPlayhead(now, isPlaying);
     projectWindow.setPlayhead(now);
+    clipWindow.setPlayhead(now);
     feedPreview();
     updateTransport();
     updateTempo();

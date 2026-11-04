@@ -215,9 +215,8 @@ void LyricVSTAudioProcessor::convertLyricVideoMakerState(const juce::XmlElement&
     }
     else if (settings != nullptr)
         readInto(*settings, true);
-    // (Its Medium, Watercolor or the Cut-Paper Stage, is a transition in Timing Lab.)
-    look = TimingLooks::withoutMedium(look);
-    project.setDesign(look);
+    // (Its Medium, Watercolor or the Cut-Paper Stage, goes on each line, with the rest of its clip settings.)
+    project.setDesign(TimingLooks::withoutMedium(look));
     if (settings != nullptr)
     {
         project.setSetting("frameFormat", settings->getIntAttribute("frame_format", 0), false);

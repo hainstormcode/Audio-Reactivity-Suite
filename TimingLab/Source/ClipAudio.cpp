@@ -371,7 +371,8 @@ void Mixer::mix(juce::AudioBuffer<float>& block, int numSamples, double from, do
                 if (j + 1 >= needed) break;
                 const float f = (float)(at - j);
                 const double now = t + k / rate;
-                const float fade = (float)juce::jlimit(0.0, 1.0, juce::jmin((now - clip.start) / edge, (clip.end - now) / edge));
+                const float fade = (float)juce::jlimit(0.0, 1.0, juce::jmin((now - clip.start) / juce::jmax(edge, clip.fadeIn),
+                                                                           (clip.end - now) / juce::jmax(edge, clip.fadeOut)));
                 const float g = clip.gain * fade;
                 for (int channel = 0; channel < juce::jmin(2, block.getNumChannels()); ++channel)
                 {

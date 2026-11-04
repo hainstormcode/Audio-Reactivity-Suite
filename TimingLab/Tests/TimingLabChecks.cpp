@@ -792,6 +792,22 @@ void checkRendering(const juce::File& video)
         require(numberIn(picture) == expected, "at " + juce::String(time) + " s the clip shows frame " + juce::String(expected)
                                                    + " (shows " + juce::String(numberIn(picture)) + ")");
     }
+    // A fade in: the clip's picture halfway faded in, halfway through it.
+    {
+        const auto full = frameAt(1.25);
+        project.setClipProperty(first, TimingIds::fadeIn, 0.5);
+        const auto faded = frameAt(1.25);
+        project.setClipProperty(first, TimingIds::fadeIn, 0.0);
+        float a = 0.0f, b = 0.0f;
+        for (int y = 0; y < height; y += 3)
+            for (int x = 0; x < width; x += 3)
+            {
+                a += full.getPixelAt(x, y).getBrightness();
+                b += faded.getPixelAt(x, y).getBrightness();
+            }
+        require(a > 1.0f && b > a * 0.35f && b < a * 0.65f, "a clip fading in is half faded halfway through its fade ("
+                                                              + juce::String(b / juce::jmax(1.0e-6f, a), 2) + ")");
+    }
     // Before the first clip: the background (black by default).
     require(brightnessAt(frameAt(0.5), width / 2, height / 2) < 0.01f, "before any clip, the background shows");
     // The same moment twice, after going elsewhere: the same frame.
@@ -1666,6 +1682,13 @@ void checkAudioTracks()
         block.clear();
         mixer.mix(block, 4800, 0.2, 48000.0, scratch);
         require(full > 0.03f && block.getRMSLevel(0, 0, 4800) == 0.0f, "an export's block has the clip's sound where it is");
+        // A fade in: quieter early in it.
+        mixer.setClips({ { video, 1.0, 3.0, 0.0, -1.0, 1.0, 1.0f, false, 1.0, 0.0 } });
+        mixer.waitForExtractions();
+        block.clear();
+        mixer.mix(block, 4800, 1.0, 48000.0, scratch);
+        const float early = block.getRMSLevel(0, 0, 4800);
+        require(early < full * 0.3f, "an audio clip fading in is quieter at its start (" + juce::String(early, 3) + ")");
     }
     // Stopped, the plug-in hears the song at the playhead (its audio response shows that moment).
     {
@@ -1846,10 +1869,47 @@ void checkAudioTracks()
                 "clicked, it is selected");
         timeline.keyPressed(juce::KeyPress(juce::KeyPress::backspaceKey));
         require(!keyAt(0.3) && keyAt(0.8) && timeline.getSelectedKeyClip().isEmpty(), "Backspace removes the selected keyframe");
+        {
+            // Dragged, a keyframe moves (one Undo puts it back).
+            const auto at = timeline.keyMarkPoint(videoClip, 0.8);
+            drag(at, at.translated(-pixels(0.3), 0));
+            require(keyAt(0.5) && !keyAt(0.8) && near(timeline.getSelectedKeyTime(), 0.5, 0.02), "a keyframe dragged on the timeline moves");
+            project.getUndoManager().undo();
+            dispatch();
+            require(keyAt(0.8) && !keyAt(0.5), "and Undo puts it back");
+        }
         drag(timeline.keyMarkPoint(videoClip, 0.8), timeline.keyMarkPoint(videoClip, 0.8));
         drag(timeline.pointFor(videoLayer, 0.05), timeline.pointFor(videoLayer, 0.05));
         require(timeline.getSelectedKeyClip().isEmpty(), "a click elsewhere lets a keyframe go");
         project.stopKeying(videoClip, "scale", 1.0f);
+        dispatch();
+    }
+
+    // Fades: a handle in a clip's top corners, dragged in (DaVinci Resolve's).
+    {
+        const auto fadeOf = [&](const juce::String& clipId)
+        {
+            for (const auto& layer : processor->getSnapshot()->layers)
+                if (const int index = layer.clipIndex(clipId); index >= 0) return layer.clips[(size_t)index];
+            return ClipView();
+        };
+        const auto inHandle = timeline.fadeHandlePoint(videoClip, -1);
+        require(inHandle.y > 0 && inHandle.y < timeline.pointFor(videoLayer, startOf(videoClip) + 0.3).y, "a clip has a fade handle at its top corner");
+        drag(inHandle, inHandle.translated(pixels(0.4), 0));
+        const auto faded = fadeOf(videoClip);
+        require(near(faded.fadeIn, 0.4, 0.03), "its fade in handle dragged in fades it in (" + juce::String(faded.fadeIn, 3) + ")");
+        require(near(faded.fadeAt(faded.start + faded.fadeIn * 0.5), 0.5f, 0.02f) && faded.fadeAt(faded.start + 0.6) == 1.0f,
+                "halfway through the fade, half faded in; after it, not faded");
+        const auto outHandle = timeline.fadeHandlePoint(audioClip, 1);
+        drag(outHandle, outHandle.translated(-pixels(0.25), 0));
+        require(near(fadeOf(audioClip).fadeOut, 0.25, 0.03), "an audio clip fades out too");
+        review(timeline.createComponentSnapshot(timeline.getLocalBounds()), "timeline-fades");
+        timeline.mouseDoubleClick(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), timeline.fadeHandlePoint(videoClip, -1).toFloat(),
+                                                   {}, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, juce::Time::getCurrentTime(),
+                                                   timeline.fadeHandlePoint(videoClip, -1).toFloat(), juce::Time::getCurrentTime(), 2, false));
+        dispatch();
+        require(fadeOf(videoClip).fadeIn == 0.0, "a fade handle double-clicked: no fade");
+        project.setClipProperty(audioClip, TimingIds::fadeOut, 0.0);
         dispatch();
     }
 
@@ -2305,6 +2365,31 @@ void checkEditor(const juce::File& video)
         dispatch();
         require(lyrics.getNumEvents() == 2, "and Undo takes it back");
     }
+    // Typing lyrics: Enter makes the line, and typing carries on in the next box.
+    {
+        owner->addToDesktop(0);
+        owner->setVisible(true);
+        dispatch(100);
+        juce::TextEditor* addRow = nullptr;
+        std::function<void(juce::Component&)> find = [&](juce::Component& c)
+        {
+            if (auto* text = dynamic_cast<juce::TextEditor*>(&c); text != nullptr && text->getTextToShowWhenEmpty().startsWith("Add or paste"))
+                addRow = text;
+            for (auto* child : c.getChildren()) find(*child);
+        };
+        find(editor->getScripts().getLyricEditor());
+        require(addRow != nullptr, "the lyric script has a box for a new line");
+        addRow->grabKeyboardFocus();
+        addRow->insertTextAtCaret("Third line");
+        addRow->keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        dispatch(300);
+        require(lyrics.getNumEvents() == 3 && addRow->hasKeyboardFocus(false) && addRow->isShowing(),
+                "Enter makes the line, and the keyboard is in the next line's box");
+        lyrics.removeEvent(2);
+        dispatch(100);
+        owner->removeFromDesktop();
+        dispatch();
+    }
 
     if (video.existsAsFile())
     {
@@ -2356,6 +2441,60 @@ void checkEditor(const juce::File& video)
 }
 }
 
+// Watercolor on a lyric chunk: Lyric Video Maker's own Watercolor stage.
+void checkTextWatercolor()
+{
+    constexpr int width = 480, height = 270;
+    TimingProject project;
+    const auto lyricLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto line = project.addTextClip(lyricLayer, "Paint the town");
+    project.setClipTiming(line, 1.0);
+    project.addTransition(lyricLayer, {}, line, TransitionKind::watercolor, 1.6);
+    TimingRender::Renderer renderer;
+    TimingRender::FrameRequest request;
+    request.width = width;
+    request.height = height;
+    request.threads = 2;
+    const auto frameAt = [&](double time)
+    {
+        request.time = time;
+        return renderer.render(*project.getSnapshot(10.0), request);
+    };
+    // How much of the frame differs from the background (and by how much at most).
+    const auto background = frameAt(0.5);
+    const auto painted = [&](const juce::Image& picture)
+    {
+        int count = 0;
+        for (int y = 0; y < height; y += 2)
+            for (int x = 0; x < width; x += 2)
+            {
+                const auto a = picture.getPixelAt(x, y), b = background.getPixelAt(x, y);
+                if (std::abs(a.getBrightness() - b.getBrightness()) > 0.08f) ++count;
+            }
+        return count;
+    };
+    std::vector<juce::Image> moments;
+    for (const double t : { 1.02, 1.3, 1.6, 2.0, 2.4, 2.58, 3.0 }) moments.push_back(frameAt(t));
+    const int plain = painted(moments.back());
+    require(plain > 100, "a lyric shows after its Watercolor transition (" + juce::String(plain) + ")");
+    require(painted(moments[0]) < plain / 4, "Watercolor on a lyric: hardly any paint at its start");
+    require(painted(moments[3]) > plain / 3, "on the way, the line has soaked in (" + juce::String(painted(moments[3])) + ")");
+    // Not the plain letters on the way: Lyric Video Maker's paint.
+    int differs = 0;
+    for (int y = 0; y < height; y += 2)
+        for (int x = 0; x < width; x += 2)
+            if (std::abs(moments[3].getPixelAt(x, y).getBrightness() - moments.back().getPixelAt(x, y).getBrightness()) > 0.08f) ++differs;
+    require(differs > 50, "on the way, it is watercolor, not the plain letters (" + juce::String(differs) + ")");
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
+    {
+        juce::Image strip(juce::Image::ARGB, width, height * (int)moments.size(), true);
+        juce::Graphics g(strip);
+        for (size_t i = 0; i < moments.size(); ++i) g.drawImageAt(moments[i], 0, (int)i * height);
+        review(strip, "text-watercolor");
+    }
+    std::cout << "Passed: Watercolor on a lyric (Lyric Video Maker's paint, soaking in)\n";
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -2376,6 +2515,7 @@ int main()
         checkExport(scratchFolder().getChildFile("shots.mp4"));
         checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
         checkSubjectStages();
+        checkTextWatercolor();
         checkTempo();
         checkAudioTracks();
         std::cout << "Timing Lab checks passed\n";

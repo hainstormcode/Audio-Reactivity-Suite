@@ -48,7 +48,7 @@ TIMING_ID(Arrangement) TIMING_ID(Drop) TIMING_ID(Settings)
 TIMING_ID(id) TIMING_ID(version) TIMING_ID(kind) TIMING_ID(name) TIMING_ID(path) TIMING_ID(duration) TIMING_ID(width)
 TIMING_ID(height) TIMING_ID(fps) TIMING_ID(rotation) TIMING_ID(codec) TIMING_ID(audio) TIMING_ID(visible) TIMING_ID(opacity)
 TIMING_ID(source) TIMING_ID(media) TIMING_ID(in) TIMING_ID(out) TIMING_ID(start) TIMING_ID(end) TIMING_ID(endSet)
-TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TIMING_ID(y) TIMING_ID(angle) TIMING_ID(alpha)
+TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TIMING_ID(y) TIMING_ID(angle) TIMING_ID(alpha) TIMING_ID(fadeIn) TIMING_ID(fadeOut)
 TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID(expand) TIMING_ID(invert)
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
@@ -218,6 +218,9 @@ public:
     // Every setting's key at a moment of the clip removed (a setting left
     // with none keeps the value it had there).
     void removeKeysAt(const juce::String& id, double time);
+    // Every setting's key at a moment of the clip moved to another (one
+    // already there, of the same setting, is replaced).
+    void moveKeysAt(const juce::String& id, double from, double to);
     // The clip's look at a moment of the timeline, its keyframed controls at their values then.
     LookParams keyedLook(const juce::ValueTree& clip, double timelineTime) const;
     // A placement setting's value at a moment of the timeline (keyed or not).

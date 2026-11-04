@@ -297,6 +297,12 @@ void LyricLineEditorComponent::rebuildRows()
     // Removing a focused row (or the delete button just clicked) would make
     // JUCE pass focus to the first row, selecting it and scrolling to the
     // top. Keep focus on the script component while its rows are replaced.
+    // Which box was being typed in (-1: none; the row count: the add row),
+    // so typing carries on there once the rows are back.
+    int typingIn = -1;
+    for (int i = 0; i < (int)rows.size(); ++i)
+        if (rows[(size_t)i].textEditor->hasKeyboardFocus(false)) typingIn = i;
+    if (addRowWidgets.textEditor->hasKeyboardFocus(false)) typingIn = std::numeric_limits<int>::max();
     if (listContent.hasKeyboardFocus(true))
         grabKeyboardFocus();
 
@@ -341,6 +347,8 @@ void LyricLineEditorComponent::rebuildRows()
         selectRow(selectedRow, false);
     else
         setAddRowSelected();
+    if (typingIn == std::numeric_limits<int>::max()) addRowWidgets.textEditor->grabKeyboardFocus();
+    else if (typingIn >= 0 && typingIn < (int)rows.size()) rows[(size_t)typingIn].textEditor->grabKeyboardFocus();
 }
 
 void LyricLineEditorComponent::appendRowWidgets(int i)

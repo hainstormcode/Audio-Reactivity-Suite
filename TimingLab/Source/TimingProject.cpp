@@ -833,6 +833,34 @@ void TimingProject::stopKeying(const juce::String& clipId, const juce::String& w
     else if (const auto* control = findControl(wanted)) setClipControl(clipId, *control, keptValue);
 }
 
+void TimingProject::moveKeysAt(const juce::String& clipId, double from, double to)
+{
+    to = juce::jmax(0.0, to);
+    if (std::abs(to - from) < 1.0e-9) return;
+    for (auto track : findClip(clipId).getChildWithName(Keys))
+    {
+        juce::ValueTree moving;
+        for (const auto& key : track)
+            if (std::abs(timeOf(key, TimingIds::time, -1.0) - from) < 0.01) moving = key;
+        if (!moving.isValid()) continue;
+        for (int i = track.getNumChildren(); --i >= 0;)
+            if (track.getChild(i) != moving && std::abs(timeOf(track.getChild(i), TimingIds::time, -1.0) - to) < 0.01)
+                track.removeChild(i, &undo);
+        moving.setProperty(TimingIds::time, to, &undo);
+        // Kept in time order.
+        int index = track.getNumChildren() - 1;
+        for (int i = 0; i < track.getNumChildren(); ++i)
+            if (track.getChild(i) != moving && timeOf(track.getChild(i), TimingIds::time, 0.0) > to)
+            {
+                index = i;
+                break;
+            }
+        const int now = track.indexOf(moving);
+        if (index > now) --index; // (Counted with it still there.)
+        if (index != now) track.moveChild(now, juce::jlimit(0, track.getNumChildren() - 1, index), &undo);
+    }
+}
+
 void TimingProject::removeKeysAt(const juce::String& clipId, double time)
 {
     const auto clip = findClip(clipId);
@@ -1230,6 +1258,8 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
             c.start = timeOf(clip, start);
             c.endSet = (bool)clip[endSet] && timeOf(clip, end) >= 0.0;
             c.end = c.endSet ? timeOf(clip, end) : -1.0;
+            c.fadeIn = juce::jmax(0.0, (double)clip.getProperty(fadeIn, 0.0));
+            c.fadeOut = juce::jmax(0.0, (double)clip.getProperty(fadeOut, 0.0));
             c.look = clipLook(clip);
             c.keys = clipKeys(clip);
             if (view.kind == LayerKind::text)
@@ -1298,8 +1328,13 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
     // Lyrics (and looping clips) last until the project's end.
     for (auto& [layer, view] : layers)
         for (auto& c : view.clips)
+        {
             if (!std::isfinite(c.end)) c.end = juce::jmax(lastEnd, c.start + 1.0);
             else if (c.end <= c.start) c.end = c.start + 1.0e-3;
+            // Its fades fit in it.
+            c.fadeIn = juce::jmin(c.fadeIn, c.length());
+            c.fadeOut = juce::jmin(c.fadeOut, c.length() - c.fadeIn);
+        }
     for (auto& [layer, view] : layers) result->layers.push_back(std::move(view));
     result->duration = lastEnd;
 
@@ -1452,7 +1487,7 @@ void TimingProject::migrateSubjects(juce::ValueTree& loaded)
                 layer.removeChild(i, nullptr);
                 continue;
             }
-            for (const auto& property : { media, TimingIds::in, out, speed, loop, fit, scale, x, y, angle, alpha, start, end, endSet })
+            for (const auto& property : { media, TimingIds::in, out, speed, loop, fit, scale, x, y, angle, alpha, fadeIn, fadeOut, start, end, endSet })
                 if (from.hasProperty(property)) clip.setProperty(property, from[property], nullptr);
                 else clip.removeProperty(property, nullptr);
             clip.removeProperty(source, nullptr);

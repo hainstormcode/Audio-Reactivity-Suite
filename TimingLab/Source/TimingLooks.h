@@ -15,8 +15,8 @@
 //   repetition) and the background colour, with Transparent background.
 // Both are kept as LookParams; a clip renders with its own look's clip
 // settings and the project's design for the rest (merged). Lyric Video
-// Maker's Medium stage (Watercolor, Cut-Paper Stage) is neither: those are
-// transitions here (TimingTransitions), so a look's Medium is left at rest.
+// Maker's Medium stage (Watercolor, Cut-Paper Stage) is a lyric chunk's, as
+// it was there (video clips have them as transitions, TimingTransitions).
 namespace TimingLooks
 {
 inline bool isProjectPage(LookPage page)
@@ -41,19 +41,20 @@ inline bool isProjectControl(const LookControl& control)
     return isProjectPage(control.page) || isBackgroundControl(control.id);
 }
 
-// Watercolor and the Cut-Paper Stage: transitions in Timing Lab.
+// Watercolor and the Cut-Paper Stage: Lyric Video Maker's Medium (a lyric
+// chunk's; for video clips, transitions).
 inline bool isTransitionPage(LookPage page) { return page == LookPage::watercolor || page == LookPage::cutPaper; }
 
 // A setting of a clip's own look (Clip Effects).
 // (Not the quick macros, Energy, Grit and Chaos: Timing Lab has none.)
 inline bool isClipControl(const LookControl& control)
 {
-    return !isProjectControl(control) && !isTransitionPage(control.page) && control.page != LookPage::quick;
+    return !isProjectControl(control) && control.page != LookPage::quick;
 }
 
 // Clip Effects' pages: those of a clip's look (Colour also has the
 // project's background colour, shown in Project Design).
-inline bool isClipPage(LookPage page) { return !isProjectPage(page) && !isTransitionPage(page); }
+inline bool isClipPage(LookPage page) { return !isProjectPage(page); }
 
 // Video clips take the look's light, lens, visualizers and the clip's
 // opacity; the rest is about words.

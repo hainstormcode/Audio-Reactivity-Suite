@@ -982,6 +982,50 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
         }
     }
 
+    // Fades: the faded corner shaded under a line from the clip's bottom
+    // corner to where the fade ends, and the handles at the top.
+    for (const int side : { -1, 1 })
+    {
+        const double length = side < 0 ? clip.fadeIn : clip.fadeOut;
+        const auto handle = fadeHandle(bounds, clip, side);
+        const bool dragging = drag == Drag::fade && fadeClip == clip.id && fadeSide == side;
+        if (length > 1.0e-4)
+        {
+            const float corner = side < 0 ? bounds.getX() : bounds.getRight();
+            const float reach = handle.getCentreX();
+            juce::Path faded;
+            faded.startNewSubPath(corner, bounds.getY());
+            faded.lineTo(reach, bounds.getY());
+            faded.quadraticTo(corner + (reach - corner) * 0.15f, bounds.getY() + bounds.getHeight() * 0.25f, corner, bounds.getBottom());
+            faded.closeSubPath();
+            g.setColour(juce::Colours::black.withAlpha(0.42f));
+            g.fillPath(faded);
+            juce::Path edgeLine;
+            edgeLine.startNewSubPath(reach, bounds.getY());
+            edgeLine.quadraticTo(corner + (reach - corner) * 0.15f, bounds.getY() + bounds.getHeight() * 0.25f, corner, bounds.getBottom());
+            g.setColour(juce::Colours::white.withAlpha(0.75f));
+            g.strokePath(edgeLine, juce::PathStrokeType(1.2f));
+        }
+        if (hovered || dragging || length > 1.0e-4)
+        {
+            g.setColour(juce::Colours::black.withAlpha(0.6f));
+            g.fillRect(handle.expanded(1.0f));
+            g.setColour(dragging ? LyricTheme::accent : juce::Colours::white.withAlpha(0.95f));
+            g.fillRect(handle);
+        }
+        if (dragging)
+        {
+            const auto text = TimingUI::length(length);
+            const auto tag = juce::Rectangle<float>(48.0f, 13.0f)
+                                 .withPosition(side < 0 ? handle.getRight() + 3.0f : handle.getX() - 51.0f, bounds.getY() + 2.0f);
+            g.setColour(juce::Colours::black.withAlpha(0.65f));
+            g.fillRoundedRectangle(tag, 3.0f);
+            g.setColour(LyricTheme::text);
+            g.setFont(LyricTheme::Type::caption().withHeight(10.0f));
+            g.drawText(text, tag, juce::Justification::centred, false);
+        }
+    }
+
     // Keyframes: diamonds near the top (purple; yellow while selected).
     for (const auto& mark : keyMarks(lane, clip))
     {
@@ -1290,7 +1334,7 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
     int edge = 0;
     juce::String tip;
     auto cursor = juce::MouseCursor::NormalCursor;
-    int transitionSide = 0;
+    int transitionSide = 0, fadeSideUnder = 0;
     if (const auto* edged = transitionEdgeAt(pos, transitionSide))
     {
         transitionUnder = edged->id;
@@ -1304,6 +1348,13 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
         tip = TimingNames::transitionTitle(transition->kind) + " (" + TimingUI::length(transition->finish - transition->begin)
             + "): click to edit it in Transitions; right-click to change or remove it";
         cursor = juce::MouseCursor::PointingHandCursor;
+    }
+    else if (juce::String fadeId; fadeHandleAt(pos, fadeId, fadeSideUnder))
+    {
+        clipUnder = fadeId;
+        cursor = juce::MouseCursor::LeftRightResizeCursor;
+        tip = fadeSideUnder < 0 ? "Fade in: drag into the clip to fade it in from its start (double-click: no fade)"
+                                : "Fade out: drag into the clip to fade it out to its end (double-click: no fade)";
     }
     else if (KeyMark mark; keyMarkAt(pos, mark))
     {
@@ -1548,6 +1599,22 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
     if (!lanesArea().contains(pos)) return;
 
     int transitionSide = 0;
+    if (juce::String fadeId; !e.mods.isPopupMenu() && fadeHandleAt(pos, fadeId, fadeSide))
+    {
+        // A fade handle: dragged into the clip.
+        fadeClip = fadeId;
+        for (const auto& layer : snapshot->layers)
+            if (const int index = layer.clipIndex(fadeId); index >= 0)
+            {
+                fadeClipStart = layer.clips[(size_t)index].start;
+                fadeClipEnd = layer.clips[(size_t)index].end;
+                fadeFrom = fadeSide < 0 ? layer.clips[(size_t)index].fadeIn : layer.clips[(size_t)index].fadeOut;
+            }
+        fadeDownTime = time;
+        drag = Drag::fade;
+        repaint();
+        return;
+    }
     if (const auto* edged = transitionEdgeAt(pos, transitionSide); edged != nullptr && !e.mods.isPopupMenu())
     {
         dragTransition = edged->id;
@@ -1571,8 +1638,19 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
     }
     if (KeyMark mark; !e.mods.isPopupMenu() && keyMarkAt(pos, mark))
     {
-        // A keyframe: selected (every setting's key at that moment), its clip with it.
+        // A keyframe: selected (every setting's key at that moment), its clip
+        // with it; dragged, it moves (within its clip).
         selectedKey = mark;
+        drag = Drag::keyframe;
+        keyDragFrom = mark.time;
+        keyDragDownTime = time;
+        keyClipStart = keyClipLength = 0.0;
+        for (const auto& layer : snapshot->layers)
+            if (const int index = layer.clipIndex(mark.clipId); index >= 0)
+            {
+                keyClipStart = layer.clips[(size_t)index].start;
+                keyClipLength = layer.clips[(size_t)index].length();
+            }
         if (!context.isSelected(mark.clipId)) context.selectClips({ mark.clipId });
         grabKeyboardFocus();
         repaint();
@@ -1721,6 +1799,48 @@ std::vector<LayerTimeline::KeyMark> LayerTimeline::keyMarks(const Lane& lane, co
     return marks;
 }
 
+juce::Rectangle<float> LayerTimeline::fadeHandle(const juce::Rectangle<float>& bounds, const ClipView& clip, int side) const
+{
+    constexpr float size = 7.0f;
+    const float reach = (float)((side < 0 ? clip.fadeIn : clip.fadeOut) * pixelsPerSecond);
+    // At the corner (inside the clip) when not faded, else where the fade ends.
+    float x = side < 0 ? bounds.getX() + 1.0f + reach : bounds.getRight() - 1.0f - size - reach;
+    x = juce::jlimit(bounds.getX() + 1.0f, juce::jmax(bounds.getX() + 1.0f, bounds.getRight() - 1.0f - size), x);
+    return { x, bounds.getY() + 1.0f, size, size };
+}
+
+bool LayerTimeline::fadeHandleAt(juce::Point<int> point, juce::String& clipId, int& side) const
+{
+    for (const auto& lane : lanes)
+        if (laneBounds(lane).contains(point))
+            if (const auto* view = layerView(lane.layerId))
+                for (const auto& clip : view->clips)
+                {
+                    const auto bounds = clipBounds(lane, clip);
+                    if (bounds.getWidth() < 24.0f || !bounds.expanded(2.0f).contains(point.toFloat())) continue;
+                    for (const int s : { -1, 1 })
+                        if (fadeHandle(bounds, clip, s).expanded(3.0f).contains(point.toFloat()))
+                        {
+                            clipId = clip.id;
+                            side = s;
+                            return true;
+                        }
+                }
+    return false;
+}
+
+juce::Point<int> LayerTimeline::fadeHandlePoint(const juce::String& clipId, int side) const
+{
+    for (const auto& lane : lanes)
+        if (const auto* view = layerView(lane.layerId))
+            if (const int index = view->clipIndex(clipId); index >= 0)
+            {
+                const auto& clip = view->clips[(size_t)index];
+                return fadeHandle(clipBounds(lane, clip), clip, side).getCentre().roundToInt();
+            }
+    return {};
+}
+
 void LayerTimeline::removeSelectedKey()
 {
     const auto clip = context.project.findClip(selectedKey.clipId);
@@ -1812,6 +1932,44 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
             if (!e.mods.isAltDown() && std::abs(gain - 1.0f) < 0.05f) gain = 1.0f;
             context.project.setSetting("songGain", juce::roundToInt(juce::jlimit(0.0f, maximumGain, gain) * 100.0f) / 100.0f, true);
             repaint();
+            break;
+        }
+        case Drag::fade:
+        {
+            if (!gestureOpen)
+            {
+                context.project.beginGesture(fadeSide < 0 ? "Fade in" : "Fade out");
+                gestureOpen = true;
+            }
+            const auto tree = context.project.findClip(fadeClip);
+            const double other = (double)tree.getProperty(fadeSide < 0 ? TimingIds::fadeOut : TimingIds::fadeIn, 0.0);
+            const double room = juce::jmax(0.0, fadeClipEnd - fadeClipStart - other);
+            // (From where it was taken: the handle sits a little inside the corner.)
+            double length = fadeFrom + (fadeSide < 0 ? time - fadeDownTime : fadeDownTime - time);
+            length = juce::jlimit(0.0, room, length);
+            if (length * pixelsPerSecond < 3.0) length = 0.0; // (Dragged back to the corner: none.)
+            context.project.setClipProperty(fadeClip, fadeSide < 0 ? TimingIds::fadeIn : TimingIds::fadeOut, length);
+            repaint();
+            break;
+        }
+        case Drag::keyframe:
+        {
+            if (selectedKey.clipId.isEmpty()) break;
+            if (!gestureOpen)
+            {
+                context.project.beginGesture("Move a keyframe");
+                gestureOpen = true;
+            }
+            // Snapped as clips are (the playhead, edges, beats; Alt: freely), within its clip.
+            const double wanted = keyClipStart + keyDragFrom + (time - keyDragDownTime);
+            const double at = snap(wanted, { selectedKey.clipId }, !e.mods.isAltDown());
+            const double local = juce::jlimit(0.0, juce::jmax(0.0, keyClipLength), at - keyClipStart);
+            if (std::abs(local - selectedKey.time) > 1.0e-6)
+            {
+                context.project.moveKeysAt(selectedKey.clipId, selectedKey.time, local);
+                selectedKey.time = local;
+                repaint();
+            }
             break;
         }
         case Drag::songEnd:
@@ -2112,6 +2270,14 @@ void LayerTimeline::mouseDoubleClick(const juce::MouseEvent& e)
         }
         if (const int index = laneAt(pos.y); index >= 0 && pos.x < nameWidth - 60) // (Not on its solo button or eye.)
             startRename(lanes[(size_t)index].layerId);
+        return;
+    }
+    // A fade handle: no fade.
+    juce::String fadeId;
+    if (int side = 0; fadeHandleAt(pos, fadeId, side))
+    {
+        context.project.beginTransaction(side < 0 ? "No fade in" : "No fade out");
+        context.project.setClipProperty(fadeId, side < 0 ? TimingIds::fadeIn : TimingIds::fadeOut, 0.0);
         return;
     }
     // A volume line: back to 100%.

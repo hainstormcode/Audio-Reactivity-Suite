@@ -79,7 +79,7 @@ private:
         double time = 0.0;
         bool valid = false;
     };
-    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge, volume, marquee, laneHeight, songVolume, songEnd };
+    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge, volume, marquee, laneHeight, songVolume, songEnd, keyframe, fade };
 
     TimingContext& context;
     juce::TextButton zoomOutButton, fitButton { "Fit" }, zoomInButton;
@@ -145,6 +145,15 @@ private:
     // and moment (seconds from the clip's start).
     struct KeyMark { juce::String clipId; double time = 0.0; juce::Point<float> at; };
     KeyMark selectedKey; // (No clip: none.)
+    // Fades, as DaVinci Resolve's: a handle in each of a clip's top corners
+    // (shown while it is hovered, or faded), dragged into the clip; the fade
+    // shades the clip's corner. -1: the fade in, 1: the fade out.
+    juce::Rectangle<float> fadeHandle(const juce::Rectangle<float>& bounds, const ClipView& clip, int side) const;
+    bool fadeHandleAt(juce::Point<int> point, juce::String& clipId, int& side) const;
+    juce::String fadeClip;
+    int fadeSide = 0;
+    double fadeClipStart = 0.0, fadeClipEnd = 0.0, fadeFrom = 0.0, fadeDownTime = 0.0;
+    double keyDragFrom = 0.0, keyDragDownTime = 0.0, keyClipStart = 0.0, keyClipLength = 0.0; // A keyframe dragged.
     bool isSelectedKey(const KeyMark& mark) const
     {
         return mark.clipId == selectedKey.clipId && std::abs(mark.time - selectedKey.time) < 0.01;
@@ -155,6 +164,8 @@ private:
 public:
     // Where a clip's keyframe is drawn (the checks click it).
     juce::Point<int> keyMarkPoint(const juce::String& clipId, double time) const;
+    // Where a clip's fade handle is (-1: the fade in's, 1: the fade out's).
+    juce::Point<int> fadeHandlePoint(const juce::String& clipId, int side) const;
     // The keyframe selected (its clip, or empty; and its moment from the clip's start).
     juce::String getSelectedKeyClip() const { return selectedKey.clipId; }
     double getSelectedKeyTime() const { return selectedKey.time; }

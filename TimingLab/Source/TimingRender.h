@@ -93,7 +93,20 @@ public:
 private:
 
     juce::Image videoClip(const TimingSnapshot& snapshot, const ClipView& clip, const FrameRequest& request, bool masked);
-    juce::Image textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request);
+    // A Watercolor transition on a lyric chunk: Lyric Video Maker's own
+    // Watercolor stage, its paint arriving from `arrival` seconds on the
+    // timeline (or, `draining`, leaving: soaking back out by `arrival`).
+    struct TextInk
+    {
+        float amount = 1.0f;     // Watercolor blend.
+        double elapsed = 0.0;    // Seconds into the arrival.
+        float absorb = 1.0f;     // Its absorb time.
+        float direction = 0.0f;  // Its arrival angle.
+    };
+    juce::Image textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request,
+                         const TextInk* ink = nullptr);
+    juce::Image textWatercolor(const TimingSnapshot& snapshot, const LayerView& layer, const TransitionView& transition,
+                               const FrameRequest& request);
 };
 
 // Where a clip's picture (`sourceWidth` x `sourceHeight`, upright) sits in a

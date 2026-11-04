@@ -406,7 +406,8 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     return ClipEffects::apply(picture, look, effectsFrame);
 }
 
-juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request)
+juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request,
+                               const TextInk* ink)
 {
     if (clip.text.trim().isEmpty()) return {};
     // The chunk as Lyric Video Maker draws a cue: its arrival, the line
@@ -421,9 +422,89 @@ juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& 
     context.opaque = false;
     auto look = TimingLooks::merged(clip.look, snapshot.design);
     look.effects.bgTransparent = 1.0f; // The background is the project's, under every layer.
+    if (ink != nullptr)
+    {
+        // (Over the chunk's own Watercolor, if it has one: the transition's share of the rest.)
+        auto& e = look.effects;
+        const float own = e.bypInk > 0.5f ? 0.0f : juce::jlimit(0.0f, 1.0f, e.inkAmount);
+        e.bypInk = 0.0f;
+        e.inkAmount = own + (1.0f - own) * juce::jlimit(0.0f, 1.0f, ink->amount);
+        e.inkAbsorb = ink->absorb;
+        e.inkDirection = ink->direction;
+        e.inkPaper = 0.0f; // (No paper grain: it would veil the clips below the whole frame over.)
+        context.timed = true;
+        context.elapsed = ink->elapsed;
+        context.duration = 0.0; // (Its absorb time is the transition's.)
+    }
     if (request.audio != nullptr && AudioVisual::active(look.effects)) context.audio = request.audio;
     return LookRenderer::render(request.width, request.height, time, clip.text, look, request.bass, request.mid, request.treble,
                                 request.quality, request.threads, false, context);
+}
+
+juce::Image Renderer::textWatercolor(const TimingSnapshot& snapshot, const LayerView& layer, const TransitionView& transition,
+                                     const FrameRequest& request)
+{
+    // Lyric Video Maker's Watercolor: the next line soaks into the paper from
+    // the transition's start (the line before held as a fading stain, as
+    // there), the ink spreading the whole way, and soaks back into plain
+    // letters at the end. A line leaving to nothing turns to ink and drains
+    // away; one leaving for another fades under the next one's paint.
+    const auto ease = [](float a, float b, float x)
+    {
+        const float t = juce::jlimit(0.0f, 1.0f, (x - a) / (b - a));
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float p = transition.progressAt(request.time);
+    const double length = juce::jmax(0.05, transition.finish - transition.begin);
+    auto result = blank(request.width, request.height);
+    juce::Graphics g(result);
+    const auto keyed = [&](int index)
+    {
+        const auto& clip = layer.clips[(size_t)index];
+        return clip.keys.empty() ? clip : clip.keyedAt(request.time);
+    };
+    if (transition.fromClip >= 0)
+    {
+        TextInk ink;
+        ink.direction = transition.direction;
+        ink.amount = ease(0.0f, 0.3f, p);
+        float opacity = 1.0f;
+        if (transition.toClip < 0)
+        {
+            ink.absorb = (float)(length * 0.6);
+            ink.elapsed = ink.absorb * (1.0f - ease(0.3f, 1.0f, p)); // Draining: the arrival run backwards.
+        }
+        else
+        {
+            ink.absorb = (float)(length * 0.5);
+            ink.elapsed = 10.0 * length; // Long soaked.
+            opacity = 1.0f - ease(0.0f, 0.5f, p);
+        }
+        if (opacity > 0.0f)
+        {
+            const auto image = textClip(snapshot, layer, keyed(transition.fromClip), request, &ink);
+            if (image.isValid())
+            {
+                g.setOpacity(opacity);
+                g.drawImageAt(image, 0, 0);
+            }
+        }
+    }
+    if (transition.toClip >= 0)
+    {
+        TextInk ink;
+        ink.direction = transition.direction;
+        ink.amount = 1.0f - ease(0.72f, 1.0f, p);
+        ink.absorb = (float)(length * 0.6);
+        ink.elapsed = juce::jmax(0.0, request.time - transition.begin);
+        const auto image = textClip(snapshot, layer, keyed(transition.toClip), request, &ink);
+        if (image.isValid())
+        {
+            g.setOpacity(1.0f);
+            g.drawImageAt(image, 0, 0);
+        }
+    }
+    return result;
 }
 
 juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& unkeyed, const FrameRequest& request)
@@ -432,13 +513,21 @@ juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView
     // Its keyframed settings at their values now.
     const ClipView keyed = unkeyed.keys.empty() ? ClipView() : unkeyed.keyedAt(request.time);
     const ClipView& clip = unkeyed.keys.empty() ? unkeyed : keyed;
+    juce::Image picture;
     switch (layer.kind)
     {
-        case LayerKind::text: return textClip(snapshot, layer, clip, request);
+        case LayerKind::text: picture = textClip(snapshot, layer, clip, request); break;
         case LayerKind::audio: return {}; // Sound: no picture.
         case LayerKind::video:
-        default: return videoClip(snapshot, clip, request, clip.cutout && clip.id != request.unmaskedClip);
+        default: picture = videoClip(snapshot, clip, request, clip.cutout && clip.id != request.unmaskedClip); break;
     }
+    // Its fades (in from its start, out to its end).
+    if (const float fade = clip.fadeAt(request.time); fade < 1.0f && picture.isValid())
+    {
+        picture = picture.createCopy(); // (A picture kept elsewhere stays as it is.)
+        picture.multiplyAllAlphas(juce::jmax(0.0f, fade));
+    }
+    return picture;
 }
 
 juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerView& layer, const FrameRequest& request)
@@ -448,6 +537,8 @@ juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerVie
     for (const auto& transition : snapshot.transitions)
         if (transition.layer == layer.id && transition.covers(request.time))
         {
+            if (layer.kind == LayerKind::text && transition.kind == TransitionKind::watercolor)
+                return textWatercolor(snapshot, layer, transition, request);
             TimingTransitions::Inputs inputs;
             if (transition.fromClip >= 0) inputs.first = renderClip(snapshot, layer, layer.clips[(size_t)transition.fromClip], request);
             if (transition.toClip >= 0) inputs.second = renderClip(snapshot, layer, layer.clips[(size_t)transition.toClip], request);
@@ -459,11 +550,9 @@ juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerVie
             inputs.time = request.time;
             inputs.length = transition.finish - transition.begin;
             // Cut-outs: the subject's own stages (Watercolor and Cut paper on its shape).
-            // Lyrics: Watercolor soaks into the letters, as Lyric Video Maker's does.
-            inputs.subject = ((transition.fromClip < 0 || layer.clips[(size_t)transition.fromClip].cutout)
-                              && (transition.toClip < 0 || layer.clips[(size_t)transition.toClip].cutout)
-                              && (transition.fromClip >= 0 || transition.toClip >= 0))
-                          || (layer.kind == LayerKind::text && transition.kind == TransitionKind::watercolor);
+            inputs.subject = (transition.fromClip < 0 || layer.clips[(size_t)transition.fromClip].cutout)
+                          && (transition.toClip < 0 || layer.clips[(size_t)transition.toClip].cutout)
+                          && (transition.fromClip >= 0 || transition.toClip >= 0);
             inputs.threads = request.threads;
             if (!inputs.first.isValid()) inputs.first = blank(request.width, request.height);
             if (!inputs.second.isValid()) inputs.second = blank(request.width, request.height);

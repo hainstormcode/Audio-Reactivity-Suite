@@ -51,6 +51,7 @@ public:
         double start = 0.0, end = 0.0, in = 0.0, out = -1.0, speed = 1.0;
         float gain = 1.0f;
         bool loop = false;
+        double fadeIn = 0.0, fadeOut = 0.0; // Seconds it fades in from its start, and out before its end.
     };
     // The clips to play (message thread). Files not yet extracted are
     // extracted, and join in when ready.

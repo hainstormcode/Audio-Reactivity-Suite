@@ -128,6 +128,17 @@ struct ClipView
     int scriptIndex = 0;             // Its place in its layer's script.
     double start = 0.0, end = 0.0;   // On the timeline, in seconds.
     bool endSet = false;             // Its end was set by hand (not where the next clip starts).
+    // Fades (any clip): seconds from its start it fades in over, and before
+    // its end it fades out over (its picture's opacity, or its sound's volume).
+    double fadeIn = 0.0, fadeOut = 0.0;
+    // How far faded in at a moment of the timeline (0..1, 1: not faded).
+    float fadeAt(double time) const
+    {
+        float share = 1.0f;
+        if (fadeIn > 1.0e-4) share = juce::jmin(share, (float)juce::jlimit(0.0, 1.0, (time - start) / fadeIn));
+        if (fadeOut > 1.0e-4) share = juce::jmin(share, (float)juce::jlimit(0.0, 1.0, (end - time) / fadeOut));
+        return share;
+    }
 
     // Video clips and audio clips (and subject clips: their source clip's).
     float gain = 1.0f;               // Audio clips: their volume (1 as the file is).

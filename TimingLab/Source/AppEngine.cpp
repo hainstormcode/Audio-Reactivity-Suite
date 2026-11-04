@@ -367,6 +367,8 @@ void AppEngine::setTimelineSound(const TimingSnapshot& snapshot)
             clip.speed = c.speed;
             clip.loop = c.loop;
             clip.gain = c.gain * layer.opacity; // The track's volume.
+            clip.fadeIn = c.fadeIn;
+            clip.fadeOut = c.fadeOut;
             clips.push_back(clip);
         }
     }

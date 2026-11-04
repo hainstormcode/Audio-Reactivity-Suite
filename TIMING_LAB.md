@@ -33,7 +33,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
    drop files onto a slot (they go in before it), click the empty slot to
    pick files, drag slots to reorder. **Subdivide Clips** cuts a clip into pieces of a set length, or
    finds its hard cuts (Auto) and makes a slot of each shot.
-3. **Write the lyrics** in the lyric script, as in Lyric Video Maker.
+3. **Write the lyrics** in the lyric script, as in Lyric Video Maker
+   (Enter makes the line, and typing carries on in the next box).
 4. **Time them.** Start timing, play, and tap Down Arrow: each tap starts
    the next slot of the script on show (the next clip, or the next line).
 5. **Arrange.** On the timeline, layers stack video and text; drag clip
@@ -155,8 +156,16 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   Visualizers, Light and Lens, and for video clips their placement (fit,
   scale, position, rotation, opacity), speed, in and out points and what happens at
   their end (hold the last frame, or loop). A video clip shows only the
-  pages that do something to video. Lyric Video Maker's Medium stage
-  (Watercolor, Cut-Paper Stage) is not there: those are transitions here.
+  pages that do something to video. Lyric chunks have all of Lyric Video
+  Maker's lyric effects, its Medium stage too (Watercolor, Cut-Paper
+  Stage), drawn by its own renderer as there, on a transparent background
+  (the clips below show through). For video clips Watercolor and Cut paper
+  are transitions.
+- **Fades** (as DaVinci Resolve's): a small handle in each top corner of a
+  clip (shown while it is hovered), dragged into the clip, fades it in from
+  its start or out to its end: a picture's opacity, an audio clip's volume.
+  The faded corner is shaded under the fade's line; double-click a handle
+  for no fade.
 - **Keyframes:** every slider of Clip Effects, and the placement (scale,
   position, rotation, opacity), has a diamond before it. Click it to keyframe the
   setting (a key at the playhead with its value now); then any change at
@@ -166,7 +175,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   clip's start, so they move with it. Between keys values move in straight
   lines; on the timeline a clip's keys show as purple diamonds near its top
   (Masking's painted frames stay ticks at its bottom): click one to select
-  it (yellow while selected), and Backspace or Delete removes it (every
+  it (yellow while selected), drag it to move it (within its clip, snapped
+  as clips are; Alt: freely), and Backspace or Delete removes it (every
   setting's key at that moment).
 - **Project Design:** Scene & frame (backdrop, camera, frame, grade),
   Movement (audio response, beat choreography, repetition) and the
@@ -181,7 +191,13 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   bring it in from nothing or take it out. They work on any layer, and on
   cut-outs too. Drag a transition's edge on the timeline to make it
   longer or shorter (a cut's grows both ways from its middle).
-- **Watercolor and Cut paper on a cut-out** (and Watercolor on lyrics) are
+- **Watercolor on lyrics** is Lyric Video Maker's own Watercolor stage: the
+  line soaks into the paper from the transition's start, letter by letter
+  along its arrival angle (the line before held as a fading stain), keeps
+  spreading, and from about three quarters of the way soaks back into the
+  plain letters, which are exactly themselves at its end. A line leaving to
+  nothing turns to ink and drains away.
+- **Watercolor and Cut paper on a cut-out** are
   Lyric Video Maker's lyric stages applied to the subject's silhouette
   (`SubjectStages.cpp`): the ink enters the subject at its own seep point
   and runs through it along the paper's fibres, a pale wet edge ahead of

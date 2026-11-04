@@ -1,0 +1,56 @@
+#pragma once
+
+#include "TimingWindow.h"
+#include "DesignPanel.h"
+#include "QuickMacros.h"
+
+// The Clip window: two tabs.
+// - Clip Effects: the selected clips' own look (a video clip's or a lyric
+//   chunk's: Lyric Video Maker's Design, less what is the project's), with a
+//   video clip's placement (fit, scale, position, turn) and playback (speed,
+//   in and out, hold or loop at its end) above it, and the Looks library for
+//   clips. Every edit goes to all the selected clips.
+// - Transitions: the six transitions as tiles, dragged onto the timeline
+//   (onto the cut between two clips that touch, or a clip's first or last
+//   moment), and the selected transition's settings.
+class ClipWindow final : public juce::Component, private juce::ChangeListener
+{
+public:
+    explicit ClipWindow(TimingContext& context);
+    ~ClipWindow() override;
+
+    enum Tab { effectsTab = 0, transitionsTab = 1 };
+    void showTab(int tab);
+    int getTab() const { return tabs.getCurrent(); }
+
+    // The effects' controls (the window opens the colour picker, loads fonts).
+    DesignPanel& getDesignPanel();
+    std::function<void(const ColourSpec&)> onPickColour;
+    // Typed control search (Command-F).
+    void focusSearch();
+
+    // The window's own tabs (the main window can show them in a strip of its own instead).
+    void setTabsShown(bool shown);
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+    static constexpr int headerHeight = 40;
+
+private:
+    class ClipSettings;
+    class EffectsPage;
+    class TransitionTile;
+    class TransitionsPage;
+    TimingContext& context;
+    TimingUI::TabStrip tabs { { "Clip Effects", "Transitions" },
+                              { "The selected clips' own look: placement, playback and effects (each clip has its own)",
+                                "Transitions between clips: drag one onto the timeline" } };
+    std::unique_ptr<EffectsPage> effects;
+    std::unique_ptr<TransitionsPage> transitions;
+
+    bool tabsShown = true;
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ClipWindow)
+};

@@ -75,6 +75,10 @@ public:
     juce::String addMedia(const juce::File& file, const VideoInfo& info);
     // Removes an item and every clip that uses it.
     void removeMedia(const juce::String& id);
+    // An item's file found again somewhere else (moved, renamed): its clips keep it.
+    void relinkMedia(const juce::String& id, const juce::File& file, const VideoInfo& info);
+    // The clips that use an item.
+    int clipsUsing(const juce::String& mediaId) const;
     static VideoInfo mediaInfo(const juce::ValueTree& item);
     static juce::File mediaFile(const juce::ValueTree& item);
 
@@ -114,7 +118,8 @@ public:
     // The clip's look (its Clip Effects), read over its kind's default.
     LookParams clipLook(const juce::ValueTree& clip) const;
     void setClipLook(const juce::String& id, const LookParams& look);
-    // One control of the clip's look (only clip controls: the rest are the project's).
+    // One control of the clip's look (only clip controls: the rest are the
+    // project's, and the Medium is transitions').
     void setClipControl(const juce::String& id, const LookControl& control, float value);
     void setClipFont(const juce::String& id, int fontChoice);
     // Cuts a video clip into pieces at `cuts` (seconds into the media,

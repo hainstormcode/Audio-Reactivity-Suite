@@ -722,10 +722,35 @@ void DesignPanel::showPage(int id)
     if (onLayoutChanged) onLayoutChanged();
 }
 
+bool DesignPanel::rowShown(const ControlRow& row) const
+{
+    return row.control != nullptr ? controlShown(*row.control) : pageShown(LookPage::type);
+}
+
+bool DesignPanel::stageShown(LookStage stage) const
+{
+    for (const auto& info : lookPages)
+        if (info.stage == stage && info.page != LookPage::quick && pageShown(info.page)) return true;
+    return false;
+}
+
+void DesignPanel::setFilter(std::function<bool(LookPage)> pages, std::function<bool(const LookControl&)> controls)
+{
+    pageFilter = std::move(pages);
+    controlFilter = std::move(controls);
+    if (!onStack() && !pageShown(page())) currentPage = stackPageId;
+    rebuildResults();
+    updateVisibility();
+    setSize(getWidth(), getContentHeight());
+    resized();
+    repaint();
+    if (onLayoutChanged) onLayoutChanged();
+}
+
 bool DesignPanel::rowVisible(const ControlRow& row) const
 {
     if (row.control != nullptr && row.control->hidden) return false;
-    if (onStack()) return false;
+    if (onStack() || !rowShown(row)) return false;
     return row.page() == page(); // (No page shows the quick macros: they are in the app bar.)
 }
 
@@ -735,8 +760,8 @@ void DesignPanel::updateVisibility()
     search.setVisible(false); // The search field is on top of the Design column (the editor's).
     randomiseButton.setVisible(onStack() && !searching);
     varyButton.setVisible(onStack() && !searching);
-    for (auto& header : stageHeaders) header->setVisible(onStack() && !searching);
-    for (auto& row : stackRows) row->setVisible(onStack() && !searching);
+    for (auto& header : stageHeaders) header->setVisible(onStack() && !searching && stageShown(header->info.stage));
+    for (auto& row : stackRows) row->setVisible(onStack() && !searching && pageShown(row->info.page));
     for (auto& result : results) result->setVisible(searching);
     backButton->setVisible(!onStack());
     audioRoutes->setVisible(!onStack() && page() == LookPage::audio);
@@ -769,7 +794,8 @@ void DesignPanel::rebuildResults()
     const auto query = search.getText().trim().toLowerCase();
     if (query.isEmpty()) return;
     for (const auto& info : lookPages)
-        if (juce::String(info.name).toLowerCase().contains(query) || juce::String(info.blurb).toLowerCase().contains(query))
+        if (pageShown(info.page) && info.page != LookPage::quick
+            && (juce::String(info.name).toLowerCase().contains(query) || juce::String(info.blurb).toLowerCase().contains(query)))
         {
             auto result = std::make_unique<ResultRow>(info.name, "Page in " + juce::String(stageInfo(info.stage).name),
                                                       juce::String(pageId(info.page)), true);
@@ -779,7 +805,7 @@ void DesignPanel::rebuildResults()
         }
     for (const auto& control : lookControls)
     {
-        if (control.hidden || results.size() >= 40) continue;
+        if (control.hidden || results.size() >= 40 || !controlShown(control)) continue;
         const bool nameMatch = juce::String(control.name).toLowerCase().contains(query)
                             || juce::String(control.id).replaceCharacter('_', ' ').contains(query);
         const bool textMatch = juce::String(control.tooltip).toLowerCase().contains(query)
@@ -826,10 +852,11 @@ int DesignPanel::walk(const Layout& layout) const
         }
         for (const auto& header : stageHeaders)
         {
+            if (!stageShown(header->info.stage)) continue;
             if (layout.stage) layout.stage(*header, full(stageHeight).reduced(4, 0));
             y += stageHeight;
             for (const auto& row : stackRows)
-                if (row->info.stage == header->info.stage)
+                if (row->info.stage == header->info.stage && pageShown(row->info.page))
                 {
                     if (layout.stackRow) layout.stackRow(*row, full(stackRowHeight).reduced(8, 0));
                     y += stackRowHeight;
@@ -853,7 +880,7 @@ int DesignPanel::walk(const Layout& layout) const
     }
     for (const auto& row : rows)
     {
-        if (row->page() != page()) continue;
+        if (row->page() != page() || !rowShown(*row)) continue;
         const auto section = row->section();
         if (section.isNotEmpty()) y += sectionHeight;
         const int height = rowHeight;
@@ -1080,7 +1107,7 @@ void DesignPanel::showControlMenu(const LookControl& control)
     if (findControl(id) != nullptr)
         for (const auto& route : activeAudioRoutes([this](const char* rid) { return valueOf(rid); }))
             if (route.control == id) { menu.addItem(40, "Show in Moved by audio"); break; }
-    menu.addItem(50, "Different per section...");
+    if (onDifferentPerSection) menu.addItem(50, "Different per section...");
     juce::Component::SafePointer<DesignPanel> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(),
         [safe, &control, slotsOnThis](int choice)
@@ -1113,7 +1140,7 @@ void DesignPanel::randomise(int stage)
     std::map<juce::String, float> values;
     for (const auto& control : lookControls)
     {
-        if (!LookAdvice::randomisable(control) || !included(control)) continue;
+        if (!LookAdvice::randomisable(control) || !included(control) || !controlShown(control)) continue;
         const auto& info = pageInfo(control.page);
         const auto switchIds = LookAdvice::activeIdsOf(info);
         float value = 0.0f;
@@ -1140,11 +1167,14 @@ void DesignPanel::randomise(int stage)
     }
     for (const auto& [id, value] : values)
     {
+        // (The palette above also names controls this panel may not show.)
+        if (const auto* control = findControl(id); control == nullptr || !controlShown(*control)) continue;
         setControl(id, value);
         ++changedCount;
     }
     if (stage < 0 || stage == (int)LookStage::words)
-        if (parameters != nullptr && random.nextFloat() < 0.5f) setControl("font_choice", (float)random.nextInt(6));
+        if (parameters != nullptr && pageShown(LookPage::type) && random.nextFloat() < 0.5f)
+            setControl("font_choice", (float)random.nextInt(6));
     if (onNotice)
         onNotice(stage >= 0 ? juce::String("Randomised ") + stageInfo((LookStage)stage).name
                             : juce::String("Randomised ") + juce::String(changedCount) + " controls");
@@ -1155,7 +1185,7 @@ void DesignPanel::vary()
     int changedCount = 0;
     for (const auto& control : lookControls)
     {
-        if (!LookAdvice::randomisable(control) || control.stepped()) continue;
+        if (!LookAdvice::randomisable(control) || control.stepped() || !controlShown(control)) continue;
         const float current = valueOf(control.id);
         // Only what the look already uses: switched-off effects stay off.
         const auto& info = pageInfo(control.page);

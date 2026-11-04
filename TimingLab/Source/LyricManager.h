@@ -17,6 +17,9 @@ struct LyricEvent
     // Word marks: comma-separated word index + flag, e.g. "2e,4h":
     // e emphasise, h hold (Melisma's held word), x hide.
     juce::String marks;
+    // Timing Lab: the lyric chunk (clip) this line is in its project; empty
+    // for a line just written (it gets a chunk of its own).
+    juce::String id;
 
     bool operator<(const LyricEvent& other) const { return startTime < other.startTime; }
 };

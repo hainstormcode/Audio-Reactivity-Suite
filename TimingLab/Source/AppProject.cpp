@@ -38,7 +38,7 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
     {
         if (stateXml == nullptr || !state.fromBase64Encoding(stateXml->getAllSubText().trim())) return false;
         const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
-        return wrapper != nullptr && (wrapper->hasTagName("LyricVSTWrapper") || wrapper->hasTagName("PARAMETERS"));
+        return wrapper != nullptr && (wrapper->hasTagName("TimingLabState") || wrapper->hasTagName("LyricVSTWrapper"));
     };
     if (!readable())
     {
@@ -100,95 +100,10 @@ juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, App
     const auto root = readProject(file, state, error);
     if (root == nullptr) return juce::Result::fail(error);
     processor.setStateInformation(state.getData(), (int)state.getSize());
-    processor.applyPendingContentEdit();
 
     if (const auto* session = root->getChildByName("Session"))
         missingAudio = engine.setSessionState(juce::ValueTree::fromXml(*session), file);
     return juce::Result::ok();
 }
 
-juce::ValueTree readSnapshots(const juce::File& file, juce::String& error)
-{
-    juce::MemoryBlock state;
-    const auto root = readProject(file, state, error);
-    if (root == nullptr) return {};
-    // The plug-in's state (PluginProcessor::getStateInformation): the snapshot
-    // bank, with the look being edited in the entered snapshot, and the
-    // parameters (Blend, preview quality) with the project's settings.
-    const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
-    const auto* bank = wrapper != nullptr ? wrapper->getChildByName("PresetBlend") : nullptr;
-    if (bank == nullptr || bank->getNumChildElements() == 0)
-    {
-        error = file.getFileName() + " has no snapshots to import.";
-        return {};
-    }
-    juce::ValueTree tree("ProjectSnapshots");
-    tree.setProperty("name", file.getFileNameWithoutExtension(), nullptr);
-    const auto* parameters = wrapper->getChildByName("PARAMETERS");
-    const auto setting = [&](const char* name, const juce::var& fallback)
-    {
-        juce::var value = fallback;
-        if (parameters != nullptr && parameters->hasAttribute(name))
-            value = fallback.isBool() ? juce::var(parameters->getBoolAttribute(name))
-                  : fallback.isInt() ? juce::var(parameters->getIntAttribute(name))
-                                     : juce::var(parameters->getStringAttribute(name));
-        tree.setProperty(name, value, nullptr);
-    };
-    setting("custom_font_path", juce::String());
-    setting("lut_path", juce::String());
-    setting("frame_format", 0);
-    setting("safe_areas", false);
-    setting("auto_quality", false);
-    if (parameters != nullptr)
-        for (const auto* parameter : parameters->getChildWithTagNameIterator("PARAM"))
-        {
-            const auto id = parameter->getStringAttribute("id");
-            if (id == "preset_blend") tree.setProperty("blend", parameter->getDoubleAttribute("value"), nullptr);
-            if (id == "render_scale") tree.setProperty("render_scale", parameter->getDoubleAttribute("value"), nullptr);
-        }
-    auto snapshots = juce::ValueTree::fromXml(*bank);
-    snapshots.removeProperty("layer", nullptr);
-    tree.appendChild(snapshots, nullptr);
-    return tree;
-}
-
-juce::String importSnapshots(LyricVSTAudioProcessor& processor, const juce::ValueTree& snapshots)
-{
-    if (!snapshots.hasType("ProjectSnapshots")) return "That project could not be read";
-    const auto name = snapshots.getProperty("name").toString();
-    auto bank = PresetBlend::fromState(snapshots.getChildWithName("PresetBlend"), processor.getAPVTS());
-    for (auto& slot : bank.slots) slot.pendingDefault = slot.legacyLive = false;
-    const int count = (int)bank.slots.size();
-    if (count == 0) return "\"" + name + "\" has no snapshots to import";
-    processor.applySnapshotBank(std::move(bank), (float)(double)snapshots.getProperty("blend", 0.0));
-
-    // The custom font and LUT are files on the computer the project was made
-    // on: used when they are here too. A project without them keeps yours.
-    juce::StringArray problems;
-    if (const auto font = snapshots.getProperty("custom_font_path").toString(); font.isNotEmpty())
-    {
-        if (juce::File::isAbsolutePath(font) && juce::File(font).existsAsFile()) processor.setCustomFontPath(font);
-        else problems.add("its custom font was not found (" + juce::File::createFileWithoutCheckingPath(font).getFileName() + ")");
-    }
-    if (const auto lut = snapshots.getProperty("lut_path").toString(); lut.isNotEmpty())
-    {
-        const auto problem = juce::File::isAbsolutePath(lut) ? processor.setLutPath(lut) : juce::String("not found");
-        if (problem.isNotEmpty()) problems.add("its LUT was not used (" + juce::File::createFileWithoutCheckingPath(lut).getFileName() + ")");
-    }
-    // Its settings: the frame, safe areas and preview quality.
-    auto& state = processor.getAPVTS().state;
-    state.setProperty("frame_format", (int)snapshots.getProperty("frame_format", 0), nullptr);
-    state.setProperty("safe_areas", (bool)snapshots.getProperty("safe_areas", false), nullptr);
-    state.setProperty("auto_quality", (bool)snapshots.getProperty("auto_quality", false), nullptr);
-    if (const double quality = snapshots.getProperty("render_scale", -1.0); std::isfinite(quality) && quality > 0.0)
-        if (auto* parameter = processor.getAPVTS().getParameter("render_scale"))
-        {
-            parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost(parameter->convertTo0to1((float)quality));
-            parameter->endChangeGesture();
-        }
-
-    const auto done = "Imported " + juce::String(count) + (count == 1 ? " snapshot" : " snapshots") + " from \"" + name + "\"";
-    return problems.isEmpty() ? done : done + "; " + problems.joinIntoString("; ");
-}
 }

@@ -1,5 +1,4 @@
 #include "LookLibrary.h"
-#include "PluginProcessor.h"
 
 namespace LookLibrary
 {
@@ -102,22 +101,19 @@ ImportCount importInto(bool audioLabEdition, const std::vector<const juce::XmlEl
 
 bool exportBank(const juce::File& file)
 {
-    // Both products' looks, each under its product's name, so an import (in
-    // either product) puts every look where it does something.
+    // Timing Lab's looks, under its name (the other apps' looks stay theirs:
+    // a bank made there carries them).
     juce::XmlElement root("LyricVSTBank");
     root.setAttribute("version", bankVersion);
-    for (const bool audioLabEdition : { false, true })
-    {
-        const auto library = PresetManager::getLibraryDirectory(audioLabEdition);
-        auto* product = root.createNewChildElement("Product");
-        product->setAttribute("name", Edition::productNameOf(audioLabEdition));
-        auto* lookList = product->createNewChildElement("Presets");
-        auto lookFiles = library.getChildFile("Presets").findChildFiles(juce::File::findFiles, false, juce::String("*") + lookExtension);
-        lookFiles.sort();
-        for (const auto& lookFile : lookFiles)
-            if (auto xml = juce::XmlDocument::parse(lookFile); xml != nullptr && xml->hasTagName("VisualPreset"))
-                lookList->addChildElement(xml.release());
-    }
+    auto* product = root.createNewChildElement("Product");
+    product->setAttribute("name", Edition::productName);
+    auto* lookList = product->createNewChildElement("Presets");
+    auto lookFiles = PresetManager::getLibraryDirectory().getChildFile("Presets")
+                         .findChildFiles(juce::File::findFiles, false, juce::String("*") + lookExtension);
+    lookFiles.sort();
+    for (const auto& lookFile : lookFiles)
+        if (auto xml = juce::XmlDocument::parse(lookFile); xml != nullptr && xml->hasTagName("VisualPreset"))
+            lookList->addChildElement(xml.release());
 
     juce::MemoryOutputStream text;
     root.writeTo(text);
@@ -150,46 +146,52 @@ juce::String importBank(const juce::File& file, PresetManager& presets)
     const auto xml = juce::XmlDocument::parse(text.toString());
     if (xml == nullptr || !xml->hasTagName("LyricVSTBank")) return "That preset bank is damaged";
 
-    // Each product's looks: [0] Lyric Video Maker, [1] Audio Playground.
-    std::vector<const juce::XmlElement*> looks[2];
-    int templates = 0; // In banks from before templates were removed: left out.
-    const auto take = [&](const juce::XmlElement& parent, std::vector<const juce::XmlElement*>* byProduct)
+    // Timing Lab's looks and Lyric Video Maker's (the same kind of look);
+    // Audio Playground's are left for Audio Playground.
+    std::vector<const juce::XmlElement*> looks;
+    int leftOut = 0, templates = 0;
+    const auto take = [&](const juce::XmlElement& parent, bool byLook)
     {
         if (const auto* list = parent.getChildByName("Presets"))
             for (const auto* element : list->getChildIterator())
                 if (element->hasTagName("VisualPreset"))
-                    (byProduct != nullptr ? *byProduct : looks[lookIsAudioLab(*element)]).push_back(element);
+                {
+                    if (byLook && lookIsAudioLab(*element)) ++leftOut;
+                    else looks.push_back(element);
+                }
         if (const auto* list = parent.getChildByName("Templates")) templates += list->getNumChildElements();
     };
     if (xml->getChildByName("Product") != nullptr)
     {
         for (const auto* product : xml->getChildWithTagNameIterator("Product"))
-            for (const bool audioLabEdition : { false, true })
-                if (const auto name = product->getStringAttribute("name"); name == Edition::productNameOf(audioLabEdition)
-                                                                   || name == Edition::formerProductNameOf(audioLabEdition))
-                    take(*product, &looks[audioLabEdition]);
+        {
+            const auto name = product->getStringAttribute("name");
+            if (name == Edition::productName || name == Edition::formerProductNameOf(false))
+                take(*product, false);
+            else if (const auto* list = product->getChildByName("Presets"))
+                leftOut += list->getNumChildElements();
+        }
     }
     else
-        take(*xml, nullptr); // An older bank (one product's library, unnamed): told by the looks.
+        take(*xml, true); // An older bank (one product's library, unnamed): told by the looks.
 
-    const auto mine = importInto(Edition::audioLab, looks[Edition::audioLab], presets);
-    const auto theirs = importInto(!Edition::audioLab, looks[!Edition::audioLab], presets);
+    const auto mine = importInto(false, looks, presets);
     presets.loadPresets();
 
-    auto summary = "Imported " + counted(mine.added, "look") + " for " + Edition::productName + " and "
-                 + counted(theirs.added, "look") + " for " + Edition::productNameOf(!Edition::audioLab);
-    if (const int renamed = mine.renamed + theirs.renamed; renamed > 0)
-        summary << " (" << counted(renamed, "renamed look") << ")";
-    if (templates > 0)
-        summary << "; left out " << counted(templates, "template") << " (templates are now projects)";
+    auto summary = "Imported " + counted(mine.added, "look");
+    if (mine.renamed > 0) summary << " (" << counted(mine.renamed, "renamed look") << ")";
+    if (mine.alreadyThere > 0) summary << "; " << counted(mine.alreadyThere, "look") << " already in your library";
+    if (leftOut > 0) summary << "; left out " << counted(leftOut, "Audio Playground look");
+    if (templates > 0) summary << "; left out " << counted(templates, "template") << " (templates are now projects)";
     return summary;
 }
 
 juce::String importLookFiles(const juce::Array<juce::File>& files, PresetManager& presets)
 {
     std::vector<std::unique_ptr<juce::XmlElement>> parsed;
-    std::vector<const juce::XmlElement*> looks[2];
+    std::vector<const juce::XmlElement*> looks;
     juce::StringArray notLooks;
+    int otherApp = 0;
     for (const auto& file : files)
     {
         std::unique_ptr<juce::XmlElement> xml;
@@ -199,24 +201,28 @@ juce::String importLookFiles(const juce::Array<juce::File>& files, PresetManager
             notLooks.add(file.getFileName());
             continue;
         }
+        if (lookIsAudioLab(*xml))
+        {
+            ++otherApp;
+            continue;
+        }
         // A look file is named after its look; one without a name inside takes the file's.
         if (xml->getStringAttribute("name").trim().isEmpty()) xml->setAttribute("name", file.getFileNameWithoutExtension());
-        looks[lookIsAudioLab(*xml)].push_back(xml.get());
+        looks.push_back(xml.get());
         parsed.push_back(std::move(xml));
     }
-    const auto mine = importInto(Edition::audioLab, looks[Edition::audioLab], presets);
-    const auto theirs = importInto(!Edition::audioLab, looks[!Edition::audioLab], presets);
+    const auto mine = importInto(false, looks, presets);
     presets.loadPresets();
 
     juce::StringArray said;
-    if (mine.added == 1 && theirs.added == 0) said.add("Imported the look \"" + mine.names[0] + "\"");
+    if (mine.added == 1) said.add("Imported the look \"" + mine.names[0] + "\"");
     else if (mine.added > 0) said.add("Imported " + counted(mine.added, "look"));
-    if (theirs.added > 0)
-        said.add("added " + counted(theirs.added, "look") + " to " + Edition::productNameOf(!Edition::audioLab)
-                 + " (made there)");
-    if (const int there = mine.alreadyThere + theirs.alreadyThere; there > 0)
-        said.add(there == 1 && files.size() == 1 ? juce::String("That look is already in your library")
-                                                 : counted(there, "look") + " already in your library");
+    if (mine.alreadyThere > 0)
+        said.add(mine.alreadyThere == 1 && files.size() == 1 ? juce::String("That look is already in your library")
+                                                             : counted(mine.alreadyThere, "look") + " already in your library");
+    if (otherApp > 0)
+        said.add(otherApp == 1 && files.size() == 1 ? juce::String("That look was made in Audio Playground: open it there")
+                                                    : counted(otherApp, "look") + " made in Audio Playground left out");
     if (!notLooks.isEmpty())
         said.add((notLooks.size() == 1 ? notLooks[0] + " is not a look file" : counted(notLooks.size(), "file") + " are not look files"));
     if (said.isEmpty()) return "No looks to import";
@@ -233,43 +239,5 @@ juce::File fileToShow(const VisualPreset& look, const PresetManager& presets)
     const auto file = folder.getChildFile(PresetManager::legalName(look.name) + lookExtension);
     if (auto xml = PresetManager::toXml(look); xml == nullptr || !xml->writeTo(file)) return {};
     return file;
-}
-
-juce::String loadNewcomerDemo(LyricVSTAudioProcessor& processor, const PresetManager& presets)
-{
-    PresetBlendBank bank;
-    bank.slots.clear(); // (A new bank starts with two.)
-    juce::StringArray missing;
-    const struct { const char* look; PresetTransition transition; } snapshots[] {
-        { "Tuff", PresetTransition::crt }, { "CRT 1", PresetTransition::blend }, { "Night Signal", PresetTransition::blend } };
-    for (const auto& snapshot : snapshots)
-    {
-        auto preset = presets.getPresetByName(snapshot.look);
-        PresetBlendSlot slot;
-        slot.name = snapshot.look;
-        if (!preset.isFactory)
-        {
-            // (Every edition with the demo has these looks; a library of
-            // yours cannot replace them.)
-            missing.add(snapshot.look);
-            preset = PresetManager::createDefaultPreset(snapshot.look);
-            slot.name << " (missing)";
-        }
-        slot.look = PresetBlend::fromPreset(preset, 0);
-        slot.transition = snapshot.transition;
-        slot.transitionAmount = 1.0f;
-        slot.pendingDefault = slot.legacyLive = false;
-        bank.slots.push_back(std::move(slot));
-    }
-    bank.activeSlot = 0;
-    processor.applySnapshotBank(std::move(bank), 0.0f);
-    return missing.isEmpty() ? juce::String("Loaded the Newcomer Demo")
-                             : "Loaded the Newcomer Demo; missing looks: " + missing.joinIntoString(", ");
-}
-
-juce::StringArray newcomerDemoLyrics()
-{
-    return { juce::String("Welcome to ") + Edition::titleOf(false), "Your words, your look", "Paste lyrics into Script",
-             "Tap Down Arrow on every line", "Blend between snapshots", "Now make it yours" };
 }
 }

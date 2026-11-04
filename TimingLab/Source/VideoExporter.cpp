@@ -1,6 +1,6 @@
 #include "VideoExporter.h"
-#include "FrameRenderer.h"
-#include "PresetBlend.h"
+#include "AudioVisual.h"
+#include "TimingRender.h"
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -17,36 +17,27 @@ VideoExporter::~VideoExporter()
 }
 
 bool VideoExporter::armExport(const ExportSettings& settings,
-                              const LyricManager& lyricManager,
-                              const LookParams& initialParams,
+                              std::shared_ptr<const TimingSnapshot> snapshot,
                               double sampleRate)
 {
-    if (active.load() || settings.outputPath.trim().isEmpty())
+    if (active.load() || settings.outputPath.trim().isEmpty() || snapshot == nullptr)
         return false;
 
     if (exportThread.joinable())
         exportThread.join();
 
     armedSettings = settings;
-    // Transparent background anywhere in the look: the video keeps its alpha
+    // Transparent background (Project Design): the video keeps its alpha
     // channel, so it is a MOV whatever format was asked for.
-    if (PresetBlend::usesTransparency(initialParams))
+    if (snapshot->design.effects.bgTransparent >= 0.5f)
         requireAlpha(armedSettings);
-    armedEvents = lyricManager.getEvents();
-    armedDrops = lyricManager.getDrops();
-    eventsByStart.clear();
-    for (int i = 0; i < (int)armedEvents.size(); ++i)
-        if (armedEvents[(size_t)i].startTime >= 0.0)
-            eventsByStart.push_back(i);
-    std::stable_sort(eventsByStart.begin(), eventsByStart.end(), [this](int a, int b)
-    {
-        return armedEvents[(size_t)a].startTime < armedEvents[(size_t)b].startTime;
-    });
-    eventCursor = 0;
-    eligibleMaximum = -1;
-    lastActiveQueryTime = -std::numeric_limits<double>::infinity();
-    contextIndex = -2;
-    armedInitialParams = initialParams;
+    armedSnapshot = std::move(snapshot);
+    // The audio is analysed for visualizers only when some clip shows one.
+    armedVisuals = AudioVisual::active(armedSnapshot->design.effects);
+    for (const auto& layer : armedSnapshot->layers)
+        for (const auto& clip : layer.clips)
+            armedVisuals = armedVisuals || AudioVisual::active(clip.look.effects);
+    renderer = std::make_unique<TimingRender::Renderer>();
     armedSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
 
     clearQueue();
@@ -191,6 +182,13 @@ VideoExporter::ExportProgress VideoExporter::getProgress() const
 
 void VideoExporter::exportThreadEntry()
 {
+    // However the export ends, its renderer (and the video files it has
+    // open) and its snapshot go with it.
+    struct Release
+    {
+        VideoExporter& owner;
+        ~Release() { owner.renderer.reset(); owner.armedSnapshot.reset(); }
+    } release { *this };
     bool started = false;
     bool succeeded = true;
     int64_t capturedAudioFrames = 0;
@@ -389,8 +387,8 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
         scratchLeft[(size_t)i] = chunk.stereoSamples[(size_t)i * 2];
         scratchRight[(size_t)i] = chunk.stereoSamples[(size_t)i * 2 + 1];
     }
-    // Audio analysis for visualizers only while one is shown (not bypassed).
-    if (PresetBlend::showsVisualizers(chunk.params))
+    // Audio analysis for visualizers only when some clip shows one.
+    if (armedVisuals)
         visualFeed.process(scratchLeft.data(), scratchRight.data(), chunk.numSamples);
     const double capturedDuration = (double)capturedAudioFrames / (double)captureSampleRate;
 
@@ -402,8 +400,7 @@ bool VideoExporter::processChunk(const AudioChunk& chunk,
         const double timelineTime = captureTimelineStart + localTime;
 
         renderFrameToBuffer(frameBuffer.data(), armedSettings.width, armedSettings.height,
-                            timelineTime, armedEvents, chunk.params,
-                            chunk.bass, chunk.mid, chunk.treble,
+                            timelineTime, chunk.bass, chunk.mid, chunk.treble,
                             armedSettings.renderThreads, chunk);
 
         if (!writeFrame(frameBuffer.data(), armedSettings.width, armedSettings.height))
@@ -928,54 +925,30 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
 
 void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
                                         double timelineSeconds,
-                                        const std::vector<LyricEvent>& events,
-                                        const LookParams& crtParams,
                                         float bass, float mid, float treble,
                                         int maxThreads, const AudioChunk& chunk)
 {
-    const int activeIndex = activeEventAt(timelineSeconds);
-
-    juce::String text; // Audio Playground never draws words.
-    if (Edition::lyrics && activeIndex >= 0 && activeIndex < (int)events.size())
-        text = events[(size_t)activeIndex].text;
-
-    // Previous/next cue details depend only on the active cue.
-    if (activeIndex != contextIndex)
-    {
-        contextIndex = activeIndex;
-        contextForIndex = LyricRenderContext::atTime(events, timelineSeconds, activeIndex);
-    }
-    auto context = contextForIndex;
-    if (context.timed)
-    {
-        context.elapsed = timelineSeconds - events[(size_t)activeIndex].startTime;
-        context.timelineTime = timelineSeconds;
-    }
-    context.timelineTime = timelineSeconds;
-    context.applyDrops(armedDrops, timelineSeconds);
-    // Without an alpha channel, a look made transparent during the bounce
-    // (automation) still renders on its background.
-    context.opaque = !armedSettings.alpha;
-    {
-        context.audio = PresetBlend::showsVisualizers(crtParams) ? visualFeed.snapshot() : nullptr;
-    }
+    TimingRender::FrameRequest request;
+    request.time = timelineSeconds;
+    request.width = width;
+    request.height = height;
+    request.quality = 1.0f;
+    request.bass = bass;
+    request.mid = mid;
+    request.treble = treble;
+    request.threads = maxThreads;
+    // Without an alpha channel the picture is on its background, whatever
+    // Project Design says.
+    request.opaque = !armedSettings.alpha;
+    if (armedVisuals) request.audio = visualFeed.snapshot();
     if (chunk.hasBeat)
     {
         // The frame's beat, from the block that completes it.
-        context.beat = chunk.ppqStart + (timelineSeconds - chunk.timelineStart) * chunk.bpm / 60.0;
-        context.beatValid = true;
+        request.beat = chunk.ppqStart + (timelineSeconds - chunk.timelineStart) * chunk.bpm / 60.0;
+        request.beatValid = true;
     }
-
-    if (frameImage.getWidth() != width || frameImage.getHeight() != height)
-        frameImage = juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
-    else
-        frameImage.clear(frameImage.getBounds());
-    {
-        juce::Graphics graphics(frameImage);
-        FrameRenderer::render(graphics, width, height, timelineSeconds,
-                                         text, crtParams, bass, mid, treble,
-                                         1.0f, maxThreads, true, context);
-    }
+    if (renderer == nullptr) renderer = std::make_unique<TimingRender::Renderer>();
+    frameImage = renderer->render(*armedSnapshot, request);
 
     juce::Image::BitmapData bitmap(frameImage, juce::Image::BitmapData::readOnly);
     if (armedSettings.alpha)
@@ -993,20 +966,6 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     for (int y = 0; y < height; ++y)
         std::memcpy(buffer + (size_t)y * (size_t)width * 4,
                     bitmap.getLinePointer(y), (size_t)width * 4);
-}
-
-int VideoExporter::activeEventAt(double timelineSeconds)
-{
-    if (timelineSeconds < lastActiveQueryTime)
-    {
-        eventCursor = 0; // Time went backwards: rescan from the start.
-        eligibleMaximum = -1;
-    }
-    lastActiveQueryTime = timelineSeconds;
-    while (eventCursor < eventsByStart.size()
-           && timelineSeconds >= armedEvents[(size_t)eventsByStart[eventCursor]].startTime)
-        eligibleMaximum = juce::jmax(eligibleMaximum, eventsByStart[eventCursor++]);
-    return eligibleMaximum;
 }
 
 void VideoExporter::setStatus(State newState, const juce::String& message)

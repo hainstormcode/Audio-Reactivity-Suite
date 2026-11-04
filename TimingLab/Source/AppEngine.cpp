@@ -153,12 +153,18 @@ void AppEngine::showError(const juce::String& title, const juce::String& message
 
 bool AppEngine::isPlaying() const
 {
-    return !exporting.load() && transport.isPlaying();
+    return !exporting.load() && (transport.isPlaying() || clockRunning.load());
 }
 
 void AppEngine::stopTransport()
 {
+    clockRunning.store(false);
     transport.stop(deviceRunning.load());
+}
+
+void AppEngine::setTimelineLength(double seconds)
+{
+    timelineLength.store(std::isfinite(seconds) ? juce::jmax(0.0, seconds) : 0.0);
 }
 
 void AppEngine::setPlaying(bool playing)
@@ -167,15 +173,22 @@ void AppEngine::setPlaying(bool playing)
     if (!playing)
     {
         // (The transport has stopped: with the device running, after its
-        // last block, so this is where that block ended.)
+        // last block, so this is where that block ended. The clock stops
+        // where it is.)
+        const bool songWasPlaying = transport.isPlaying();
         stopTransport();
         transportMoving.store(false);
-        playheadSeconds.store(transport.getCurrentPosition());
+        if (songWasPlaying) playheadSeconds.store(transport.getCurrentPosition());
         return;
     }
-    if (!hasAudio()) return;
-    if (transport.getCurrentPosition() >= audioLength.load() - 0.05) transport.setPosition(0.0);
-    transport.start();
+    const double end = getTimelineLength();
+    if (end <= 0.0) return;
+    double from = playheadSeconds.load();
+    if (from >= end - 0.05) from = 0.0;
+    setPlayPosition(from);
+    // The song while it lasts; past its end (or without one), the clock.
+    if (hasAudio() && from < audioLength.load() - 0.01) transport.start();
+    else clockRunning.store(true);
 }
 
 double AppEngine::getPlayPosition() const
@@ -187,10 +200,23 @@ void AppEngine::setPlayPosition(double seconds)
 {
     if (exporting.load()) return;
     if (!std::isfinite(seconds)) seconds = 0.0; // (A damaged project's playhead.)
-    seconds = juce::jlimit(0.0, juce::jmax(0.0, audioLength.load()), seconds);
-    transport.setPosition(seconds);
+    seconds = juce::jlimit(0.0, getTimelineLength(), seconds);
+    const bool playing = isPlaying();
+    const bool inSong = hasAudio() && seconds < audioLength.load() - 0.01;
+    // Playing on from there: the song, or the clock past its end.
+    if (playing && !inSong && transport.isPlaying())
+    {
+        transport.stop(deviceRunning.load());
+        clockRunning.store(true);
+    }
+    if (hasAudio()) transport.setPosition(juce::jmin(seconds, audioLength.load()));
     transportMoving.store(false);
     playheadSeconds.store(seconds); // Exactly this, and seen at once (also without an audio device).
+    if (playing && inSong && clockRunning.load())
+    {
+        clockRunning.store(false);
+        transport.start();
+    }
 }
 
 void AppEngine::setMonitorVolume(float volume)
@@ -293,6 +319,26 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         buffer.setSize(2, numSamples, false, false, true); // Only if the device grows its blocks.
 
     juce::AudioBuffer<float> block(buffer.getArrayOfWritePointers(), 2, numSamples);
+    // The silent clock: the plug-in hears silence at the play head, which
+    // then moves on by the block (unless the window moved it meanwhile).
+    if (clockRunning.load())
+    {
+        double from = playheadSeconds.load();
+        const double end = getTimelineLength();
+        const double to = juce::jmin(end, from + (double)numSamples / blockRate());
+        playheadPlaying.store(true);
+        block.clear();
+        midi.clear();
+        {
+            const juce::ScopedLock lock(processor.getCallbackLock());
+            if (!processor.isSuspended()) processor.processBlock(block, midi);
+        }
+        playheadSeconds.compare_exchange_strong(from, to);
+        if (to >= end) clockRunning.store(false);
+        silence();
+        lastMonitorGain = monitorGainFor(monitorVolume.load());
+        return;
+    }
     const bool playing = transport.isPlaying();
     // While the song plays the play head is the transport's position (and
     // once more after the song ends, for where it ended). Stopped, it stays
@@ -305,6 +351,13 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         playheadSeconds.store(transport.getCurrentPosition());
     playheadPlaying.store(playing);
     transport.getNextAudioBlock(juce::AudioSourceChannelInfo(block));
+    // The song just ended inside a longer timeline: the clock plays on from there.
+    if (playing && !transport.isPlaying() && timelineLength.load() > audioLength.load() + 0.01)
+    {
+        playheadSeconds.store(audioLength.load());
+        transportMoving.store(false);
+        clockRunning.store(true);
+    }
     midi.clear();
     {
         const juce::ScopedLock lock(processor.getCallbackLock());
@@ -339,16 +392,20 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         return false;
     }
     if (exportThread.joinable()) exportThread.join();
-    if (!hasAudio())
+    if (getTimelineLength() <= 0.0)
     {
-        error = "Add a song first: drop an audio file on the timeline's audio track, or click it to choose one.";
+        error = "Nothing to export yet: put clips on the timeline, or add a song.";
         return false;
     }
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(decodedSong != juce::File() ? decodedSong : audioFile));
-    if (reader == nullptr)
+    std::unique_ptr<juce::AudioFormatReader> reader;
+    if (hasAudio())
     {
-        error = "Could not read " + audioFile.getFileName() + ". Is it still there?";
-        return false;
+        reader.reset(formats.createReaderFor(decodedSong != juce::File() ? decodedSong : audioFile));
+        if (reader == nullptr)
+        {
+            error = "Could not read " + audioFile.getFileName() + ". Is it still there?";
+            return false;
+        }
     }
 
     stopTransport();
@@ -357,11 +414,11 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         const juce::ScopedLock lock(processor.getCallbackLock());
         processor.setNonRealtime(true);
     }
-    prepareProcessor(reader->sampleRate, exportBlockSize);
+    prepareProcessor(reader != nullptr ? reader->sampleRate : silentExportRate, exportBlockSize);
 
     auto appSettings = settings;
     appSettings.fromApp = true;
-    appSettings.expectedSeconds = audioLength.load();
+    appSettings.expectedSeconds = getTimelineLength();
     if (!processor.armDawExport(appSettings, look))
     {
         {
@@ -382,13 +439,18 @@ void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader)
 {
     juce::AudioBuffer<float> block(2, exportBlockSize);
     juce::MidiBuffer noMidi;
-    const auto total = reader->lengthInSamples;
-    const double rate = reader->sampleRate;
+    // The whole timeline: the song, then silence to the last clip's end (or
+    // silence throughout, without a song).
+    const double rate = reader != nullptr ? reader->sampleRate : silentExportRate;
+    const juce::int64 songSamples = reader != nullptr ? reader->lengthInSamples : 0;
+    const auto total = juce::jmax(songSamples, (juce::int64)std::ceil(timelineLength.load() * rate));
     for (juce::int64 position = 0; position < total && !stopExport.load(); position += exportBlockSize)
     {
         const int count = (int)juce::jmin((juce::int64)exportBlockSize, total - position);
         block.setSize(2, count, false, false, true);
-        reader->read(&block, 0, count, position, true, true); // Mono songs fill both channels.
+        block.clear();
+        if (position < songSamples)
+            reader->read(&block, 0, (int)juce::jmin((juce::int64)count, songSamples - position), position, true, true); // Mono songs fill both channels.
         playheadSeconds.store((double)position / rate);
         playheadPlaying.store(true);
         {

@@ -2,7 +2,7 @@
 // grows) its media, layers, rendering and window. Throws on the first
 // failure; prints one line per part that passed.
 #include "../Source/PluginProcessor.h"
-#include "../Source/PluginEditor.h"
+#include "../Source/TimingEditor.h"
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
 #include "../Source/Edition.h"
@@ -888,20 +888,158 @@ void checkRendering(const juce::File& video)
     std::cout << "Passed: Project Design over the picture, and Clip Effects on video\n";
 }
 
-void checkEditor()
+// Lets the message loop run: change messages, the window's timer, stills.
+void dispatch(int milliseconds = 80)
+{
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(milliseconds);
+}
+
+void paintWindow(juce::Component& window, const juce::String& what)
+{
+    juce::Image picture(juce::Image::ARGB, juce::jmax(1, window.getWidth()), juce::jmax(1, window.getHeight()), true);
+    juce::Graphics g(picture);
+    window.paintEntireComponent(g, true);
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
+    {
+        const auto file = juce::File(folder).getChildFile("window-" + what.retainCharacters("abcdefghijklmnopqrstuvwxyz ").replaceCharacter(' ', '-') + ".png");
+        file.deleteFile();
+        juce::FileOutputStream out(file);
+        juce::PNGImageFormat().writeImageToStream(picture, out);
+    }
+    std::cout << "  painted: " << what << "\n";
+}
+
+void checkEditor(const juce::File& video)
 {
     auto processor = LyricVSTAudioProcessor::createForApp();
     AppEngine engine(*processor);
-    processor->setAppHost(&engine);
+    engine.prepare(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    require(editor != nullptr, "the window is Timing Lab's");
+    editor->setSize(1440, 900);
+    dispatch();
+    paintWindow(*editor, "a new project");
+    auto& context = editor->getContext();
+    auto& project = processor->getProject();
+    const auto mediaLayer = context.getMediaLayer();
+    require(mediaLayer.isNotEmpty() && TimingProject::kindOf(project.findLayer(mediaLayer)) == LayerKind::video,
+            "the media script shows the video layer");
+
+    if (video.existsAsFile())
     {
-        std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditor());
-        require(editor != nullptr, "the window's editor opens");
-        editor->setSize(1280, 820);
-        juce::Image picture(juce::Image::ARGB, 1280, 820, true);
-        juce::Graphics g(picture);
-        editor->paintEntireComponent(g, true);
+        // Into the media script's slots, in order (one file, twice: one item in the pool).
+        editor->importVideos({ video, video }, mediaLayer, -1, -1.0);
+        dispatch();
+        require(project.getMedia().getNumChildren() == 1, "a file imported twice is one item of the media pool");
+        auto& script = editor->getScripts().getMediaEditor();
+        auto clips = script.getClips();
+        require(clips.size() == 2, "both clips went into the media script's slots");
+        require(script.getFirstUntimed() == 0, "the first slot is the next to time");
+
+        // Timing taps: the media script's clips, in order.
+        editor->getScripts().showTab(ScriptPanel::mediaTab);
+        editor->setTimingArmed(true);
+        editor->recordTimingTap(0.0);
+        editor->recordTimingTap(1.5);
+        dispatch();
+        require(near((double)project.findClip(clips[0])[TimingIds::start], 0.0) && near((double)project.findClip(clips[1])[TimingIds::start], 1.5),
+                "Down Arrow taps time the media script's clips in their order");
+        require(script.getFirstUntimed() < 0, "then every clip is timed");
+        require(context.getSelectedClips() == juce::StringArray { clips[1] } && processor->getEditingClips() == juce::StringArray { clips[1] },
+                "the clip just timed is selected, and Clip Effects edits it");
+        editor->setTimingArmed(false);
+        dispatch(120);
+        require(engine.getTimelineLength() >= 1.5 + 3.0 - 0.01, "the timeline plays to the last clip's end, without a song");
+
+        // A clip's own look: an edit to a clip control goes to the selected clip only.
+        auto* glow = processor->getAPVTS().getParameter("glow");
+        glow->beginChangeGesture();
+        glow->setValueNotifyingHost(glow->convertTo0to1(0.8f));
+        glow->endChangeGesture();
+        require(near(project.clipLook(project.findClip(clips[1])).glow, 0.8, 1.0e-4)
+                    && near(project.clipLook(project.findClip(clips[0])).glow, TimingLooks::defaultVideoLook().glow, 1.0e-4),
+                "Clip Effects edits the selected clip, not the others");
+        paintWindow(*editor, "clip effects");
+
+        // A transition between the two clips, selected: the Transitions tab.
+        const auto transition = project.addTransition(mediaLayer, clips[0], clips[1], TransitionKind::paper, 0.6);
+        context.selectTransition(transition);
+        editor->showInspector(1);
+        dispatch();
+        require(editor->getInspector() == 1, "a selected transition is edited in the Transitions tab");
+        paintWindow(*editor, "transitions");
+
+        // Dragged onto the timeline: a transition onto the cut, another onto
+        // the last clip's end (out to nothing), a media tile onto the lane.
+        auto& timeline = editor->getTimeline();
+        project.removeTransition(transition);
+        dispatch();
+        using Source = juce::DragAndDropTarget::SourceDetails;
+        timeline.itemDropped(Source(TimingUI::transitionDrag(TransitionKind::watercolor), nullptr, timeline.pointFor(mediaLayer, 1.5)));
+        const auto atCut = project.findTransitionAt(mediaLayer, clips[0], clips[1]);
+        require(atCut.isValid() && atCut[TimingIds::kind].toString() == "watercolor",
+                "a transition dragged onto the cut between two clips goes there");
+        dispatch();
+        timeline.itemDropped(Source(TimingUI::transitionDrag(TransitionKind::dissolve), nullptr, timeline.pointFor(mediaLayer, 4.5)));
+        require(project.findTransitionAt(mediaLayer, clips[1], {}).isValid(), "one dragged onto a clip's last moment takes it out to nothing");
+        const auto mediaId = project.getMedia().getChild(0)[TimingIds::id].toString();
+        timeline.itemDropped(Source(TimingUI::mediaDrag(mediaId), nullptr, timeline.pointFor(mediaLayer, 7.0)));
+        dispatch();
+        const auto dropped = context.getPrimaryClip();
+        require(project.findLayer(mediaLayer).getNumChildren() == 3 && std::abs((double)project.findClip(dropped)[TimingIds::start] - 7.0) < 0.2,
+                "a media tile dropped on a video layer is a clip there, at that moment");
+        require(project.findLayer(mediaLayer).indexOf(project.findClip(dropped)) == 2, "and comes after the clips before it in the script");
+        project.removeClip(dropped);
+        dispatch();
+
+        // Masking: the subject lifted onto a layer of its own, outlined on the preview.
+        context.maskClip(clips[0]);
+        dispatch();
+        const auto subject = project.subjectClipFor(clips[0], false);
+        require(subject.isNotEmpty(), "Masking lifts a clip's subject onto a layer above it");
+        require(editor->getProjectWindow().getMaskEditor().getSubject() == subject && editor->getInspector() == 3,
+                "and opens Masking on it");
+        ::Mask mask;
+        mask.setKey(0.2, { { 0.2f, 0.2f }, { 0.8f, 0.2f }, { 0.8f, 0.8f }, { 0.2f, 0.8f } });
+        project.setClipMask(subject, mask);
+        engine.setPlayPosition(0.5);
+        dispatch(150);
+        require(editor->getProjectWindow().isMasking(), "the outline editor lies over the preview");
+        const auto state = editor->getProjectWindow().getMaskEditor().getState();
+        require(state.editing && state.onClip && state.hasOutline && state.keys == 1, "the outline editor sees the subject's outline");
+        paintWindow(*editor, "masking");
+        editor->showInspector(2);
+        dispatch();
+        paintWindow(*editor, "project design");
     }
-    std::cout << "Passed: the editor opens and paints\n";
+
+    // The lyric script: its lines are chunks of the text layer, timed by taps too.
+    auto& lyrics = processor->getLyricManager();
+    lyrics.addEvent(-1, "First line");
+    lyrics.addEvent(0, "Second line");
+    dispatch();
+    editor->getScripts().showTab(ScriptPanel::lyricTab);
+    editor->recordTimingTap(2.0);
+    dispatch();
+    const auto textLayer = project.findLayer(context.getLyricLayer());
+    require(textLayer.isValid() && textLayer.getNumChildren() == 2, "the lyric script's lines are the text layer's chunks");
+    require(near((double)textLayer.getChild(0)[TimingIds::start], 2.0) && (double)textLayer.getChild(1)[TimingIds::start] < 0.0,
+            "a tap times the lyric script's next line");
+
+    // Undo puts the timing back as it was.
+    project.getUndoManager().beginNewTransaction();
+    project.getUndoManager().undo();
+    dispatch();
+    require((double)project.findLayer(context.getLyricLayer()).getChild(0)[TimingIds::start] < 0.0, "Undo takes a timing tap back");
+
+    editor->setSize(1000, 660);
+    dispatch();
+    paintWindow(*editor, "the smallest window");
+    editor->openExportPanel();
+    dispatch();
+    paintWindow(*editor, "the export page");
+    std::cout << "Passed: the window (media script, timing taps, clip effects, transitions dropped on the timeline, masking, lyrics, export page)\n";
 }
 }
 
@@ -909,7 +1047,6 @@ int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     AppMode::setStandalone(true);
-    LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(0);
     int result = 0;
     try
     {
@@ -917,7 +1054,7 @@ int main()
         checkProjects();
         checkProjectModel();
         checkVideoFiles();
-        checkEditor();
+        checkEditor(scratchFolder().getChildFile("shots.mp4"));
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

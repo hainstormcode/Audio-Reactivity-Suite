@@ -9,12 +9,14 @@
 // Timing Lab splits Lyric Video Maker's look in two (TIMING_LAB.md):
 // - Clip Effects, one look per clip (a video clip or a lyric chunk): Quick,
 //   Words, Colour (the lyric's colours, brightness, opacity, keep readable),
-//   Medium, Visualizers, Light and Lens;
+//   Visualizers, Light and Lens;
 // - Project Design, once for the whole video: Scene & frame (backdrop,
 //   camera, frame, grade), Movement (audio response, beat choreography,
 //   repetition) and the background colour, with Transparent background.
 // Both are kept as LookParams; a clip renders with its own look's clip
-// settings and the project's design for the rest (merged).
+// settings and the project's design for the rest (merged). Lyric Video
+// Maker's Medium stage (Watercolor, Cut-Paper Stage) is neither: those are
+// transitions here (TimingTransitions), so a look's Medium is left at rest.
 namespace TimingLooks
 {
 inline bool isProjectPage(LookPage page)
@@ -38,6 +40,19 @@ inline bool isProjectControl(const LookControl& control)
 {
     return isProjectPage(control.page) || isBackgroundControl(control.id);
 }
+
+// Watercolor and the Cut-Paper Stage: transitions in Timing Lab.
+inline bool isTransitionPage(LookPage page) { return page == LookPage::watercolor || page == LookPage::cutPaper; }
+
+// A setting of a clip's own look (Clip Effects).
+inline bool isClipControl(const LookControl& control)
+{
+    return !isProjectControl(control) && !isTransitionPage(control.page);
+}
+
+// Clip Effects' pages: those of a clip's look (Colour also has the
+// project's background colour, shown in Project Design).
+inline bool isClipPage(LookPage page) { return !isProjectPage(page) && !isTransitionPage(page); }
 
 // Video clips take the look's light, lens, visualizers and the clip's
 // opacity; the rest is about words.
@@ -66,6 +81,14 @@ inline LookParams controlDefaults()
     LookParams look;
     for (const auto& control : lookControls) control.ref(look) = control.defaultValue;
     look.fontChoice = 0;
+    return look;
+}
+
+// `look` with its Medium (Watercolor, Cut-Paper Stage) at rest.
+inline LookParams withoutMedium(LookParams look)
+{
+    for (const auto& control : lookControls)
+        if (isTransitionPage(control.page)) control.ref(look) = control.defaultValue;
     return look;
 }
 
@@ -99,6 +122,19 @@ inline LookParams merged(const LookParams& clipLook, const LookParams& design)
         if (isProjectControl(control)) control.ref(result) = control.get(design);
     result.customFont = design.customFont;
     result.lut = design.lut;
+    return result;
+}
+
+// A look from the library on a clip: its clip settings (for a video clip,
+// those that apply to video; for a lyric chunk, its typeface too) over the
+// clip's own look. The project's design stays the project's.
+inline LookParams appliedTo(const LookParams& clipLook, const LookParams& look, bool words)
+{
+    auto result = clipLook;
+    for (const auto& control : lookControls)
+        if (isClipControl(control) && (words || appliesToVideo(control)))
+            control.ref(result) = control.get(look);
+    if (words) result.fontChoice = look.fontChoice;
     return result;
 }
 

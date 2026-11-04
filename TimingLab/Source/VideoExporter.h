@@ -6,12 +6,15 @@
 #include "LyricRenderContext.h"
 #include "AudioVisual.h"
 #include "EncoderProcess.h"
+#include "TimingSnapshot.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <limits>
 #include <mutex>
 #include <thread>
+
+namespace TimingRender { class Renderer; }
 
 // Renders the video during an offline bounce. The frames are encoded by the
 // `ffmpeg` program that ships beside the plug-in (EncoderProcess): nothing of
@@ -70,11 +73,11 @@ public:
     VideoExporter();
     ~VideoExporter();
 
-    // Arms one export. The first offline process block supplied by the host
-    // starts the video; the worker finishes it after the offline bounce ends.
+    // Arms one export of a Timing Lab project (its snapshot when the export
+    // starts: later edits do not reach it). The first offline process block
+    // starts the video; the worker finishes it after the song's last block.
     bool armExport(const ExportSettings& settings,
-                   const LyricManager& lyricManager,
-                   const LookParams& initialParams,
+                   std::shared_ptr<const TimingSnapshot> snapshot,
                    double sampleRate);
 
     // Called by AudioProcessor::processBlock. During an offline bounce the
@@ -171,10 +174,11 @@ private:
     std::deque<AudioChunk> audioQueue;
 
     ExportSettings armedSettings;
-    std::vector<LyricEvent> armedEvents;
-    std::vector<DropMarker> armedDrops;
-    LookParams armedInitialParams;
+    std::shared_ptr<const TimingSnapshot> armedSnapshot;
+    bool armedVisuals = false; // Some clip shows a visualizer: the audio is analysed for it.
     double armedSampleRate = 44100.0;
+    // The export thread's renderer, with its own video readers.
+    std::unique_ptr<TimingRender::Renderer> renderer;
 
     // The ffmpeg program taking this export's frames, and what it reported.
     EncoderProcess encoder;
@@ -219,8 +223,6 @@ private:
 
     void renderFrameToBuffer(uint8_t* buffer, int width, int height,
                              double timelineSeconds,
-                             const std::vector<LyricEvent>& events,
-                             const LookParams& crtParams,
                              float bass, float mid, float treble,
                              int maxThreads, const AudioChunk& chunk);
 
@@ -234,16 +236,6 @@ private:
     // (guarded by queueMutex), so offline blocks do not allocate.
     std::vector<std::vector<float>> spareSampleBuffers;
 
-    // Export time only moves forward: the active cue (last eligible event in
-    // script order) is found incrementally over events sorted by start time,
-    // and the cue's render context is rebuilt only when the cue changes.
-    std::vector<int> eventsByStart;
-    size_t eventCursor = 0;
-    int eligibleMaximum = -1;
-    double lastActiveQueryTime = 0.0;
-    int contextIndex = -2;
-    LyricRenderContext contextForIndex;
-    int activeEventAt(double timelineSeconds);
 
     void setStatus(State newState, const juce::String& message);
     void fail(const juce::String& message);

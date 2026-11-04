@@ -1,9 +1,9 @@
-// The Lyric Video Maker / Audio Playground app: the plug-in as its own application (the
-// Standalone target, with JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP). It plays the
-// project's song through the plug-in, saves projects, keeps an undo history
-// and exports without a DAW.
+// The Timing Lab app (the Standalone target, with
+// JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP; Timing Lab is an app only). It plays
+// the project's song (or a silent clock, without one) through the processor,
+// saves projects, keeps an undo history and exports.
 #include "PluginProcessor.h"
-#include "PluginEditor.h"
+#include "TimingEditor.h"
 #include "AppEngine.h"
 #include "AppProject.h"
 #include "AppUndo.h"
@@ -23,6 +23,7 @@ enum CommandIds
     saveProjectAs,
     chooseAudio,
     removeAudio,
+    importMedia,
     exportVideo,
     audioSettings,
     undoCommand,
@@ -51,9 +52,9 @@ struct AppSession
     std::unique_ptr<AppUndo> undo;
 };
 
-// The window's content: the plug-in's editor, filling it. Space plays and
-// pauses, Home returns to the start and Left / Right step one video frame
-// (Shift: ten) when no text field takes the key.
+// The window's content: the editor, filling it. Space plays and pauses (with
+// nothing to play, it asks for a song), Home returns to the start and Left /
+// Right step one video frame (Shift: ten) when no text field takes the key.
 class MainContent final : public juce::Component
 {
 public:
@@ -71,7 +72,7 @@ public:
     {
         if (key == juce::KeyPress::spaceKey)
         {
-            if (!host.hasAudio()) host.chooseAudioFile();
+            if (!host.canPlay()) host.chooseAudioFile();
             else host.setPlaying(!host.isPlaying());
             return true;
         }
@@ -85,14 +86,14 @@ public:
         if (key.isKeyCode(juce::KeyPress::leftKey) || key.isKeyCode(juce::KeyPress::rightKey))
         {
             const int frames = (key.isKeyCode(juce::KeyPress::leftKey) ? -1 : 1) * (key.getModifiers().isShiftDown() ? 10 : 1);
-            if (auto* lyricEditor = getEditor(); lyricEditor != nullptr && !key.getModifiers().isCommandDown()
-                                                 && !key.getModifiers().isAltDown())
-                return lyricEditor->stepFrames(frames);
+            if (auto* timingEditor = getEditor(); timingEditor != nullptr && !key.getModifiers().isCommandDown()
+                                                   && !key.getModifiers().isAltDown())
+                return timingEditor->stepFrames(frames);
         }
         return false;
     }
 
-    LyricVSTAudioProcessorEditor* getEditor() const { return dynamic_cast<LyricVSTAudioProcessorEditor*>(editor.get()); }
+    TimingEditor* getEditor() const { return dynamic_cast<TimingEditor*>(editor.get()); }
 
 private:
     std::unique_ptr<juce::AudioProcessorEditor> editor;
@@ -346,7 +347,7 @@ private:
         auto content = std::make_unique<MainContent>(std::move(editor), *session->engine);
         const bool firstShow = window->getContentComponent() == nullptr && !window->isVisible();
         window->setContentOwned(content.release(), firstShow);
-        window->setResizeLimits(760, 620, 8192, 8192);
+        window->setResizeLimits(1000, 660, 8192, 8192);
         if (auto* main = window->getContentComponent()) main->grabKeyboardFocus();
         updateTitle();
         menuItemsChanged();
@@ -370,7 +371,8 @@ private:
             document.changed();
         // Menu items follow the song, playback and exports.
         const int menuState = session == nullptr ? 0
-            : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0);
+            : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0)
+                | (session->engine->canPlay() ? 16 : 0);
         if (menuState != lastMenuState)
         {
             lastMenuState = menuState;
@@ -460,7 +462,7 @@ private:
 
     void showAboutBox() { AboutNotices::showAbout(); }
 
-    LyricVSTAudioProcessorEditor* currentEditor() const
+    TimingEditor* currentEditor() const
     {
         if (window == nullptr) return nullptr;
         if (auto* content = dynamic_cast<MainContent*>(window->getContentComponent())) return content->getEditor();
@@ -484,6 +486,8 @@ private:
             menu.addSeparator();
             menu.addCommandItem(&commandManager, saveProject);
             menu.addCommandItem(&commandManager, saveProjectAs);
+            menu.addSeparator();
+            menu.addCommandItem(&commandManager, importMedia);
             menu.addSeparator();
             menu.addCommandItem(&commandManager, chooseAudio);
             menu.addCommandItem(&commandManager, removeAudio);
@@ -522,7 +526,7 @@ private:
     void getAllCommands(juce::Array<juce::CommandID>& commands) override
     {
         juce::JUCEApplication::getAllCommands(commands);
-        commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, exportVideo,
+        commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, importMedia, exportVideo,
                             audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout });
     }
 
@@ -532,6 +536,7 @@ private:
         const auto shift = juce::ModifierKeys::shiftModifier;
         const bool idle = session != nullptr && !isExporting();
         const bool hasSong = session != nullptr && session->engine->hasAudio();
+        const bool canPlay = session != nullptr && session->engine->canPlay();
         switch (id)
         {
             case newProject:
@@ -556,6 +561,11 @@ private:
                 break;
             case chooseAudio:
                 info.setInfo(hasSong ? "Replace Song..." : "Add Song...", "Choose the project's audio file", "File", 0);
+                info.addDefaultKeypress('i', command | shift);
+                info.setActive(idle);
+                break;
+            case importMedia:
+                info.setInfo("Import Media...", "Bring video files (and a song) into the project", "File", 0);
                 info.addDefaultKeypress('i', command);
                 info.setActive(idle);
                 break;
@@ -564,7 +574,7 @@ private:
                 info.setActive(idle && hasSong);
                 break;
             case exportVideo:
-                info.setInfo("Export Video...", "Render the video of the whole song", "File", 0);
+                info.setInfo("Export Video...", "Render the video", "File", 0);
                 info.addDefaultKeypress('e', command);
                 info.setActive(session != nullptr);
                 break;
@@ -591,12 +601,12 @@ private:
                 break;
             case playPause:
                 info.setInfo(session != nullptr && session->engine->isPlaying() ? "Pause" : "Play",
-                             "Play or pause the song (Space)", "Transport", 0);
-                info.setActive(idle && hasSong);
+                             "Play or pause (Space)", "Transport", 0);
+                info.setActive(idle && canPlay);
                 break;
             case goToStart:
                 info.setInfo("Go to Start", "Move the playhead to the start (Home)", "Transport", 0);
-                info.setActive(idle && hasSong);
+                info.setActive(idle && canPlay);
                 break;
             case showAbout:
                 info.setInfo(juce::String("About ") + Edition::productName, "Version and credits", "Help", 0);
@@ -620,6 +630,7 @@ private:
                 return true;
             case chooseAudio: if (session != nullptr) session->engine->chooseAudioFile(); return true;
             case removeAudio: if (session != nullptr) session->engine->removeAudio(); return true;
+            case importMedia: if (auto* editor = currentEditor()) editor->importMedia(); return true;
             case exportVideo: if (auto* editor = currentEditor()) editor->openExportPanel(); return true;
             case audioSettings: showAudioSettings(); return true;
             case undoCommand:

@@ -28,6 +28,15 @@ public:
     // opens them; Import snapshots from a recent save takes their snapshots).
     virtual juce::Array<juce::File> getRecentProjects() const { return {}; }
 
+    // The timeline's length (Timing Lab): the song's, or to the end of the
+    // last clip when that is later. Playback and the export go this far,
+    // silent past the song's end (and throughout, without a song). The
+    // window keeps it up to date.
+    virtual double getTimelineLength() const { return getAudioLength(); }
+    virtual void setTimelineLength(double) {}
+    // There is something to play: a song, or clips on the timeline.
+    bool canPlay() const { return hasAudio() || getTimelineLength() > 0.0; }
+
     // The transport.
     virtual bool isPlaying() const = 0;
     virtual void setPlaying(bool playing) = 0;
@@ -42,7 +51,7 @@ public:
     virtual float getMonitorVolume() const { return 1.0f; }
     virtual void setMonitorVolume(float) {}
 
-    // Renders the whole song through the plug-in into a video.
+    // Renders the whole timeline through the plug-in into a video.
     virtual bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) = 0;
     virtual bool isRenderingExport() const = 0;
 };

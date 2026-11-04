@@ -1,0 +1,354 @@
+#include "TimingWindow.h"
+#include "HoverHelp.h"
+#include "MediaService.h"
+#include "PluginProcessor.h"
+
+using namespace TimingIds;
+
+// --- The context ---------------------------------------------------------------------------------------
+
+TimingContext::TimingContext(LyricVSTAudioProcessor& owner, MediaService& mediaService, HoverHelp& helpLine)
+    : processor(owner), project(owner.getProject()), media(mediaService), help(helpLine)
+{
+}
+
+AppHost* TimingContext::host() const { return processor.getAppHost(); }
+
+void TimingContext::selectClips(const juce::StringArray& clipIds)
+{
+    juce::StringArray kept;
+    for (const auto& id : clipIds)
+        if (project.findClip(id).isValid() && !kept.contains(id)) kept.add(id);
+    if (kept == selectedClips && selectedTransition.isEmpty()) return;
+    selectedClips = kept;
+    selectedTransition.clear();
+    processor.setEditingClips(selectedClips);
+    changed();
+}
+
+void TimingContext::clickClip(const juce::String& clipId, const juce::ModifierKeys& mods, const juce::StringArray& range)
+{
+    if (mods.isCommandDown())
+    {
+        auto next = selectedClips;
+        if (next.contains(clipId)) next.removeString(clipId);
+        else next.add(clipId);
+        selectClips(next);
+        return;
+    }
+    if (mods.isShiftDown() && !selectedClips.isEmpty() && range.contains(selectedClips[0]) && range.contains(clipId))
+    {
+        const int from = range.indexOf(selectedClips[0]), to = range.indexOf(clipId);
+        juce::StringArray next { selectedClips[0] };
+        for (int i = juce::jmin(from, to); i <= juce::jmax(from, to); ++i)
+            if (range[i] != selectedClips[0]) next.add(range[i]);
+        selectClips(next);
+        return;
+    }
+    selectClips({ clipId });
+}
+
+void TimingContext::selectTransition(const juce::String& transitionId)
+{
+    if (transitionId == selectedTransition) return;
+    selectedTransition = project.findTransition(transitionId).isValid() ? transitionId : juce::String();
+    changed();
+}
+
+void TimingContext::clearSelection()
+{
+    if (selectedClips.isEmpty() && selectedTransition.isEmpty()) return;
+    selectedClips.clear();
+    selectedTransition.clear();
+    processor.setEditingClips({});
+    changed();
+}
+
+void TimingContext::pruneSelection()
+{
+    juce::StringArray kept;
+    for (const auto& id : selectedClips)
+        if (project.findClip(id).isValid()) kept.add(id);
+    const bool transitionGone = selectedTransition.isNotEmpty() && !project.findTransition(selectedTransition).isValid();
+    if (kept == selectedClips && !transitionGone) return;
+    selectedClips = kept;
+    if (transitionGone) selectedTransition.clear();
+    processor.setEditingClips(selectedClips);
+    changed();
+}
+
+juce::String TimingContext::getMediaLayer() const
+{
+    const auto layer = project.findLayer(mediaLayer);
+    if (layer.isValid() && TimingProject::kindOf(layer) == LayerKind::video) return mediaLayer;
+    const auto first = project.firstLayerOf(LayerKind::video);
+    return first.isValid() ? first[id].toString() : juce::String();
+}
+
+void TimingContext::setMediaLayer(const juce::String& layerId)
+{
+    if (layerId == mediaLayer) return;
+    mediaLayer = layerId;
+    changed();
+}
+
+juce::String TimingContext::getLyricLayer() const { return processor.getLyricLayer(); }
+
+void TimingContext::setLyricLayer(const juce::String& layerId)
+{
+    if (layerId == processor.getLyricLayer()) return;
+    processor.showLyricLayer(layerId);
+    changed();
+}
+
+double TimingContext::getPlayhead() const
+{
+    if (auto* app = host()) return app->getPlayPosition();
+    return processor.getTransportSeconds();
+}
+
+void TimingContext::seek(double seconds)
+{
+    if (auto* app = host(); app != nullptr && !app->isRenderingExport())
+        app->setPlayPosition(juce::jlimit(0.0, juce::jmax(0.0, app->getTimelineLength()), seconds));
+    processor.setPreviewTime(seconds);
+}
+
+bool TimingContext::isPlaying() const
+{
+    auto* app = host();
+    return app != nullptr && app->isPlaying();
+}
+
+double TimingContext::getLength() const
+{
+    if (auto* app = host()) return app->getTimelineLength();
+    return processor.getSnapshot()->duration;
+}
+
+juce::String TimingContext::clipName(const juce::ValueTree& clip) const
+{
+    if (!clip.isValid()) return {};
+    switch (TimingProject::kindOf(clip.getParent()))
+    {
+        case LayerKind::text:
+        {
+            const auto words = clip[text].toString().trim();
+            return words.isNotEmpty() ? words : juce::String("(empty line)");
+        }
+        case LayerKind::subject:
+        {
+            const auto from = sourceOf(clip);
+            return "Subject of " + (from.isValid() && from != clip ? clipName(from) : juce::String("a missing clip"));
+        }
+        case LayerKind::video:
+        default:
+        {
+            const auto item = mediaOf(clip);
+            return item.isValid() ? item[name].toString() : juce::String("(missing media)");
+        }
+    }
+}
+
+juce::ValueTree TimingContext::sourceOf(const juce::ValueTree& clip) const
+{
+    if (!clip.isValid() || TimingProject::kindOf(clip.getParent()) != LayerKind::subject) return clip;
+    return project.findClip(clip[source].toString());
+}
+
+juce::ValueTree TimingContext::mediaOf(const juce::ValueTree& clip) const
+{
+    const auto from = sourceOf(clip);
+    if (!from.isValid() || TimingProject::kindOf(from.getParent()) != LayerKind::video) return {};
+    return project.findMedia(from[TimingIds::media].toString());
+}
+
+void TimingContext::notice(const juce::String& text) { help.showNotice(text); }
+
+// --- Drawing -----------------------------------------------------------------------------------------------
+
+namespace TimingUI
+{
+void drawKindMark(juce::Graphics& g, LayerKind kind, juce::Rectangle<float> box, juce::Colour colour)
+{
+    box = box.withSizeKeepingCentre(juce::jmin(box.getWidth(), box.getHeight()), juce::jmin(box.getWidth(), box.getHeight()));
+    const float s = box.getWidth();
+    g.setColour(colour);
+    if (kind == LayerKind::text)
+    {
+        g.setFont(LyricTheme::ui(s * 0.9f, true));
+        g.drawText("T", box, juce::Justification::centred, false);
+        return;
+    }
+    const auto frame = box.reduced(s * 0.08f, s * 0.2f);
+    if (kind == LayerKind::subject)
+    {
+        juce::Path outline;
+        outline.addEllipse(frame.reduced(s * 0.06f, 0.0f));
+        const float dashes[] { s * 0.16f, s * 0.11f };
+        juce::Path dashed;
+        juce::PathStrokeType(1.3f).createDashedStroke(dashed, outline, dashes, 2);
+        g.fillPath(dashed);
+        g.fillEllipse(juce::Rectangle<float>(s * 0.22f, s * 0.22f).withCentre(frame.getCentre()));
+        return;
+    }
+    // A film frame: an outline with sprocket holes along its top and bottom.
+    g.drawRoundedRectangle(frame, s * 0.08f, 1.3f);
+    for (int i = 0; i < 3; ++i)
+    {
+        const float x = frame.getX() + frame.getWidth() * (0.2f + 0.3f * (float)i);
+        g.fillRect(juce::Rectangle<float>(x - s * 0.04f, frame.getY() + s * 0.07f, s * 0.08f, s * 0.08f));
+        g.fillRect(juce::Rectangle<float>(x - s * 0.04f, frame.getBottom() - s * 0.15f, s * 0.08f, s * 0.08f));
+    }
+}
+
+// --- Tabs ------------------------------------------------------------------------------------------------
+
+TabStrip::TabStrip(juce::StringArray tabTitles, juce::StringArray tabTips) : titles(std::move(tabTitles)), tips(std::move(tabTips))
+{
+    for (int i = 0; i < titles.size(); ++i)
+    {
+        details.add({});
+        detailColours.add(LyricTheme::subtle);
+    }
+    setTitle(titles.joinIntoString(" / "));
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setRepaintsOnMouseActivity(true);
+}
+
+void TabStrip::setCurrent(int index, bool notify)
+{
+    index = juce::jlimit(0, juce::jmax(0, titles.size() - 1), index);
+    if (index == current) return;
+    current = index;
+    repaint();
+    if (notify && onChange) onChange(current);
+}
+
+void TabStrip::setDetail(int index, const juce::String& text, juce::Colour colour)
+{
+    if (index < 0 || index >= details.size()) return;
+    if (details[index] == text && detailColours[index] == colour) return;
+    details.set(index, text);
+    detailColours.set(index, colour);
+    repaint();
+}
+
+int TabStrip::widthFor(bool small) const
+{
+    const auto font = small ? LyricTheme::ui(12.0f, true) : LyricTheme::Type::panelTitle();
+    int width = small ? 10 : 14;
+    for (int i = 0; i < titles.size(); ++i)
+    {
+        width += juce::GlyphArrangement::getStringWidthInt(font, titles[i]) + 4;
+        if (details[i].isNotEmpty()) width += juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), details[i]) + 8;
+        if (i + 1 < titles.size()) width += (small ? 12 : 18) + (i + 1 == groupStart ? (small ? 10 : 16) : 0);
+    }
+    return width + 8;
+}
+
+int TabStrip::getIdealWidth() const { return widthFor(false); }
+
+bool TabStrip::narrow() const { return getWidth() > 0 && widthFor(false) > getWidth(); }
+
+juce::FontOptions TabStrip::titleFont() const { return narrow() ? LyricTheme::ui(12.0f, true) : LyricTheme::Type::panelTitle(); }
+
+int TabStrip::gap(int beforeTab) const
+{
+    const bool small = narrow();
+    return (small ? 12 : 18) + (beforeTab == groupStart ? (small ? 10 : 16) : 0);
+}
+
+std::vector<juce::Rectangle<int>> TabStrip::tabAreas() const
+{
+    std::vector<juce::Rectangle<int>> areas;
+    const auto font = titleFont();
+    int x = narrow() ? 10 : 14;
+    for (int i = 0; i < titles.size(); ++i)
+    {
+        int width = juce::GlyphArrangement::getStringWidthInt(font, titles[i]) + 4;
+        if (details[i].isNotEmpty()) width += juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), details[i]) + 8;
+        areas.emplace_back(x - 6, 0, width + 12, getHeight());
+        x += width + (i + 1 < titles.size() ? gap(i + 1) : 0);
+    }
+    return areas;
+}
+
+int TabStrip::tabAt(juce::Point<int> point) const
+{
+    const auto areas = tabAreas();
+    for (size_t i = 0; i < areas.size(); ++i)
+        if (areas[i].contains(point)) return (int)i;
+    return -1;
+}
+
+void TabStrip::paint(juce::Graphics& g)
+{
+    const auto areas = tabAreas();
+    for (int i = 0; i < titles.size(); ++i)
+    {
+        auto area = areas[(size_t)i].reduced(6, 0);
+        const bool shown = i == current;
+        g.setColour(shown ? LyricTheme::text : i == hover ? LyricTheme::text.withAlpha(0.85f) : LyricTheme::muted);
+        const auto font = titleFont();
+        g.setFont(font);
+        const int titleWidth = juce::GlyphArrangement::getStringWidthInt(font, titles[i]) + 4;
+        g.drawText(titles[i], area.removeFromLeft(titleWidth), juce::Justification::centredLeft, false);
+        if (details[i].isNotEmpty())
+        {
+            area.removeFromLeft(6);
+            g.setColour(detailColours[i]);
+            g.setFont(LyricTheme::Type::caption());
+            g.drawText(details[i], area, juce::Justification::centredLeft, false);
+        }
+        if (shown)
+        {
+            g.setColour(LyricTheme::accent);
+            const auto line = areas[(size_t)i].reduced(6, 0);
+            g.fillRoundedRectangle((float)line.getX(), (float)getHeight() - 3.0f, (float)line.getWidth(), 2.0f, 1.0f);
+        }
+        // Between the tabs, a hair (between windows' tabs, a taller one).
+        if (i + 1 < titles.size())
+        {
+            const bool group = i + 1 == groupStart;
+            const int x = (areas[(size_t)i].getRight() + areas[(size_t)i + 1].getX()) / 2;
+            g.setColour(group ? LyricTheme::borderStrong : LyricTheme::border);
+            g.fillRect(x, getHeight() / 2 - (group ? 10 : 7), group ? 2 : 1, group ? 20 : 14);
+        }
+    }
+}
+
+void TabStrip::mouseMove(const juce::MouseEvent& e)
+{
+    const int over = tabAt(e.getPosition());
+    if (over != hover)
+    {
+        hover = over;
+        repaint();
+    }
+}
+
+void TabStrip::mouseExit(const juce::MouseEvent&)
+{
+    hover = -1;
+    repaint();
+}
+
+void TabStrip::mouseUp(const juce::MouseEvent& e)
+{
+    if (const int tab = tabAt(e.getPosition()); tab >= 0 && !e.mouseWasDraggedSinceMouseDown())
+    {
+        if (tab == current) return;
+        current = tab;
+        repaint();
+        if (onChange) onChange(current);
+    }
+}
+
+juce::String TabStrip::getTooltip()
+{
+    const auto mouse = getMouseXYRelative();
+    const int tab = tabAt(mouse);
+    return tab >= 0 && tab < tips.size() ? tips[tab] : juce::String();
+}
+}

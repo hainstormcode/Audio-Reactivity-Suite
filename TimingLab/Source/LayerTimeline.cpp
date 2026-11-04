@@ -1,0 +1,1770 @@
+#include "LayerTimeline.h"
+#include "AppHost.h"
+#include "HoverHelp.h"
+#include "MediaService.h"
+#include "PluginProcessor.h"
+#include <cmath>
+
+using namespace TimingIds;
+
+namespace
+{
+int laneHeightFor(LayerKind kind) { return kind == LayerKind::video ? 60 : 44; }
+
+const char* dropName(int kind)
+{
+    switch (kind)
+    {
+        case 1: return "Zoom punch";
+        case 2: return "Glitch";
+        case 3: return "Glow burst";
+        default: return "Flash";
+    }
+}
+
+juce::Colour dropColour(int kind)
+{
+    switch (kind)
+    {
+        case 1: return LyricTheme::info;
+        case 2: return juce::Colour(0xffc39bff);
+        case 3: return LyricTheme::warning;
+        default: return LyricTheme::text;
+    }
+}
+
+// Ruler steps: the smallest that leaves room for a label.
+double rulerStep(double pixelsPerSecond)
+{
+    for (const double step : { 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0 })
+        if (step * pixelsPerSecond >= 64.0) return step;
+    return 1200.0;
+}
+
+constexpr double minimumPixelsPerSecond = 0.5, maximumPixelsPerSecond = 600.0;
+
+void drawEye(juce::Graphics& g, juce::Rectangle<float> box, bool open, juce::Colour colour)
+{
+    const auto c = box.getCentre();
+    const float w = box.getWidth() * 0.42f, h = box.getHeight() * 0.24f;
+    juce::Path eye;
+    eye.startNewSubPath(c.x - w, c.y);
+    eye.quadraticTo(c.x, c.y - h * 2.0f, c.x + w, c.y);
+    eye.quadraticTo(c.x, c.y + h * 2.0f, c.x - w, c.y);
+    eye.closeSubPath();
+    g.setColour(colour);
+    g.strokePath(eye, juce::PathStrokeType(1.3f));
+    if (open) g.fillEllipse(juce::Rectangle<float>(h * 1.6f, h * 1.6f).withCentre(c));
+    else g.drawLine(c.x - w, c.y + h * 1.8f, c.x + w, c.y - h * 1.8f, 1.4f);
+}
+}
+
+// --- Construction --------------------------------------------------------------------------------------------
+
+LayerTimeline::LayerTimeline(TimingContext& c) : context(c)
+{
+    setTitle("Timeline");
+    setWantsKeyboardFocus(true);
+    setMouseClickGrabsKeyboardFocus(true);
+
+    for (auto* button : { &addVideoButton, &addTextButton })
+    {
+        LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::quiet, "plus");
+        addAndMakeVisible(button);
+    }
+    addVideoButton.setTooltip("Add a video layer on top: video clips in an order of their own (a media script of its own)");
+    addTextButton.setTooltip("Add a text layer on top: lyric chunks of its own (a lyric script of its own)");
+    addVideoButton.onClick = [this] { addLayer(LayerKind::video); };
+    addTextButton.onClick = [this] { addLayer(LayerKind::text); };
+
+    LyricTheme::setStyle(zoomOutButton, LyricTheme::ButtonStyle::quiet, "minus", true);
+    LyricTheme::setStyle(fitButton, LyricTheme::ButtonStyle::quiet, "fit");
+    LyricTheme::setStyle(zoomInButton, LyricTheme::ButtonStyle::quiet, "plus", true);
+    zoomOutButton.setTitle("Zoom out");
+    zoomInButton.setTitle("Zoom in");
+    zoomOutButton.setTooltip("Zoom out (Command-minus, or pinch)");
+    zoomInButton.setTooltip("Zoom in (Command-plus, or pinch)");
+    fitButton.setTooltip("Show the whole timeline");
+    zoomOutButton.onClick = [this] { zoomBy(1.0 / 1.6); };
+    zoomInButton.onClick = [this] { zoomBy(1.6); };
+    fitButton.onClick = [this] { zoomToFit(); };
+    for (auto* button : { &zoomOutButton, &fitButton, &zoomInButton }) addAndMakeVisible(button);
+
+    horizontal.setAutoHide(false);
+    horizontal.addListener(this);
+    vertical.setAutoHide(true);
+    vertical.addListener(this);
+    for (auto* bar : { &horizontal, &vertical })
+    {
+        bar->setColour(juce::ScrollBar::thumbColourId, LyricTheme::subtle.withAlpha(0.7f));
+        addAndMakeVisible(bar);
+    }
+
+    context.project.addChangeListener(this);
+    context.addChangeListener(this);
+    context.media.addChangeListener(this);
+    refresh();
+}
+
+LayerTimeline::~LayerTimeline()
+{
+    endGesture();
+    context.media.removeChangeListener(this);
+    context.removeChangeListener(this);
+    context.project.removeChangeListener(this);
+}
+
+void LayerTimeline::changeListenerCallback(juce::ChangeBroadcaster* source)
+{
+    if (source == &context.project) refresh();
+    else repaint();
+}
+
+void LayerTimeline::refresh()
+{
+    snapshot = context.processor.getSnapshot();
+    layOutLanes();
+    updateScrollBars();
+    repaint();
+}
+
+void LayerTimeline::layOutLanes()
+{
+    lanes.clear();
+    int y = 0;
+    const auto layers = context.project.getLayers();
+    for (int i = layers.getNumChildren(); --i >= 0;)
+    {
+        const auto layer = layers.getChild(i);
+        Lane lane;
+        lane.layerId = layer[id].toString();
+        lane.name = layer[name].toString();
+        lane.kind = TimingProject::kindOf(layer);
+        lane.visible = (bool)layer.getProperty(visible, true);
+        lane.opacity = (float)layer.getProperty(opacity, 1.0f);
+        lane.top = y;
+        lane.height = laneHeightFor(lane.kind);
+        y += lane.height + 1;
+        lanes.push_back(lane);
+    }
+    lanesHeight = y;
+    scrollY = juce::jlimit(0, juce::jmax(0, lanesHeight - lanesArea().getHeight()), scrollY);
+}
+
+// --- Geometry ------------------------------------------------------------------------------------------------
+
+juce::Rectangle<int> LayerTimeline::bodyArea() const { return getLocalBounds().withTrimmedTop(headerHeight); }
+
+juce::Rectangle<int> LayerTimeline::rulerArea() const
+{
+    return bodyArea().removeFromTop(rulerHeight).withTrimmedLeft(nameWidth).withTrimmedRight(scrollbarSize);
+}
+
+juce::Rectangle<int> LayerTimeline::lanesArea() const
+{
+    auto body = bodyArea();
+    body.removeFromTop(rulerHeight);
+    body.removeFromBottom(scrollbarSize + songHeight);
+    return body.withTrimmedLeft(nameWidth).withTrimmedRight(scrollbarSize);
+}
+
+juce::Rectangle<int> LayerTimeline::namesArea() const
+{
+    auto body = bodyArea();
+    body.removeFromTop(rulerHeight);
+    body.removeFromBottom(scrollbarSize + songHeight);
+    return body.withWidth(nameWidth);
+}
+
+juce::Rectangle<int> LayerTimeline::songArea() const
+{
+    auto body = bodyArea();
+    body.removeFromBottom(scrollbarSize);
+    return body.removeFromBottom(songHeight).withTrimmedLeft(nameWidth).withTrimmedRight(scrollbarSize);
+}
+
+float LayerTimeline::timeToX(double seconds) const
+{
+    return (float)lanesArea().getX() + (float)((seconds - viewStart) * pixelsPerSecond);
+}
+
+double LayerTimeline::xToTime(float x) const
+{
+    return viewStart + (double)(x - (float)lanesArea().getX()) / pixelsPerSecond;
+}
+
+double LayerTimeline::totalLength() const
+{
+    double length = snapshot != nullptr ? snapshot->duration : 0.0;
+    if (auto* app = context.host()) length = juce::jmax(length, app->getAudioLength());
+    return juce::jmax(10.0, length) * 1.04 + 2.0;
+}
+
+int LayerTimeline::laneAt(int y) const
+{
+    const auto area = lanesArea();
+    if (y < area.getY() || y >= area.getBottom()) return -1;
+    const int inLanes = y - area.getY() + scrollY;
+    for (size_t i = 0; i < lanes.size(); ++i)
+        if (inLanes >= lanes[i].top && inLanes < lanes[i].top + lanes[i].height + 1) return (int)i;
+    return -1;
+}
+
+juce::Rectangle<int> LayerTimeline::laneBounds(const Lane& lane) const
+{
+    const auto area = lanesArea();
+    return { area.getX(), area.getY() + lane.top - scrollY, area.getWidth(), lane.height };
+}
+
+const LayerView* LayerTimeline::layerView(const juce::String& layerId) const
+{
+    if (snapshot == nullptr) return nullptr;
+    const int index = snapshot->layerIndex(layerId);
+    return index >= 0 ? &snapshot->layers[(size_t)index] : nullptr;
+}
+
+juce::Rectangle<float> LayerTimeline::clipBounds(const Lane& lane, const ClipView& clip) const
+{
+    const auto area = laneBounds(lane).toFloat();
+    const float x1 = timeToX(clip.start), x2 = timeToX(clip.end);
+    return { x1, area.getY() + 3.0f, juce::jmax(2.0f, x2 - x1), area.getHeight() - 6.0f };
+}
+
+const ClipView* LayerTimeline::clipAt(juce::Point<int> point, int* edge, const Lane** laneOut) const
+{
+    const int index = laneAt(point.y);
+    if (index < 0 || !lanesArea().contains(point)) return nullptr;
+    const auto& lane = lanes[(size_t)index];
+    const auto* view = layerView(lane.layerId);
+    if (view == nullptr) return nullptr;
+    // The top-most first: a later clip starts over an earlier one's held end.
+    for (int i = (int)view->clips.size(); --i >= 0;)
+    {
+        const auto& clip = view->clips[(size_t)i];
+        const auto bounds = clipBounds(lane, clip);
+        if (!bounds.expanded(3.0f, 0.0f).contains(point.toFloat())) continue;
+        if (edge != nullptr)
+        {
+            *edge = 0;
+            if (bounds.getWidth() >= 14.0f)
+            {
+                if ((float)point.x <= bounds.getX() + 5.0f) *edge = -1;
+                else if ((float)point.x >= bounds.getRight() - 5.0f) *edge = 1;
+            }
+        }
+        if (laneOut != nullptr) *laneOut = &lane;
+        return &clip;
+    }
+    return nullptr;
+}
+
+const TransitionView* LayerTimeline::transitionAt(juce::Point<int> point) const
+{
+    const int index = laneAt(point.y);
+    if (index < 0 || snapshot == nullptr) return nullptr;
+    const auto& lane = lanes[(size_t)index];
+    const auto area = laneBounds(lane).toFloat();
+    for (const auto& transition : snapshot->transitions)
+    {
+        if (transition.layer != lane.layerId) continue;
+        const float x1 = timeToX(transition.begin), x2 = timeToX(transition.finish);
+        const float middle = (x1 + x2) * 0.5f;
+        // The badge in its middle, or its band when it is wide enough to aim at.
+        const auto badge = juce::Rectangle<float>(22.0f, 22.0f).withCentre({ middle, area.getCentreY() });
+        if (badge.contains(point.toFloat())) return &transition;
+        if (x2 - x1 >= 18.0f && juce::Rectangle<float>(x1, area.getY(), x2 - x1, area.getHeight()).contains(point.toFloat())
+            && std::abs((float)point.y - area.getCentreY()) < area.getHeight() * 0.22f)
+            return &transition;
+    }
+    return nullptr;
+}
+
+int LayerTimeline::dropMarkerAt(juce::Point<int> point) const
+{
+    if (snapshot == nullptr || !rulerArea().contains(point)) return -1;
+    for (size_t i = 0; i < snapshot->drops.size(); ++i)
+        if (std::abs(timeToX(snapshot->drops[i].time) - (float)point.x) <= 6.0f) return (int)i;
+    return -1;
+}
+
+LayerTimeline::Meeting LayerTimeline::meetingNear(juce::Point<int> point) const
+{
+    Meeting best;
+    const int index = laneAt(point.y);
+    if (index < 0) return best;
+    const auto& lane = lanes[(size_t)index];
+    const auto* view = layerView(lane.layerId);
+    if (view == nullptr || view->clips.empty()) return best;
+    float bestDistance = 30.0f;
+    const auto consider = [&](const juce::String& from, const juce::String& to, double time)
+    {
+        const float distance = std::abs(timeToX(time) - (float)point.x);
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            best = { lane.layerId, from, to, time, true };
+        }
+    };
+    const auto& clips = view->clips;
+    for (size_t i = 0; i < clips.size(); ++i)
+    {
+        const auto& clip = clips[i];
+        const bool touchesBefore = i > 0 && std::abs(clips[i - 1].end - clip.start) < 1.0e-3;
+        const bool touchesAfter = i + 1 < clips.size() && std::abs(clip.end - clips[i + 1].start) < 1.0e-3;
+        if (touchesBefore) consider(clips[i - 1].id, clip.id, clip.start);
+        else consider({}, clip.id, clip.start);
+        if (!touchesAfter) consider(clip.id, {}, clip.end);
+    }
+    return best;
+}
+
+double LayerTimeline::snap(double time, const juce::StringArray& ignoring, bool allowed)
+{
+    snappedTo = -1.0;
+    if (!allowed || snapshot == nullptr) return time;
+    double best = time;
+    float bestDistance = 7.0f;
+    const auto consider = [&](double candidate)
+    {
+        const float distance = std::abs((float)((candidate - time) * pixelsPerSecond));
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            best = candidate;
+            snappedTo = candidate;
+        }
+    };
+    consider(0.0);
+    consider(playhead);
+    for (const auto& layer : snapshot->layers)
+        for (const auto& clip : layer.clips)
+            if (!ignoring.contains(clip.id))
+            {
+                consider(clip.start);
+                consider(clip.end);
+            }
+    for (const auto& drop : snapshot->drops) consider(drop.time);
+    return best;
+}
+
+juce::Point<int> LayerTimeline::pointFor(const juce::String& layerId, double seconds) const
+{
+    for (const auto& lane : lanes)
+        if (lane.layerId == layerId) return { juce::roundToInt(timeToX(seconds)), laneBounds(lane).getCentreY() };
+    return {};
+}
+
+// --- Scrolling and zoom ------------------------------------------------------------------------------------
+
+void LayerTimeline::setViewStart(double seconds)
+{
+    const double visible = (double)lanesArea().getWidth() / pixelsPerSecond;
+    const double clamped = juce::jlimit(0.0, juce::jmax(0.0, totalLength() - visible), seconds);
+    if (std::abs(clamped - viewStart) < 1.0e-9) return;
+    viewStart = clamped;
+    updateScrollBars();
+    repaint();
+}
+
+void LayerTimeline::zoomToFit()
+{
+    const int width = lanesArea().getWidth();
+    if (width <= 0) return;
+    pixelsPerSecond = juce::jlimit(minimumPixelsPerSecond, maximumPixelsPerSecond, (double)width / totalLength());
+    viewStart = 0.0;
+    fitted = true;
+    updateScrollBars();
+    repaint();
+}
+
+void LayerTimeline::zoomBy(double factor)
+{
+    const auto area = lanesArea();
+    // Around the playhead when it is in view, else the middle.
+    float anchor = timeToX(playhead);
+    if (anchor < (float)area.getX() || anchor > (float)area.getRight()) anchor = (float)area.getCentreX();
+    const double anchorTime = xToTime(anchor);
+    const double fitScale = (double)juce::jmax(1, area.getWidth()) / totalLength();
+    pixelsPerSecond = juce::jlimit(juce::jmax(minimumPixelsPerSecond, fitScale), maximumPixelsPerSecond, pixelsPerSecond * factor);
+    viewStart = anchorTime - (double)(anchor - (float)area.getX()) / pixelsPerSecond;
+    const double visible = (double)area.getWidth() / pixelsPerSecond;
+    viewStart = juce::jlimit(0.0, juce::jmax(0.0, totalLength() - visible), viewStart);
+    updateScrollBars();
+    repaint();
+}
+
+void LayerTimeline::updateScrollBars()
+{
+    const auto area = lanesArea();
+    const double visible = (double)juce::jmax(1, area.getWidth()) / pixelsPerSecond;
+    horizontal.setRangeLimits(0.0, juce::jmax(totalLength(), visible), juce::dontSendNotification);
+    horizontal.setCurrentRange(viewStart, visible, juce::dontSendNotification);
+    vertical.setRangeLimits(0.0, (double)juce::jmax(lanesHeight, area.getHeight()), juce::dontSendNotification);
+    vertical.setCurrentRange((double)scrollY, (double)area.getHeight(), juce::dontSendNotification);
+}
+
+void LayerTimeline::scrollBarMoved(juce::ScrollBar* bar, double newRangeStart)
+{
+    if (bar == &horizontal)
+    {
+        viewStart = juce::jmax(0.0, newRangeStart);
+        repaint();
+    }
+    else
+    {
+        scrollY = juce::jlimit(0, juce::jmax(0, lanesHeight - lanesArea().getHeight()), juce::roundToInt(newRangeStart));
+        repaint();
+    }
+}
+
+void LayerTimeline::scrollToKeepPlayheadVisible()
+{
+    const auto area = lanesArea();
+    const float x = timeToX(playhead);
+    const double visible = (double)area.getWidth() / pixelsPerSecond;
+    if (x > (float)area.getRight() - 24.0f || x < (float)area.getX()) setViewStart(playhead - visible * 0.08);
+}
+
+void LayerTimeline::setPlayhead(double seconds, bool isPlaying)
+{
+    const bool armedBreathing = timingArmed;
+    if (seconds == playhead && isPlaying == playing && !armedBreathing) return;
+    const float oldX = timeToX(playhead);
+    playhead = seconds;
+    playing = isPlaying;
+    if (playing && drag == Drag::none) scrollToKeepPlayheadVisible();
+    const float newX = timeToX(playhead);
+    const auto body = bodyArea();
+    for (const float x : { oldX, newX })
+        repaint(juce::Rectangle<int>((int)x - 6, body.getY(), 12, body.getHeight()));
+    if (armedBreathing)
+    {
+        auto bounds = getLocalBounds();
+        repaint(bounds.removeFromTop(5));
+        repaint(bounds.removeFromBottom(5));
+        repaint(bounds.removeFromLeft(5));
+        repaint(bounds.removeFromRight(5));
+    }
+}
+
+void LayerTimeline::setTimingArmed(bool armed)
+{
+    if (armed == timingArmed) return;
+    timingArmed = armed;
+    armedSince = juce::Time::getMillisecondCounterHiRes();
+    repaint();
+}
+
+// --- Layout -----------------------------------------------------------------------------------------------
+
+void LayerTimeline::resized()
+{
+    auto header = getLocalBounds().removeFromTop(headerHeight).reduced(8, 6);
+    header.removeFromLeft(96); // The title.
+    addVideoButton.setBounds(header.removeFromLeft(112));
+    header.removeFromLeft(4);
+    addTextButton.setBounds(header.removeFromLeft(104));
+    zoomInButton.setBounds(header.removeFromRight(30));
+    header.removeFromRight(2);
+    fitButton.setBounds(header.removeFromRight(58));
+    header.removeFromRight(2);
+    zoomOutButton.setBounds(header.removeFromRight(30));
+
+    auto body = bodyArea();
+    horizontal.setBounds(body.removeFromBottom(scrollbarSize).withTrimmedLeft(nameWidth).withTrimmedRight(scrollbarSize));
+    const auto lanes = lanesArea();
+    vertical.setBounds(lanes.getRight(), lanes.getY(), scrollbarSize, lanes.getHeight());
+    layOutLanes();
+    if (!fitted && lanes.getWidth() > 40) zoomToFit();
+    updateScrollBars();
+    if (renameEditor != nullptr) finishRename(true);
+}
+
+// --- Painting ---------------------------------------------------------------------------------------------
+
+void LayerTimeline::paint(juce::Graphics& g)
+{
+    g.fillAll(LyricTheme::panel);
+    const auto header = getLocalBounds().removeFromTop(headerHeight);
+    TimingUI::drawPanelTitle(g, header.withWidth(110), "Timeline");
+    g.setColour(LyricTheme::borderSoft);
+    g.fillRect(0, headerHeight - 1, getWidth(), 1);
+
+    paintRuler(g);
+    {
+        const auto lanesBlock = lanesArea().withLeft(0).withRight(getWidth());
+        juce::Graphics::ScopedSaveState save(g);
+        g.reduceClipRegion(lanesBlock);
+        g.setColour(LyricTheme::canvas);
+        g.fillRect(lanesArea());
+        for (const auto& lane : lanes) paintLane(g, lane);
+        paintNames(g);
+        if (lanes.empty())
+        {
+            g.setColour(LyricTheme::muted);
+            g.setFont(LyricTheme::Type::body());
+            g.drawText("No layers: add a video layer or a text layer above", lanesArea(), juce::Justification::centred, true);
+        }
+    }
+    paintSong(g);
+
+    // The playhead, through the ruler, the layers and the song.
+    const auto ruler = rulerArea();
+    const float x = timeToX(playhead);
+    if (x >= (float)ruler.getX() - 1.0f && x <= (float)ruler.getRight() + 1.0f)
+    {
+        const float bottom = (float)songArea().getBottom();
+        g.setColour(LyricTheme::record);
+        g.fillRect(x - 0.75f, (float)ruler.getY(), 1.5f, bottom - (float)ruler.getY());
+        juce::Path head;
+        head.addTriangle(x - 5.0f, (float)ruler.getY(), x + 5.0f, (float)ruler.getY(), x, (float)ruler.getY() + 7.0f);
+        g.fillPath(head);
+    }
+}
+
+void LayerTimeline::paintRuler(juce::Graphics& g)
+{
+    const auto area = rulerArea();
+    g.setColour(LyricTheme::panel);
+    g.fillRect(area);
+    // The names' corner.
+    auto corner = juce::Rectangle<int>(0, area.getY(), nameWidth, area.getHeight()).reduced(12, 0);
+    g.setColour(LyricTheme::subtle);
+    g.setFont(LyricTheme::Type::overline());
+    g.drawText("LAYERS", corner, juce::Justification::centredLeft, false);
+    g.setFont(LyricTheme::Type::caption());
+    g.drawText(TimingUI::clock(playhead), corner, juce::Justification::centredRight, false);
+
+    juce::Graphics::ScopedSaveState save(g);
+    g.reduceClipRegion(area);
+    const double step = rulerStep(pixelsPerSecond);
+    const double end = xToTime((float)area.getRight());
+    g.setFont(LyricTheme::Type::caption().withHeight(10.0f));
+    for (double t = std::floor(viewStart / step) * step; t <= end + step; t += step)
+    {
+        if (t < 0.0) continue;
+        const float x = timeToX(t);
+        g.setColour(LyricTheme::border);
+        g.fillRect(x, (float)area.getBottom() - 8.0f, 1.0f, 8.0f);
+        // Minor ticks between.
+        for (int k = 1; k < 4; ++k)
+        {
+            const float minor = timeToX(t + step * k / 4.0);
+            g.fillRect(minor, (float)area.getBottom() - 4.0f, 1.0f, 4.0f);
+        }
+        g.setColour(LyricTheme::subtle);
+        g.drawText(TimingUI::clock(t, step < 1.0), juce::Rectangle<float>(x + 3.0f, (float)area.getY() + 2.0f, 60.0f, 14.0f),
+                   juce::Justification::centredLeft, false);
+    }
+    // Drops.
+    if (snapshot != nullptr)
+        for (const auto& drop : snapshot->drops)
+        {
+            const float x = timeToX(drop.time);
+            juce::Path diamond;
+            const float y = (float)area.getBottom() - 9.0f;
+            diamond.addQuadrilateral(x, y - 5.0f, x + 5.0f, y, x, y + 5.0f, x - 5.0f, y);
+            g.setColour(dropColour(drop.kind));
+            g.fillPath(diamond);
+        }
+    g.setColour(LyricTheme::borderSoft);
+    g.fillRect(area.getX(), area.getBottom() - 1, area.getWidth(), 1);
+}
+
+void LayerTimeline::paintNames(juce::Graphics& g)
+{
+    const auto area = namesArea();
+    g.setColour(LyricTheme::panel);
+    g.fillRect(area);
+    const auto scriptLayers = juce::StringArray { context.getMediaLayer(), context.getLyricLayer() };
+    for (size_t i = 0; i < lanes.size(); ++i)
+    {
+        const auto& lane = lanes[i];
+        const juce::Rectangle<int> row(0, area.getY() + lane.top - scrollY, nameWidth, lane.height);
+        if (row.getBottom() < area.getY() || row.getY() > area.getBottom()) continue;
+        const bool dragged = drag == Drag::layer && dragLayer == lane.layerId && dragMoved;
+        g.setColour(dragged ? LyricTheme::elevated : LyricTheme::panel);
+        g.fillRect(row);
+        if (scriptLayers.contains(lane.layerId))
+        {
+            // The layer a script shows.
+            g.setColour(LyricTheme::accent);
+            g.fillRoundedRectangle(2.0f, (float)row.getY() + 8.0f, 3.0f, (float)row.getHeight() - 16.0f, 1.5f);
+        }
+        auto content = row.reduced(10, 0);
+        const auto kindColour = TimingUI::kindColour(lane.kind).withAlpha(lane.visible ? 1.0f : 0.4f);
+        TimingUI::drawKindMark(g, lane.kind, content.removeFromLeft(18).toFloat().withSizeKeepingCentre(16.0f, 16.0f), kindColour);
+        content.removeFromLeft(6);
+        const auto eye = content.removeFromRight(20).toFloat().withSizeKeepingCentre(18.0f, 18.0f);
+        drawEye(g, eye, lane.visible, lane.visible ? LyricTheme::muted : LyricTheme::subtle);
+        auto text = content.reduced(0, 6);
+        g.setColour(lane.visible ? LyricTheme::text : LyricTheme::subtle);
+        g.setFont(LyricTheme::ui(12.0f, true));
+        g.drawText(lane.name, text.removeFromTop(text.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
+        juce::String detail = lane.kind == LayerKind::video ? "Video" : lane.kind == LayerKind::text ? "Text" : "Subjects";
+        if (lane.opacity < 0.995f) detail << "  /  " << juce::roundToInt(lane.opacity * 100.0f) << "%";
+        if (!lane.visible) detail << "  /  hidden";
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
+        g.drawText(detail, text, juce::Justification::topLeft, true);
+        g.setColour(LyricTheme::borderSoft);
+        g.fillRect(0, row.getBottom(), nameWidth, 1);
+    }
+    g.setColour(LyricTheme::borderSoft);
+    g.fillRect(area.getRight() - 1, area.getY(), 1, area.getHeight());
+    // A layer being dragged: where it would go.
+    if (drag == Drag::layer && dragMoved && layerTarget >= 0)
+    {
+        const int y = area.getY() - scrollY + (layerTarget < (int)lanes.size() ? lanes[(size_t)layerTarget].top : lanesHeight);
+        g.setColour(LyricTheme::accent);
+        g.fillRect(0, y - 1, getWidth() - scrollbarSize, 3);
+    }
+}
+
+void LayerTimeline::paintLane(juce::Graphics& g, const Lane& lane)
+{
+    const auto area = laneBounds(lane);
+    const auto visibleArea = lanesArea();
+    if (area.getBottom() < visibleArea.getY() || area.getY() > visibleArea.getBottom()) return;
+    const bool scriptLayer = lane.layerId == context.getMediaLayer() || lane.layerId == context.getLyricLayer();
+    g.setColour(scriptLayer ? LyricTheme::accent.withAlpha(0.035f) : juce::Colours::transparentBlack);
+    g.fillRect(area);
+    // A dropped clip or transition: where it goes.
+    if (dropLayer == lane.layerId && dropTime >= 0.0)
+    {
+        g.setColour(LyricTheme::accent.withAlpha(0.10f));
+        g.fillRect(area);
+    }
+    const auto* view = layerView(lane.layerId);
+    if (view != nullptr)
+    {
+        // A hidden layer's clips, faded.
+        if (!lane.visible) g.beginTransparencyLayer(0.45f);
+        for (const auto& clip : view->clips)
+        {
+            const auto bounds = clipBounds(lane, clip);
+            if (bounds.getRight() < (float)visibleArea.getX() || bounds.getX() > (float)visibleArea.getRight()) continue;
+            paintClip(g, lane, *view, clip);
+        }
+        paintTransitions(g, lane);
+        if (!lane.visible) g.endTransparencyLayer();
+        if (view->clips.empty())
+        {
+            g.setColour(LyricTheme::subtle);
+            g.setFont(LyricTheme::Type::caption());
+            g.drawText(lane.kind == LayerKind::video ? "Time this layer's clips (media script), or drop clips here from the media pool"
+                       : lane.kind == LayerKind::text ? "Time this layer's lines (lyric script)"
+                                                      : "Subjects lifted in Masking show here",
+                       area.reduced(12, 0), juce::Justification::centredLeft, true);
+        }
+    }
+    g.setColour(LyricTheme::borderSoft);
+    g.fillRect(area.getX(), area.getBottom(), area.getWidth(), 1);
+}
+
+void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerView& layer, const ClipView& clip)
+{
+    auto bounds = clipBounds(lane, clip);
+    const bool isSelected = context.isSelected(clip.id);
+    const bool hovered = clip.id == hoverClip;
+    const auto kindColour = TimingUI::kindColour(lane.kind);
+    juce::Path shape;
+    shape.addRoundedRectangle(bounds, 4.0f);
+
+    if (lane.kind == LayerKind::text)
+    {
+        const auto colour = clip.section.isNotEmpty() ? LyricTheme::sectionColour(clip.section) : kindColour;
+        g.setColour(colour.withAlpha(isSelected ? 0.30f : 0.16f));
+        g.fillPath(shape);
+        g.setColour(colour.withAlpha(0.8f));
+        g.fillRect(bounds.withWidth(juce::jmin(3.0f, bounds.getWidth())));
+    }
+    else
+    {
+        g.setColour(LyricTheme::raised);
+        g.fillPath(shape);
+        // A strip of stills along it.
+        if (const auto* media = snapshot->mediaOf(clip))
+        {
+            const auto strip = bounds.reduced(2.0f).withTrimmedTop(15.0f);
+            const float tileHeight = strip.getHeight();
+            const float tileWidth = juce::jmax(12.0f, tileHeight * 16.0f / 9.0f);
+            if (tileHeight >= 10.0f)
+            {
+                juce::Graphics::ScopedSaveState save(g);
+                juce::Path clipShape;
+                clipShape.addRoundedRectangle(strip, 3.0f);
+                g.reduceClipRegion(clipShape);
+                const auto visibleArea = lanesArea().toFloat();
+                const float from = juce::jmax(strip.getX(), visibleArea.getX() - tileWidth);
+                const float to = juce::jmin(strip.getRight(), visibleArea.getRight());
+                float x = strip.getX() + std::floor((from - strip.getX()) / tileWidth) * tileWidth;
+                const int pictureHeight = juce::jlimit(24, 120, juce::roundToInt(tileHeight * 2.0f));
+                for (; x < to; x += tileWidth)
+                {
+                    const double at = juce::jlimit(clip.start, clip.end, xToTime(x + tileWidth * 0.5f));
+                    // To a tenth of a second: nearby tiles share their stills as the view scrolls.
+                    const double source = std::round(clip.sourceTimeAt(at, media->info.duration) * 10.0) / 10.0;
+                    const auto still = context.media.thumbnail(media->file, source, pictureHeight);
+                    if (still.isValid())
+                        g.drawImage(still, juce::Rectangle<float>(x, strip.getY(), tileWidth, tileHeight),
+                                    juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
+                }
+                if (lane.kind == LayerKind::subject)
+                {
+                    // A subject: its outline's cut-out feel (the parts outside dimmed).
+                    g.setColour(juce::Colours::black.withAlpha(0.35f));
+                    g.fillRect(strip);
+                }
+            }
+        }
+    }
+    // Its name on top.
+    auto label = bounds.reduced(6.0f, 1.0f).removeFromTop(14.0f);
+    if (lane.kind == LayerKind::text) label = bounds.reduced(7.0f, 3.0f);
+    juce::String title;
+    if (const auto tree = context.project.findClip(clip.id); tree.isValid()) title = context.clipName(tree);
+    if (lane.kind != LayerKind::text)
+    {
+        const float textWidth = juce::jmin(label.getWidth(), (float)juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), title) + 10.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillRoundedRectangle(label.withWidth(textWidth).translated(-3.0f, 1.0f), 3.0f);
+    }
+    g.setColour(LyricTheme::text);
+    g.setFont(lane.kind == LayerKind::text ? LyricTheme::ui(11.5f) : LyricTheme::Type::caption());
+    if (lane.kind == LayerKind::text) g.drawFittedText(title, label.toNearestInt(), juce::Justification::centredLeft, 2, 0.85f);
+    else g.drawText(title, label, juce::Justification::centredLeft, true);
+
+    // Subjects: their keys, as ticks along the bottom.
+    if (lane.kind == LayerKind::subject && !clip.mask.keys.empty())
+    {
+        g.setColour(LyricTheme::success);
+        for (const auto& key : clip.mask.keys)
+        {
+            const double at = clip.start + (key.time - clip.in) / juce::jmax(0.01, clip.speed);
+            if (at < clip.start - 1.0e-6 || at > clip.end + 1.0e-6) continue;
+            const float x = timeToX(at);
+            juce::Path tick;
+            tick.addQuadrilateral(x, bounds.getBottom() - 9.0f, x + 4.0f, bounds.getBottom() - 5.0f, x, bounds.getBottom() - 1.0f,
+                                  x - 4.0f, bounds.getBottom() - 5.0f);
+            g.fillPath(tick);
+        }
+    }
+
+    // A hand-set end: a bracket.
+    if (clip.endSet)
+    {
+        g.setColour(LyricTheme::muted);
+        g.fillRect(bounds.getRight() - 3.0f, bounds.getY() + 3.0f, 2.0f, bounds.getHeight() - 6.0f);
+    }
+    g.setColour(isSelected ? LyricTheme::accent : hovered ? LyricTheme::borderStrong : LyricTheme::border);
+    if (lane.kind == LayerKind::subject && !isSelected)
+    {
+        const float dashes[] { 4.0f, 3.0f };
+        juce::Path dashed;
+        juce::PathStrokeType(1.0f).createDashedStroke(dashed, shape, dashes, 2);
+        g.setColour(TimingUI::kindColour(LayerKind::subject).withAlpha(0.8f));
+        g.fillPath(dashed);
+    }
+    else
+        g.strokePath(shape, juce::PathStrokeType(isSelected ? 2.0f : 1.0f));
+    // The edge under the pointer: a handle.
+    if (hovered && hoverEdge != 0 && drag == Drag::none)
+    {
+        const float x = hoverEdge < 0 ? bounds.getX() + 1.0f : bounds.getRight() - 4.0f;
+        g.setColour(LyricTheme::text);
+        g.fillRoundedRectangle(x, bounds.getCentreY() - 9.0f, 3.0f, 18.0f, 1.5f);
+    }
+    juce::ignoreUnused(layer);
+}
+
+void LayerTimeline::paintTransitions(juce::Graphics& g, const Lane& lane)
+{
+    if (snapshot == nullptr) return;
+    const auto area = laneBounds(lane).toFloat();
+    for (const auto& transition : snapshot->transitions)
+    {
+        if (transition.layer != lane.layerId) continue;
+        const float x1 = timeToX(transition.begin), x2 = timeToX(transition.finish);
+        const bool isSelected = transition.id == context.getSelectedTransition();
+        const bool hovered = transition.id == hoverTransition;
+        const auto band = juce::Rectangle<float>(x1, area.getY() + 3.0f, juce::jmax(2.0f, x2 - x1), area.getHeight() - 6.0f);
+        g.setColour(LyricTheme::accent.withAlpha(isSelected ? 0.34f : hovered ? 0.26f : 0.18f));
+        g.fillRoundedRectangle(band, 4.0f);
+        g.setColour(LyricTheme::accent.withAlpha(isSelected ? 1.0f : 0.7f));
+        g.drawRoundedRectangle(band, 4.0f, isSelected ? 1.6f : 1.0f);
+        // The badge: a bow tie (two clips meeting).
+        const auto badge = juce::Rectangle<float>(20.0f, 20.0f).withCentre({ (x1 + x2) * 0.5f, area.getCentreY() });
+        g.setColour(isSelected ? LyricTheme::accent : LyricTheme::elevated);
+        g.fillRoundedRectangle(badge, 5.0f);
+        g.setColour(isSelected ? LyricTheme::onAccent : LyricTheme::accent);
+        juce::Path tie;
+        const auto c = badge.getCentre();
+        tie.addTriangle(c.x - 6.0f, c.y - 5.0f, c.x - 6.0f, c.y + 5.0f, c.x, c.y);
+        tie.addTriangle(c.x + 6.0f, c.y - 5.0f, c.x + 6.0f, c.y + 5.0f, c.x, c.y);
+        g.fillPath(tie);
+    }
+}
+
+void LayerTimeline::paintSong(juce::Graphics& g)
+{
+    const auto area = songArea();
+    const juce::Rectangle<int> name(0, area.getY(), nameWidth, area.getHeight());
+    g.setColour(LyricTheme::panel);
+    g.fillRect(name);
+    g.setColour(LyricTheme::canvas.darker(0.1f));
+    g.fillRect(area);
+    g.setColour(LyricTheme::borderSoft);
+    g.fillRect(0, area.getY(), getWidth() - scrollbarSize, 1);
+    g.fillRect(name.getRight() - 1, area.getY(), 1, area.getHeight());
+
+    auto* app = context.host();
+    const bool hasSong = app != nullptr && app->hasAudio();
+    auto label = name.reduced(10, 6);
+    LyricIcons::draw(g, "music", label.removeFromLeft(18).toFloat().withSizeKeepingCentre(15.0f, 15.0f),
+                     hasSong ? LyricTheme::audio : LyricTheme::subtle);
+    label.removeFromLeft(6);
+    g.setColour(hasSong ? LyricTheme::text : LyricTheme::muted);
+    g.setFont(LyricTheme::ui(12.0f, true));
+    g.drawText("Song", label.removeFromTop(label.getHeight() / 2 + 2), juce::Justification::bottomLeft, false);
+    g.setColour(LyricTheme::subtle);
+    g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
+    g.drawText(hasSong ? app->getAudioFile().getFileNameWithoutExtension() : juce::String("None yet"), label,
+               juce::Justification::topLeft, true);
+
+    if (!hasSong)
+    {
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::caption());
+        g.drawText("Add a song: click here, or drop an audio file anywhere on the window", area.reduced(12, 0),
+                   juce::Justification::centredLeft, true);
+        return;
+    }
+    auto& thumbnail = app->getThumbnail();
+    if (thumbnail.getTotalLength() <= 0.0) return;
+    juce::Graphics::ScopedSaveState save(g);
+    g.reduceClipRegion(area);
+    const double from = xToTime((float)area.getX()), to = xToTime((float)area.getRight());
+    // The song's part of the view (none past its end).
+    const double songEnd = juce::jmin(to, app->getAudioLength());
+    if (songEnd <= from) return;
+    const auto wave = juce::Rectangle<int>(area.getX(), area.getY() + 4, juce::roundToInt(timeToX(songEnd)) - area.getX(), area.getHeight() - 8);
+    g.setColour(LyricTheme::audio.withAlpha(0.7f));
+    thumbnail.drawChannels(g, wave, juce::jmax(0.0, from), songEnd, 1.0f);
+}
+
+void LayerTimeline::paintOverChildren(juce::Graphics& g)
+{
+    // A transition being dragged in: the meeting point it would go on.
+    if (transitionTarget.valid)
+        for (const auto& lane : lanes)
+            if (lane.layerId == transitionTarget.layerId)
+            {
+                const auto area = laneBounds(lane).toFloat();
+                const float x = timeToX(transitionTarget.time);
+                g.setColour(LyricTheme::accent.withAlpha(0.25f));
+                g.fillRoundedRectangle(juce::Rectangle<float>(28.0f, area.getHeight() - 4.0f).withCentre({ x, area.getCentreY() }), 6.0f);
+                g.setColour(LyricTheme::accent);
+                g.fillRect(x - 1.0f, area.getY() + 2.0f, 2.0f, area.getHeight() - 4.0f);
+            }
+    // A clip being dropped: where it starts.
+    if (dropTime >= 0.0 && dropLayer.isNotEmpty())
+        for (const auto& lane : lanes)
+            if (lane.layerId == dropLayer)
+            {
+                const auto area = laneBounds(lane).toFloat();
+                const float x = timeToX(dropTime);
+                g.setColour(LyricTheme::accent);
+                g.fillRect(x - 1.0f, area.getY(), 2.0f, area.getHeight());
+                g.setFont(LyricTheme::Type::caption());
+                g.drawText(TimingUI::clock(dropTime), juce::Rectangle<float>(x + 4.0f, area.getY() + 2.0f, 60.0f, 14.0f),
+                           juce::Justification::centredLeft, false);
+            }
+    // Snapped: the line it snapped to.
+    if (snappedTo >= 0.0 && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd) && dragMoved)
+    {
+        const auto area = lanesArea().toFloat();
+        const float x = timeToX(snappedTo);
+        g.setColour(LyricTheme::warning.withAlpha(0.8f));
+        g.fillRect(x - 0.5f, area.getY(), 1.0f, area.getHeight());
+    }
+    if (timingArmed)
+    {
+        const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - armedSince) * 0.001;
+        const float pulse = 0.5f + 0.5f * (float)std::sin(elapsed * juce::MathConstants<double>::twoPi / 2.4);
+        const auto outline = getLocalBounds().toFloat().reduced(1.5f);
+        for (int spread = 4; spread >= 1; --spread)
+        {
+            g.setColour(LyricTheme::record.withAlpha((0.014f + pulse * 0.014f) * (float)(5 - spread)));
+            g.drawRoundedRectangle(outline.reduced((float)spread), 4.0f, 1.5f);
+        }
+        g.setColour(LyricTheme::record.withAlpha(0.34f + pulse * 0.26f));
+        g.drawRoundedRectangle(outline, 4.0f, 1.3f);
+    }
+}
+
+// --- The mouse ------------------------------------------------------------------------------------------------
+
+void LayerTimeline::mouseMove(const juce::MouseEvent& e)
+{
+    const auto pos = e.getPosition();
+    juce::String clipUnder, transitionUnder;
+    int edge = 0;
+    juce::String tip;
+    auto cursor = juce::MouseCursor::NormalCursor;
+    if (const auto* transition = transitionAt(pos))
+    {
+        transitionUnder = transition->id;
+        tip = TimingNames::transitionTitle(transition->kind) + " (" + TimingUI::length(transition->finish - transition->begin)
+            + "): click to edit it in Transitions; right-click to change or remove it";
+        cursor = juce::MouseCursor::PointingHandCursor;
+    }
+    else if (const auto* clip = clipAt(pos, &edge))
+    {
+        clipUnder = clip->id;
+        if (edge != 0) cursor = juce::MouseCursor::LeftRightResizeCursor;
+        tip = edge < 0 ? "Drag to change when it starts"
+            : edge > 0 ? (clip->endSet ? "Drag to change when it ends (double-click: end where the next clip starts)"
+                                       : "Drag to set when it ends (it ends where the next clip starts until you do)")
+                       : "Click to select (Command: add, Shift: a range), drag to move it. Right-click for more.";
+    }
+    else if (rulerArea().contains(pos))
+        tip = dropMarkerAt(pos) >= 0 ? "A drop: drag to move it, right-click to change or remove it"
+                                     : "Click or drag to move the playhead. Right-click to add a drop (flash, zoom punch, glitch, glow burst) here";
+    else if (namesArea().contains(pos) && laneAt(pos.y) >= 0)
+        tip = "Click to show this layer's script. Drag to reorder layers (the top one is drawn over the others); "
+              "double-click to rename; the eye hides it; right-click for more";
+    else if (songArea().contains(pos))
+        tip = context.host() != nullptr && context.host()->hasAudio() ? "Click to move the playhead; right-click to replace or remove the song"
+                                                                      : "Click to choose the song";
+    setMouseCursor(cursor);
+    if (tip != getTooltip()) setTooltip(tip);
+    if (clipUnder != hoverClip || edge != hoverEdge || transitionUnder != hoverTransition)
+    {
+        hoverClip = clipUnder;
+        hoverEdge = edge;
+        hoverTransition = transitionUnder;
+        repaint(lanesArea());
+    }
+}
+
+void LayerTimeline::mouseExit(const juce::MouseEvent&)
+{
+    if (hoverClip.isNotEmpty() || hoverTransition.isNotEmpty())
+    {
+        hoverClip.clear();
+        hoverTransition.clear();
+        hoverEdge = 0;
+        repaint(lanesArea());
+    }
+}
+
+void LayerTimeline::mouseDown(const juce::MouseEvent& e)
+{
+    if (renameEditor != nullptr) finishRename(true);
+    const auto pos = e.getPosition();
+    dragMoved = false;
+    drag = Drag::none;
+    snappedTo = -1.0;
+    const double time = juce::jmax(0.0, xToTime((float)pos.x));
+
+    if (rulerArea().contains(pos))
+    {
+        const int marker = dropMarkerAt(pos);
+        if (e.mods.isPopupMenu())
+        {
+            showRulerMenu(time, marker);
+            return;
+        }
+        if (marker >= 0)
+        {
+            drag = Drag::drop;
+            dragDrop = marker;
+            return;
+        }
+        drag = Drag::scrub;
+        context.seek(time);
+        return;
+    }
+    if (namesArea().contains(pos))
+    {
+        const int index = laneAt(pos.y);
+        if (index < 0) return;
+        const auto& lane = lanes[(size_t)index];
+        if (e.mods.isPopupMenu())
+        {
+            showLayerMenu(lane.layerId);
+            return;
+        }
+        const auto row = juce::Rectangle<int>(0, namesArea().getY() + lane.top - scrollY, nameWidth, lane.height);
+        if (pos.x >= row.getRight() - 32)
+        {
+            // The eye.
+            context.project.beginTransaction(lane.visible ? "Hide a layer" : "Show a layer");
+            context.project.setLayerVisible(lane.layerId, !lane.visible);
+            return;
+        }
+        drag = Drag::layer;
+        dragLayer = lane.layerId;
+        layerTarget = -1;
+        if (lane.kind == LayerKind::text)
+        {
+            context.setLyricLayer(lane.layerId);
+            if (context.showScript) context.showScript(0);
+        }
+        else if (lane.kind == LayerKind::video)
+        {
+            context.setMediaLayer(lane.layerId);
+            if (context.showScript) context.showScript(1);
+        }
+        repaint();
+        return;
+    }
+    if (songArea().contains(pos))
+    {
+        auto* app = context.host();
+        const bool hasSong = app != nullptr && app->hasAudio();
+        if (e.mods.isPopupMenu())
+        {
+            juce::PopupMenu menu;
+            menu.addItem(1, hasSong ? "Replace the song..." : "Choose the song...");
+            menu.addItem(2, "Remove the song", hasSong);
+            juce::Component::SafePointer<LayerTimeline> safe(this);
+            menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe](int choice)
+            {
+                if (safe == nullptr) return;
+                if (choice == 1 && safe->onChooseSong) safe->onChooseSong();
+                if (choice == 2 && safe->onRemoveSong) safe->onRemoveSong();
+            });
+            return;
+        }
+        if (!hasSong)
+        {
+            if (onChooseSong) onChooseSong();
+            return;
+        }
+        drag = Drag::scrub;
+        context.seek(time);
+        return;
+    }
+    if (!lanesArea().contains(pos)) return;
+
+    if (const auto* transition = transitionAt(pos))
+    {
+        const auto transitionId = transition->id;
+        context.selectTransition(transitionId);
+        if (context.showClipTab) context.showClipTab(1);
+        if (e.mods.isPopupMenu()) showTransitionMenu(transitionId);
+        return;
+    }
+    int edge = 0;
+    const Lane* lane = nullptr;
+    if (const auto* clip = clipAt(pos, &edge, &lane))
+    {
+        const auto clipId = clip->id;
+        if (e.mods.isPopupMenu())
+        {
+            if (!context.isSelected(clipId)) context.selectClips({ clipId });
+            showClipMenu(clipId);
+            return;
+        }
+        juce::StringArray range;
+        if (const auto* view = layerView(lane->layerId))
+            for (const auto& other : view->clips) range.add(other.id);
+        if (!context.isSelected(clipId) || e.mods.isCommandDown() || e.mods.isShiftDown())
+            context.clickClip(clipId, e.mods, range);
+        if (!e.mods.isCommandDown() && !e.mods.isShiftDown() && context.isSelected(clipId))
+        {
+            drag = edge < 0 ? Drag::trimStart : edge > 0 ? Drag::trimEnd : Drag::move;
+            beginMove(*clip, *lane, time);
+        }
+        return;
+    }
+    if (e.mods.isPopupMenu())
+    {
+        if (const int index = laneAt(pos.y); index >= 0) showLayerMenu(lanes[(size_t)index].layerId);
+        return;
+    }
+    // Empty: nothing selected, the playhead here.
+    context.clearSelection();
+    drag = Drag::scrub;
+    context.seek(time);
+}
+
+void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mouseTime)
+{
+    dragClip = clip.id;
+    dragLayer = lane.layerId;
+    grabOffset = (drag == Drag::trimEnd ? mouseTime - clip.end : mouseTime - clip.start);
+    moving.clear();
+    const auto* view = layerView(lane.layerId);
+    if (view == nullptr) return;
+    // The selected clips of this layer move together (a trim is the one clip's).
+    for (const auto& other : view->clips)
+        if (other.id == clip.id || (drag == Drag::move && context.isSelected(other.id)))
+            moving.push_back({ other.id, other.start, other.end, other.endSet });
+}
+
+void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
+{
+    if (drag == Drag::none) return;
+    if (!dragMoved && e.getDistanceFromDragStart() < 3) return;
+    dragMoved = true;
+    const auto pos = e.getPosition();
+    const double time = xToTime((float)pos.x);
+    // Near the ends, the view scrolls along.
+    const auto area = lanesArea();
+    if (drag != Drag::layer)
+    {
+        const double visible = (double)area.getWidth() / pixelsPerSecond;
+        if (pos.x > area.getRight() - 12) setViewStart(viewStart + visible * 0.02);
+        else if (pos.x < area.getX() + 12 && viewStart > 0.0) setViewStart(viewStart - visible * 0.02);
+    }
+    switch (drag)
+    {
+        case Drag::scrub:
+            context.seek(juce::jmax(0.0, time));
+            break;
+        case Drag::move:
+        case Drag::trimStart:
+        case Drag::trimEnd:
+            if (!gestureOpen)
+            {
+                context.project.beginGesture(drag == Drag::move ? "Move clips" : "Trim a clip");
+                gestureOpen = true;
+            }
+            if (drag == Drag::move) dragMove(time, !e.mods.isAltDown());
+            else dragTrim(time, !e.mods.isAltDown());
+            break;
+        case Drag::layer:
+        {
+            // Between which lanes it would go.
+            const int inLanes = pos.y - area.getY() + scrollY;
+            int target = (int)lanes.size();
+            for (size_t i = 0; i < lanes.size(); ++i)
+                if (inLanes < lanes[i].top + lanes[i].height / 2) { target = (int)i; break; }
+            if (target != layerTarget)
+            {
+                layerTarget = target;
+                repaint();
+            }
+            break;
+        }
+        case Drag::drop:
+        {
+            if (!gestureOpen)
+            {
+                context.project.beginGesture("Move a drop");
+                gestureOpen = true;
+            }
+            auto drops = context.project.getDrops();
+            if (dragDrop < 0 || dragDrop >= (int)drops.size()) break;
+            const int kind = drops[(size_t)dragDrop].kind;
+            const double moved = snap(juce::jmax(0.0, time), {}, !e.mods.isAltDown());
+            drops[(size_t)dragDrop].time = moved;
+            context.project.setDrops(drops);
+            // (They are kept in time order: find it again.)
+            const auto sorted = context.project.getDrops();
+            for (size_t i = 0; i < sorted.size(); ++i)
+                if (sorted[i].kind == kind && std::abs(sorted[i].time - moved) < 1.0e-9) dragDrop = (int)i;
+            break;
+        }
+        case Drag::pan:
+        case Drag::none:
+        default:
+            break;
+    }
+}
+
+void LayerTimeline::dragMove(double mouseTime, bool snapping)
+{
+    const auto primary = std::find_if(moving.begin(), moving.end(), [this](const Moving& m) { return m.clipId == dragClip; });
+    if (primary == moving.end()) return;
+    juce::StringArray ids;
+    double earliest = primary->start;
+    for (const auto& m : moving)
+    {
+        ids.add(m.clipId);
+        earliest = juce::jmin(earliest, m.start);
+    }
+    double start = snap(mouseTime - grabOffset, ids, snapping);
+    double delta = start - primary->start;
+    delta = juce::jmax(delta, -earliest); // None before 0.
+    for (const auto& m : moving)
+        context.project.setClipTiming(m.clipId, m.start + delta, m.endSet ? m.end + delta : -1.0);
+    repaint();
+}
+
+void LayerTimeline::dragTrim(double mouseTime, bool snapping)
+{
+    const auto primary = std::find_if(moving.begin(), moving.end(), [this](const Moving& m) { return m.clipId == dragClip; });
+    if (primary == moving.end()) return;
+    const double edge = snap(mouseTime - grabOffset, { dragClip }, snapping);
+    if (drag == Drag::trimStart)
+    {
+        const double start = juce::jlimit(0.0, juce::jmax(0.0, primary->end - 0.05), edge);
+        context.project.setClipTiming(dragClip, start, primary->endSet ? primary->end : -1.0);
+    }
+    else
+    {
+        const double end = juce::jmax(primary->start + 0.05, edge);
+        context.project.setClipTiming(dragClip, primary->start, end);
+    }
+    repaint();
+}
+
+void LayerTimeline::endGesture()
+{
+    if (!gestureOpen) return;
+    gestureOpen = false;
+    context.project.endGesture();
+}
+
+void LayerTimeline::mouseUp(const juce::MouseEvent& e)
+{
+    const auto wasDrag = drag;
+    drag = Drag::none;
+    endGesture();
+    snappedTo = -1.0;
+    if (wasDrag == Drag::layer && dragMoved && layerTarget >= 0)
+    {
+        const int from = (int)std::distance(lanes.begin(), std::find_if(lanes.begin(), lanes.end(),
+                                                                        [this](const Lane& lane) { return lane.layerId == dragLayer; }));
+        if (from < (int)lanes.size())
+        {
+            const int display = layerTarget > from ? layerTarget - 1 : layerTarget;
+            const int count = (int)lanes.size();
+            if (display != from)
+            {
+                context.project.beginTransaction("Reorder layers");
+                context.project.moveLayer(dragLayer, count - 1 - display);
+            }
+        }
+    }
+    // A click (no drag) on one of several selected clips: that one alone.
+    if (wasDrag == Drag::move && !dragMoved && !e.mods.isAnyModifierKeyDown() && context.getSelectedClips().size() > 1)
+        context.selectClips({ dragClip });
+    layerTarget = -1;
+    dragMoved = false;
+    repaint();
+}
+
+void LayerTimeline::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    const auto pos = e.getPosition();
+    if (namesArea().contains(pos))
+    {
+        if (const int index = laneAt(pos.y); index >= 0) startRename(lanes[(size_t)index].layerId);
+        return;
+    }
+    int edge = 0;
+    if (const auto* clip = clipAt(pos, &edge))
+    {
+        if (edge > 0 && clip->endSet)
+        {
+            context.project.beginTransaction("End where the next clip starts");
+            context.project.setClipTiming(clip->id, clip->start, -1.0);
+            return;
+        }
+        context.seek(clip->start);
+        if (context.showClipTab) context.showClipTab(0);
+    }
+}
+
+void LayerTimeline::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (e.mods.isCommandDown())
+    {
+        zoomBy(std::pow(2.0, (double)wheel.deltaY * 2.0));
+        return;
+    }
+    const auto area = lanesArea();
+    const bool sideways = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) || e.mods.isShiftDown();
+    if (!sideways && lanesHeight > area.getHeight() && area.contains(e.getPosition()))
+    {
+        scrollY = juce::jlimit(0, lanesHeight - area.getHeight(), scrollY - juce::roundToInt(wheel.deltaY * 80.0f));
+        updateScrollBars();
+        repaint();
+        return;
+    }
+    const float delta = sideways ? (std::abs(wheel.deltaX) > 0.0f ? wheel.deltaX : wheel.deltaY) : wheel.deltaY;
+    setViewStart(viewStart - (double)delta * 200.0 / pixelsPerSecond);
+}
+
+void LayerTimeline::mouseMagnify(const juce::MouseEvent&, float scaleFactor)
+{
+    zoomBy(scaleFactor);
+}
+
+bool LayerTimeline::keyPressed(const juce::KeyPress& key)
+{
+    const auto command = juce::ModifierKeys::commandModifier;
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    {
+        if (const auto transition = context.getSelectedTransition(); transition.isNotEmpty())
+        {
+            context.project.beginTransaction("Remove a transition");
+            context.project.removeTransition(transition);
+            context.pruneSelection();
+            return true;
+        }
+        if (context.getSelectedClips().isEmpty()) return false;
+        if (timingArmed) clearSelectedTiming();
+        else removeSelected();
+        return true;
+    }
+    if (key == juce::KeyPress('=', command, 0) || key == juce::KeyPress('+', command, 0))
+    {
+        zoomBy(1.6);
+        return true;
+    }
+    if (key == juce::KeyPress('-', command, 0))
+    {
+        zoomBy(1.0 / 1.6);
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey)
+    {
+        context.clearSelection();
+        return true;
+    }
+    return false;
+}
+
+// --- Dragged in ------------------------------------------------------------------------------------------------
+
+bool LayerTimeline::isInterestedInDragSource(const SourceDetails& details)
+{
+    return TimingUI::dragged(details.description, "media").isNotEmpty()
+        || TimingUI::dragged(details.description, "transition").isNotEmpty()
+        || context.project.findClip(TimingUI::dragged(details.description, "clip")).isValid();
+}
+
+void LayerTimeline::itemDragEnter(const SourceDetails& details) { itemDragMove(details); }
+
+void LayerTimeline::itemDragMove(const SourceDetails& details)
+{
+    const auto pos = details.localPosition;
+    transitionTarget = {};
+    dropLayer.clear();
+    dropTime = -1.0;
+    if (TimingUI::dragged(details.description, "transition").isNotEmpty())
+        transitionTarget = meetingNear(pos);
+    else if (const int index = laneAt(pos.y); index >= 0)
+    {
+        const auto& lane = lanes[(size_t)index];
+        const auto clipId = TimingUI::dragged(details.description, "clip");
+        const auto clip = context.project.findClip(clipId);
+        const bool fits = TimingUI::dragged(details.description, "media").isNotEmpty() ? lane.kind == LayerKind::video
+                                                                                         : clip.isValid() && clip.getParent()[id].toString() == lane.layerId;
+        if (fits)
+        {
+            dropLayer = lane.layerId;
+            dropTime = snap(juce::jmax(0.0, xToTime((float)pos.x)), { clipId }, true);
+            snappedTo = -1.0;
+        }
+    }
+    repaint();
+}
+
+void LayerTimeline::itemDragExit(const SourceDetails&)
+{
+    transitionTarget = {};
+    dropLayer.clear();
+    dropTime = -1.0;
+    repaint();
+}
+
+void LayerTimeline::itemDropped(const SourceDetails& details)
+{
+    itemDragMove(details);
+    const auto target = transitionTarget;
+    const auto layerId = dropLayer;
+    const double time = dropTime;
+    itemDragExit(details);
+
+    if (const auto kindName = TimingUI::dragged(details.description, "transition"); kindName.isNotEmpty())
+    {
+        if (!target.valid)
+        {
+            context.notice("Drop a transition on the cut between two clips that touch, or on a clip's first or last moment");
+            return;
+        }
+        const auto kind = TimingNames::transitionKind(kindName);
+        context.project.beginTransaction("Add a " + TimingNames::transitionTitle(kind) + " transition");
+        const auto transitionId = context.project.addTransition(target.layerId, target.from, target.to, kind, 0.6);
+        context.selectTransition(transitionId);
+        if (context.showClipTab) context.showClipTab(1);
+        const auto name = [this](const juce::String& clipId)
+        {
+            return clipId.isEmpty() ? juce::String("nothing") : "\"" + context.clipName(context.project.findClip(clipId)) + "\"";
+        };
+        context.notice(TimingNames::transitionTitle(kind) + " from " + name(target.from) + " to " + name(target.to));
+        return;
+    }
+    if (layerId.isEmpty() || time < 0.0) return;
+    if (const auto mediaId = TimingUI::dragged(details.description, "media"); mediaId.isNotEmpty())
+    {
+        // In the script after the last clip that starts before it, so the
+        // script's order stays the timeline's.
+        const auto layer = context.project.findLayer(layerId);
+        int lastBefore = -1, firstAfter = -1;
+        for (int i = 0; i < layer.getNumChildren(); ++i)
+        {
+            const double start = layer.getChild(i)[TimingIds::start];
+            if (!std::isfinite(start) || start < 0.0) continue;
+            if (start <= time) lastBefore = i;
+            else if (firstAfter < 0) firstAfter = i;
+        }
+        const int index = lastBefore >= 0 ? lastBefore + 1 : firstAfter >= 0 ? firstAfter : -1;
+        context.project.beginTransaction("Add a clip at " + TimingUI::clock(time));
+        const auto clipId = context.project.addVideoClip(layerId, mediaId, 0.0, -1.0, index);
+        if (clipId.isEmpty()) return;
+        context.project.setClipTiming(clipId, time);
+        context.selectClips({ clipId });
+        return;
+    }
+    if (const auto clipId = TimingUI::dragged(details.description, "clip"); clipId.isNotEmpty())
+    {
+        const auto clip = context.project.findClip(clipId);
+        if (!clip.isValid()) return;
+        context.project.beginTransaction("Time a clip at " + TimingUI::clock(time));
+        const bool endSet = (bool)clip[TimingIds::endSet];
+        const double length = (double)clip[TimingIds::end] - (double)clip[TimingIds::start];
+        context.project.setClipTiming(clipId, time, endSet && length > 0.0 ? time + length : -1.0);
+        context.selectClips({ clipId });
+    }
+}
+
+bool LayerTimeline::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& path : files)
+        if (VideoReader::isVideoFile(juce::File(path))) return true;
+    return false;
+}
+
+void LayerTimeline::fileDragMove(const juce::StringArray&, int x, int y)
+{
+    dropLayer.clear();
+    dropTime = -1.0;
+    if (const int index = laneAt(y); index >= 0 && lanes[(size_t)index].kind == LayerKind::video)
+    {
+        dropLayer = lanes[(size_t)index].layerId;
+        dropTime = snap(juce::jmax(0.0, xToTime((float)x)), {}, true);
+        snappedTo = -1.0;
+    }
+    repaint();
+}
+
+void LayerTimeline::fileDragExit(const juce::StringArray&)
+{
+    dropLayer.clear();
+    dropTime = -1.0;
+    repaint();
+}
+
+void LayerTimeline::filesDropped(const juce::StringArray& files, int x, int y)
+{
+    fileDragMove(files, x, y);
+    const auto layerId = dropLayer;
+    const double time = dropTime;
+    fileDragExit(files);
+    juce::Array<juce::File> videos;
+    for (const auto& path : files)
+        if (VideoReader::isVideoFile(juce::File(path))) videos.add(juce::File(path));
+    if (context.importVideos) context.importVideos(videos, layerId, -1, layerId.isNotEmpty() ? time : -1.0);
+}
+
+// --- Menus and edits ---------------------------------------------------------------------------------------
+
+void LayerTimeline::removeSelected()
+{
+    const auto selected = context.getSelectedClips();
+    if (selected.isEmpty()) return;
+    context.project.beginTransaction(selected.size() == 1 ? "Remove a clip" : "Remove clips");
+    for (const auto& clipId : selected) context.project.removeClip(clipId);
+    context.pruneSelection();
+    context.notice(selected.size() == 1 ? juce::String("Removed the clip (Undo brings it back)")
+                                        : "Removed " + juce::String(selected.size()) + " clips (Undo brings them back)");
+}
+
+void LayerTimeline::clearSelectedTiming()
+{
+    const auto selected = context.getSelectedClips();
+    if (selected.isEmpty()) return;
+    context.project.beginTransaction("Clear timing");
+    for (const auto& clipId : selected) context.project.setClipTiming(clipId, -1.0);
+    context.notice(selected.size() == 1 ? juce::String("Cleared its timing: it is the next to time")
+                                        : "Cleared the timing of " + juce::String(selected.size()) + " clips");
+}
+
+void LayerTimeline::showClipMenu(const juce::String& clipId)
+{
+    const auto clip = context.project.findClip(clipId);
+    if (!clip.isValid()) return;
+    const auto kind = TimingProject::kindOf(clip.getParent());
+    const int count = context.getSelectedClips().size();
+    juce::PopupMenu menu;
+    menu.addSectionHeader(context.clipName(clip));
+    menu.addItem(1, count > 1 ? "Edit their effects" : "Edit its effects");
+    menu.addItem(2, "Go to its start");
+    menu.addItem(3, count > 1 ? "Clear their timing" : "Clear its timing", kind != LayerKind::subject);
+    menu.addItem(4, "End where the next clip starts", (bool)clip[endSet] && kind != LayerKind::subject);
+    if (kind == LayerKind::video)
+    {
+        menu.addSeparator();
+        menu.addItem(5, "Subdivide...");
+        menu.addItem(6, "Mask its subject...", count == 1);
+    }
+    if (kind == LayerKind::subject) menu.addItem(6, "Edit its outline (Masking)");
+    menu.addSeparator();
+    menu.addItem(7, count > 1 ? "Remove " + juce::String(count) + " clips" : juce::String("Remove"));
+    juce::Component::SafePointer<LayerTimeline> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, clipId, kind](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        auto& c = safe->context;
+        const auto tree = c.project.findClip(clipId);
+        switch (choice)
+        {
+            case 1: if (c.showClipTab) c.showClipTab(0); break;
+            case 2: c.seek((double)tree[TimingIds::start]); break;
+            case 3: safe->clearSelectedTiming(); break;
+            case 4:
+                c.project.beginTransaction("End where the next clip starts");
+                c.project.setClipTiming(clipId, (double)tree[TimingIds::start], -1.0);
+                break;
+            case 5:
+                c.setMediaLayer(tree.getParent()[id].toString());
+                if (c.showScript) c.showScript(1);
+                if (c.openSubdivide) c.openSubdivide();
+                break;
+            case 6:
+                if (kind == LayerKind::subject) { if (c.showProjectTab) c.showProjectTab(1); }
+                else if (c.maskClip) c.maskClip(clipId);
+                break;
+            case 7: safe->removeSelected(); break;
+            default: break;
+        }
+    });
+}
+
+void LayerTimeline::showTransitionMenu(const juce::String& transitionId)
+{
+    const auto transition = context.project.findTransition(transitionId);
+    if (!transition.isValid()) return;
+    const auto current = TimingNames::transitionKind(transition[kind].toString());
+    juce::PopupMenu menu;
+    menu.addSectionHeader(TimingNames::transitionTitle(current));
+    juce::PopupMenu change;
+    int item = 10;
+    for (const auto other : TimingNames::allTransitions) change.addItem(item++, TimingNames::transitionTitle(other), true, other == current);
+    menu.addSubMenu("Change to", change);
+    menu.addItem(1, "Edit it in Transitions");
+    menu.addSeparator();
+    menu.addItem(2, "Remove");
+    juce::Component::SafePointer<LayerTimeline> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, transitionId](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        auto& c = safe->context;
+        if (choice >= 10)
+        {
+            const auto chosen = TimingNames::allTransitions[(size_t)juce::jlimit(0, 5, choice - 10)];
+            c.project.beginTransaction("Change a transition");
+            c.project.setTransitionProperty(transitionId, kind, TimingNames::transitionKind(chosen));
+        }
+        else if (choice == 1)
+        {
+            c.selectTransition(transitionId);
+            if (c.showClipTab) c.showClipTab(1);
+        }
+        else if (choice == 2)
+        {
+            c.project.beginTransaction("Remove a transition");
+            c.project.removeTransition(transitionId);
+            c.pruneSelection();
+        }
+    });
+}
+
+void LayerTimeline::showLayerMenu(const juce::String& layerId)
+{
+    const auto layer = context.project.findLayer(layerId);
+    if (!layer.isValid()) return;
+    const bool shown = (bool)layer.getProperty(visible, true);
+    const float alpha = (float)layer.getProperty(opacity, 1.0f);
+    const int index = context.project.getLayers().indexOf(layer);
+    const int count = context.project.getLayers().getNumChildren();
+    juce::PopupMenu menu;
+    menu.addSectionHeader(layer[name].toString());
+    menu.addItem(1, "Rename...");
+    menu.addItem(2, shown ? "Hide" : "Show");
+    juce::PopupMenu opacities;
+    for (const int percent : { 100, 75, 50, 25 })
+        opacities.addItem(100 + percent, juce::String(percent) + "%", true, juce::roundToInt(alpha * 100.0f) == percent);
+    menu.addSubMenu("Opacity", opacities);
+    menu.addItem(3, "Move up", index < count - 1);
+    menu.addItem(4, "Move down", index > 0);
+    menu.addSeparator();
+    menu.addItem(5, "Clear this layer's timing", layer.getNumChildren() > 0 && TimingProject::kindOf(layer) != LayerKind::subject);
+    menu.addSeparator();
+    menu.addItem(6, "Add a video layer above");
+    menu.addItem(7, "Add a text layer above");
+    menu.addSeparator();
+    menu.addItem(8, "Delete this layer");
+    juce::Component::SafePointer<LayerTimeline> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, layerId, shown, index](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        auto& c = safe->context;
+        auto& project = c.project;
+        if (choice >= 100)
+        {
+            project.beginTransaction("Layer opacity");
+            project.setLayerOpacity(layerId, (float)(choice - 100) / 100.0f);
+            return;
+        }
+        switch (choice)
+        {
+            case 1: safe->startRename(layerId); break;
+            case 2: project.beginTransaction(shown ? "Hide a layer" : "Show a layer"); project.setLayerVisible(layerId, !shown); break;
+            case 3: project.beginTransaction("Move a layer up"); project.moveLayer(layerId, index + 1); break;
+            case 4: project.beginTransaction("Move a layer down"); project.moveLayer(layerId, index - 1); break;
+            case 5:
+            {
+                project.beginTransaction("Clear a layer's timing");
+                juce::StringArray clips;
+                for (const auto& clip : project.findLayer(layerId)) clips.add(clip[id].toString());
+                for (const auto& clipId : clips) project.setClipTiming(clipId, -1.0);
+                c.notice("Cleared the timing of " + juce::String(clips.size()) + (clips.size() == 1 ? " clip" : " clips"));
+                break;
+            }
+            case 6: safe->addLayer(LayerKind::video, index + 1); break;
+            case 7: safe->addLayer(LayerKind::text, index + 1); break;
+            case 8:
+            {
+                const auto doomed = project.findLayer(layerId);
+                const int clips = doomed.getNumChildren();
+                const auto title = doomed[name].toString();
+                const auto remove = [safe, layerId, title]
+                {
+                    if (safe == nullptr) return;
+                    safe->context.project.beginTransaction("Delete a layer");
+                    safe->context.project.removeLayer(layerId);
+                    safe->context.pruneSelection();
+                    safe->context.notice("Deleted the layer " + title + " (Undo brings it back)");
+                };
+                if (clips == 0) remove();
+                else
+                    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Delete " + title + "?",
+                        "Its " + juce::String(clips) + (clips == 1 ? " clip goes" : " clips go") + " with it (Undo brings them back).",
+                        "Delete", "Cancel", nullptr,
+                        juce::ModalCallbackFunction::create([remove](int result) { if (result != 0) remove(); }));
+                break;
+            }
+            default: break;
+        }
+    });
+}
+
+void LayerTimeline::showRulerMenu(double time, int marker)
+{
+    juce::PopupMenu menu;
+    juce::PopupMenu add;
+    for (int kind = 0; kind < 4; ++kind) add.addItem(10 + kind, dropName(kind));
+    menu.addSubMenu("Add a drop at " + TimingUI::clock(time), add);
+    const auto drops = context.project.getDrops();
+    if (marker >= 0 && marker < (int)drops.size())
+    {
+        juce::PopupMenu change;
+        for (int kind = 0; kind < 4; ++kind) change.addItem(20 + kind, dropName(kind), true, drops[(size_t)marker].kind == kind);
+        menu.addSubMenu("Change this drop to", change);
+        menu.addItem(2, "Remove this drop");
+    }
+    menu.addSeparator();
+    menu.addItem(3, "Move the playhead here");
+    juce::Component::SafePointer<LayerTimeline> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, time, marker](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        auto& project = safe->context.project;
+        auto drops = project.getDrops();
+        if (choice >= 10 && choice < 14)
+        {
+            project.beginTransaction("Add a drop");
+            drops.push_back({ time, choice - 10 });
+            project.setDrops(drops);
+            safe->context.notice(juce::String(dropName(choice - 10)) + " at " + TimingUI::clock(time)
+                                 + " (Project Design > Movement sets how strong drops are)");
+        }
+        else if (choice >= 20 && marker >= 0 && marker < (int)drops.size())
+        {
+            project.beginTransaction("Change a drop");
+            drops[(size_t)marker].kind = choice - 20;
+            project.setDrops(drops);
+        }
+        else if (choice == 2 && marker >= 0 && marker < (int)drops.size())
+        {
+            project.beginTransaction("Remove a drop");
+            drops.erase(drops.begin() + marker);
+            project.setDrops(drops);
+        }
+        else if (choice == 3) safe->context.seek(time);
+    });
+}
+
+void LayerTimeline::addLayer(LayerKind kind, int index)
+{
+    context.project.beginTransaction(kind == LayerKind::text ? "Add a text layer" : "Add a video layer");
+    const auto layerId = context.project.addLayer(kind, kind == LayerKind::text ? "Text 1" : "Video 1", index);
+    if (kind == LayerKind::text)
+    {
+        context.setLyricLayer(layerId);
+        if (context.showScript) context.showScript(0);
+        context.notice("A new text layer: write its lines in the lyric script");
+    }
+    else
+    {
+        context.setMediaLayer(layerId);
+        if (context.showScript) context.showScript(1);
+        context.notice("A new video layer: put clips in its media script");
+    }
+}
+
+void LayerTimeline::startRename(const juce::String& layerId)
+{
+    finishRename(true);
+    const auto it = std::find_if(lanes.begin(), lanes.end(), [&layerId](const Lane& lane) { return lane.layerId == layerId; });
+    if (it == lanes.end()) return;
+    renamingLayer = layerId;
+    renameEditor = std::make_unique<juce::TextEditor>();
+    renameEditor->setText(it->name, false);
+    renameEditor->selectAll();
+    renameEditor->setFont(LyricTheme::ui(12.0f, true));
+    renameEditor->setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+    renameEditor->setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
+    renameEditor->onReturnKey = [this] { finishRename(true); };
+    renameEditor->onEscapeKey = [this] { finishRename(false); };
+    renameEditor->onFocusLost = [this] { finishRename(true); };
+    addAndMakeVisible(*renameEditor);
+    const auto row = juce::Rectangle<int>(30, namesArea().getY() + it->top - scrollY + 6, nameWidth - 62, 24);
+    renameEditor->setBounds(row);
+    renameEditor->grabKeyboardFocus();
+}
+
+void LayerTimeline::finishRename(bool keep)
+{
+    if (renameEditor == nullptr) return;
+    auto editor = std::move(renameEditor);
+    const auto text = editor->getText().trim();
+    removeChildComponent(editor.get());
+    if (keep && text.isNotEmpty())
+    {
+        context.project.beginTransaction("Rename a layer");
+        context.project.setLayerName(renamingLayer, text);
+    }
+    renamingLayer.clear();
+    // (Deleted after the callback that finished it has returned.)
+    juce::MessageManager::callAsync([gone = std::shared_ptr<juce::TextEditor>(editor.release())] { juce::ignoreUnused(gone); });
+}

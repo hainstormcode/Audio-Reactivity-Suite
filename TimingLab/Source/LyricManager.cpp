@@ -187,6 +187,7 @@ void LyricManager::syncToState()
         evTree.setProperty("index", ev.index, nullptr);
         if (ev.section.isNotEmpty()) evTree.setProperty("section", ev.section, nullptr);
         if (ev.marks.isNotEmpty()) evTree.setProperty("marks", ev.marks, nullptr);
+        if (ev.id.isNotEmpty()) evTree.setProperty("id", ev.id, nullptr);
         next.addChild(evTree, -1, nullptr);
     }
     for (const auto& drop : drops)
@@ -257,10 +258,13 @@ bool LyricManager::splitWords()
         changed = true;
         // A line's timestamp cannot describe its individual words. Leave
         // newly split words untimed; Undo restores the original exact timing.
+        // The first word keeps the line's chunk (Timing Lab), so its look;
+        // the others get chunks of their own with that look.
         for (const auto& token : tokens)
         {
             LyricEvent word { token, -1.0, 0.0, (int)words.size() };
             word.section = event.section;
+            if (&token == &tokens.getReference(0)) word.id = event.id;
             words.push_back(word);
         }
     }
@@ -309,6 +313,7 @@ void LyricManager::syncFromState()
         ev.index = (int)events.size();
         ev.section = child.getProperty("section").toString();
         ev.marks = child.getProperty("marks").toString();
+        ev.id = child.getProperty("id").toString();
         events.push_back(ev);
     }
     stateVersion.fetch_add(1);

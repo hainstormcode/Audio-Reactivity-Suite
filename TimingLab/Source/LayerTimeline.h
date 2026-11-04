@@ -1,0 +1,167 @@
+#pragma once
+
+#include "TimingWindow.h"
+
+// The timeline: every layer of the project, top layer first (the top one
+// is drawn over the others), each a lane of its timed clips, with the song
+// under them and the time ruler over them. Clips are selected (Clip Effects
+// edits them), moved and trimmed here; a clip dropped from the media pool
+// onto a video layer goes in at that moment, a transition dragged from the
+// Transitions tab goes onto the cut between two clips that touch, or onto a
+// clip's first or last moment (in from nothing, out to nothing). The ruler
+// moves the playhead and holds the drops (one-shot hits: flash, zoom punch,
+// glitch, glow burst). Layers are added, renamed, hidden, reordered (drag a
+// layer's name) and removed from their names.
+class LayerTimeline final : public juce::Component,
+                            public juce::DragAndDropTarget,
+                            public juce::FileDragAndDropTarget,
+                            public juce::SettableTooltipClient,
+                            private juce::ChangeListener,
+                            private juce::ScrollBar::Listener
+{
+public:
+    explicit LayerTimeline(TimingContext& context);
+    ~LayerTimeline() override;
+
+    // While timing, the timeline's border breathes in the record colour.
+    void setTimingArmed(bool armed);
+    // The playhead (from the window's timer): followed while playing.
+    void setPlayhead(double seconds, bool isPlaying);
+    void zoomToFit();
+    void zoomBy(double factor);
+    // Where a moment of a layer is drawn (the checks drop things there).
+    juce::Point<int> pointFor(const juce::String& layerId, double seconds) const;
+
+    // The song lane: choose a song (clicked without one), remove it.
+    std::function<void()> onChooseSong, onRemoveSong;
+
+    void paint(juce::Graphics& g) override;
+    void paintOverChildren(juce::Graphics& g) override;
+    void resized() override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseMagnify(const juce::MouseEvent& e, float scaleFactor) override;
+    bool keyPressed(const juce::KeyPress& key) override;
+
+    bool isInterestedInDragSource(const SourceDetails& details) override;
+    void itemDragEnter(const SourceDetails& details) override;
+    void itemDragMove(const SourceDetails& details) override;
+    void itemDragExit(const SourceDetails& details) override;
+    void itemDropped(const SourceDetails& details) override;
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragMove(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
+
+    static constexpr int headerHeight = 38, rulerHeight = 26, nameWidth = 168, songHeight = 44, scrollbarSize = 9;
+
+private:
+    struct Lane
+    {
+        juce::String layerId, name;
+        LayerKind kind = LayerKind::video;
+        bool visible = true;
+        float opacity = 1.0f;
+        int top = 0, height = 0; // In the lanes' own space (before scrolling).
+    };
+    // A place a transition can go: the cut between two clips that touch, or a clip's first or last moment.
+    struct Meeting
+    {
+        juce::String layerId, from, to;
+        double time = 0.0;
+        bool valid = false;
+    };
+    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan };
+
+    TimingContext& context;
+    juce::TextButton addVideoButton { "Video layer" }, addTextButton { "Text layer" };
+    juce::TextButton zoomOutButton, fitButton { "Fit" }, zoomInButton;
+    juce::ScrollBar horizontal { false }, vertical { true };
+    std::unique_ptr<juce::TextEditor> renameEditor;
+    juce::String renamingLayer;
+
+    std::shared_ptr<const TimingSnapshot> snapshot;
+    std::vector<Lane> lanes;
+    int lanesHeight = 0, scrollY = 0;
+    double viewStart = 0.0, pixelsPerSecond = 30.0;
+    double playhead = 0.0;
+    bool playing = false, timingArmed = false, fitted = false;
+    double armedSince = 0.0;
+
+    // A drag in progress.
+    Drag drag = Drag::none;
+    juce::String dragClip, dragLayer;
+    double grabOffset = 0.0;
+    struct Moving { juce::String clipId; double start, end; bool endSet; };
+    std::vector<Moving> moving;
+    int dragDrop = -1, layerTarget = -1;
+    bool gestureOpen = false, dragMoved = false;
+    double snappedTo = -1.0;
+    juce::Point<int> panFrom;
+    double panStart = 0.0;
+    // Under the pointer.
+    juce::String hoverClip, hoverTransition;
+    int hoverEdge = 0; // -1 the clip's start, 1 its end.
+    // Something dragged in from elsewhere: where it would go.
+    Meeting transitionTarget;
+    juce::String dropLayer;
+    double dropTime = -1.0;
+
+    // Geometry.
+    juce::Rectangle<int> bodyArea() const;
+    juce::Rectangle<int> rulerArea() const;
+    juce::Rectangle<int> lanesArea() const;  // The clips' part of the layer lanes (visible).
+    juce::Rectangle<int> namesArea() const;  // The layers' names.
+    juce::Rectangle<int> songArea() const;   // The song's lane (clips' part).
+    float timeToX(double seconds) const;
+    double xToTime(float x) const;
+    double totalLength() const;
+    int laneAt(int y) const;
+    juce::Rectangle<int> laneBounds(const Lane& lane) const; // Visible, in component space (clips' part).
+    const LayerView* layerView(const juce::String& layerId) const;
+    juce::Rectangle<float> clipBounds(const Lane& lane, const ClipView& clip) const;
+    // The clip under a point (with the edge it is near: -1 start, 1 end).
+    const ClipView* clipAt(juce::Point<int> point, int* edge = nullptr, const Lane** laneOut = nullptr) const;
+    const TransitionView* transitionAt(juce::Point<int> point) const;
+    int dropMarkerAt(juce::Point<int> point) const;
+    Meeting meetingNear(juce::Point<int> point) const;
+    double snap(double time, const juce::StringArray& ignoring, bool allowed);
+
+    void refresh();
+    void layOutLanes();
+    void updateScrollBars();
+    void scrollToKeepPlayheadVisible();
+    void setViewStart(double seconds);
+
+    void paintRuler(juce::Graphics& g);
+    void paintLane(juce::Graphics& g, const Lane& lane);
+    void paintClip(juce::Graphics& g, const Lane& lane, const LayerView& layer, const ClipView& clip);
+    void paintTransitions(juce::Graphics& g, const Lane& lane);
+    void paintNames(juce::Graphics& g);
+    void paintSong(juce::Graphics& g);
+
+    void beginMove(const ClipView& clip, const Lane& lane, double mouseTime);
+    void dragMove(double mouseTime, bool snapping);
+    void dragTrim(double mouseTime, bool snapping);
+    void endGesture();
+
+    void showClipMenu(const juce::String& clipId);
+    void showTransitionMenu(const juce::String& transitionId);
+    void showLayerMenu(const juce::String& layerId);
+    void showRulerMenu(double time, int marker);
+    void startRename(const juce::String& layerId);
+    void finishRename(bool keep);
+    void removeSelected();
+    void clearSelectedTiming();
+    void addLayer(LayerKind kind, int index = -1);
+
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LayerTimeline)
+};

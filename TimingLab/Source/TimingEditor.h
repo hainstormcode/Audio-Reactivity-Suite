@@ -1,0 +1,192 @@
+#pragma once
+
+#include "PluginProcessor.h"
+#include "ClipWindow.h"
+#include "ColourPicker.h"
+#include "ExportPanel.h"
+#include "HoverHelp.h"
+#include "LayerTimeline.h"
+#include "LooksLibrary.h"
+#include "LyricLookAndFeel.h"
+#include "MediaPool.h"
+#include "MediaService.h"
+#include "MonitorVolume.h"
+#include "PresetManager.h"
+#include "ProjectWindow.h"
+#include "ScriptPanel.h"
+#include "TimingPreview.h"
+#include "TimingWindow.h"
+
+// The sound the song makes now, low to high (the status bar).
+class TimingMeters final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    TimingMeters() { setTooltip("The song's lows, mids and highs, as the looks' audio response hears them"); }
+    void setLevels(float bass, float mid, float treble, bool running);
+    void paint(juce::Graphics& g) override;
+
+private:
+    float levels[3] {};
+    float painted[3] { -1.0f, -1.0f, -1.0f };
+    bool transportRunning = false;
+};
+
+// Timing Lab's window (TIMING_LAB.md, "The window"):
+//
+//   app bar:   mark, Project, Import, Looks         Preview quality, Auto, Export video
+//   left:      the media pool over the scripts (Lyric script | Media script)
+//   middle:    the preview, the transport under it
+//   right:     Clip Effects | Transitions    Project Design | Masking
+//   bottom:    the timeline: every layer, the song, the ruler
+//   status:    help and notices, the song's levels, the preview's load, About
+//
+// A clip selected anywhere (a script, the timeline) is the one Clip Effects
+// edits. Timing is the scripts': Start timing, play, Down Arrow for each
+// line or clip in turn. Files dropped anywhere come in: videos into the
+// media pool (onto the media script or a video layer: there, in order), a
+// song, a project, looks.
+class TimingEditor final : public juce::AudioProcessorEditor,
+                           public juce::DragAndDropContainer,
+                           public juce::FileDragAndDropTarget,
+                           private juce::Timer,
+                           private juce::ChangeListener
+{
+public:
+    explicit TimingEditor(LyricVSTAudioProcessor& processor);
+    ~TimingEditor() override;
+
+    void paint(juce::Graphics& g) override;
+    void paintOverChildren(juce::Graphics& g) override;
+    void resized() override;
+    bool keyPressed(const juce::KeyPress& key) override;
+    // Every click in the window (a mouse listener on all of it): a clicked
+    // button does not keep the keyboard focus (no focus ring, Return does not
+    // press it again), and a click on a surface that takes no keys hands them
+    // back to the window's shortcuts (Space, the arrows, timing taps).
+    void mouseDown(const juce::MouseEvent& e) override;
+    // Tab moves between what takes keys, never onto a button.
+    std::unique_ptr<juce::ComponentTraverser> createKeyboardFocusTraverser() override;
+
+    // The app's menus.
+    void openExportPanel();
+    void importMedia();
+    // Left and Right step the playhead whole frames of the export's frame rate.
+    bool stepFrames(int frames);
+
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
+
+    // For the checks.
+    TimingContext& getContext() { return context; }
+    ScriptPanel& getScripts() { return scripts; }
+    LayerTimeline& getTimeline() { return timeline; }
+    ClipWindow& getClipWindow() { return clipWindow; }
+    ProjectWindow& getProjectWindow() { return projectWindow; }
+    MediaPool& getMediaPool() { return pool; }
+    TimingPreview& getPreview() { return preview; }
+    bool isTimingArmed() const { return timingArmed; }
+    void setTimingArmed(bool armed);
+    // A timing tap now (Down Arrow), on the script on show.
+    void recordTimingTap(double time);
+    // The right column's tab: 0 Clip Effects, 1 Transitions, 2 Project Design, 3 Masking.
+    void showInspector(int tab);
+    int getInspector() const { return inspectorTabs.getCurrent(); }
+    // Imports video files (TimingContext::importVideos).
+    void importVideos(const juce::Array<juce::File>& files, const juce::String& layerId, int index, double start);
+
+private:
+    LyricVSTAudioProcessor& processor;
+    LyricLookAndFeel lookAndFeel;
+    HoverHelp hoverHelp;
+    MediaService media;
+    TimingContext context;
+    PresetManager presets;
+
+    // The app bar.
+    juce::TextButton projectButton { "Project" }, importButton { "Import" }, looksButton { "Looks" };
+    juce::Slider qualitySlider;
+    juce::Label qualityLabel;
+    juce::TextButton autoQualityButton { "Auto" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> qualityAttachment;
+    juce::TextButton exportButton { "Export video" };
+
+    // The panels.
+    MediaPool pool;
+    ScriptPanel scripts;
+    TimingPreview preview;
+    LayerTimeline timeline;
+    TimingUI::TabStrip inspectorTabs { { "Clip Effects", "Transitions", "Project Design", "Masking" },
+                                       { "The selected clips' own look: placement, playback and effects",
+                                         "Transitions between clips: drag one onto the timeline",
+                                         "What the whole video shares: frame, background, scene and movement",
+                                         "Cut a video clip's subject out onto a layer of its own (rotoscoping)" } };
+    ClipWindow clipWindow;
+    ProjectWindow projectWindow;
+
+    // Under the preview: the transport.
+    juce::TextButton playButton { "Play" }, focusButton { "Focus" };
+    juce::Label timeLabel, tempoLabel;
+    LyricTextEditor tempoEditor;
+    std::unique_ptr<MonitorVolume> monitorVolume;
+    bool focusMode = false;
+
+    // Timing: each script's Start timing, and the line under its tools.
+    juce::TextButton lyricTimingButton { "Start timing" }, mediaTimingButton { "Start timing" };
+    juce::Label lyricHint, mediaHint;
+    bool timingArmed = false, timingPlaybackObserved = false, wasDownDown = false;
+    double armedAt = 0.0;
+
+    // The status bar.
+    TimingMeters meters;
+    juce::Label loadLabel;
+    juce::TextButton aboutButton { "About" };
+    double lastBusyMs = 0.0, lastLoadSampleMs = 0.0;
+    float load = 0.0f;
+
+    // The export page, and what lies over the window.
+    ExportPanel exportPanel;
+    bool showExport = false;
+    std::unique_ptr<LooksLibrary> looksOverlay;
+    std::unique_ptr<ColourPickerOverlay> colourPicker;
+    std::unique_ptr<juce::FileChooser> chooser;
+    bool fileDragOver = false;
+
+    // What the preview showed last.
+    double playhead = 0.0;
+    bool playing = false;
+    double lastInteractionMs = 0.0;
+    int lastVersion = -1;
+    juce::String lastSolo;
+
+    struct Regions
+    {
+        juce::Rectangle<int> appBar, status, left, pool, scripts, stage, preview, stageBar, right, inspectorHeader, inspector, timeline;
+    };
+    Regions regions() const;
+
+    void layOutAppBar(juce::Rectangle<int> bar);
+    void layOutStageBar(juce::Rectangle<int> bar);
+    void timerCallback() override;
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
+    void feedPreview();
+    void updateTransport();
+    void updateTiming();
+    void updateExportChecklist();
+    void updateLoad();
+    FrameFormat frameFormat() const;
+
+    void chooseVideos(const juce::String& layerId, int index);
+    void chooseSong();
+    void chooseLut();
+    void showProjectMenu();
+    void openLooks(bool save);
+    void openColourPicker(const ColourSpec& spec);
+    void startMasking(const juce::String& clipId);
+    void setFocusMode(bool focus);
+    void applyTempo();
+    void clearAllTiming();
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TimingEditor)
+};

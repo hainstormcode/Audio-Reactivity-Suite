@@ -1,26 +1,41 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "LyricManager.h"
-#include "AudioAnalyzer.h"
-#include "VideoExporter.h"
-#include "PresetBlend.h"
-#include "AudioVisual.h"
 #include "AppHost.h"
+#include "AudioAnalyzer.h"
+#include "AudioVisual.h"
+#include "LyricManager.h"
 #include "RenderKit.h"
-#include <array>
+#include "TimingProject.h"
+#include "VideoExporter.h"
+#include <atomic>
 #include <map>
 
+// Timing Lab's processor (TIMING_LAB.md): the project, the song's analysis
+// (for the looks' audio response and visualizers) and the export. It is built
+// as a plug-in of type Standalone only: the app's engine (AppEngine) plays
+// the song through it as a DAW would, and renders exports the same way.
+//
+// Its parameters are not for a host. They are the controls Clip Effects and
+// Project Design show: the look being edited. The clip controls hold the
+// look of the clips being edited (the first of them; an edit goes to all of
+// them), the project controls hold Project Design; each edit is made in the
+// project (one undo step a gesture), and the project's changes (undo, a look
+// applied) come back into them.
+//
+// The lyric script on show is a LyricManager kept in step with one lyric
+// layer of the project (the script editor is Lyric Video Maker's), each line
+// knowing its chunk by id.
 class LyricVSTAudioProcessor : public juce::AudioProcessor,
-                              private juce::AudioProcessorValueTreeState::Listener,
-                              private juce::Timer
+                               private juce::AudioProcessorValueTreeState::Listener,
+                               private juce::AudioProcessorListener,
+                               private juce::ChangeListener,
+                               private juce::Timer
 {
 public:
     LyricVSTAudioProcessor();
     ~LyricVSTAudioProcessor() override;
-    // The app's processor: a plug-in of type Standalone (wrapperType). JUCE 8
-    // gives a new processor the type set by setTypeOfNextNewPlugin, not
-    // PluginHostType's global, so this sets it around the construction.
+    // The app's processor: a plug-in of type Standalone (wrapperType).
     static std::unique_ptr<LyricVSTAudioProcessor> createForApp();
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
@@ -29,204 +44,117 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-
     const juce::String getName() const override { return JucePlugin_Name; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
-
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
 
+    // The project, as the project file keeps it (a Lyric Video Maker project
+    // is converted: its script a lyric layer, its look each line's).
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    LyricManager& getLyricManager() { return lyricManager; }
-    AudioAnalyzer& getAnalyzer() { return analyzer; }
-    // Live audio for visualizations in the preview.
-    std::shared_ptr<const AudioVisualFrame> getAudioVisualFrame() const { return visualFeed.snapshot(); }
+    TimingProject& getProject() { return project; }
+    const TimingProject& getProject() const { return project; }
+
+    // --- The lyric script on show -------------------------------------------------------
+    LyricManager& getLyricManager() { return lyrics; }
+    // Shows a lyric layer's script (and times it); an unknown id shows the first.
+    void showLyricLayer(const juce::String& layerId);
+    juce::String getLyricLayer() const { return lyricLayer; }
+
+    // --- What Clip Effects edits ----------------------------------------------------------
+    // The clips the clip controls edit (the first shows its values); none:
+    // the controls show the default look and edit nothing.
+    void setEditingClips(const juce::StringArray& clipIds);
+    const juce::StringArray& getEditingClips() const { return editingClips; }
     juce::AudioProcessorValueTreeState& getAPVTS() { return parameters; }
     const juce::AudioProcessorValueTreeState& getAPVTS() const { return parameters; }
-    double getAudioSampleRate() const { return getSampleRate(); }
+    // A look applied to the clips being edited (their clip settings only).
+    void applyLookToEditingClips(const LookParams& look, const juce::String& name);
 
-    // Export lives in the processor so it remains armed when the editor is
-    // closed. Audio/video are streamed from the DAW's offline process calls.
-    bool armDawExport(const VideoExporter::ExportSettings& settings,
-                      const LookParams& crtParams);
+    // --- The song, as the plug-in hears it ------------------------------------------------
+    AudioAnalyzer& getAnalyzer() { return analyzer; }
+    std::shared_ptr<const AudioVisualFrame> getAudioVisualFrame() const { return visualFeed.snapshot(); }
+    double getAudioSampleRate() const { return getSampleRate(); }
+    // The transport time the preview shows (from the play head, or the editor while stopped).
+    void setPreviewTime(double seconds) { transportSeconds.store(seconds); }
+    double getTransportSeconds() const { return transportSeconds.load(); }
+
+    // --- Project Design's typeface and LUT, loaded from their files ------------------------
+    void setCustomFontPath(const juce::String& path);
+    std::shared_ptr<const CustomFontState> getCustomFont() const;
+    // An error message, or empty on success; an empty path clears it.
+    juce::String setLutPath(const juce::String& path);
+    std::shared_ptr<const ColourLut> getLut() const;
+
+    // --- Rendering --------------------------------------------------------------------------
+    // What the preview and the export render (message thread: made from the
+    // project when it changed).
+    std::shared_ptr<const TimingSnapshot> getSnapshot();
+
+    // --- Export ------------------------------------------------------------------------------
+    // Arms the export of the project as it is now (`look` is not used: the
+    // project's clips carry their looks).
+    bool armDawExport(const VideoExporter::ExportSettings& settings, const LookParams& look = {});
     bool isExporting() const { return exporter.isActive(); }
     void requestExportCancel() { exporter.requestCancel(); }
     VideoExporter::ExportProgress getExportProgress() const { return exporter.getProgress(); }
     VideoExporter& getExporter() { return exporter; }
 
-    // Running as the Lyric Video Maker / Audio Playground app: the app's audio track,
-    // transport and export (nullptr inside a DAW).
+    // Running as the app: its song, transport and export (always, in Timing Lab).
     void setAppHost(AppHost* host) { appHost = host; }
     AppHost* getAppHost() const { return appHost; }
 
-    LookParams getCurrentLook() const;
-    // The Blend position in use: the Blend parameter, or the script's Blend
-    // lane at the transport time when the lane is followed.
-    float getEffectiveBlend() const;
-    float getEffectiveBlendAt(double time) const;
-    // The transport time the preview shows (from the host, or the editor
-    // while stopped), for the Blend lane.
-    void setPreviewTime(double seconds) { transportSeconds.store(seconds); }
-    double getTransportSeconds() const { return transportSeconds.load(); }
-    // Drop markers and Blend lane, copied from the script for the audio thread.
-    struct Arrangement
-    {
-        std::vector<DropMarker> drops;
-        std::vector<BlendKey> blendLane;
-        bool followBlendLane = false;
-    };
-    std::shared_ptr<const Arrangement> getArrangement() const
-    {
-        const juce::SpinLock::ScopedLockType lock(snapshotLock);
-        return arrangement;
-    }
-    // The look being edited, read from the look layer (see below).
-    LookParams getRawLook() const;
-    // The host-visible parameter values (only differ from the layer after a
-    // snapshot was entered, until the user or host changes a parameter).
-    LookParams readHostLook() const;
-
-    // Look layer: an internal copy of every visual parameter. It is what
-    // renders and what Design shows. Host parameter changes (slider drags,
-    // automation, presets) are copied into it; entering snapshots (clicks,
-    // Blend moving between snapshots, removal) reloads it silently, so Blend
-    // never writes parameter values, gestures or undo steps to the DAW.
-    void loadLayer(const LookParams& look);
-    float getLayerValue(const juce::String& parameterID) const; // NaN if not a look parameter.
-    // An edit from the editor, straight into the entered snapshot. Editor
-    // controls also set the host parameter, but when the host already holds
-    // that value (left there by another snapshot) no change reaches
-    // parameterChanged, so the edit would otherwise be lost.
-    void setLayerValue(const juce::String& parameterID, float value);
-    int getLayerVersion() const { return layerVersion.load(); }
-    // The bank and custom font are immutable snapshots, swapped under a
-    // per-instance spin lock (std::atomic_load on shared_ptr hides a global
-    // mutex pool shared by every plugin instance).
-    std::shared_ptr<const PresetBlendBank> getBlendBank() const
-    {
-        const juce::SpinLock::ScopedLockType lock(snapshotLock);
-        return blendBank;
-    }
-    // The project's colour LUT (.cube), or nullptr. Loading returns an error
-    // message, or an empty string on success; an empty path clears it.
-    std::shared_ptr<const ColourLut> getLut() const
-    {
-        const juce::SpinLock::ScopedLockType lock(snapshotLock);
-        return lut;
-    }
-    juce::String setLutPath(const juce::String& path);
-    std::shared_ptr<const CustomFontState> getCustomFont() const
-    {
-        const juce::SpinLock::ScopedLockType lock(snapshotLock);
-        return customFont;
-    }
-    // Undoable edits (adding/removing snapshots, presets) create a content
-    // revision; transitions and entering snapshots do not.
-    void setBlendBank(PresetBlendBank bank, bool undoable = true);
-    // Home is the snapshot nearest Blend. When Blend moves, the nearest
-    // snapshot is entered (keeping the edits of the one being left).
-    int getHomeSnapshot() const;
-    void followBlendHome();
-    LookParams getPreviewLook() const;
-    // Store the live parameters in the entered slot, then load another slot's
-    // look into the parameters so Design edits that slot.
-    void enterBlendSlot(int index);
-    // Undoable. Removing the entered snapshot enters the new home snapshot.
-    void removeSnapshot(int index);
-    void removeSnapshots(std::vector<int> indices); // One undo step; the last snapshot stays.
-    // Replaces every snapshot (undoable), loads the entered one into the look
-    // layer and moves Blend. Used by project imports and the Newcomer Demo.
-    void applySnapshotBank(PresetBlendBank bank, float blend);
-    const LookParams& getDefaultLook() const { return defaultLook; }
-
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
-    // Non-numeric content is represented to the host by an append-only edit
-    // revision. Its snapshots travel with the project, including redo branches.
-    static constexpr int maximumContentRevision = 1000000;
-    void applyPendingContentEdit();
-    void setCustomFontPath(const juce::String& path);
+    // The control a parameter is (nullptr for the typeface and preview quality).
+    static const LookControl* controlFor(const juce::String& parameterId);
 
 private:
     // First, so it goes last: after the exporter's thread has stopped, the
     // last instance stops the render workers (see RowThreadPool::User).
     RenderKit::RowThreadPool::User renderWorkers;
-    LyricManager lyricManager;
+    TimingProject project;
+    LyricManager lyrics;
+    juce::String lyricLayer;
     AudioAnalyzer analyzer;
     AudioVisualFeed visualFeed;
-    std::atomic<bool> visualsShown { true }; // Any snapshot shows a visualizer (message thread writes).
+    std::atomic<bool> visualsShown { false };
     VideoExporter exporter;
     AppHost* appHost = nullptr;
     juce::AudioProcessorValueTreeState parameters;
-    std::shared_ptr<const PresetBlendBank> blendBank;
+    juce::StringArray editingClips;
+    bool loadingParameters = false;
+    bool syncingLyrics = false;
+    int lastProjectVersion = -1;
+    std::atomic<double> transportSeconds { 0.0 };
+
+    mutable juce::SpinLock assetLock;
     std::shared_ptr<const CustomFontState> customFont;
     std::shared_ptr<const ColourLut> lut;
-    juce::String loadedLutPath;
-    void refreshLut();
-    std::shared_ptr<const Arrangement> arrangement = std::make_shared<Arrangement>();
-    int arrangementVersion = -1;
-    void refreshArrangement();
-    std::atomic<double> transportSeconds { 0.0 };
-    juce::String loadedCustomFontPath;
-    mutable juce::SpinLock snapshotLock;
-    // Loads the custom font whenever the project's font path changes.
-    void refreshCustomFont();
-    // Parameter value pointers resolved once, instead of a string lookup per
-    // field on every getRawLook call.
-    std::vector<std::pair<const struct LookControl*, std::atomic<float>*>> rawControls;
-    std::atomic<float>* rawFontChoice = nullptr;
-    std::atomic<float>* rawBlend = nullptr;
-    // Look layer storage: one value per look control, and the font.
-    struct LayerValue
-    {
-        const struct LookControl* control;
-        std::unique_ptr<std::atomic<float>> value;
-    };
-    std::vector<LayerValue> layerControls;
-    std::atomic<float> layerFontChoice { 0.0f };
-    std::map<juce::String, std::atomic<float>*> layerById; // Built once; read-only after.
-    std::atomic<int> layerVersion { 0 };
-    LookParams defaultLook;
-    float blendAtEnter = 0.0f;
-    void restoreBlendBank(const juce::ValueTree& state);
-    juce::CriticalSection contentLock;
-    // Undo snapshots hold references to immutable trees: the lyric state and
-    // the published snapshot bank are replaced on edit, never mutated in place,
-    // so unchanged parts are shared between revisions rather than copied.
-    struct ContentSnapshot
-    {
-        juce::ValueTree lyrics, blend;
-        juce::var customFontPath;
-    };
-    std::map<int, ContentSnapshot> contentHistory;
-    juce::ValueTree blendBankState; // Serialised form of blendBank (shared, immutable).
-    void publishBlendBank(PresetBlendBank bank);
-    std::atomic<int> requestedContentRevision { -1 };
-    std::atomic<bool> publishingContent { false };
-    int currentContentRevision = 0;
-    int nextContentRevision = 1;
-    juce::RangedAudioParameter* activeContentParameter = nullptr;
-    void beginContentEdit(bool scriptEdit = false);
-    int readContentRevision() const;
-    void endContentEdit();
-    ContentSnapshot captureContent() const;
-    void restoreContentHistory(const juce::XmlElement* history);
-    void parameterChanged(const juce::String&, float) override;
-    void timerCallback() override
-    {
-        applyPendingContentEdit();
-        refreshArrangement();
-        followBlendHome();
-        visualsShown.store(PresetBlend::showsVisualizers(getCurrentLook()), std::memory_order_relaxed);
-    }
+    juce::String loadedFontPath, loadedLutPath;
+    void refreshAssets();
 
+    // The project and the controls, the project and the lyric script.
+    void loadEditingLook();
+    void pushLyricsToProject();
+    void pullLyricsFromProject();
+    void projectChanged();
+    void convertLyricVideoMakerState(const juce::XmlElement& wrapper);
+
+    void parameterChanged(const juce::String& parameterId, float value) override;
+    void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override {}
+    void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int) override;
+    void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int) override;
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { projectChanged(); }
+    void timerCallback() override { projectChanged(); }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LyricVSTAudioProcessor)
 };

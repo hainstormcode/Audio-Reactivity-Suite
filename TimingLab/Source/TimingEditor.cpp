@@ -1,0 +1,1198 @@
+#include "TimingEditor.h"
+#include "AboutNotices.h"
+#include "AppHost.h"
+#include "AppProject.h"
+#include "LookLibrary.h"
+#include "VideoReader.h"
+#include <cmath>
+
+using namespace TimingIds;
+
+namespace
+{
+constexpr int appBarHeight = 52, statusHeight = 30, stageBarHeight = 42, inspectorHeaderHeight = 40, divider = 1;
+
+juce::String showInFolder()
+{
+   #if JUCE_WINDOWS
+    return "File Explorer";
+   #else
+    return "Finder";
+   #endif
+}
+}
+
+// --- The meters -------------------------------------------------------------------------------------------------
+
+void TimingMeters::setLevels(float bass, float mid, float treble, bool running)
+{
+    const float targets[] { bass, mid, treble };
+    bool moved = running != transportRunning;
+    transportRunning = running;
+    for (int i = 0; i < 3; ++i)
+    {
+        const float target = juce::jlimit(0.0f, 1.0f, targets[i]);
+        levels[i] += (target - levels[i]) * (target > levels[i] ? 0.32f : 0.13f);
+        const float pixels = juce::jmax(1.0f, (float)(getWidth() - 24) / 3.0f - 34.0f);
+        moved = moved || std::abs(levels[i] - painted[i]) * pixels >= 0.5f;
+    }
+    if (moved) repaint();
+}
+
+void TimingMeters::paint(juce::Graphics& g)
+{
+    auto bounds = getLocalBounds();
+    const char* labels[] { "LOW", "MID", "HIGH" };
+    const int gap = 12;
+    const int segment = (bounds.getWidth() - gap * 2) / 3;
+    for (int i = 0; i < 3; ++i)
+    {
+        painted[i] = levels[i];
+        auto area = bounds.removeFromLeft(segment);
+        if (i < 2) bounds.removeFromLeft(gap);
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::overline().withHeight(9.0f));
+        g.drawText(labels[i], area.removeFromLeft(32), juce::Justification::centredLeft, false);
+        const auto meter = area.withSizeKeepingCentre(area.getWidth(), 4).toFloat();
+        g.setColour(LyricTheme::border);
+        g.fillRoundedRectangle(meter, 2.0f);
+        g.setColour((transportRunning ? LyricTheme::audio : LyricTheme::subtle).withAlpha(0.9f));
+        g.fillRoundedRectangle(meter.withWidth(meter.getWidth() * levels[i]), 2.0f);
+    }
+}
+
+// --- Construction ------------------------------------------------------------------------------------------------
+
+TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
+    : AudioProcessorEditor(&p), processor(p), context(p, media, hoverHelp), pool(context),
+      scripts(context, p.getLyricManager()), timeline(context), clipWindow(context), projectWindow(context)
+{
+    setLookAndFeel(&lookAndFeel);
+    setResizable(true, true);
+    setResizeLimits(1000, 660, 4096, 2600);
+    setWantsKeyboardFocus(true);
+
+    // The app bar.
+    LyricTheme::setStyle(projectButton, LyricTheme::ButtonStyle::quiet, "project");
+    projectButton.setTooltip("Media, looks and preset banks, clearing all timing, recent projects");
+    projectButton.onClick = [this] { showProjectMenu(); };
+    LyricTheme::setStyle(importButton, LyricTheme::ButtonStyle::secondary, "plus");
+    importButton.setTooltip("Bring in video files (and a song) (Command-I)");
+    importButton.onClick = [this] { importMedia(); };
+    LyricTheme::setStyle(looksButton, LyricTheme::ButtonStyle::secondary, "looks");
+    looksButton.setTooltip("The Looks library: dress the selected clips in a look");
+    looksButton.onClick = [this] { openLooks(false); };
+    LyricTheme::setStyle(exportButton, LyricTheme::ButtonStyle::primary, "export");
+    exportButton.setTooltip("Render the video (Command-E)");
+    exportButton.onClick = [this] { openExportPanel(); };
+    qualityLabel.setText("Preview quality", juce::dontSendNotification);
+    qualityLabel.setFont(LyricTheme::Type::label());
+    qualityLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
+    qualityLabel.setJustificationType(juce::Justification::centredRight);
+    qualitySlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    qualitySlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 46, 22);
+    qualitySlider.setColour(juce::Slider::trackColourId, LyricTheme::accent);
+    qualitySlider.setColour(juce::Slider::thumbColourId, LyricTheme::text);
+    qualitySlider.setColour(juce::Slider::textBoxTextColourId, LyricTheme::text);
+    qualitySlider.setColour(juce::Slider::textBoxBackgroundColourId, LyricTheme::canvas);
+    qualitySlider.setColour(juce::Slider::textBoxOutlineColourId, LyricTheme::borderSoft);
+    qualitySlider.setTitle("Preview quality");
+    qualitySlider.setTooltip("How sharp the preview is (lower is quicker). The export is always full quality.");
+    qualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.getAPVTS(), "render_scale", qualitySlider);
+    qualitySlider.textFromValueFunction = [](double value) { return juce::String(juce::roundToInt(value * 100.0)) + "%"; };
+    qualitySlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
+    qualitySlider.updateText();
+    LyricTheme::setStyle(autoQualityButton, LyricTheme::ButtonStyle::toggle);
+    autoQualityButton.setClickingTogglesState(true);
+    autoQualityButton.setToggleState(true, juce::dontSendNotification);
+    autoQualityButton.setTooltip("Auto: a quicker preview while you drag or edit, full again when you stop");
+    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &exportButton,
+                                                                       &qualityLabel, &qualitySlider, &autoQualityButton })
+        addAndMakeVisible(component);
+
+    // The panels.
+    pool.onImport = [this] { importMedia(); };
+    addAndMakeVisible(pool);
+    addAndMakeVisible(scripts);
+    for (auto* button : { &lyricTimingButton, &mediaTimingButton })
+    {
+        LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::record, "record");
+        button->setTooltip("Arm timing, play, then tap Down Arrow at each moment the next line or clip should start");
+        button->onClick = [this] { setTimingArmed(!timingArmed); };
+    }
+    for (auto* hint : { &lyricHint, &mediaHint })
+    {
+        hint->setFont(LyricTheme::Type::caption());
+        hint->setColour(juce::Label::textColourId, LyricTheme::subtle);
+        hint->setBorderSize(juce::BorderSize<int>(0));
+    }
+    scripts.getLyricEditor().setToolRow(&lyricTimingButton, &lyricHint);
+    scripts.getMediaEditor().setToolRow(&mediaTimingButton, &mediaHint);
+    scripts.onTabChanged = [this](int) { updateTiming(); };
+    addAndMakeVisible(preview);
+    timeline.onChooseSong = [this] { chooseSong(); };
+    timeline.onRemoveSong = [this] { if (auto* app = processor.getAppHost()) app->removeAudio(); };
+    addAndMakeVisible(timeline);
+    inspectorTabs.setGroupStart(2);
+    inspectorTabs.onChange = [this](int tab) { showInspector(tab); };
+    addAndMakeVisible(inspectorTabs);
+    clipWindow.setTabsShown(false);
+    projectWindow.setTabsShown(false);
+    clipWindow.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
+    projectWindow.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
+    projectWindow.onChooseLut = [this] { chooseLut(); };
+    addAndMakeVisible(clipWindow);
+    addChildComponent(projectWindow);
+
+    // The transport.
+    LyricTheme::setStyle(playButton, LyricTheme::ButtonStyle::secondary, "play");
+    playButton.setTooltip("Play or pause (Space)");
+    playButton.onClick = [this]
+    {
+        auto* app = processor.getAppHost();
+        if (app == nullptr) return;
+        if (!app->canPlay()) chooseSong();
+        else app->setPlaying(!app->isPlaying());
+    };
+    timeLabel.setFont(LyricTheme::ui(12.5f, true));
+    timeLabel.setColour(juce::Label::textColourId, LyricTheme::text);
+    tempoLabel.setText("BPM", juce::dontSendNotification);
+    tempoLabel.setFont(LyricTheme::Type::caption());
+    tempoLabel.setColour(juce::Label::textColourId, LyricTheme::subtle);
+    tempoLabel.setJustificationType(juce::Justification::centredRight);
+    tempoEditor.setTooltip("The song's tempo, for the beat effects (Project Design > Movement); empty: 120");
+    tempoEditor.setInputRestrictions(6, "0123456789.");
+    tempoEditor.setJustification(juce::Justification::centred);
+    tempoEditor.onReturnKey = [this] { applyTempo(); grabKeyboardFocus(); };
+    tempoEditor.onFocusLost = [this] { applyTempo(); };
+    if (auto* app = processor.getAppHost())
+    {
+        monitorVolume = std::make_unique<MonitorVolume>(*app);
+        addAndMakeVisible(*monitorVolume);
+        const double tempo = app->getTempo();
+        tempoEditor.setText(tempo > 0.0 ? juce::String(tempo, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
+    }
+    LyricTheme::setStyle(focusButton, LyricTheme::ButtonStyle::quiet, "focus");
+    focusButton.setTooltip("The preview alone, as large as the window allows (Escape returns)");
+    focusButton.onClick = [this] { setFocusMode(!focusMode); };
+    for (auto* component : std::initializer_list<juce::Component*> { &playButton, &timeLabel, &tempoLabel, &tempoEditor, &focusButton })
+        addAndMakeVisible(component);
+
+    // The status bar.
+    hoverHelp.setDefaultText("Import video, put it in the Media script's slots, time it with Down Arrow; style each clip in Clip Effects");
+    addAndMakeVisible(hoverHelp);
+    addAndMakeVisible(meters);
+    loadLabel.setFont(LyricTheme::Type::caption());
+    loadLabel.setColour(juce::Label::textColourId, LyricTheme::subtle);
+    loadLabel.setJustificationType(juce::Justification::centredRight);
+    loadLabel.setTooltip("How busy the preview keeps the computer (lower Preview quality if it is high)");
+    addAndMakeVisible(loadLabel);
+    LyricTheme::setStyle(aboutButton, LyricTheme::ButtonStyle::quiet, "info");
+    aboutButton.setTooltip("Version, credits and licences");
+    aboutButton.onClick = [] { AboutNotices::showAbout(); };
+    addAndMakeVisible(aboutButton);
+
+    // The export page.
+    exportPanel.setProcessor(&processor);
+    exportPanel.onBack = [this]
+    {
+        showExport = false;
+        exportPanel.setVisible(false);
+        resized();
+        repaint();
+    };
+    addChildComponent(exportPanel);
+
+    // What the window's parts ask of it.
+    context.importVideos = [this](const juce::Array<juce::File>& files, const juce::String& layerId, int index, double start)
+    {
+        importVideos(files, layerId, index, start);
+    };
+    context.chooseVideos = [this](const juce::String& layerId, int index) { chooseVideos(layerId, index); };
+    context.showClipTab = [this](int tab) { showInspector(tab); };
+    context.showProjectTab = [this](int tab) { showInspector(2 + tab); };
+    context.maskClip = [this](const juce::String& clipId) { startMasking(clipId); };
+    context.openLooks = [this](bool save) { openLooks(save); };
+    context.showScript = [this](int tab) { scripts.showTab(tab); };
+    context.openSubdivide = [this]
+    {
+        scripts.showTab(ScriptPanel::mediaTab);
+        scripts.getMediaEditor().openSubdivide();
+    };
+    context.addChangeListener(this);
+    processor.getProject().addChangeListener(this);
+
+    // A project of video starts on the media script; one of lyrics alone, on the lyric script.
+    bool hasVideo = false, hasLyrics = false;
+    for (const auto& layer : processor.getProject().getLayers())
+    {
+        hasVideo = hasVideo || (TimingProject::kindOf(layer) == LayerKind::video && layer.getNumChildren() > 0);
+        hasLyrics = hasLyrics || (TimingProject::kindOf(layer) == LayerKind::text && layer.getNumChildren() > 0);
+    }
+    scripts.showTab(hasLyrics && !hasVideo ? ScriptPanel::lyricTab : ScriptPanel::mediaTab);
+    showInspector(0);
+    setSize(1440, 900);
+    updateTiming();
+    addMouseListener(this, true);
+    startTimerHz(30);
+}
+
+TimingEditor::~TimingEditor()
+{
+    stopTimer();
+    removeMouseListener(this);
+    processor.getProject().removeChangeListener(this);
+    context.removeChangeListener(this);
+    context.importVideos = nullptr;
+    context.chooseVideos = nullptr;
+    context.showClipTab = context.showProjectTab = nullptr;
+    context.maskClip = nullptr;
+    context.openLooks = nullptr;
+    context.showScript = nullptr;
+    context.openSubdivide = nullptr;
+    preview.setOverlay(nullptr);
+    looksOverlay.reset();
+    colourPicker.reset();
+    qualityAttachment.reset();
+    setLookAndFeel(nullptr);
+}
+
+void TimingEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
+{
+    if (source == &processor.getProject())
+    {
+        lastInteractionMs = juce::Time::getMillisecondCounterHiRes();
+        context.pruneSelection();
+    }
+    updateTiming();
+}
+
+// --- Layout -------------------------------------------------------------------------------------------------------
+
+TimingEditor::Regions TimingEditor::regions() const
+{
+    Regions r;
+    auto bounds = getLocalBounds();
+    r.appBar = bounds.removeFromTop(appBarHeight);
+    bounds.removeFromTop(divider);
+    r.status = bounds.removeFromBottom(statusHeight);
+    bounds.removeFromBottom(divider);
+    if (focusMode)
+    {
+        r.stage = bounds;
+        r.stageBar = bounds.removeFromBottom(stageBarHeight);
+        r.preview = bounds;
+        return r;
+    }
+    r.timeline = bounds.removeFromBottom(juce::jlimit(210, 380, juce::roundToInt(bounds.getHeight() * 0.37)));
+    bounds.removeFromBottom(divider);
+    r.left = bounds.removeFromLeft(juce::jlimit(250, 330, juce::roundToInt(bounds.getWidth() * 0.21)));
+    bounds.removeFromLeft(divider);
+    r.right = bounds.removeFromRight(juce::jlimit(330, 400, juce::roundToInt(bounds.getWidth() * 0.27)));
+    bounds.removeFromRight(divider);
+    r.stage = bounds;
+    r.stageBar = bounds.removeFromBottom(stageBarHeight);
+    bounds.removeFromBottom(divider);
+    r.preview = bounds;
+    auto left = r.left;
+    r.pool = left.removeFromTop(juce::jlimit(150, 300, juce::roundToInt(left.getHeight() * 0.36)));
+    left.removeFromTop(divider);
+    r.scripts = left;
+    auto right = r.right;
+    r.inspectorHeader = right.removeFromTop(inspectorHeaderHeight);
+    r.inspector = right;
+    return r;
+}
+
+void TimingEditor::resized()
+{
+    const auto r = regions();
+    if (looksOverlay != nullptr) looksOverlay->setBounds(getLocalBounds());
+    if (colourPicker != nullptr) colourPicker->setBounds(getLocalBounds());
+    exportPanel.setBounds(getLocalBounds());
+    const bool main = !showExport;
+    for (auto* component : std::initializer_list<juce::Component*> { &pool, &scripts, &timeline, &inspectorTabs })
+        component->setVisible(main && !focusMode);
+    clipWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() < 2);
+    projectWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() >= 2);
+    for (auto* component : std::initializer_list<juce::Component*> { &preview, &playButton, &timeLabel, &tempoLabel, &tempoEditor, &focusButton,
+                                                                       &hoverHelp, &meters, &loadLabel, &aboutButton })
+        component->setVisible(main);
+    if (monitorVolume != nullptr) monitorVolume->setVisible(main);
+    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &exportButton,
+                                                                       &qualityLabel, &qualitySlider, &autoQualityButton })
+        component->setVisible(main);
+    if (!main) return;
+
+    layOutAppBar(r.appBar);
+    pool.setBounds(r.pool);
+    scripts.setBounds(r.scripts);
+    preview.setBounds(r.preview);
+    layOutStageBar(r.stageBar);
+    inspectorTabs.setBounds(r.inspectorHeader);
+    clipWindow.setBounds(r.inspector);
+    projectWindow.setBounds(r.inspector);
+    timeline.setBounds(r.timeline);
+
+    auto status = r.status.reduced(12, 0);
+    aboutButton.setBounds(status.removeFromRight(76).reduced(0, 4));
+    status.removeFromRight(10);
+    loadLabel.setBounds(status.removeFromRight(86));
+    status.removeFromRight(12);
+    meters.setBounds(status.removeFromRight(juce::jmin(240, status.getWidth() / 3)).reduced(0, 9));
+    status.removeFromRight(16);
+    hoverHelp.setBounds(status);
+}
+
+void TimingEditor::layOutAppBar(juce::Rectangle<int> bar)
+{
+    auto area = bar.reduced(12, 10);
+    area.removeFromLeft(118); // The mark.
+    projectButton.setBounds(area.removeFromLeft(96));
+    area.removeFromLeft(6);
+    importButton.setBounds(area.removeFromLeft(96));
+    area.removeFromLeft(6);
+    looksButton.setBounds(area.removeFromLeft(88));
+    exportButton.setBounds(area.removeFromRight(140));
+    area.removeFromRight(16);
+    autoQualityButton.setBounds(area.removeFromRight(58));
+    area.removeFromRight(6);
+    qualitySlider.setBounds(area.removeFromRight(juce::jmin(190, juce::jmax(80, area.getWidth() / 3))));
+    area.removeFromRight(4);
+    qualityLabel.setBounds(area.removeFromRight(juce::jmin(100, area.getWidth())));
+}
+
+void TimingEditor::layOutStageBar(juce::Rectangle<int> bar)
+{
+    auto area = bar.reduced(12, 7);
+    const bool wide = playButton.getButtonText().length() > 5;
+    playButton.setBounds(area.removeFromLeft(wide ? 108 : 86));
+    area.removeFromLeft(10);
+    timeLabel.setBounds(area.removeFromLeft(150));
+    focusButton.setBounds(area.removeFromRight(86));
+    area.removeFromRight(10);
+    if (monitorVolume != nullptr) monitorVolume->setBounds(area.removeFromRight(juce::jmin(150, juce::jmax(80, area.getWidth() / 3))));
+    area.removeFromRight(10);
+    const bool tempoFits = area.getWidth() >= 96;
+    tempoEditor.setVisible(tempoFits && !showExport);
+    tempoLabel.setVisible(tempoFits && !showExport);
+    if (tempoFits)
+    {
+        tempoEditor.setBounds(area.removeFromRight(54));
+        tempoLabel.setBounds(area.removeFromRight(36));
+    }
+}
+
+void TimingEditor::paint(juce::Graphics& g)
+{
+    if (showExport)
+    {
+        g.fillAll(LyricTheme::canvas);
+        return;
+    }
+    // The hair dividers are the gaps between the panels.
+    g.fillAll(LyricTheme::borderSoft);
+    const auto r = regions();
+    g.setColour(LyricTheme::panel);
+    for (const auto& area : { r.appBar, r.stageBar, r.inspectorHeader }) g.fillRect(area);
+    g.setColour(LyricTheme::canvas);
+    g.fillRect(r.status);
+    g.setColour(LyricTheme::borderSoft);
+    if (!r.inspectorHeader.isEmpty()) g.fillRect(r.inspectorHeader.getX(), r.inspectorHeader.getBottom() - 1, r.inspectorHeader.getWidth(), 1);
+
+    // The mark: the icon's bars, orchid to blue, and the product's short name.
+    const float centreY = (float)r.appBar.getCentreY();
+    juce::ColourGradient iconColours(LyricTheme::accentTop, 0.0f, centreY - 13.0f, LyricTheme::accentBottom, 0.0f, centreY + 13.0f, false);
+    iconColours.addColour(0.45, LyricTheme::accent);
+    g.setGradientFill(iconColours);
+    const float heights[] { 9.0f, 19.0f, 26.0f, 14.0f };
+    for (int i = 0; i < 4; ++i)
+        g.fillRoundedRectangle(18.0f + (float)i * 5.0f, centreY - heights[i] * 0.5f, 2.6f, heights[i], 1.3f);
+    g.setColour(LyricTheme::text);
+    g.setFont(LyricTheme::Type::brand());
+    g.drawText(Edition::title, 46, r.appBar.getY() + 9, 70, 19, juce::Justification::centredLeft, false);
+    g.setColour(LyricTheme::subtle);
+    g.setFont(LyricTheme::Type::overline());
+    g.drawText("HAINSTORM", 46, r.appBar.getY() + 28, 70, 13, juce::Justification::centredLeft, false);
+    // A hair between Preview quality (only the preview) and Export.
+    g.setColour(LyricTheme::border);
+    g.fillRect(exportButton.getX() - 9, r.appBar.getY() + 14, 1, r.appBar.getHeight() - 28);
+}
+
+void TimingEditor::paintOverChildren(juce::Graphics& g)
+{
+    if (!fileDragOver) return;
+    g.setColour(LyricTheme::accent.withAlpha(0.06f));
+    g.fillRect(getLocalBounds());
+    g.setColour(LyricTheme::accent);
+    g.drawRect(getLocalBounds(), 2);
+}
+
+bool TimingEditor::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey)
+    {
+        if (focusMode)
+        {
+            setFocusMode(false);
+            return true;
+        }
+        if (timingArmed)
+        {
+            setTimingArmed(false);
+            return true;
+        }
+    }
+    if (key == juce::KeyPress('f', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (inspectorTabs.getCurrent() >= 2) projectWindow.focusSearch();
+        else
+        {
+            showInspector(0);
+            clipWindow.focusSearch();
+        }
+        return true;
+    }
+    return false;
+}
+
+void TimingEditor::mouseDown(const juce::MouseEvent& e)
+{
+    auto* clicked = e.originalComponent;
+    if (clicked == nullptr || (clicked != this && !isParentOf(clicked))) return;
+    juce::Button* button = nullptr;
+    for (auto* component = clicked; component != nullptr && component != this; component = component->getParentComponent())
+        if (auto* asButton = dynamic_cast<juce::Button*>(component))
+        {
+            button = asButton;
+            break;
+        }
+    if (button != nullptr)
+    {
+        if (!button->hasKeyboardFocus(true)) return;
+        // Back to the panel around it that takes keys (a script's slots, the
+        // timeline, a dialog), else the window.
+        juce::Component* owner = this;
+        for (auto* component = button->getParentComponent(); component != nullptr && component != this; component = component->getParentComponent())
+            if (component->getWantsKeyboardFocus() && dynamic_cast<juce::Button*>(component) == nullptr)
+            {
+                owner = component;
+                break;
+            }
+        owner->grabKeyboardFocus();
+        return;
+    }
+    for (auto* component = clicked; component != nullptr && component != this; component = component->getParentComponent())
+        if (component->getWantsKeyboardFocus()) return; // It takes keys (a field, a list): its own.
+    grabKeyboardFocus();
+}
+
+std::unique_ptr<juce::ComponentTraverser> TimingEditor::createKeyboardFocusTraverser()
+{
+    struct SkipButtons final : juce::KeyboardFocusTraverser
+    {
+        static bool isButton(juce::Component* component) { return dynamic_cast<juce::Button*>(component) != nullptr; }
+
+        juce::Component* getNextComponent(juce::Component* current) override
+        {
+            auto* next = juce::KeyboardFocusTraverser::getNextComponent(current);
+            for (int guard = 0; next != nullptr && isButton(next) && guard < 4096; ++guard)
+                next = juce::KeyboardFocusTraverser::getNextComponent(next);
+            return next;
+        }
+
+        juce::Component* getPreviousComponent(juce::Component* current) override
+        {
+            auto* previous = juce::KeyboardFocusTraverser::getPreviousComponent(current);
+            for (int guard = 0; previous != nullptr && isButton(previous) && guard < 4096; ++guard)
+                previous = juce::KeyboardFocusTraverser::getPreviousComponent(previous);
+            return previous;
+        }
+
+        std::vector<juce::Component*> getAllComponents(juce::Component* parent) override
+        {
+            auto all = juce::KeyboardFocusTraverser::getAllComponents(parent);
+            all.erase(std::remove_if(all.begin(), all.end(), isButton), all.end());
+            return all;
+        }
+    };
+    return std::make_unique<SkipButtons>();
+}
+
+void TimingEditor::showInspector(int tab)
+{
+    tab = juce::jlimit(0, 3, tab);
+    inspectorTabs.setCurrent(tab);
+    if (tab < 2) clipWindow.showTab(tab);
+    else projectWindow.showTab(tab - 2);
+    clipWindow.setVisible(!showExport && !focusMode && tab < 2);
+    projectWindow.setVisible(!showExport && !focusMode && tab >= 2);
+}
+
+void TimingEditor::setFocusMode(bool focus)
+{
+    focusMode = focus;
+    focusButton.setButtonText(focus ? "Back" : "Focus");
+    focusButton.getProperties().set("icon", focus ? "unfocus" : "focus");
+    resized();
+    repaint();
+}
+
+// --- The timer: transport, preview, timing ----------------------------------------------------------------------
+
+void TimingEditor::timerCallback()
+{
+    auto* app = processor.getAppHost();
+    const auto snapshot = processor.getSnapshot();
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    if (app != nullptr)
+    {
+        // Playback and the export go to the end of the last clip (past the
+        // song's end). Timing without a song plays on as long as it is armed.
+        double length = snapshot->duration;
+        if (timingArmed && !app->hasAudio()) length = juce::jmax(length, app->getPlayPosition() + 30.0);
+        bool anyTimed = false;
+        for (const auto& layer : snapshot->layers) anyTimed = anyTimed || !layer.clips.empty();
+        app->setTimelineLength(anyTimed || app->hasAudio() || timingArmed ? length : 0.0);
+    }
+    const double now = app != nullptr ? app->getPlayPosition() : processor.getTransportSeconds();
+    const bool isPlaying = app != nullptr && app->isPlaying();
+    if (now != playhead && !isPlaying) lastInteractionMs = nowMs; // Scrubbing.
+    playhead = now;
+    playing = isPlaying;
+    timeline.setPlayhead(now, isPlaying);
+    projectWindow.setPlayhead(now);
+    feedPreview();
+    updateTransport();
+    updateTiming();
+    updateLoad();
+    auto& analyzer = processor.getAnalyzer();
+    meters.setLevels(analyzer.getBassLevel(), analyzer.getMidLevel(), analyzer.getTrebleLevel(), isPlaying);
+
+    if (showExport)
+    {
+        exportPanel.updateLook(snapshot->design);
+        updateExportChecklist();
+    }
+    const bool exporting = processor.isExporting();
+    exportButton.setEnabled(!exporting);
+    exportButton.setButtonText(exporting ? "Exporting..." : "Export video");
+    if (!showExport && exporting)
+    {
+        // An export running (the window was opened mid-export): its page shows how far it is.
+        openExportPanel();
+    }
+    // Masking: its outline editor over the preview.
+    preview.setOverlay(projectWindow.isMasking() && !showExport ? &projectWindow.getMaskEditor() : nullptr);
+}
+
+void TimingEditor::feedPreview()
+{
+    TimingPreview::Inputs inputs;
+    inputs.snapshot = processor.getSnapshot();
+    inputs.time = playhead;
+    auto& analyzer = processor.getAnalyzer();
+    inputs.bass = analyzer.getBassLevel();
+    inputs.mid = analyzer.getMidLevel();
+    inputs.treble = analyzer.getTrebleLevel();
+    bool visuals = AudioVisual::active(inputs.snapshot->design.effects);
+    for (const auto& layer : inputs.snapshot->layers)
+        for (const auto& clip : layer.clips) visuals = visuals || AudioVisual::active(clip.look.effects);
+    if (visuals) inputs.audio = processor.getAudioVisualFrame();
+    if (auto* app = processor.getAppHost(); app != nullptr && app->getTempo() > 0.0)
+    {
+        inputs.beat = playhead * app->getTempo() / 60.0;
+        inputs.beatValid = true;
+    }
+    inputs.soloLayer = projectWindow.getSoloLayer();
+    preview.setInputs(inputs);
+    preview.setPlaying(playing);
+    const float chosen = processor.getAPVTS().getRawParameterValue("render_scale")->load();
+    const bool drafting = autoQualityButton.getToggleState() && juce::Time::getMillisecondCounterHiRes() - lastInteractionMs < 450.0;
+    preview.setQuality(drafting ? juce::jmin(chosen, 0.3f) : chosen);
+    preview.setFormat(frameFormat());
+    preview.setSafeAreas((bool)processor.getProject().getSetting("safeAreas", false));
+    bool empty = true;
+    for (const auto& layer : inputs.snapshot->layers) empty = empty && layer.clips.empty();
+    preview.setPlaceholder(!empty ? juce::String()
+                                  : processor.getProject().getMedia().getNumChildren() == 0
+                                        ? "Drop video files anywhere (or click Import), put them in the Media script's slots, "
+                                          "then time them: Start timing, play, and tap Down Arrow for each clip"
+                                        : "Put clips in the Media script's slots (drag them from the media pool), then time them: "
+                                          "Start timing, play, and tap Down Arrow for each clip");
+}
+
+void TimingEditor::updateTransport()
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr) return;
+    const bool canPlay = app->canPlay();
+    const juce::String label = !canPlay ? "Add song" : playing ? "Pause" : "Play";
+    if (playButton.getButtonText() != label)
+    {
+        playButton.setButtonText(label);
+        playButton.getProperties().set("icon", !canPlay ? "music" : playing ? "pause" : "play");
+        playButton.repaint();
+        resized();
+    }
+    playButton.setEnabled(!app->isRenderingExport());
+    const auto text = canPlay ? TimingUI::clock(playhead) + "  /  " + TimingUI::clock(app->getTimelineLength(), false)
+                              : juce::String("Nothing to play yet");
+    if (timeLabel.getText() != text) timeLabel.setText(text, juce::dontSendNotification);
+    if (monitorVolume != nullptr) monitorVolume->refresh();
+}
+
+void TimingEditor::updateLoad()
+{
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    if (nowMs - lastLoadSampleMs < 1000.0) return;
+    const double busy = preview.getBusyMs();
+    if (lastLoadSampleMs > 0.0)
+    {
+        const float share = (float)juce::jlimit(0.0, 1.0, (busy - lastBusyMs) / juce::jmax(1.0, nowMs - lastLoadSampleMs));
+        load = load * 0.5f + share * 0.5f;
+    }
+    lastBusyMs = busy;
+    lastLoadSampleMs = nowMs;
+    const auto text = "LOAD " + juce::String(juce::roundToInt(load * 100.0f)) + "%";
+    if (loadLabel.getText() != text)
+    {
+        loadLabel.setText(text, juce::dontSendNotification);
+        loadLabel.setColour(juce::Label::textColourId, load > 0.85f ? LyricTheme::warning : LyricTheme::subtle);
+    }
+}
+
+FrameFormat TimingEditor::frameFormat() const
+{
+    return FrameFormats::fromIndex((int)processor.getProject().getSetting("frameFormat", 0));
+}
+
+// --- Timing ----------------------------------------------------------------------------------------------------------
+
+void TimingEditor::setTimingArmed(bool armed)
+{
+    timingArmed = armed;
+    timingPlaybackObserved = armed && playing;
+    armedAt = juce::Time::getMillisecondCounterHiRes();
+    wasDownDown = false;
+    for (auto* button : { &lyricTimingButton, &mediaTimingButton })
+    {
+        button->setToggleState(armed, juce::dontSendNotification);
+        button->setButtonText(armed ? "Timing armed" : "Start timing");
+    }
+    timeline.setTimingArmed(armed);
+    scripts.getMediaEditor().setTimingArmed(armed);
+    // The arrow keys come here, not into a text field.
+    if (armed) grabKeyboardFocus();
+    updateTiming();
+}
+
+void TimingEditor::recordTimingTap(double time)
+{
+    if (scripts.getTab() == ScriptPanel::lyricTab)
+    {
+        auto& manager = processor.getLyricManager();
+        const int index = manager.getFirstUnassignedIndex();
+        if (index < 0) return;
+        manager.updateTiming(index, time);
+        scripts.getLyricEditor().selectRow(index, false);
+        context.notice("Timed line " + juce::String(index + 1) + " of " + juce::String(manager.getNumEvents()) + " at " + TimingUI::clock(time));
+        return;
+    }
+    auto& script = scripts.getMediaEditor();
+    const auto clips = script.getClips();
+    const int index = script.getFirstUntimed();
+    if (index < 0) return;
+    processor.getProject().beginTransaction("Time a clip");
+    processor.getProject().setClipTiming(clips[index], time);
+    context.selectClips({ clips[index] });
+    context.notice("Timed clip " + juce::String(index + 1) + " of " + juce::String(clips.size()) + " at " + TimingUI::clock(time));
+}
+
+void TimingEditor::updateTiming()
+{
+    // Armed, and the song stopped after playing: timing is done for now.
+    if (timingArmed)
+    {
+        if (playing) timingPlaybackObserved = true;
+        else if (timingPlaybackObserved) setTimingArmed(false);
+    }
+    // Taps only reach timing when no text field, menu or slider has the keyboard.
+    auto* focused = juce::Component::getCurrentlyFocusedComponent();
+    bool ours = focused != nullptr && (focused == this || isParentOf(focused))
+             && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown() && !showExport && looksOverlay == nullptr
+             && colourPicker == nullptr;
+    for (auto* component = focused; ours && component != nullptr && component != this; component = component->getParentComponent())
+        if (dynamic_cast<juce::TextEditor*>(component) != nullptr || dynamic_cast<juce::ComboBox*>(component) != nullptr
+            || dynamic_cast<juce::Slider*>(component) != nullptr)
+            ours = false;
+    const bool down = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
+    if (timingArmed && ours && down && !wasDownDown && playing) recordTimingTap(playhead);
+    wasDownDown = down;
+
+    const bool canPlay = processor.getAppHost() != nullptr && processor.getAppHost()->canPlay();
+    const auto playHint = processor.getAppHost() != nullptr && processor.getAppHost()->hasAudio() ? juce::String("press Space")
+                                                                                                    : juce::String("press Space (no song: a silent clock)");
+    // The lyric script's line.
+    {
+        const auto& events = processor.getLyricManager().getEvents();
+        int timed = 0;
+        for (const auto& event : events) timed += event.startTime >= 0.0 ? 1 : 0;
+        juce::String text;
+        if (events.empty()) text = "Write or paste the lyrics, one line each";
+        else if (timingArmed)
+        {
+            const int next = processor.getLyricManager().getFirstUnassignedIndex();
+            if (next < 0) text = "Every line is timed";
+            else if (!ours) text = "Click the timeline or a line's number to go on timing";
+            else if (!playing) text = "Armed: " + playHint + ", then tap Down Arrow for each line";
+            else text = "Down Arrow times: \"" + events[(size_t)next].text.substring(0, 40) + "\"";
+        }
+        else if (timed == (int)events.size()) text = "All " + juce::String(timed) + " lines are timed";
+        else text = juce::String(timed) + " of " + juce::String((int)events.size()) + " lines timed: Start timing to go on";
+        if (lyricHint.getText() != text) lyricHint.setText(text, juce::dontSendNotification);
+        lyricHint.setColour(juce::Label::textColourId, timingArmed ? LyricTheme::record : LyricTheme::subtle);
+    }
+    // The media script's line.
+    {
+        auto& script = scripts.getMediaEditor();
+        const auto clips = script.getClips();
+        const int next = script.getFirstUntimed();
+        juce::String text;
+        if (clips.isEmpty()) text = "Drag clips from the media pool into the slots, in order";
+        else if (timingArmed)
+        {
+            if (next < 0) text = "Every clip is timed";
+            else if (!ours) text = "Click the timeline or a slot to go on timing";
+            else if (!playing) text = "Armed: " + playHint + ", then tap Down Arrow for each clip";
+            else text = "Down Arrow starts: " + context.clipName(processor.getProject().findClip(clips[next]));
+        }
+        else if (next < 0) text = "All " + juce::String(clips.size()) + " clips are timed";
+        else text = juce::String(next) + " of " + juce::String(clips.size()) + " clips timed: Start timing to go on";
+        if (mediaHint.getText() != text) mediaHint.setText(text, juce::dontSendNotification);
+        mediaHint.setColour(juce::Label::textColourId, timingArmed ? LyricTheme::record : LyricTheme::subtle);
+    }
+    for (auto* button : { &lyricTimingButton, &mediaTimingButton })
+        button->setEnabled(canPlay || timingArmed || processor.getAppHost() != nullptr);
+}
+
+void TimingEditor::clearAllTiming()
+{
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon, "Clear all timing?",
+        "Every clip and every lyric line leaves the timeline (they stay in their scripts, to time again). Undo brings the timing back.",
+        "Clear timing", "Cancel", nullptr,
+        juce::ModalCallbackFunction::create([safe](int result)
+        {
+            if (safe == nullptr || result == 0) return;
+            auto& project = safe->processor.getProject();
+            project.beginTransaction("Clear all timing");
+            juce::StringArray clips;
+            for (const auto& layer : project.getLayers())
+                if (TimingProject::kindOf(layer) != LayerKind::subject)
+                    for (const auto& clip : layer) clips.add(clip[id].toString());
+            for (const auto& clipId : clips) project.setClipTiming(clipId, -1.0);
+            safe->context.notice("Cleared the timing of " + juce::String(clips.size()) + (clips.size() == 1 ? " clip" : " clips"));
+        }));
+}
+
+void TimingEditor::applyTempo()
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr) return;
+    app->setTempo(tempoEditor.getText().trim().getDoubleValue());
+    const double applied = app->getTempo();
+    tempoEditor.setText(applied > 0.0 ? juce::String(applied, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
+}
+
+bool TimingEditor::stepFrames(int frames)
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr || !app->canPlay() || app->isRenderingExport()) return false;
+    if (app->isPlaying()) app->setPlaying(false);
+    // From the frame the playhead is on to the frame `frames` away (a hair
+    // before a frame's start counts as that frame).
+    const double fps = (double)exportPanel.getFrameRate();
+    const double frame = std::floor(app->getPlayPosition() * fps + 0.01) + (double)frames;
+    app->setPlayPosition(juce::jlimit(0.0, app->getTimelineLength(), frame / fps));
+    return true;
+}
+
+// --- Media and files ----------------------------------------------------------------------------------------------
+
+void TimingEditor::importVideos(const juce::Array<juce::File>& files, const juce::String& layerId, int index, double start)
+{
+    if (files.isEmpty()) return;
+    auto& project = processor.getProject();
+    juce::StringArray problems;
+    std::vector<std::pair<juce::String, double>> imported; // Media ids and lengths.
+    juce::MouseCursor::showWaitCursor();
+    project.beginTransaction(files.size() == 1 ? "Import " + files[0].getFileName() : "Import media");
+    for (const auto& file : files)
+    {
+        juce::String error;
+        const auto reader = VideoReader::open(file, error);
+        if (reader == nullptr)
+        {
+            problems.add(file.getFileName() + ": " + error);
+            continue;
+        }
+        imported.emplace_back(project.addMedia(file, reader->getInfo()), reader->getInfo().duration);
+    }
+    juce::MouseCursor::hideWaitCursor();
+    juce::StringArray clips;
+    const auto layer = project.findLayer(layerId);
+    if (layer.isValid() && TimingProject::kindOf(layer) == LayerKind::video)
+    {
+        int at = index;
+        double time = start;
+        for (const auto& [mediaId, length] : imported)
+        {
+            const auto clipId = project.addVideoClip(layerId, mediaId, 0.0, -1.0, at);
+            if (clipId.isEmpty()) continue;
+            clips.add(clipId);
+            if (at >= 0) ++at;
+            if (time >= 0.0)
+            {
+                project.setClipTiming(clipId, time);
+                time += length > 0.0 ? length : 1.0;
+            }
+        }
+        if (!clips.isEmpty()) context.selectClips(clips);
+    }
+    juce::String said;
+    if (!imported.empty())
+        said = "Imported " + juce::String((int)imported.size()) + ((int)imported.size() == 1 ? " file" : " files")
+             + (clips.isEmpty() ? juce::String(" into the media pool") : layer.isValid() ? " into " + layer[name].toString() : juce::String());
+    if (!problems.isEmpty()) said << (said.isEmpty() ? "" : "; ") << problems[0] << (problems.size() > 1 ? " (and " + juce::String(problems.size() - 1) + " more)" : "");
+    if (said.isNotEmpty()) context.notice(said);
+}
+
+void TimingEditor::chooseVideos(const juce::String& layerId, int index)
+{
+    auto start = juce::File::getSpecialLocation(juce::File::userMoviesDirectory);
+    if (const auto last = processor.getProject().getMedia(); last.getNumChildren() > 0)
+        start = TimingProject::mediaFile(last.getChild(last.getNumChildren() - 1)).getParentDirectory();
+    chooser = std::make_unique<juce::FileChooser>("Choose video clips (in order)", start, VideoReader::fileWildcard());
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                             | juce::FileBrowserComponent::canSelectMultipleItems,
+                         [safe, layerId, index](const juce::FileChooser& fc)
+                         {
+                             if (safe == nullptr) return;
+                             juce::Array<juce::File> videos;
+                             for (const auto& file : fc.getResults())
+                                 if (VideoReader::isVideoFile(file)) videos.add(file);
+                             // In the order chosen, by name (choosers do not keep the clicking order).
+                             std::sort(videos.begin(), videos.end(), [](const juce::File& a, const juce::File& b)
+                                       { return a.getFileName().compareNatural(b.getFileName()) < 0; });
+                             safe->importVideos(videos, layerId, index, -1.0);
+                         });
+}
+
+void TimingEditor::importMedia()
+{
+    auto* app = processor.getAppHost();
+    juce::StringArray patterns;
+    patterns.addTokens(VideoReader::fileWildcard(), ";", {});
+    if (app != nullptr)
+        for (const auto& pattern : juce::StringArray::fromTokens(dynamic_cast<AppEngine*>(app) != nullptr
+                                                                     ? dynamic_cast<AppEngine*>(app)->getFormats().getWildcardForAllFormats()
+                                                                     : juce::String("*.wav;*.mp3;*.aiff;*.flac;*.m4a"), ";", {}))
+            patterns.addIfNotAlreadyThere(pattern);
+    patterns.removeEmptyStrings();
+    chooser = std::make_unique<juce::FileChooser>("Import video files (and a song)",
+                                                  juce::File::getSpecialLocation(juce::File::userMoviesDirectory), patterns.joinIntoString(";"));
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                             | juce::FileBrowserComponent::canSelectMultipleItems,
+                         [safe](const juce::FileChooser& fc)
+                         {
+                             if (safe == nullptr) return;
+                             juce::StringArray paths;
+                             for (const auto& file : fc.getResults()) paths.add(file.getFullPathName());
+                             if (!paths.isEmpty()) safe->filesDropped(paths, -1, -1);
+                         });
+}
+
+void TimingEditor::chooseSong()
+{
+    if (auto* app = processor.getAppHost()) app->chooseAudioFile();
+}
+
+void TimingEditor::chooseLut()
+{
+    chooser = std::make_unique<juce::FileChooser>("Load a .cube LUT", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.cube");
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                         [safe](const juce::FileChooser& fc)
+                         {
+                             const auto file = fc.getResult();
+                             if (safe == nullptr || !file.existsAsFile()) return;
+                             const auto error = safe->processor.setLutPath(file.getFullPathName());
+                             safe->context.notice(error.isEmpty() ? "Loaded the LUT " + file.getFileNameWithoutExtension()
+                                                                        + ": set its strength on the Colour grade page"
+                                                                  : "Could not load that LUT: " + error);
+                         });
+}
+
+bool TimingEditor::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    auto* app = processor.getAppHost();
+    for (const auto& path : files)
+    {
+        const juce::File file(path);
+        if (VideoReader::isVideoFile(file) || file.hasFileExtension(".xml") || file.hasFileExtension(LookLibrary::bankExtension)) return true;
+        if (app != nullptr && (app->canLoadAudioFile(path) || app->isProjectFile(path))) return true;
+    }
+    return false;
+}
+
+void TimingEditor::fileDragEnter(const juce::StringArray&, int, int)
+{
+    fileDragOver = true;
+    repaint();
+}
+
+void TimingEditor::fileDragExit(const juce::StringArray&)
+{
+    fileDragOver = false;
+    repaint();
+}
+
+void TimingEditor::filesDropped(const juce::StringArray& files, int, int)
+{
+    fileDragOver = false;
+    repaint();
+    auto* app = processor.getAppHost();
+    juce::Array<juce::File> videos, looks;
+    for (const auto& path : files)
+    {
+        const juce::File file(path);
+        if (app != nullptr && app->isProjectFile(path))
+        {
+            app->openProject(file);
+            return;
+        }
+        if (VideoReader::isVideoFile(file)) videos.add(file);
+        else if (file.hasFileExtension(".xml")) looks.add(file);
+        else if (file.hasFileExtension(LookLibrary::bankExtension)) context.notice(LookLibrary::importBank(file, presets));
+        else if (app != nullptr && app->canLoadAudioFile(path)) app->loadAudioFile(file);
+    }
+    if (!looks.isEmpty()) context.notice(LookLibrary::importLookFiles(looks, presets));
+    importVideos(videos, {}, -1, -1.0);
+}
+
+// --- Menus and overlays ---------------------------------------------------------------------------------------------
+
+void TimingEditor::showProjectMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem(1, "Import media...");
+    menu.addItem(2, "Clear all timing...");
+    menu.addSeparator();
+    menu.addItem(3, "Import look files...");
+    menu.addItem(4, "Import a preset bank...");
+    menu.addItem(5, "Export a preset bank...");
+    juce::PopupMenu recent;
+    juce::Array<juce::File> recentFiles;
+    if (auto* app = processor.getAppHost()) recentFiles = app->getRecentProjects();
+    for (int i = 0; i < recentFiles.size(); ++i) recent.addItem(100 + i, recentFiles[i].getFileNameWithoutExtension());
+    menu.addSeparator();
+    menu.addSubMenu("Open a recent project", recent, !recentFiles.isEmpty());
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectButton), [safe, recentFiles](int choice)
+    {
+        if (safe == nullptr || choice == 0) return;
+        auto& self = *safe;
+        if (choice >= 100)
+        {
+            if (auto* app = self.processor.getAppHost()) app->openProject(recentFiles[choice - 100]);
+            return;
+        }
+        switch (choice)
+        {
+            case 1: self.importMedia(); break;
+            case 2: self.clearAllTiming(); break;
+            case 3:
+            {
+                self.chooser = std::make_unique<juce::FileChooser>("Import look files", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.xml");
+                self.chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                              | juce::FileBrowserComponent::canSelectMultipleItems,
+                                          [safe](const juce::FileChooser& fc)
+                                          {
+                                              if (safe != nullptr && !fc.getResults().isEmpty())
+                                                  safe->context.notice(LookLibrary::importLookFiles(fc.getResults(), safe->presets));
+                                          });
+                break;
+            }
+            case 4:
+            {
+                self.chooser = std::make_unique<juce::FileChooser>("Import a preset bank", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                                   juce::String("*") + LookLibrary::bankExtension);
+                self.chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                          [safe](const juce::FileChooser& fc)
+                                          {
+                                              if (safe != nullptr && fc.getResult().existsAsFile())
+                                                  safe->context.notice(LookLibrary::importBank(fc.getResult(), safe->presets));
+                                          });
+                break;
+            }
+            case 5:
+            {
+                const auto suggested = juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+                                           .getChildFile(juce::String(Edition::productName) + " looks" + LookLibrary::bankExtension);
+                self.chooser = std::make_unique<juce::FileChooser>("Export a preset bank", suggested, juce::String("*") + LookLibrary::bankExtension);
+                self.chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                                          [safe](const juce::FileChooser& fc)
+                                          {
+                                              if (safe == nullptr || fc.getResult() == juce::File()) return;
+                                              const auto file = fc.getResult().withFileExtension(LookLibrary::bankExtension);
+                                              safe->context.notice(LookLibrary::exportBank(file) ? "Exported your looks to " + file.getFileName()
+                                                                                                  : "Could not write " + file.getFileName());
+                                          });
+                break;
+            }
+            default: break;
+        }
+    });
+}
+
+void TimingEditor::openLooks(bool save)
+{
+    if (save && context.getSelectedClips().isEmpty())
+    {
+        context.notice("Select the clip whose look to keep first");
+        return;
+    }
+    setTimingArmed(false);
+    looksOverlay = std::make_unique<LooksLibrary>(context, presets, save);
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    looksOverlay->onClose = [safe]
+    {
+        juce::MessageManager::callAsync([safe]
+        {
+            if (safe == nullptr) return;
+            safe->looksOverlay.reset();
+            safe->grabKeyboardFocus();
+        });
+    };
+    addAndMakeVisible(*looksOverlay);
+    looksOverlay->setBounds(getLocalBounds());
+    looksOverlay->toFront(true);
+    looksOverlay->focusInitialControl();
+}
+
+void TimingEditor::openColourPicker(const ColourSpec& spec)
+{
+    setTimingArmed(false);
+    const auto r = regions();
+    const int width = juce::jmax(300, r.right.getWidth());
+    auto panel = juce::Rectangle<int>(r.right.getRight() - width, r.right.getY(), width, 460);
+    auto& parameters = processor.getAPVTS();
+    colourPicker = std::make_unique<ColourPickerOverlay>(parameters, spec, panel, r.stage,
+        [&parameters](const juce::String& parameterId)
+        {
+            if (const auto* value = parameters.getRawParameterValue(parameterId)) return value->load();
+            return 0.0f;
+        });
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    colourPicker->onClose = [safe]
+    {
+        juce::MessageManager::callAsync([safe]
+        {
+            if (safe == nullptr) return;
+            safe->colourPicker.reset();
+            safe->grabKeyboardFocus();
+        });
+    };
+    addAndMakeVisible(*colourPicker);
+    colourPicker->setBounds(getLocalBounds());
+    colourPicker->toFront(true);
+    colourPicker->grabKeyboardFocus();
+}
+
+void TimingEditor::startMasking(const juce::String& clipId)
+{
+    showInspector(3);
+    projectWindow.startMasking(clipId);
+}
+
+// --- Export ----------------------------------------------------------------------------------------------------------
+
+void TimingEditor::openExportPanel()
+{
+    if (showExport) return;
+    setTimingArmed(false);
+    setFocusMode(false);
+    showExport = true;
+    exportPanel.setExportData(processor.getSnapshot()->design, processor.getAudioSampleRate() > 0.0 ? processor.getAudioSampleRate() : 48000.0);
+    exportPanel.setFrameFormat(frameFormat());
+    exportPanel.setVisible(true);
+    exportPanel.toFront(false);
+    updateExportChecklist();
+    resized();
+    repaint();
+}
+
+void TimingEditor::updateExportChecklist()
+{
+    using Level = ExportPanel::ChecklistItem::Level;
+    std::vector<ExportPanel::ChecklistItem> items;
+    const auto snapshot = processor.getSnapshot();
+    const auto& project = processor.getProject();
+    int videoClips = 0, videoTimed = 0, lines = 0, linesTimed = 0, missing = 0, emptySubjects = 0;
+    for (const auto& layer : project.getLayers())
+        for (const auto& clip : layer)
+        {
+            const double start = clip[TimingIds::start];
+            const bool timed = std::isfinite(start) && start >= 0.0;
+            switch (TimingProject::kindOf(layer))
+            {
+                case LayerKind::video:
+                    ++videoClips;
+                    videoTimed += timed ? 1 : 0;
+                    if (!TimingProject::mediaFile(project.findMedia(clip[TimingIds::media].toString())).existsAsFile()) ++missing;
+                    break;
+                case LayerKind::text:
+                    ++lines;
+                    linesTimed += timed ? 1 : 0;
+                    break;
+                case LayerKind::subject:
+                    emptySubjects += TimingProject::clipMask(clip).empty() ? 1 : 0;
+                    break;
+            }
+        }
+    if (videoClips == 0 && lines == 0) items.push_back({ "Nothing on the timeline yet: put clips in the media script, or write lyrics", Level::warning });
+    if (videoClips > 0)
+        items.push_back(videoTimed == videoClips ? ExportPanel::ChecklistItem { "All " + juce::String(videoClips) + " video clips are timed", Level::ok }
+                                                 : ExportPanel::ChecklistItem { juce::String(videoClips - videoTimed) + " of " + juce::String(videoClips)
+                                                                                    + " video clips are not timed and will not appear", Level::warning });
+    if (lines > 0)
+        items.push_back(linesTimed == lines ? ExportPanel::ChecklistItem { "All " + juce::String(lines) + " lyric lines are timed", Level::ok }
+                                            : ExportPanel::ChecklistItem { juce::String(lines - linesTimed) + " of " + juce::String(lines)
+                                                                               + " lyric lines are not timed and will not appear", Level::warning });
+    if (missing > 0)
+        items.push_back({ juce::String(missing) + (missing == 1 ? " clip's file is" : " clips' files are") + " missing: find them in the media pool", Level::warning });
+    if (emptySubjects > 0)
+        items.push_back({ juce::String(emptySubjects) + (emptySubjects == 1 ? " subject has" : " subjects have") + " no outline yet and show nothing (Masking)", Level::warning });
+    const auto settings = exportPanel.getSettings();
+    items.push_back({ juce::String(FrameFormats::description(frameFormat())) + " at " + juce::String(settings.width) + " x "
+                      + juce::String(settings.height) + ", " + juce::String(settings.fps) + " fps", Level::info });
+    if (auto* app = processor.getAppHost())
+    {
+        const double length = app->getTimelineLength();
+        if (app->hasAudio())
+            items.push_back({ "With the song " + app->getAudioFile().getFileName() + ": " + TimingUI::clock(length, false) + " of video", Level::ok });
+        else if (length > 0.0)
+            items.push_back({ "No song: a silent video of " + TimingUI::clock(length, false) + " (to the last clip's end)", Level::info });
+    }
+    if (snapshot->design.effects.bgTransparent >= 0.5f)
+        items.push_back({ VideoExporter::alphaEncoderAvailable()
+                              ? "Transparent background: a MOV with alpha (" + VideoExporter::alphaFormatName() + ") for your video editor"
+                              : juce::String("Transparent background cannot be exported: the ffmpeg program installed with ")
+                                    + Edition::productName + " is missing",
+                          VideoExporter::alphaEncoderAvailable() ? Level::info : Level::warning });
+    exportPanel.setChecklist(std::move(items));
+}

@@ -147,6 +147,11 @@ public:
     std::function<void()> onLoadLut, onClearLut;
     void setLutName(const juce::String& name);
 
+    // Timing Lab: which pages and controls this panel shows (Clip Effects
+    // shows a clip's, Project Design the project's). Randomise, Vary and the
+    // search keep to them too. Unset: every one.
+    void setFilter(std::function<bool(LookPage)> pages, std::function<bool(const LookControl&)> controls);
+
 private:
     class StackRow;
     class StageHeader;
@@ -155,6 +160,15 @@ private:
     struct ControlRow;
 
     juce::AudioProcessorValueTreeState* parameters = nullptr;
+    std::function<bool(LookPage)> pageFilter;
+    std::function<bool(const LookControl&)> controlFilter;
+    bool pageShown(LookPage shown) const { return !pageFilter || pageFilter(shown); }
+    bool controlShown(const LookControl& control) const
+    {
+        return pageShown(control.page) && (!controlFilter || controlFilter(control));
+    }
+    bool rowShown(const ControlRow& row) const;
+    bool stageShown(LookStage stage) const;
     int currentPage = stackPageId;
     std::vector<std::unique_ptr<ControlRow>> rows;
     std::map<juce::String, ControlRow*> rowById;

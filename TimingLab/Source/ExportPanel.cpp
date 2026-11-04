@@ -1,4 +1,5 @@
 #include "ExportPanel.h"
+#include "PresetBlend.h"
 #include "LyricLookAndFeel.h"
 
 namespace
@@ -109,7 +110,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     titleLabel.setFont(juce::Font(LyricTheme::ui(25.0f, true)));
     configureLabel(subtitleLabel,
                    AppMode::pick("Render video from the same offline pass as your DAW bounce.",
-                                 "Render the video of the whole song."),
+                                 "Render the whole timeline: every layer, with the song."),
                    12.5f, LyricTheme::muted, juce::Justification::centred);
 
     configureLabel(stateLabel, AppMode::pick("Ready to arm", "Ready"), 12.0f, LyricTheme::accent);
@@ -455,7 +456,7 @@ void ExportPanel::paint(juce::Graphics& g)
     const juce::String titles[] = { app() ? "Settings" : "Arm", app() ? "Render" : "Bounce", "Deliver" };
     const juce::String details[] = {
         "Lock video settings",
-        app() ? "Render the whole song" : "Run an offline DAW bounce",
+        app() ? "Render the whole timeline" : "Run an offline DAW bounce",
         "Audio and video are joined"
     };
 

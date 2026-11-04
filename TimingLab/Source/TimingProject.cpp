@@ -147,6 +147,29 @@ void TimingProject::removeMedia(const juce::String& mediaId)
     getMedia().removeChild(item, &undo);
 }
 
+void TimingProject::relinkMedia(const juce::String& mediaId, const juce::File& file, const VideoInfo& info)
+{
+    auto item = findMedia(mediaId);
+    if (!item.isValid()) return;
+    item.setProperty(path, file.getFullPathName(), &undo);
+    item.setProperty(duration, info.duration, &undo);
+    item.setProperty(width, info.width, &undo);
+    item.setProperty(height, info.height, &undo);
+    item.setProperty(fps, info.frameRate, &undo);
+    item.setProperty(rotation, info.rotation, &undo);
+    item.setProperty(codec, info.codec, &undo);
+    item.setProperty(audio, info.hasAudio, &undo);
+}
+
+int TimingProject::clipsUsing(const juce::String& mediaId) const
+{
+    int count = 0;
+    for (const auto& layer : getLayers())
+        for (const auto& clip : layer)
+            if (clip[media].toString() == mediaId) ++count;
+    return count;
+}
+
 VideoInfo TimingProject::mediaInfo(const juce::ValueTree& item)
 {
     VideoInfo info;
@@ -389,12 +412,12 @@ void TimingProject::setClipLook(const juce::String& clipId, const LookParams& lo
         clip.appendChild(node, &undo);
     }
     TimingLooks::write(node, look, defaultLookFor(kindOf(clip.getParent())), &undo,
-                       [](const LookControl& control) { return !TimingLooks::isProjectControl(control); });
+                       [](const LookControl& control) { return TimingLooks::isClipControl(control); });
 }
 
 void TimingProject::setClipControl(const juce::String& clipId, const LookControl& control, float value)
 {
-    if (TimingLooks::isProjectControl(control)) return;
+    if (!TimingLooks::isClipControl(control)) return;
     auto clip = findClip(clipId);
     if (!clip.isValid()) return;
     auto look = clipLook(clip);

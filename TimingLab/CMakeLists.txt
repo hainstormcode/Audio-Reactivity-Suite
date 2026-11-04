@@ -66,6 +66,9 @@ endif()
 target_compile_definitions(TimingLab PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    # The checks and the screenshot tool run the message loop themselves
+    # (MessageManager::runDispatchLoopUntil); the app never runs a modal loop.
+    JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
     JUCE_USE_MP3AUDIOFORMAT=1

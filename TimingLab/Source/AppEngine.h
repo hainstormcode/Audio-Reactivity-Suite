@@ -12,6 +12,9 @@ class LyricVSTAudioProcessor;
 // play head, so the preview, timeline and timing taps follow it), and
 // renders exports by feeding the whole file through the plug-in offline on a
 // worker thread: the exporter sees exactly what a DAW's offline bounce gives.
+// Timing Lab's timeline can be longer than the song, or have none: past the
+// song's end (or without one) the engine plays a silent clock to the
+// timeline's end, and the export renders that far, the rest silent.
 class AppEngine final : public AppHost,
                         public juce::AudioIODeviceCallback,
                         private juce::ChangeListener
@@ -33,6 +36,8 @@ public:
     bool isProjectFile(const juce::String& path) const override;
     void openProject(const juce::File& file) override { if (onOpenProject) onOpenProject(file); }
     juce::Array<juce::File> getRecentProjects() const override { return recentProjects ? recentProjects() : juce::Array<juce::File> {}; }
+    double getTimelineLength() const override { return juce::jmax(audioLength.load(), timelineLength.load()); }
+    void setTimelineLength(double seconds) override;
     bool isPlaying() const override;
     void setPlaying(bool playing) override;
     double getPlayPosition() const override;
@@ -127,6 +132,13 @@ private:
     bool readsDirectly(const juce::File& file) const;
     juce::String songWildcard() const;
     std::atomic<double> audioLength { 0.0 };
+    // The timeline's own length (the clips'), and the silent clock that
+    // plays past the song's end: running, the audio thread moves the play
+    // head on by each block's length.
+    std::atomic<double> timelineLength { 0.0 };
+    std::atomic<bool> clockRunning { false };
+    double blockRate() const { return deviceRate > 0.0 ? deviceRate : 44100.0; }
+    static constexpr double silentExportRate = 48000.0;
     std::atomic<int> audioVersion { 0 };
     std::atomic<double> tempo { 0.0 };
     std::atomic<float> monitorVolume { 1.0f };

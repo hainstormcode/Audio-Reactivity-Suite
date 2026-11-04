@@ -2,7 +2,8 @@
 # Builds Lyric Video Maker and Audio Playground for macOS, universal (Apple Silicon + Intel,
 # macOS 11 and later): the VST3 and AU plug-ins and the apps, each with its own
 # `ffmpeg` program, so they run on any Mac (no Homebrew needed where they are
-# installed).
+# installed). Then Timing Lab, the suite's video app (an app only), on its own
+# step: a problem there never stops the other two from being built.
 #
 # Needs, once: Xcode or its Command Line Tools, and CMake (for example
 # `brew install cmake`: used only while building).
@@ -19,7 +20,7 @@
 # The first run downloads and builds nasm and a minimal FFmpeg for both
 # architectures (a few minutes, into build-mac/); later runs reuse them.
 # Results:
-#   dist/mac/Lyric Video Maker.app, dist/mac/Audio Playground.app
+#   dist/mac/Lyric Video Maker.app, dist/mac/Audio Playground.app, dist/mac/Timing Lab.app
 #   dist/mac/VST3/*.vst3, dist/mac/Components/*.component
 # Each bundle carries its own `ffmpeg` (Contents/Helpers), which encodes the
 # video and joins the audio to it on export.
@@ -136,9 +137,13 @@ fi
 BUILD="$WORK/build-release"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS" \
-      -DLYRICVST_FFMPEG_EXE="$UNIVERSAL/bin/ffmpeg" -DLYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF > /dev/null
+      -DLYRICVST_FFMPEG_EXE="$UNIVERSAL/bin/ffmpeg" -DLYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF \
+      -DLYRICVST_BUILD_TIMINGLAB=ON > /dev/null
 cmake --build "$BUILD" --config Release -j"$JOBS" \
       --target LyricVST_VST3 LyricVST_AU LyricVST_Standalone AudioLab_VST3 AudioLab_AU AudioLab_Standalone
+# Timing Lab on its own step (TimingLab/: nothing in it is the other two's).
+TIMINGLAB_BUILT=1
+cmake --build "$BUILD" --config Release -j"$JOBS" --target TimingLab_Standalone || TIMINGLAB_BUILT=0
 
 DIST="$ROOT/dist/mac"
 rm -rf "$DIST" && mkdir -p "$DIST/VST3" "$DIST/Components"
@@ -148,6 +153,9 @@ for product in LyricVST AudioLab; do
     cp -R "$artefacts/VST3/"*.vst3 "$DIST/VST3/"
     cp -R "$artefacts/AU/"*.component "$DIST/Components/"
 done
+if [ "$TIMINGLAB_BUILT" = 1 ]; then
+    cp -R "$BUILD/TimingLab/TimingLab_artefacts/Release/Standalone/Timing Lab.app" "$DIST/"
+fi
 
 # Nothing may point outside the system: every bundle must run on a clean Mac.
 for binary in "$DIST"/*.app/Contents/MacOS/* "$DIST"/*.app/Contents/Helpers/ffmpeg \
@@ -179,4 +187,8 @@ if [ "$INSTALL" = 1 ]; then
     for app in "$DIST"/*.app; do rm -rf ~/Applications/"$(basename "$app")"; cp -R "$app" ~/Applications/; done
     killall -q AudioComponentRegistrar 2> /dev/null || true # AU hosts see the new build.
     echo "Installed the plug-ins into ~/Library/Audio/Plug-Ins and the apps into ~/Applications"
+fi
+if [ "$TIMINGLAB_BUILT" != 1 ]; then
+    echo "Timing Lab did not build (the errors are above); Lyric Video Maker and Audio Playground did." >&2
+    exit 1
 fi

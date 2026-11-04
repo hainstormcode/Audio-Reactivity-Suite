@@ -7,6 +7,7 @@ One installer per product and platform, built from what `build-mac.sh` and
 |---|---|---|
 | **Lyric Video Maker** | app, VST3, Audio Unit | app, VST3 |
 | **Audio Playground** | app, VST3, Audio Unit | app, VST3 |
+| **Timing Lab** | app | app |
 
 Everything is ticked by default; the buyer can leave any part out (Mac:
 Customize; Windows: the components page). The installers land in
@@ -85,3 +86,26 @@ installed version.
   which the Windows installer also copies next to `ffmpeg.exe`). The licence
   texts of the libraries inside JUCE are still to be added; see HANDOFF.md,
   "Before the apps ship".
+
+## Timing Lab
+
+Timing Lab is an app only, with installer scripts of its own (the two above
+are unchanged; see [TIMING_LAB.md](../TIMING_LAB.md)). `build-mac.sh` and
+`build-windows.ps1` build it after the other two.
+
+```sh
+installer/mac/build-timinglab-installer.sh              # unsigned (testing on this Mac)
+installer/mac/build-timinglab-installer.sh --notarize   # signed + notarized (to ship)
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\windows\build-timinglab-installer.ps1        # unsigned
+powershell -ExecutionPolicy Bypass -File .\installer\windows\build-timinglab-installer.ps1 -Sign  # signed (to ship)
+```
+
+They give `dist/installers/TimingLab-<version>-mac.pkg` (installs
+`/Applications/Timing Lab.app`) and `TimingLab-<version>-windows-setup.exe`
+(installs `C:\Program Files\Hainstorm\Timing Lab\Timing Lab.exe` with its
+`ffmpeg.exe`, a Start menu entry, double-click for `.timinglab` projects, and
+an uninstaller under Installed apps). The signing settings are the same as
+the other installers'.

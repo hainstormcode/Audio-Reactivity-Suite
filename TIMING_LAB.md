@@ -49,39 +49,48 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 
 ```
 ┌ App bar ───────────────────────────────────────────────────────────────────────────┐
-│ ▮▮▮▮ TL  Project ▾  Import media      Preview quality ━● [Auto]      [Export video] │
-├ Media ──────────────────┬ Stage ──────────────────────────────┬ Inspector ───────────┤
-│ MEDIA POOL         [+]  │                                     │ [  Clip  | Project  ] │
-│ ▣ ▣ ▣ ▣ (thumbnails)    │          ┌──────────────┐           │ [Effects|Transitions] │
-├ Script ─────────────────┤          │   PREVIEW    │           │  look stack, pages    │
-│[Lyric script|Media script]         └──────────────┘           │  or transitions       │
-│ Layer: Video 1 ▾        │ ▶ 0:14 / 3:19 ━━        16:9  ⤢     │  or Project Design    │
-│ [● Start timing][Subdivide Clips]                             │  or Masking           │
-│  1 ▣ beach.mov 0:00-4.2 │                                     │                       │
-│  2 + drop a clip        │                                     │                       │
-├ Timeline ──────────────────────────────────────────────────────────────────────────┤
-│ [+ Layer ▾]  BPM [ ]                                   Clear timing    −  Fit  +   │
+│ ▮▮▮▮ TL  Project ▾  [+ Import] [Looks]     Preview quality ━● 50% [Auto] [Export]   │
+├ Media ─────────────────┬ Stage ───────────────────────┬ Clip Effects  Transitions ‖ │
+│ Media  4 files  [+]    │                              │   Project Design  Masking   │
+│ ▣ ▣ ▣ (stills)         │       ┌──────────────┐       │ the tab on show:            │
+├────────────────────────┤       │   PREVIEW    │       │  the selected clips' look   │
+│ Lyric script  Media script 3/7  Video 1 ▾       │       │  (placement, playback,      │
+│ [● Start timing] [Subdivide clips]              │       │  quick macros, Looks,       │
+│ Down Arrow starts: beach                        │       │  the look stack), or the    │
+│  1 ▣ beach   0:00.0                             │       │  transitions, or Project    │
+│  2 ▣ street  next                               │       │  Design, or Masking         │
+│  + drop the next clip                           │       │                             │
+│                        │ [▶ Play] 0:14 / 3:19 BPM ♪ ━  ⤢ │                             │
+├ Timeline  [+ Video layer] [+ Text layer]                       −  Fit  +             │
+│ LAYERS     0:00   0:05   0:10 ...  (drops on the ruler)                              │
 │ T  Lyrics    ▭▭▭▭ ▭▭▭ ▭▭▭▭                                                         │
 │ S  Subject   ▭▭▭▭▭▭▭▭                                                              │
-│ V  Video 1   ▭▭▭▭◆▭▭▭▭▭◆▭▭▭                                                        │
-│ ♪  the song                                                                        │
-├ Status bar ────────────────────────────────────────────────────────────────────────┤
+│ V  Video 1   ▭▭▭▭◆▭▭▭▭▭◆▭▭▭      (◆ a transition)                                  │
+│ ♪  Song      the waveform                                                          │
+├ Status bar: help and notices            LOW MID HIGH   LOAD 12%   About ───────────┤
 ```
 
 - **Left, top to bottom, is the order of work:** what you have (the media
   pool), how it is ordered (the script), then the stage and the timeline.
   The pool sits right above the media script, so a clip is dragged a short
   way into its slot.
-- **The script panel** shows one script at a time: the tabs above it switch
-  between the **Lyric script** and the **Media script**, and the layer menu
-  under them picks which layer's script it is (a project can have several
-  text and video layers). Start timing times the script on show.
-- **The inspector (right)** has two windows: **Clip** (its tabs: **Clip
-  Effects** and **Transitions**) and **Project** (its tabs: **Project
-  Design** and **Masking**). Selecting a clip on the timeline or in a script
-  shows its Clip Effects; Masking draws on the stage.
+- **The script panel** shows one script at a time: the tabs at its top
+  switch between the **Lyric script** and the **Media script** (each with how
+  much of it is timed), and the menu beside them picks the layer the script
+  is for (a project can have several text and video layers), or makes a new
+  one. Start timing times the script on show.
+- **The right column** holds two windows as one strip of tabs: the **Clip**
+  window (**Clip Effects** and **Transitions**) and, after a wider gap, the
+  **Project** window (**Project Design** and **Masking**). Selecting a clip
+  on the timeline or in a script shows it in Clip Effects; clicking a
+  transition on the timeline opens Transitions; Masking draws on the stage.
 - **The quick macros** (Energy, Grit, Chaos) are clip settings in Timing
-  Lab, so they are at the top of Clip Effects rather than in the app bar.
+  Lab, so they are in Clip Effects rather than in the app bar.
+- **Keys:** Space plays (with nothing to play, it asks for a song), Home
+  goes to the start, Left and Right step a frame (Shift: ten), Down Arrow
+  times while timing is armed, Delete removes the selected clips (while
+  timing: clears their timing), Command-F searches the effects, Command-I
+  imports media, Escape leaves Focus. Clicked buttons do not keep the keys.
 
 ## Concepts
 
@@ -98,9 +107,12 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   its end is dragged).
 - **Clip Effects** are the look stack of Lyric Video Maker without the parts
   that belong to the whole video. Per clip: Quick, Words (lyric chunks),
-  Colour (the lyric's colour, brightness, opacity, keep readable), Medium,
+  Colour (the lyric's colour, brightness, opacity, keep readable),
   Visualizers, Light and Lens, and for video clips their placement (fit,
-  scale, position, rotation), speed and what happens at their end.
+  scale, position, rotation), speed, in and out points and what happens at
+  their end (hold the last frame, or loop). A video clip shows only the
+  pages that do something to video. Lyric Video Maker's Medium stage
+  (Watercolor, Cut-Paper Stage) is not there: those are transitions here.
 - **Project Design:** Scene & frame (backdrop, camera, frame, grade),
   Movement (audio response, beat choreography, repetition) and the
   background colour (and transparency), once for the whole video.
@@ -116,7 +128,15 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 - **Masking:** a mask is a closed outline drawn on a video clip's frames, at
   keyframes; between keyframes its points move in straight lines. Feather,
   expand and invert. The subject (inside the outline) is lifted onto a
-  subject layer above the clip's layer.
+  subject layer above the clip's layer. On the preview: click around the
+  subject to draw the outline (a click on the first point closes it), drag
+  a point or the whole outline (a change between keys makes a key there),
+  double-click an edge to add a point, Option-click (Alt-click) a point to
+  remove it; the Masking tab steps between keys, adds and deletes them, and
+  can show the subject alone.
+- **Without a song** the timeline still plays (a silent clock) and exports
+  (a silent video), to the end of the last clip. With a song shorter than
+  the clips, both go on past its end.
 
 ## How a frame is made
 
@@ -150,6 +170,24 @@ WMV with H.264 or HEVC on Windows (HEVC needs Microsoft's extension). Rotated
 phone videos are turned upright. A clip's own sound is not used: the song is
 the soundtrack.
 
+## Building it
+
+- `./build-mac.sh` and `build-windows.ps1` build it after Lyric Video Maker
+  and Audio Playground, on a step of its own (a problem there never stops
+  them): `dist/mac/Timing Lab.app`, `dist\windows\Timing Lab\Timing Lab.exe`.
+- Its installers have scripts of their own (the other two's are unchanged):
+  `installer/mac/build-timinglab-installer.sh` (`TimingLab-<version>-mac.pkg`,
+  `--sign`, `--notarize`) and `installer\windows\build-timinglab-installer.ps1`
+  (`TimingLab-<version>-windows-setup.exe`, `-Sign`; `timinglab.nsi`, with
+  `Timing Lab.ico` made from the app's icon by JUCE's juceaide).
+- Checks: `TimingLabChecks` (in ctest with `-DLYRICVST_BUILD_TESTS=ON` and
+  `-DLYRICVST_BUILD_TIMINGLAB=ON`): the project model, rendering, video
+  files and the window (imports into slots, timing taps on both scripts,
+  clip-only edits, transitions and media dropped on the timeline, masking,
+  undo, the export page). With `REVIEW_DIR` set it saves pictures of the
+  window. `TimingLabEditorSnapshot` draws the window to a PNG (see the top
+  of `TimingLab/Tests/EditorSnapshot.cpp`).
+
 ## Status
 
 Built in phases (see the git log):
@@ -162,6 +200,13 @@ Built in phases (see the git log):
 4. Rendering: video clips and their effects, layers, the project pass,
    transitions (with Watercolor and Cut paper), masks.
 5. The window: the media pool, the two scripts and timing, Subdivide Clips,
-   the layered timeline, the inspector (Clip Effects, Transitions, Project
-   Design, Masking), the stage.
-6. Export, the installers and the build scripts.
+   the layered timeline, the right column (Clip Effects, Transitions,
+   Project Design, Masking), the stage, the Looks library, the export page.
+6. Export without a song, the installers and the build scripts.
+
+Still to do or to know:
+
+- The Windows video decoder has not been compiled (it was written on the
+  Mac): the first Windows build may need small fixes there.
+- A clip's own sound is not used (the song is the soundtrack).
+- The app's icon is a placeholder (`TimingLab/Resources/make-icon.swift`).

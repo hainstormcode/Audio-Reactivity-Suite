@@ -1,5 +1,7 @@
 # Builds Lyric Video Maker and Audio Playground for 64-bit Windows: the VST3 plug-ins and the
 # apps (the plug-in running on its own: play a song, time it, export, no DAW).
+# Then Timing Lab, the suite's video app (an app only), on its own step: a
+# problem there never stops the other two from being built.
 #
 # Needs, once:
 #   - Visual Studio 2022 or 2026, or the free Build Tools of either, with the
@@ -27,6 +29,7 @@
 # Everything ends up in dist\windows, laid out the way an installer ships it:
 #   dist\windows\VST3\Lyric Video Maker.vst3, dist\windows\VST3\Audio Playground.vst3
 #   dist\windows\Lyric Video Maker\Lyric Video Maker.exe, dist\windows\Audio Playground\Audio Playground.exe
+#   dist\windows\Timing Lab\Timing Lab.exe
 # each with ffmpeg.exe beside the binary (it encodes the video and attaches
 # the audio on export).
 # The apps run from their folders; nothing needs installing to try them.
@@ -130,6 +133,7 @@ if (Test-Path "$build\CMakeCache.txt") {
 cmake -S . -B $build -G $generator -A x64 "-DCMAKE_GENERATOR_INSTANCE=$vsInstance" `
     "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`$<`$<CONFIG:Debug>:Debug>" `
     -DLYRICVST_COPY_PLUGIN_AFTER_BUILD=OFF `
+    -DLYRICVST_BUILD_TIMINGLAB=ON `
     "-DLYRICVST_FFMPEG_EXE=$ffmpegExe"
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
 cmake --build $build --config Release --target LyricVST_VST3 AudioLab_VST3 LyricVST_Standalone AudioLab_Standalone --parallel
@@ -164,3 +168,19 @@ foreach ($product in "LyricVST", "AudioLab") {
         Write-Host "Installed: $target\$($bundle.Name)"
     }
 }
+
+# Timing Lab (TimingLab/: nothing in it is the other two's), on its own step.
+cmake --build $build --config Release --target TimingLab_Standalone --parallel
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning "Timing Lab did not build (the errors are above); Lyric Video Maker and Audio Playground did."
+    exit 1
+}
+$app = Get-ChildItem "$build\TimingLab\TimingLab_artefacts\Release\Standalone" -Filter "*.exe" -File |
+    Where-Object { $_.Name -ne "ffmpeg.exe" } | Select-Object -First 1
+if (-not $app) { throw "The Timing Lab app was not produced" }
+$appFolder = "$dist\$($app.BaseName)"
+Remove-Item $appFolder -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $appFolder | Out-Null
+Copy-Item $app.FullName $appFolder
+Copy-Item $ffmpegExe "$appFolder\ffmpeg.exe"
+Write-Host "Built: $appFolder\$($app.Name)"

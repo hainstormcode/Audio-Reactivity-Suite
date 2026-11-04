@@ -106,7 +106,13 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     autoQualityButton.setClickingTogglesState(true);
     autoQualityButton.setToggleState(true, juce::dontSendNotification);
     autoQualityButton.setTooltip("Auto: a quicker preview while you drag or edit, full again when you stop");
-    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &exportButton,
+    LyricTheme::setStyle(magnetButton, LyricTheme::ButtonStyle::toggle, "magnet");
+    magnetButton.setClickingTogglesState(true);
+    magnetButton.setToggleState((bool)processor.getProject().getSetting("beatSnap", true), juce::dontSendNotification);
+    magnetButton.setTooltip("Snap to the beat: clips, their edges and transitions land on the song's beats when moved "
+                            "(hold Alt to place one freely). The tempo is found when a song is imported.");
+    magnetButton.onClick = [this] { setBeatSnap(magnetButton.getToggleState()); };
+    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &magnetButton, &exportButton,
                                                                        &qualityLabel, &qualitySlider, &autoQualityButton })
         addAndMakeVisible(component);
 
@@ -167,8 +173,9 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     {
         monitorVolume = std::make_unique<MonitorVolume>(*app);
         addAndMakeVisible(*monitorVolume);
-        const double tempo = app->getTempo();
-        tempoEditor.setText(tempo > 0.0 ? juce::String(tempo, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
+        seenDetections = app->getTempoDetections();
+        wasDetecting = app->isDetectingTempo();
+        updateTempo();
     }
     LyricTheme::setStyle(focusButton, LyricTheme::ButtonStyle::quiet, "focus");
     focusButton.setTooltip("The preview alone, as large as the window allows (Escape returns)");
@@ -261,6 +268,7 @@ void TimingEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
     {
         lastInteractionMs = juce::Time::getMillisecondCounterHiRes();
         context.pruneSelection();
+        magnetButton.setToggleState((bool)processor.getProject().getSetting("beatSnap", true), juce::dontSendNotification);
     }
     updateTiming();
 }
@@ -314,7 +322,7 @@ void TimingEditor::resized()
                                                                        &hoverHelp, &meters, &loadLabel, &aboutButton })
         component->setVisible(main);
     if (monitorVolume != nullptr) monitorVolume->setVisible(main);
-    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &exportButton,
+    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &magnetButton, &exportButton,
                                                                        &qualityLabel, &qualitySlider, &autoQualityButton })
         component->setVisible(main);
     if (!main) return;
@@ -347,6 +355,8 @@ void TimingEditor::layOutAppBar(juce::Rectangle<int> bar)
     importButton.setBounds(area.removeFromLeft(96));
     area.removeFromLeft(6);
     looksButton.setBounds(area.removeFromLeft(88));
+    area.removeFromLeft(14);
+    magnetButton.setBounds(area.removeFromLeft(40));
     exportButton.setBounds(area.removeFromRight(140));
     area.removeFromRight(16);
     autoQualityButton.setBounds(area.removeFromRight(58));
@@ -560,6 +570,7 @@ void TimingEditor::timerCallback()
     projectWindow.setPlayhead(now);
     feedPreview();
     updateTransport();
+    updateTempo();
     pollTimingKey();
     updateTiming();
     updateLoad();
@@ -598,7 +609,7 @@ void TimingEditor::feedPreview()
     if (visuals) inputs.audio = processor.getAudioVisualFrame();
     if (auto* app = processor.getAppHost(); app != nullptr && app->getTempo() > 0.0)
     {
-        inputs.beat = playhead * app->getTempo() / 60.0;
+        inputs.beat = (playhead - app->getBeatOffset()) * app->getTempo() / 60.0;
         inputs.beatValid = true;
     }
     inputs.soloLayer = projectWindow.getSoloLayer();
@@ -827,12 +838,45 @@ void TimingEditor::clearAllTiming()
         }));
 }
 
+void TimingEditor::setBeatSnap(bool on)
+{
+    magnetButton.setToggleState(on, juce::dontSendNotification);
+    processor.getProject().setSetting("beatSnap", on, false);
+    context.notice(on ? "Snapping to the beat: clips land on the song's beats (hold Alt to place one freely)"
+                      : "Not snapping to the beat");
+}
+
+void TimingEditor::updateTempo()
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr) return;
+    const bool detecting = app->isDetectingTempo();
+    if (detecting && !wasDetecting) context.notice("Finding the song's tempo...");
+    wasDetecting = detecting;
+    // The field shows the tempo (found, or loaded with a project), unless it is being typed in.
+    const double tempo = app->getTempo();
+    if (tempo != shownTempo && !tempoEditor.hasKeyboardFocus(true))
+    {
+        shownTempo = tempo;
+        tempoEditor.setText(tempo > 0.0 ? juce::String(tempo, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
+    }
+    const int detections = app->getTempoDetections();
+    if (detections == seenDetections) return;
+    seenDetections = detections;
+    if (app->lastTempoDetectionFound())
+        context.notice("Found the song's tempo: " + juce::String(tempo, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " BPM, bar 1 at " + TimingUI::clock(app->getBeatOffset(), true)
+                       + (magnetButton.getToggleState() ? ". Clips snap to its beats (the magnet, top)" : ""));
+    else
+        context.notice("Could not find a steady beat in the song: type its BPM under the preview");
+}
+
 void TimingEditor::applyTempo()
 {
     auto* app = processor.getAppHost();
     if (app == nullptr) return;
     app->setTempo(tempoEditor.getText().trim().getDoubleValue());
     const double applied = app->getTempo();
+    shownTempo = applied;
     tempoEditor.setText(applied > 0.0 ? juce::String(applied, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
 }
 

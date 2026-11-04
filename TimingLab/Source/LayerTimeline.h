@@ -92,6 +92,10 @@ private:
     double playhead = 0.0;
     bool playing = false, timingArmed = false, fitted = false;
     double armedSince = 0.0;
+    // The song as last drawn: a waveform still loading, a new song, a new tempo.
+    int lastAudioVersion = -1;
+    double lastAudioLength = -1.0, lastTempo = -1.0, lastBeatOffset = 0.0;
+    bool lastBeatSnap = true;
 
     // A drag in progress.
     Drag drag = Drag::none;
@@ -140,7 +144,18 @@ private:
     const TransitionView* transitionEdgeAt(juce::Point<int> point, int& edge) const;
     int dropMarkerAt(juce::Point<int> point) const;
     Meeting meetingNear(juce::Point<int> point) const;
+    // Near the playhead, a clip's edge or a drop (within a few pixels), it
+    // goes there; else, with the magnet on (Project's "beatSnap") and a
+    // tempo, to the nearest beat (or bar, zoomed far out). `allowed` false
+    // (Alt held): where it is.
     double snap(double time, const juce::StringArray& ignoring, bool allowed);
+    // The song's beats (with a tempo): bar 1's downbeat and a beat's length.
+    bool beats(double& offset, double& beatLength) const;
+    bool beatSnapOn() const;
+    // The beats' spacing drawn and snapped to at this zoom: a beat, or whole
+    // bars when beats would crowd (0: none).
+    double gridStep(double beatLength, double minimumPixels) const;
+    void paintBeatGrid(juce::Graphics& g, juce::Rectangle<int> area, float alpha);
 
     void refresh();
     void layOutLanes();

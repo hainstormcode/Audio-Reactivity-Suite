@@ -369,7 +369,60 @@ double LayerTimeline::snap(double time, const juce::StringArray& ignoring, bool 
                 consider(clip.end);
             }
     for (const auto& drop : snapshot->drops) consider(drop.time);
-    return best;
+    if (snappedTo >= 0.0) return best;
+
+    // The magnet: the nearest beat.
+    double offset = 0.0, beatLength = 0.0;
+    if (!beatSnapOn() || !beats(offset, beatLength)) return time;
+    const double step = gridStep(beatLength, 6.0);
+    if (step <= 0.0) return time;
+    double beat = offset + std::round((time - offset) / step) * step;
+    if (beat < 0.0) beat += step * std::ceil(-beat / step - 1.0e-9);
+    snappedTo = beat;
+    return beat;
+}
+
+bool LayerTimeline::beats(double& offset, double& beatLength) const
+{
+    auto* app = context.host();
+    if (app == nullptr || app->getTempo() <= 0.0) return false;
+    beatLength = 60.0 / app->getTempo();
+    offset = app->getBeatOffset();
+    return true;
+}
+
+bool LayerTimeline::beatSnapOn() const
+{
+    return (bool)context.project.getSetting("beatSnap", true);
+}
+
+double LayerTimeline::gridStep(double beatLength, double minimumPixels) const
+{
+    if (beatLength <= 0.0 || pixelsPerSecond <= 0.0) return 0.0;
+    double step = beatLength;
+    if (step * pixelsPerSecond >= minimumPixels) return step;
+    step *= 4.0; // Bars.
+    while (step * pixelsPerSecond < minimumPixels && step < 3600.0) step *= 2.0;
+    return step;
+}
+
+void LayerTimeline::paintBeatGrid(juce::Graphics& g, juce::Rectangle<int> area, float alpha)
+{
+    double offset = 0.0, beatLength = 0.0;
+    if (!beats(offset, beatLength)) return;
+    const double step = gridStep(beatLength, 7.0);
+    if (step <= 0.0) return;
+    const double barLength = beatLength * 4.0;
+    const double from = juce::jmax(0.0, xToTime((float)area.getX())), to = xToTime((float)area.getRight());
+    const double first = offset + std::ceil((from - offset) / step - 1.0e-9) * step;
+    const float top = (float)area.getY(), height = (float)area.getHeight();
+    for (double t = first; t <= to; t += step)
+    {
+        const double inBars = (t - offset) / barLength;
+        const bool bar = std::abs(inBars - std::round(inBars)) < 1.0e-6;
+        g.setColour(LyricTheme::text.withAlpha(alpha * (bar ? 0.13f : 0.055f)));
+        g.fillRect(timeToX(t) - 0.5f, top, 1.0f, height);
+    }
 }
 
 juce::Point<int> LayerTimeline::pointFor(const juce::String& layerId, double seconds) const
@@ -452,6 +505,29 @@ void LayerTimeline::scrollToKeepPlayheadVisible()
 
 void LayerTimeline::setPlayhead(double seconds, bool isPlaying)
 {
+    // The song: its waveform fills in as it loads (drawn again each time it
+    // gains detail), a new song fits the view, a new tempo moves the beats.
+    if (auto* app = context.host())
+    {
+        const int version = app->getAudioVersion();
+        const double length = app->getAudioLength();
+        const double tempo = app->getTempo(), offset = app->getBeatOffset();
+        const bool magnet = beatSnapOn();
+        if (std::abs(length - lastAudioLength) > 1.0e-9)
+        {
+            const bool newSong = length > 0.0;
+            lastAudioLength = length;
+            if (newSong && lanesArea().getWidth() > 40) zoomToFit();
+            else updateScrollBars();
+            repaint();
+        }
+        else if (version != lastAudioVersion || tempo != lastTempo || offset != lastBeatOffset || magnet != lastBeatSnap)
+            repaint();
+        lastAudioVersion = version;
+        lastTempo = tempo;
+        lastBeatOffset = offset;
+        lastBeatSnap = magnet;
+    }
     const bool armedBreathing = timingArmed;
     if (seconds == playhead && isPlaying == playing && !armedBreathing) return;
     const float oldX = timeToX(playhead);
@@ -522,6 +598,11 @@ void LayerTimeline::paint(juce::Graphics& g)
         g.reduceClipRegion(lanesBlock);
         g.setColour(LyricTheme::canvas);
         g.fillRect(lanesArea());
+        {
+            juce::Graphics::ScopedSaveState grid(g);
+            g.reduceClipRegion(lanesArea());
+            paintBeatGrid(g, lanesArea(), 1.0f);
+        }
         for (const auto& lane : lanes) paintLane(g, lane);
         paintNames(g);
         if (lanes.empty())
@@ -570,16 +651,43 @@ void LayerTimeline::paintRuler(juce::Graphics& g)
         if (t < 0.0) continue;
         const float x = timeToX(t);
         g.setColour(LyricTheme::border);
-        g.fillRect(x, (float)area.getBottom() - 8.0f, 1.0f, 8.0f);
-        // Minor ticks between.
-        for (int k = 1; k < 4; ++k)
-        {
-            const float minor = timeToX(t + step * k / 4.0);
-            g.fillRect(minor, (float)area.getBottom() - 4.0f, 1.0f, 4.0f);
-        }
+        g.fillRect(x, (float)area.getY() + 3.0f, 1.0f, 11.0f);
         g.setColour(LyricTheme::subtle);
         g.drawText(TimingUI::clock(t, step < 1.0), juce::Rectangle<float>(x + 3.0f, (float)area.getY() + 2.0f, 60.0f, 14.0f),
                    juce::Justification::centredLeft, false);
+    }
+    // Bars: their numbers along the bottom (bar 1 at the downbeat found),
+    // with a tick at each beat between; without a tempo, ticks between the
+    // seconds' marks.
+    double offset = 0.0, beatLength = 0.0;
+    if (beats(offset, beatLength))
+    {
+        const double barLength = beatLength * 4.0;
+        double every = barLength;
+        while (every * pixelsPerSecond < 26.0 && every < 7200.0) every *= 2.0;
+        const double from = juce::jmax(0.0, viewStart);
+        g.setColour(LyricTheme::border);
+        if (const double tick = gridStep(beatLength, 5.0); tick > 0.0 && tick < every)
+            for (double t = offset + std::ceil((from - offset) / tick - 1.0e-9) * tick; t <= end; t += tick)
+                g.fillRect(timeToX(t), (float)area.getBottom() - 4.0f, 1.0f, 4.0f);
+        g.setFont(LyricTheme::Type::caption().withHeight(9.5f));
+        for (double t = offset + std::ceil((from - offset) / every - 1.0e-9) * every; t <= end; t += every)
+        {
+            const int bar = juce::roundToInt((t - offset) / barLength) + 1;
+            const float x = timeToX(t);
+            g.setColour(LyricTheme::audio.withAlpha(0.8f));
+            g.fillRect(x, (float)area.getBottom() - 9.0f, 1.0f, 9.0f);
+            g.setColour(LyricTheme::audio.withAlpha(0.75f));
+            g.drawText(juce::String(bar <= 0 ? bar - 1 : bar), juce::Rectangle<float>(x + 3.0f, (float)area.getBottom() - 11.0f, 34.0f, 10.0f),
+                       juce::Justification::centredLeft, false);
+        }
+    }
+    else
+    {
+        g.setColour(LyricTheme::border);
+        for (double t = std::floor(viewStart / step) * step; t <= end + step; t += step)
+            for (int k = 1; k < 4; ++k)
+                g.fillRect(timeToX(t + step * k / 4.0), (float)area.getBottom() - 4.0f, 1.0f, 4.0f);
     }
     // Drops.
     if (snapshot != nullptr)
@@ -875,10 +983,11 @@ void LayerTimeline::paintSong(juce::Graphics& g)
                    juce::Justification::centredLeft, true);
         return;
     }
-    auto& thumbnail = app->getThumbnail();
-    if (thumbnail.getTotalLength() <= 0.0) return;
     juce::Graphics::ScopedSaveState save(g);
     g.reduceClipRegion(area);
+    paintBeatGrid(g, area, 0.8f);
+    auto& thumbnail = app->getThumbnail();
+    if (thumbnail.getTotalLength() <= 0.0) return;
     const double from = xToTime((float)area.getX()), to = xToTime((float)area.getRight());
     // The song's part of the view (none past its end).
     const double songEnd = juce::jmin(to, app->getAudioLength());
@@ -1073,12 +1182,28 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
             juce::PopupMenu menu;
             menu.addItem(1, hasSong ? "Replace the song..." : "Choose the song...");
             menu.addItem(2, "Remove the song", hasSong);
+            menu.addSeparator();
+            menu.addItem(3, "Find the tempo again", hasSong && !app->isDetectingTempo());
+            menu.addItem(4, "Bar 1 starts here", hasSong && app->getTempo() > 0.0);
             juce::Component::SafePointer<LayerTimeline> safe(this);
-            menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe](int choice)
+            const double clicked = juce::jmax(0.0, time);
+            menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, clicked](int choice)
             {
                 if (safe == nullptr) return;
                 if (choice == 1 && safe->onChooseSong) safe->onChooseSong();
                 if (choice == 2 && safe->onRemoveSong) safe->onRemoveSong();
+                auto* host = safe->context.host();
+                if (host == nullptr) return;
+                if (choice == 3)
+                {
+                    host->detectTempo();
+                    safe->context.notice("Finding the song's tempo...");
+                }
+                if (choice == 4)
+                {
+                    host->setBeatOffset(clicked);
+                    safe->context.notice("Bar 1 now starts at " + TimingUI::clock(clicked, true));
+                }
             });
             return;
         }

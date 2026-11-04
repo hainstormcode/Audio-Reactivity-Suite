@@ -45,6 +45,17 @@ public:
     // Tempo for beat effects; 0 = none (beat effects assume 120 BPM).
     virtual double getTempo() const = 0;
     virtual void setTempo(double bpm) = 0;
+    // Where the beats line up with the song (Timing Lab): bar 1's downbeat,
+    // in seconds; beats fall at it + k * 60 / tempo.
+    virtual double getBeatOffset() const { return 0.0; }
+    virtual void setBeatOffset(double) {}
+    // Finding the song's tempo and its bar 1 from the song itself (it runs
+    // on its own after a song is imported). Detecting: in the background.
+    // Each finished run counts once, found or not.
+    virtual void detectTempo() {}
+    virtual bool isDetectingTempo() const { return false; }
+    virtual int getTempoDetections() const { return 0; }
+    virtual bool lastTempoDetectionFound() const { return false; }
     // How loud the song plays through the speakers, 0 to 1 (a slider's
     // position; 1 = as the file is). Only what is heard: the plug-in, its
     // lyrics and visualizers, and exports always take the song as it is.

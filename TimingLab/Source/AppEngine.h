@@ -30,7 +30,10 @@ public:
     juce::AudioThumbnail& getThumbnail() override { return thumbnail; }
     int getAudioVersion() const override { return audioVersion.load(); }
     bool canLoadAudioFile(const juce::String& path) const override;
-    bool loadAudioFile(const juce::File& file) override;
+    bool loadAudioFile(const juce::File& file) override { return loadAudioFile(file, true); }
+    // `findTempo`: detect the song's tempo afterwards (not for a saved
+    // project's song, whose tempo it keeps).
+    bool loadAudioFile(const juce::File& file, bool findTempo);
     void chooseAudioFile() override;
     void removeAudio() override;
     bool isProjectFile(const juce::String& path) const override;
@@ -44,6 +47,14 @@ public:
     void setPlayPosition(double seconds) override;
     double getTempo() const override { return tempo.load(); }
     void setTempo(double bpm) override;
+    double getBeatOffset() const override { return beatOffset.load(); }
+    void setBeatOffset(double seconds) override;
+    void detectTempo() override;
+    bool isDetectingTempo() const override { return detecting.load(); }
+    int getTempoDetections() const override { return tempoDetections.load(); }
+    bool lastTempoDetectionFound() const override { return detectionFound.load(); }
+    // Waits for a tempo detection to finish and applies it (tests).
+    void waitForTempoDetection();
     float getMonitorVolume() const override { return monitorVolume.load(); }
     void setMonitorVolume(float volume) override;
     // The gain a monitor volume plays at: the slider's position squared, so
@@ -67,7 +78,7 @@ public:
     // relative to `projectFile` when saving into a project, the tempo and the
     // playhead. What a project keeps of the app's session.
     static juce::ValueTree makeSessionState(const juce::File& song, double tempo, double position,
-                                            const juce::File& projectFile = {});
+                                            const juce::File& projectFile = {}, double beatOffset = 0.0);
     // A saved session's song: beside the project first (a moved or copied
     // folder), then where it was. When it is missing, where it was (or none).
     static juce::File findSong(const juce::ValueTree& state, const juce::File& projectFile);
@@ -140,7 +151,16 @@ private:
     double blockRate() const { return deviceRate > 0.0 ? deviceRate : 44100.0; }
     static constexpr double silentExportRate = 48000.0;
     std::atomic<int> audioVersion { 0 };
-    std::atomic<double> tempo { 0.0 };
+    std::atomic<double> tempo { 0.0 }, beatOffset { 0.0 };
+    // Tempo detection: a worker reading its own copy of the song. Its result
+    // is applied on the message thread (if this engine still exists).
+    std::thread tempoThread;
+    std::atomic<bool> detecting { false }, stopDetecting { false }, detectionFound { false };
+    std::atomic<int> tempoDetections { 0 };
+    int detectionRun = 0; // Message thread: which run a result is from.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    void stopTempoDetection();
+    void applyTempoDetection(int run, bool found, double bpm, double firstBeat);
     std::atomic<float> monitorVolume { 1.0f };
     float lastMonitorGain = 1.0f; // Audio thread: where the last block's gain ended.
     std::unique_ptr<juce::FileChooser> chooser;

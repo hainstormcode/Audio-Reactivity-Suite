@@ -50,7 +50,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 
 ```
 ┌ App bar ───────────────────────────────────────────────────────────────────────────┐
-│ ▮▮▮▮ TL  Project ▾  [+ Import] [Looks]     Preview quality ━● 50% [Auto] [Export]   │
+│ ▮▮▮▮ TL  Project ▾  [+ Import] [Looks] [∪]  Preview quality ━● 50% [Auto] [Export]  │
 ├ Scripts ───────────────┬ Stage ───────────────────────┬ Clip Effects  Transitions ‖ │
 │ Lyric script  Media script 3/7  Video 1 ▾       │       │   Project Design  Masking   │
 │                        │       ┌──────────────┐       │ the tab on show:            │
@@ -63,7 +63,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 │  + drop the next clip                           │       │                             │
 │                        │ [▶ Play] 0:14 / 3:19 BPM ♪ ━  ⤢ │                             │
 ├ Timeline  [+ Video layer] [+ Text layer]                       −  Fit  +             │
-│ LAYERS     0:00   0:05   0:10 ...  (drops on the ruler)                              │
+│ LAYERS     0:00   0:05   0:10 ...  (bars 1 2 3 below them; drops on the ruler)       │
 │ T  Lyrics    ▭▭▭▭ ▭▭▭ ▭▭▭▭                                                         │
 │ S  Subject   ▭▭▭▭▭▭▭▭                                                              │
 │ V  Video 1   ▭▭▭▭◆▭▭▭▭▭◆▭▭▭      (◆ a transition)                                  │
@@ -144,6 +144,24 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   double-click an edge to add a point, Option-click (Alt-click) a point to
   remove it; the Masking tab steps between keys, adds and deletes them, and
   can show the subject alone.
+- **The song's tempo** is found when a song is imported (in the
+  background, `TempoDetection.cpp`): its BPM, and where bar 1's downbeat
+  falls, so the beats line up with the song rather than with 0:00. The BPM
+  field under the preview shows it (type another to change it), the
+  timeline draws the beats (bar lines stronger, bar numbers on the ruler),
+  and the beat effects count from bar 1. The song's right-click menu finds
+  the tempo again, or puts bar 1 where it was clicked. A saved project
+  keeps both, and is not analysed again when opened.
+  How: an onset envelope (spectral flux) at about 11 kHz; the period that
+  repeats best (autocorrelation, preferring tempos near 120 BPM); refined
+  over the whole song together with the beats' phase; doubled when the hits
+  halfway between beats are nearly as loud as those on them (a backbeat,
+  not only hats); bar 1 is the beat of four with the strongest low end
+  (kicks).
+- **The magnet** (∪ in the app bar, on by default, saved with the project):
+  moved clips, their edges, transitions' edges and drops snap to the beats
+  (to whole bars when zoomed far out). The playhead, other clips' edges and
+  drops nearby still take priority. Hold Alt (Option) to place one freely.
 - **Without a song** the timeline still plays (a silent clock) and exports
   (a silent video), to the end of the last clip. With a song shorter than
   the clips, both go on past its end.

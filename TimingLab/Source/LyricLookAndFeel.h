@@ -290,6 +290,23 @@ inline void draw(juce::Graphics& g, const juce::String& name, juce::Rectangle<fl
         for (const auto& [x, y] : { std::pair { 5.5f, 5.5f }, std::pair { 10.5f, 10.5f }, std::pair { 8.0f, 8.0f } })
             g.fillEllipse(juce::Rectangle<float>(2.0f * u, 2.0f * u).withCentre(at(x, y)));
     }
+    else if (name == "magnet")
+    {
+        // Snap to the beat: a horseshoe magnet, tilted, its poles (apart from
+        // its body) up and to the right.
+        const auto turn = juce::AffineTransform::rotation(juce::MathConstants<float>::pi * 0.25f, c.x, c.y);
+        const auto centre = at(8.0f, 9.0f);
+        p.startNewSubPath(at(3.6f, 4.4f));
+        p.lineTo(at(3.6f, 9.0f));
+        p.addCentredArc(centre.x, centre.y, 4.4f * u, 4.4f * u, 0.0f, juce::MathConstants<float>::pi * 1.5f,
+                        juce::MathConstants<float>::pi * 0.5f, false);
+        p.lineTo(at(12.4f, 4.4f));
+        g.strokePath(p, juce::PathStrokeType(3.0f * juce::jmax(0.8f, u), juce::PathStrokeType::curved, juce::PathStrokeType::butt), turn);
+        juce::Path poles;
+        poles.addRectangle(juce::Rectangle<float>(at(2.1f, 0.8f), at(5.1f, 3.5f)));
+        poles.addRectangle(juce::Rectangle<float>(at(10.9f, 0.8f), at(13.9f, 3.5f)));
+        g.fillPath(poles, turn);
+    }
     else if (name == "sparkle")
     {
         // Vary: a four-point star.

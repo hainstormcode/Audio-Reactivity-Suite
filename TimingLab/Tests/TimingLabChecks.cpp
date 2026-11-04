@@ -13,6 +13,7 @@
 #include "../Source/TimingRender.h"
 #include "../Source/TimingTransitions.h"
 #include "../Source/SubjectStages.h"
+#include "../Source/TempoDetection.h"
 #include "../Source/PresetManager.h"
 #include <iostream>
 #include <stdexcept>
@@ -1094,6 +1095,165 @@ void paintWindow(juce::Component& window, const juce::String& what)
     std::cout << "  painted: " << what << "\n";
 }
 
+// A drum loop: a kick on each bar's downbeat (a softer one on beat 3), a
+// snare on 2 and 4, hats on the eighths; silence before `firstDownbeat`.
+juce::File writeBeatTrack(const juce::String& name, double bpm, double firstDownbeat, double seconds)
+{
+    constexpr double rate = 44100.0;
+    const int total = (int)(seconds * rate);
+    juce::AudioBuffer<float> song(2, total);
+    song.clear();
+    juce::Random random(int(bpm * 100.0));
+    const double beat = 60.0 / bpm;
+    const auto add = [&](double at, double length, const std::function<float(double)>& sound)
+    {
+        const int from = (int)(at * rate), count = (int)(length * rate);
+        for (int i = 0; i < count && from + i < total; ++i)
+        {
+            const float value = sound((double)i / rate);
+            song.addSample(0, from + i, value);
+            song.addSample(1, from + i, value);
+        }
+    };
+    for (int k = 0; firstDownbeat + k * beat * 0.5 < seconds; ++k)
+    {
+        const double at = firstDownbeat + k * beat * 0.5;
+        const int eighth = k % 8;
+        if (eighth == 0 || eighth == 4)
+        {
+            const float gain = eighth == 0 ? 0.9f : 0.5f;
+            double phase = 0.0;
+            add(at, 0.35, [&, gain](double t) mutable
+            {
+                phase += juce::MathConstants<double>::twoPi * (50.0 + 90.0 * std::exp(-t / 0.03)) / rate;
+                return gain * (float)(std::sin(phase) * std::exp(-t / 0.12));
+            });
+        }
+        if (eighth == 2 || eighth == 6)
+            add(at, 0.18, [&](double t) { return 0.3f * (random.nextFloat() * 2.0f - 1.0f) * (float)std::exp(-t / 0.05); });
+        float last = 0.0f;
+        add(at, 0.04, [&](double t) mutable
+        {
+            const float noise = random.nextFloat() * 2.0f - 1.0f, high = noise - last;
+            last = noise;
+            return 0.06f * high * (float)std::exp(-t / 0.012);
+        });
+    }
+    const auto file = scratchFolder().getChildFile(name + ".wav");
+    file.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(new juce::FileOutputStream(file), rate, 2, 16, {}, 0));
+    require(writer != nullptr, "a WAV for the tempo checks");
+    writer->writeFromAudioSampleBuffer(song, 0, total);
+    return file;
+}
+
+void checkTempo()
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    // Tempos found, with their bar 1 (a downbeat a beat away would be off by
+    // a beat's length: the bar is found too).
+    for (const auto& [bpm, first] : { std::pair { 128.0, 0.37 }, std::pair { 92.0, 1.2 }, std::pair { 140.0, 0.0 },
+                                      std::pair { 75.0, 0.61 }, std::pair { 174.0, 0.25 } })
+    {
+        const auto file = writeBeatTrack("beat-" + juce::String(bpm), bpm, first, 40.0);
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        const auto found = TempoDetection::analyse(*reader);
+        const juce::String what = juce::String(bpm) + " BPM from " + juce::String(first, 2) + " s";
+        std::cout << "  tempo: " << what << ": found " << found.bpm << " BPM from " << found.firstBeat << " s\n";
+        require(found.found, "a tempo is found (" + what + ")");
+        require(std::abs(found.bpm - bpm) < 0.5, "the tempo is right (" + what + ": found " + juce::String(found.bpm, 2) + ")");
+        require(std::abs(found.firstBeat - first) < 0.03,
+                "bar 1 is where it starts (" + what + ": found " + juce::String(found.firstBeat, 3) + " s)");
+    }
+    {
+        // Silence has no tempo.
+        const auto file = scratchFolder().getChildFile("silence.wav");
+        juce::AudioBuffer<float> quiet(2, 44100 * 20);
+        quiet.clear();
+        juce::WavAudioFormat wav;
+        {
+            std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(new juce::FileOutputStream(file), 44100.0, 2, 16, {}, 0));
+            writer->writeFromAudioSampleBuffer(quiet, 0, quiet.getNumSamples());
+        }
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        require(!TempoDetection::analyse(*reader).found, "silence has no tempo");
+    }
+
+    // The app: a song imported has its tempo found on its own, and the
+    // beats line up with it (the play head's beats count from bar 1).
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    editor->setSize(1440, 900);
+    dispatch();
+    const auto song = writeBeatTrack("song", 128.0, 0.37, 30.0);
+    require(engine.loadAudioFile(song), "the song loads");
+    require(engine.isDetectingTempo(), "its tempo is being found");
+    engine.waitForTempoDetection();
+    require(engine.getTempoDetections() == 1 && engine.lastTempoDetectionFound(), "its tempo is found");
+    require(near(engine.getTempo(), 128.0), "the tempo found is the song's (" + juce::String(engine.getTempo(), 2) + ")");
+    require(near(engine.getBeatOffset(), 0.37, 0.03), "bar 1 is where the song starts");
+    dispatch();
+    require(editor->getTempoText() == "128", "the BPM field shows it");
+    engine.setPlayPosition(0.37 + 60.0 / 128.0 * 4.0);
+    const auto position = processor->getPlayHead()->getPosition();
+    require(position.hasValue() && near(*position->getPpqPosition(), 4.0, 0.1), "the play head's beats count from bar 1");
+
+    // Saved and opened again: the same tempo and bar 1 (not found again).
+    const auto saved = engine.getSessionState({});
+    engine.setTempo(100.0);
+    engine.setBeatOffset(0.0);
+    engine.setSessionState(saved, {});
+    require(!engine.isDetectingTempo() && near(engine.getTempo(), 128.0) && near(engine.getBeatOffset(), 0.37, 0.03),
+            "a project keeps its tempo and bar 1");
+
+    // The magnet: a drop dragged on the ruler lands on a beat; with it off, where it is let go.
+    auto& project = processor->getProject();
+    auto& timeline = editor->getTimeline();
+    timeline.zoomToFit();
+    dispatch();
+    const double beat = 60.0 / 128.0;
+    const auto layer = editor->getContext().getMediaLayer();
+    const auto dragDrop = [&](double from, double to)
+    {
+        project.setDrops({ DropMarker { from, 0 } });
+        dispatch();
+        const int y = LayerTimeline::headerHeight + LayerTimeline::rulerHeight / 2;
+        const juce::Point<int> start(timeline.pointFor(layer, from).x, y), end(timeline.pointFor(layer, to).x, y);
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&](juce::Point<int> at, bool dragged)
+        {
+            return juce::MouseEvent(source, at.toFloat(), juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f,
+                                    0.0f, 0.0f, &timeline, &timeline, now, start.toFloat(), now, 1, dragged);
+        };
+        timeline.mouseDown(event(start, false));
+        timeline.mouseDrag(event(start + (end - start) / 2, true));
+        timeline.mouseDrag(event(end, true));
+        timeline.mouseUp(event(end, true));
+        dispatch();
+        const auto drops = project.getDrops();
+        require(drops.size() == 1, "the drop is dragged");
+        return drops[0].time;
+    };
+    const double snapped = dragDrop(12.0, 14.13);
+    const double beats = (snapped - engine.getBeatOffset()) / beat;
+    require(std::abs(beats - std::round(beats)) < 1.0e-6 && std::abs(snapped - 14.13) < beat * 2.5,
+            "with the magnet, it lands on a beat (" + juce::String(snapped, 3) + " s)");
+    require((bool)project.getSetting("beatSnap", true), "the magnet is on in a new project");
+    paintWindow(*editor, "a song's beats");
+    editor->setBeatSnap(false);
+    dispatch();
+    const double free = dragDrop(12.0, 14.13);
+    const double freeBeats = (free - engine.getBeatOffset()) / beat;
+    require(std::abs(freeBeats - std::round(freeBeats)) > 1.0e-3, "without it, where it is let go (" + juce::String(free, 3) + " s)");
+    std::cout << "Passed: tempo detection (the tempo and bar 1 found, kept in a project, beats on the timeline, the magnet)\n";
+}
+
 void checkEditor(const juce::File& video)
 {
     auto processor = LyricVSTAudioProcessor::createForApp();
@@ -1296,6 +1456,7 @@ int main()
         checkExport(scratchFolder().getChildFile("shots.mp4"));
         checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
         checkSubjectStages();
+        checkTempo();
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

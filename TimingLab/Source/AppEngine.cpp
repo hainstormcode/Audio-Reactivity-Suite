@@ -2,6 +2,7 @@
 #include "PluginProcessor.h"
 #include "Edition.h"
 #include "SongDecoder.h"
+#include "TempoDetection.h"
 #include <cmath>
 #include <utility>
 
@@ -19,6 +20,7 @@ AppEngine::AppEngine(LyricVSTAudioProcessor& p)
 AppEngine::~AppEngine()
 {
     cancelExport();
+    stopTempoDetection();
     thumbnail.removeChangeListener(this);
     transport.setSource(nullptr);
     readerSource.reset();
@@ -53,7 +55,7 @@ juce::String AppEngine::songWildcard() const
     return patterns.joinIntoString(";");
 }
 
-bool AppEngine::loadAudioFile(const juce::File& file)
+bool AppEngine::loadAudioFile(const juce::File& file, bool findTempo)
 {
     if (exporting.load())
     {
@@ -87,6 +89,7 @@ bool AppEngine::loadAudioFile(const juce::File& file)
         return false;
     }
 
+    stopTempoDetection(); // It reads the previous song (or its decoded copy).
     stopTransport();
     const double sampleRate = reader->sampleRate;
     const double length = (double)reader->lengthInSamples / sampleRate;
@@ -102,6 +105,7 @@ bool AppEngine::loadAudioFile(const juce::File& file)
     playheadSeconds.store(0.0);
     ++audioVersion;
     if (onSessionChanged) onSessionChanged();
+    if (findTempo) detectTempo();
     return true;
 }
 
@@ -126,6 +130,7 @@ void AppEngine::chooseAudioFile()
 void AppEngine::removeAudio()
 {
     if (exporting.load() || !hasAudio()) return;
+    stopTempoDetection();
     stopTransport();
     transport.setSource(nullptr);
     readerSource.reset();
@@ -234,6 +239,72 @@ void AppEngine::setTempo(double bpm)
     if (onSessionChanged) onSessionChanged();
 }
 
+void AppEngine::setBeatOffset(double seconds)
+{
+    if (!std::isfinite(seconds)) return;
+    if (std::abs(seconds - beatOffset.load()) < 1.0e-9) return;
+    beatOffset.store(seconds);
+    if (onSessionChanged) onSessionChanged();
+}
+
+// --- Tempo detection ----------------------------------------------------------------
+
+void AppEngine::detectTempo()
+{
+    stopTempoDetection();
+    if (!hasAudio()) return;
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(decodedSong != juce::File() ? decodedSong : audioFile));
+    if (reader == nullptr) return;
+    stopDetecting.store(false);
+    detecting.store(true);
+    const int run = ++detectionRun;
+    tempoThread = std::thread([this, run, source = std::move(reader), token = std::weak_ptr<bool>(alive)]
+    {
+        const auto result = TempoDetection::analyse(*source, [this] { return !stopDetecting.load(); });
+        if (stopDetecting.load()) return;
+        juce::MessageManager::callAsync([this, run, token, result]
+        {
+            if (token.lock() != nullptr) applyTempoDetection(run, result.found, result.bpm, result.firstBeat);
+        });
+    });
+}
+
+void AppEngine::applyTempoDetection(int run, bool found, double bpm, double firstBeat)
+{
+    if (run != detectionRun || !detecting.load()) return; // Stopped (another song) since.
+    if (tempoThread.joinable()) tempoThread.join();
+    detecting.store(false);
+    detectionFound.store(found);
+    if (found)
+    {
+        // Rounded as a person would type it when it is that close.
+        const double whole = std::round(bpm);
+        bpm = std::abs(bpm - whole) < 0.15 ? whole : std::round(bpm * 100.0) / 100.0;
+        beatOffset.store(firstBeat); // One change for both (setTempo tells).
+        if (std::abs(juce::jlimit(20.0, 400.0, bpm) - tempo.load()) < 1.0e-6)
+        {
+            if (onSessionChanged) onSessionChanged();
+        }
+        else
+            setTempo(bpm);
+    }
+    ++tempoDetections;
+}
+
+void AppEngine::stopTempoDetection()
+{
+    stopDetecting.store(true);
+    if (tempoThread.joinable()) tempoThread.join();
+    detecting.store(false);
+}
+
+void AppEngine::waitForTempoDetection()
+{
+    // Its result arrives on the message thread.
+    for (int i = 0; i < 6000 && detecting.load(); ++i)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+}
+
 juce::Optional<juce::AudioPlayHead::PositionInfo> AppEngine::PlayHead::getPosition() const
 {
     PositionInfo info;
@@ -242,7 +313,8 @@ juce::Optional<juce::AudioPlayHead::PositionInfo> AppEngine::PlayHead::getPositi
     info.setIsPlaying(engine.playheadPlaying.load());
     if (const double bpm = engine.tempo.load(); bpm > 0.0)
     {
-        const double ppq = seconds * bpm / 60.0;
+        // Beat 0 is bar 1's downbeat (the beat offset).
+        const double ppq = (seconds - engine.beatOffset.load()) * bpm / 60.0;
         info.setBpm(bpm);
         info.setPpqPosition(ppq);
         info.setTimeSignature(TimeSignature { 4, 4 });
@@ -492,7 +564,7 @@ void AppEngine::waitForExport()
 // --- Saved with the project --------------------------------------------------------
 
 juce::ValueTree AppEngine::makeSessionState(const juce::File& song, double tempo, double position,
-                                            const juce::File& projectFile)
+                                            const juce::File& projectFile, double beatOffset)
 {
     juce::ValueTree state("Session");
     if (song != juce::File())
@@ -502,13 +574,14 @@ juce::ValueTree AppEngine::makeSessionState(const juce::File& song, double tempo
             state.setProperty("audioRelative", song.getRelativePathFrom(projectFile.getParentDirectory()), nullptr);
     }
     state.setProperty("tempo", tempo, nullptr);
+    state.setProperty("beatOffset", beatOffset, nullptr);
     state.setProperty("position", position, nullptr);
     return state;
 }
 
 juce::ValueTree AppEngine::getSessionState(const juce::File& projectFile) const
 {
-    return makeSessionState(hasAudio() ? audioFile : juce::File(), tempo.load(), playheadSeconds.load(), projectFile);
+    return makeSessionState(hasAudio() ? audioFile : juce::File(), tempo.load(), playheadSeconds.load(), projectFile, beatOffset.load());
 }
 
 juce::File AppEngine::findSong(const juce::ValueTree& state, const juce::File& projectFile)
@@ -528,6 +601,7 @@ juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::
     // (As setTempo keeps it: 0 for none, else 20 to 400.)
     const double savedTempo = state.getProperty("tempo", 0.0);
     tempo.store(savedTempo > 0.0 ? juce::jlimit(20.0, 400.0, savedTempo) : 0.0);
+    beatOffset.store((double)state.getProperty("beatOffset", 0.0));
     if (state.getProperty("audio").toString().isEmpty() && state.getProperty("audioRelative").toString().isEmpty())
     {
         removeAudio();
@@ -535,7 +609,7 @@ juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::
     }
     const auto song = findSong(state, projectFile);
     if (!song.existsAsFile()) return song;
-    if (!loadAudioFile(song)) return {};
+    if (!loadAudioFile(song, false)) return {};
     setPlayPosition((double)state.getProperty("position", 0.0));
     return {};
 }

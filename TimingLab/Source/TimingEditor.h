@@ -84,6 +84,9 @@ public:
     TimingContext& getContext() { return context; }
     ScriptPanel& getScripts() { return scripts; }
     LayerTimeline& getTimeline() { return timeline; }
+    juce::String getTempoText() const { return tempoEditor.getText(); }
+    // The magnet (snap to the beat), as its button sets it.
+    void setBeatSnap(bool on);
     ClipWindow& getClipWindow() { return clipWindow; }
     ProjectWindow& getProjectWindow() { return projectWindow; }
     TimingPreview& getPreview() { return preview; }
@@ -111,6 +114,8 @@ private:
 
     // The app bar.
     juce::TextButton projectButton { "Project" }, importButton { "Import" }, looksButton { "Looks" };
+    // The magnet: clips, their edges and transitions snap to the song's beats.
+    juce::TextButton magnetButton;
     juce::Slider qualitySlider;
     juce::Label qualityLabel;
     juce::TextButton autoQualityButton { "Auto" };
@@ -133,6 +138,11 @@ private:
     juce::TextButton playButton { "Play" }, focusButton { "Focus" };
     juce::Label timeLabel, tempoLabel;
     LyricTextEditor tempoEditor;
+    // The tempo as the field last showed it, and the tempo detections seen.
+    double shownTempo = -1.0;
+    int seenDetections = 0;
+    bool wasDetecting = false;
+    void updateTempo();
     std::unique_ptr<MonitorVolume> monitorVolume;
     bool focusMode = false;
 

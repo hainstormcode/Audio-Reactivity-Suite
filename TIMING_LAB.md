@@ -94,6 +94,13 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   imports media, Command-X/C/V/D cut, copy, paste and duplicate clips,
   Command-U quantizes them to the beat, Escape leaves Focus. Clicked
   buttons do not keep the keys.
+- **Moving clips between tracks:** drag a clip (or the selected clips) up
+  or down onto another track of its kind (video onto video, lyrics onto
+  text); it goes into that track's script in time order, its transitions
+  stay behind (they belong to a track) and its masked subject goes with it.
+- **Resizing the panels:** drag the edges between them (the timeline's top,
+  the scripts' right edge, the right column's left edge); double-click an
+  edge for its usual size. The sizes are kept for the next time.
 - **Audio output** follows the system's (Audio Settings > Follow the system
   output, on by default): headphones plugged in, AirPods connected or
   another output chosen in the system's sound settings, the song moves to it
@@ -186,7 +193,9 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   it starts (overwrite). Pasted with the playhead on its original, a copy
   goes right after it, and the playhead moves to its end, so pasting again
   lays the next copy after it. Duplicate puts copies right after the
-  selection. The clipboard is the app's: clips paste into another project
+  selection. Click a track's name on the left and pastes go onto that track
+  (its name says "Pastes here"; click it again, or Escape, for each clip's
+  own track). The clipboard is the app's: clips paste into another project
   too (their video file comes with them). A video clip keeps the length it
   showed; a lyric line shows until the next, as lines do. The renderer pools
   its video readers by file, as editors pool decoders: clips of one file

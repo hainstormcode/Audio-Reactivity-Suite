@@ -2,6 +2,7 @@
 #include "AboutNotices.h"
 #include "AppHost.h"
 #include "AppProject.h"
+#include "Edition.h"
 #include "LookLibrary.h"
 #include "VideoReader.h"
 #include <cmath>
@@ -154,6 +155,34 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     projectWindow.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
     projectWindow.onChooseLut = [this] { chooseLut(); };
     addAndMakeVisible(clipWindow);
+
+    // The panels' edges, to resize them.
+    loadPanelSizes();
+    const auto resizeBy = [this](PanelDivider& edge, int& size, std::function<int()> current, std::function<int(int)> sized)
+    {
+        addAndMakeVisible(edge);
+        edge.onStart = [this, current] { sizeAtDragStart = current(); };
+        edge.onDrag = [this, &size, sized](int moved)
+        {
+            size = sized(moved);
+            resized();
+            repaint();
+        };
+        edge.onEnd = [this] { savePanelSizes(); };
+        edge.onReset = [this, &size]
+        {
+            size = -1;
+            resized();
+            repaint();
+            savePanelSizes();
+        };
+    };
+    resizeBy(timelineDivider, timelineSize, [this] { return timeline.getHeight(); },
+             [this](int moved) { return clampedTimeline(sizeAtDragStart - moved); });
+    resizeBy(leftDivider, leftSize, [this] { return scripts.getWidth(); },
+             [this](int moved) { return clampedLeft(sizeAtDragStart + moved); });
+    resizeBy(rightDivider, rightSize, [this] { return clipWindow.getWidth(); },
+             [this](int moved) { return clampedRight(sizeAtDragStart - moved); });
     addChildComponent(projectWindow);
 
     // The transport.
@@ -283,6 +312,113 @@ void TimingEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
 
 // --- Layout -------------------------------------------------------------------------------------------------------
 
+// --- Resizing the panels -------------------------------------------------------------------------------------
+
+namespace
+{
+constexpr int minimumTimeline = 150, minimumStage = 200, minimumStageWidth = 360, minimumLeft = 210, minimumRight = 300;
+constexpr int dividerGrab = 8; // How wide a divider is to grab (over the hair between the panels).
+}
+
+TimingEditor::PanelDivider::PanelDivider(bool acrossTheWindow) : horizontal(acrossTheWindow)
+{
+    setMouseCursor(horizontal ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::LeftRightResizeCursor);
+    setRepaintsOnMouseActivity(true);
+    setTooltip(juce::String("Drag to resize the panels (double-click: back to their usual size)"));
+}
+
+void TimingEditor::PanelDivider::paint(juce::Graphics& g)
+{
+    if (!dragging && !isMouseOver()) return;
+    g.setColour(LyricTheme::accent.withAlpha(dragging ? 0.9f : 0.55f));
+    const auto line = horizontal ? getLocalBounds().withSizeKeepingCentre(getWidth(), 2) : getLocalBounds().withSizeKeepingCentre(2, getHeight());
+    g.fillRect(line);
+}
+
+void TimingEditor::PanelDivider::mouseDown(const juce::MouseEvent&)
+{
+    dragging = true;
+    if (onStart) onStart();
+    repaint();
+}
+
+void TimingEditor::PanelDivider::mouseDrag(const juce::MouseEvent& e)
+{
+    if (onDrag) onDrag(horizontal ? e.getDistanceFromDragStartY() : e.getDistanceFromDragStartX());
+}
+
+void TimingEditor::PanelDivider::mouseUp(const juce::MouseEvent&)
+{
+    dragging = false;
+    if (onEnd) onEnd();
+    repaint();
+}
+
+void TimingEditor::PanelDivider::mouseDoubleClick(const juce::MouseEvent&)
+{
+    if (onReset) onReset();
+}
+
+int TimingEditor::clampedTimeline(int wanted) const
+{
+    const int room = getHeight() - appBarHeight - statusHeight - 3 * divider - stageBarHeight - minimumStage;
+    return juce::jlimit(minimumTimeline, juce::jmax(minimumTimeline, room), wanted);
+}
+
+int TimingEditor::clampedLeft(int wanted) const
+{
+    const int otherSide = rightSize > 0 ? clampedRight(rightSize) : minimumRight;
+    return juce::jlimit(minimumLeft, juce::jmax(minimumLeft, getWidth() - otherSide - minimumStageWidth - 2 * divider), wanted);
+}
+
+int TimingEditor::clampedRight(int wanted) const
+{
+    const int otherSide = leftSize > 0 ? juce::jmax(minimumLeft, leftSize) : minimumLeft;
+    return juce::jlimit(minimumRight, juce::jmax(minimumRight, getWidth() - otherSide - minimumStageWidth - 2 * divider), wanted);
+}
+
+void TimingEditor::setPanelSizes(int timelineHeight, int leftWidth, int rightWidth)
+{
+    timelineSize = timelineHeight;
+    leftSize = leftWidth;
+    rightSize = rightWidth;
+    resized();
+    repaint();
+}
+
+// Kept for the user (not the project), in the app's own settings folder; only in the app itself.
+static std::unique_ptr<juce::PropertiesFile> panelSizesFile()
+{
+    if (!juce::JUCEApplicationBase::isStandaloneApp()) return nullptr;
+    juce::PropertiesFile::Options options;
+    options.applicationName = Edition::productName;
+    options.folderName = juce::String("Hainstorm/") + Edition::libraryFolder;
+    options.filenameSuffix = ".layout";
+    options.osxLibrarySubFolder = "Application Support";
+    return std::make_unique<juce::PropertiesFile>(options);
+}
+
+void TimingEditor::loadPanelSizes()
+{
+    if (const auto file = panelSizesFile())
+    {
+        timelineSize = file->getIntValue("timeline", -1);
+        leftSize = file->getIntValue("left", -1);
+        rightSize = file->getIntValue("right", -1);
+    }
+}
+
+void TimingEditor::savePanelSizes()
+{
+    if (const auto file = panelSizesFile())
+    {
+        file->setValue("timeline", timelineSize);
+        file->setValue("left", leftSize);
+        file->setValue("right", rightSize);
+        file->saveIfNeeded();
+    }
+}
+
 TimingEditor::Regions TimingEditor::regions() const
 {
     Regions r;
@@ -298,11 +434,13 @@ TimingEditor::Regions TimingEditor::regions() const
         r.preview = bounds;
         return r;
     }
-    r.timeline = bounds.removeFromBottom(juce::jlimit(210, 380, juce::roundToInt(bounds.getHeight() * 0.37)));
+    r.timeline = bounds.removeFromBottom(timelineSize > 0 ? clampedTimeline(timelineSize)
+                                                         : juce::jlimit(210, 380, juce::roundToInt(bounds.getHeight() * 0.37)));
     bounds.removeFromBottom(divider);
-    r.left = bounds.removeFromLeft(juce::jlimit(250, 330, juce::roundToInt(bounds.getWidth() * 0.21)));
+    r.left = bounds.removeFromLeft(leftSize > 0 ? clampedLeft(leftSize) : juce::jlimit(250, 330, juce::roundToInt(bounds.getWidth() * 0.21)));
     bounds.removeFromLeft(divider);
-    r.right = bounds.removeFromRight(juce::jlimit(330, 400, juce::roundToInt(bounds.getWidth() * 0.27)));
+    r.right = bounds.removeFromRight(rightSize > 0 ? clampedRight(rightSize)
+                                                   : juce::jlimit(330, 400, juce::roundToInt(bounds.getWidth() * 0.27)));
     bounds.removeFromRight(divider);
     r.stage = bounds;
     r.stageBar = bounds.removeFromBottom(stageBarHeight);
@@ -333,9 +471,17 @@ void TimingEditor::resized()
     for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &magnetButton, &exportButton,
                                                                        &qualityLabel, &qualitySlider, &autoQualityButton })
         component->setVisible(main);
+    for (auto* edge : { &timelineDivider, &leftDivider, &rightDivider }) edge->setVisible(main && !focusMode);
     if (!main) return;
 
     layOutAppBar(r.appBar);
+    if (!focusMode)
+    {
+        timelineDivider.setBounds(0, r.timeline.getY() - divider - dividerGrab / 2, getWidth(), dividerGrab);
+        leftDivider.setBounds(r.left.getRight() - dividerGrab / 2, r.left.getY(), dividerGrab, r.left.getHeight());
+        rightDivider.setBounds(r.right.getX() - divider - dividerGrab / 2, r.right.getY(), dividerGrab, r.right.getHeight());
+        for (auto* edge : { &timelineDivider, &leftDivider, &rightDivider }) edge->toFront(false);
+    }
     scripts.setBounds(r.scripts);
     preview.setBounds(r.preview);
     layOutStageBar(r.stageBar);
@@ -863,7 +1009,7 @@ void TimingEditor::placeCopies(const std::vector<TimingProject::ClipCopy>& copie
 {
     auto& project = processor.getProject();
     project.beginTransaction(what);
-    const auto pasted = project.pasteClips(copies, at);
+    const auto pasted = project.pasteClips(copies, at, what == "Paste" ? context.getPasteLayer() : juce::String());
     if (pasted.empty())
     {
         context.notice("There is no layer here for those clips");
@@ -902,10 +1048,14 @@ bool TimingEditor::pasteClips()
     // On the clips copied (the playhead still where they are): just after
     // them, so a copy never lands on its own original. (Lyric lines show
     // until the next: on one only at its start.)
+    // (Onto another track than theirs, they cannot land on themselves.)
+    const auto target = context.getPasteLayer();
     double first = -1.0, last = -1.0;
     bool lines = false;
     for (const auto& copy : copies)
-        if (copy.start >= 0.0 && processor.getProject().findClip(copy.clip[TimingIds::id].toString()).isValid())
+        if (copy.start >= 0.0 && processor.getProject().findClip(copy.clip[TimingIds::id].toString()).isValid()
+            && (target.isEmpty() || target == copy.layerId
+                || TimingProject::kindOf(processor.getProject().findLayer(target)) != copy.kind))
         {
             first = first < 0.0 ? copy.start : juce::jmin(first, copy.start);
             last = juce::jmax(last, copy.start + copy.duration);

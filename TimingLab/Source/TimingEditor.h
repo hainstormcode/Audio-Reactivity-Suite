@@ -189,6 +189,42 @@ private:
     int lastVersion = -1;
     juce::String lastSolo;
 
+    // The panels' edges, dragged to resize them (the timeline's top, the
+    // scripts' right edge, the right column's left edge); double-clicked,
+    // back to their size for the window. Kept for the next time the app opens.
+    class PanelDivider final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        explicit PanelDivider(bool acrossTheWindow);
+        std::function<void()> onStart, onEnd, onReset;
+        std::function<void(int moved)> onDrag; // Pixels from where the drag began.
+        void paint(juce::Graphics& g) override;
+        void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+        void mouseExit(const juce::MouseEvent&) override { repaint(); }
+        void mouseDown(const juce::MouseEvent&) override;
+        void mouseDrag(const juce::MouseEvent& e) override;
+        void mouseUp(const juce::MouseEvent&) override;
+        void mouseDoubleClick(const juce::MouseEvent&) override;
+
+    private:
+        const bool horizontal; // A line across the window (moved up and down).
+        bool dragging = false;
+    };
+    PanelDivider timelineDivider { true }, leftDivider { false }, rightDivider { false };
+    // The panels' sizes as dragged (-1: for the window, as it opens).
+    int timelineSize = -1, leftSize = -1, rightSize = -1, sizeAtDragStart = 0;
+    void loadPanelSizes();
+    void savePanelSizes();
+    int clampedTimeline(int wanted) const;
+    int clampedLeft(int wanted) const;
+    int clampedRight(int wanted) const;
+
+public:
+    // The panels' sizes (the checks; -1: for the window).
+    void setPanelSizes(int timeline, int left, int right);
+    juce::Rectangle<int> getTimelineBounds() const { return timeline.getBounds(); }
+
+private:
     struct Regions
     {
         juce::Rectangle<int> appBar, status, left, scripts, stage, preview, stageBar, right, inspectorHeader, inspector, timeline;

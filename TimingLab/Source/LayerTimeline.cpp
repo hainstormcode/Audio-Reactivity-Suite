@@ -737,9 +737,17 @@ void LayerTimeline::paintNames(juce::Graphics& g)
         juce::String detail = lane.kind == LayerKind::video ? "Video" : lane.kind == LayerKind::text ? "Text" : "Subjects";
         if (lane.opacity < 0.995f) detail << "  /  " << juce::roundToInt(lane.opacity * 100.0f) << "%";
         if (!lane.visible) detail << "  /  hidden";
-        g.setColour(LyricTheme::subtle);
+        const bool pasteHere = context.getPasteLayer() == lane.layerId;
+        if (pasteHere) detail = "Pastes here (Cmd-V)";
+        g.setColour(pasteHere ? LyricTheme::accent : LyricTheme::subtle);
         g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
         g.drawText(detail, text, juce::Justification::topLeft, true);
+        if (pasteHere)
+        {
+            // The paste target: outlined.
+            g.setColour(LyricTheme::accent.withAlpha(0.7f));
+            g.drawRoundedRectangle(row.toFloat().reduced(1.5f, 2.5f), 5.0f, 1.2f);
+        }
         g.setColour(LyricTheme::borderSoft);
         g.fillRect(0, row.getBottom(), nameWidth, 1);
     }
@@ -1160,6 +1168,13 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         drag = Drag::layer;
         dragLayer = lane.layerId;
         layerTarget = -1;
+        // The paste target: the track clicked (clicked again, none).
+        wasPasteLayer = context.getPasteLayer() == lane.layerId;
+        if (lane.kind != LayerKind::subject && !wasPasteLayer)
+        {
+            context.setPasteLayer(lane.layerId);
+            context.notice("Pasting onto " + lane.name + " (click its name again, or Escape, to paste each clip onto its own track)");
+        }
         if (lane.kind == LayerKind::text)
         {
             context.setLyricLayer(lane.layerId);
@@ -1335,7 +1350,7 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
                 context.project.beginGesture(drag == Drag::move ? "Move clips" : "Trim a clip");
                 gestureOpen = true;
             }
-            if (drag == Drag::move) dragMove(time, !e.mods.isAltDown());
+            if (drag == Drag::move) dragMove(time, pos.y, !e.mods.isAltDown());
             else dragTrim(time, !e.mods.isAltDown());
             break;
         case Drag::layer:
@@ -1378,10 +1393,26 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
     }
 }
 
-void LayerTimeline::dragMove(double mouseTime, bool snapping)
+void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
 {
     const auto primary = std::find_if(moving.begin(), moving.end(), [this](const Moving& m) { return m.clipId == dragClip; });
     if (primary == moving.end()) return;
+    // Up or down onto another track of their kind: the clips go onto it.
+    if (const int index = laneAt(y); index >= 0)
+    {
+        const auto& lane = lanes[(size_t)index];
+        const auto from = context.project.findLayer(dragLayer);
+        if (lane.layerId != dragLayer && from.isValid() && lane.kind == TimingProject::kindOf(from) && lane.kind != LayerKind::subject)
+        {
+            bool movedAll = true;
+            for (const auto& m : moving) movedAll = context.project.moveClipToLayer(m.clipId, lane.layerId) && movedAll;
+            if (movedAll) dragLayer = lane.layerId;
+            else
+                for (const auto& m : moving)
+                    if (const auto clip = context.project.findClip(m.clipId); clip.isValid())
+                        dragLayer = clip.getParent()[TimingIds::id].toString();
+        }
+    }
     juce::StringArray ids;
     double earliest = primary->start;
     for (const auto& m : moving)
@@ -1443,6 +1474,13 @@ void LayerTimeline::mouseUp(const juce::MouseEvent& e)
             }
         }
     }
+    // A click (no drag) on the paste target's name: no paste target.
+    if (wasDrag == Drag::layer && !dragMoved && wasPasteLayer)
+    {
+        context.setPasteLayer({});
+        context.notice("Pasting each clip onto its own track");
+    }
+    wasPasteLayer = false;
     // A click (no drag) on one of several selected clips: that one alone.
     if (wasDrag == Drag::move && !dragMoved && !e.mods.isAnyModifierKeyDown() && context.getSelectedClips().size() > 1)
         context.selectClips({ dragClip });
@@ -1528,6 +1566,7 @@ bool LayerTimeline::keyPressed(const juce::KeyPress& key)
     if (key == juce::KeyPress::escapeKey)
     {
         context.clearSelection();
+        context.setPasteLayer({});
         return true;
     }
     return false;

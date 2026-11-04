@@ -105,6 +105,7 @@ private:
     std::vector<Moving> moving;
     int dragDrop = -1, layerTarget = -1;
     bool gestureOpen = false, dragMoved = false;
+    bool wasPasteLayer = false; // The track's name clicked was the paste target already (a click clears it).
     double snappedTo = -1.0;
     juce::Point<int> panFrom;
     double panStart = 0.0;
@@ -171,7 +172,8 @@ private:
     void paintSong(juce::Graphics& g);
 
     void beginMove(const ClipView& clip, const Lane& lane, double mouseTime);
-    void dragMove(double mouseTime, bool snapping);
+    // `y`: where the pointer is (over another track of their kind, the clips go onto it).
+    void dragMove(double mouseTime, int y, bool snapping);
     void dragTrim(double mouseTime, bool snapping);
     void endGesture();
 

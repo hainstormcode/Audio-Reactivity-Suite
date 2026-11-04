@@ -50,6 +50,10 @@ public:
     // The lyric script's text layer (the processor shows its script).
     juce::String getLyricLayer() const;
     void setLyricLayer(const juce::String& layerId);
+    // The track pasted clips go onto (its name clicked on the timeline):
+    // copies of its kind paste there. None: each onto its own layer.
+    juce::String getPasteLayer() const;
+    void setPasteLayer(const juce::String& layerId);
 
     // --- The playhead ----------------------------------------------------------------------
     double getPlayhead() const;
@@ -91,7 +95,7 @@ public:
 
 private:
     juce::StringArray selectedClips;
-    juce::String selectedTransition;
+    juce::String selectedTransition, pasteLayer;
     juce::String mediaLayer;
     void changed() { sendSynchronousChangeMessage(); }
 };

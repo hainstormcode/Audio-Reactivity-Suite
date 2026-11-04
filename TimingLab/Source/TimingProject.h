@@ -112,6 +112,11 @@ public:
     void removeClip(const juce::String& id);
     // Moves a clip to another place in its layer's script.
     void moveClip(const juce::String& id, int newIndex);
+    // Moves a clip onto another layer of its kind (video or text), into
+    // that layer's script in time order. Transitions touching it are
+    // removed (they belong to its old layer); a video clip's masked
+    // subjects go to the new layer's subject layer. False when it cannot go.
+    bool moveClipToLayer(const juce::String& id, const juce::String& layerId);
     // Puts a clip on the timeline: start < 0 takes it off (untimed); end <
     // 0 ends it where the next clip starts.
     void setClipTiming(const juce::String& id, double start, double end = -1.0);
@@ -155,7 +160,9 @@ public:
     // clip's stored timing changes (one under a pasted clip shows until it
     // starts, as video editors overwrite). Untimed copies go at the end of
     // their script, untimed. Returns the new clips' ids.
-    std::vector<juce::String> pasteClips(const std::vector<ClipCopy>& copies, double at);
+    // `intoLayer`: a layer chosen for them (a track clicked): the copies of
+    // its kind go there instead.
+    std::vector<juce::String> pasteClips(const std::vector<ClipCopy>& copies, double at, const juce::String& intoLayer = {});
 
     // --- Quantize ------------------------------------------------------------------------------
     // Moves the clips' starts (and their ends, where set) to the nearest
@@ -235,6 +242,8 @@ private:
 
     juce::ValueTree findById(const juce::ValueTree& parent, const juce::Identifier& type, const juce::String& id) const;
     juce::String uniqueLayerName(const juce::String& wanted) const;
+    // Where a clip starting then goes in a layer's script (time order).
+    int timeOrderIndex(const juce::ValueTree& layer, double clipStart) const;
     void removeTransitionsTouching(const juce::String& clipId);
     void changed();
     void handleAsyncUpdate() override;

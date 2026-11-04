@@ -92,6 +92,19 @@ void TimingContext::setMediaLayer(const juce::String& layerId)
     changed();
 }
 
+juce::String TimingContext::getPasteLayer() const
+{
+    // (A layer removed since: none.)
+    return project.findLayer(pasteLayer).isValid() ? pasteLayer : juce::String();
+}
+
+void TimingContext::setPasteLayer(const juce::String& layerId)
+{
+    if (layerId == pasteLayer) return;
+    pasteLayer = layerId;
+    changed();
+}
+
 juce::String TimingContext::getLyricLayer() const { return processor.getLyricLayer(); }
 
 void TimingContext::setLyricLayer(const juce::String& layerId)

@@ -417,8 +417,9 @@ std::vector<TimingProject::ClipCopy> TimingProject::copyClips(const juce::String
     return copies;
 }
 
-std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>& copies, double at)
+std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>& copies, double at, const juce::String& intoLayer)
 {
+    const auto chosen = findLayer(intoLayer);
     std::vector<juce::String> pasted;
     double first = -1.0;
     for (const auto& copy : copies)
@@ -427,8 +428,8 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
     for (const auto& copy : copies)
     {
         if (!copy.clip.isValid()) continue;
-        // Its layer.
-        auto layer = findLayer(copy.layerId);
+        // Its layer: the one chosen, else its own.
+        auto layer = chosen.isValid() && kindOf(chosen) == copy.kind ? chosen : findLayer(copy.layerId);
         if (!layer.isValid() || kindOf(layer) != copy.kind)
         {
             layer = firstLayerOf(copy.kind);
@@ -463,16 +464,7 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
         clip.setProperty(start, clipStart, nullptr);
         clip.setProperty(end, ends ? clipStart + copy.duration : -1.0, nullptr);
         clip.setProperty(endSet, ends, nullptr);
-        // In time order in the script: before the first clip that starts later (or is untimed).
-        int index = layer.getNumChildren();
-        if (timed)
-            for (int i = 0; i < layer.getNumChildren(); ++i)
-                if (const double other = timeOf(layer.getChild(i), start); other < 0.0 || other > clipStart)
-                {
-                    index = i;
-                    break;
-                }
-        layer.addChild(clip, index, &undo);
+        layer.addChild(clip, timeOrderIndex(layer, clipStart), &undo);
         pasted.push_back(clipId);
     }
     return pasted;
@@ -508,6 +500,43 @@ int TimingProject::quantizeClips(const juce::StringArray& clipIds, double offset
         ++moved;
     }
     return moved;
+}
+
+int TimingProject::timeOrderIndex(const juce::ValueTree& layer, double clipStart) const
+{
+    // Before the first clip that starts later (or is untimed); untimed: at the end.
+    if (clipStart < 0.0) return layer.getNumChildren();
+    for (int i = 0; i < layer.getNumChildren(); ++i)
+        if (const double other = timeOf(layer.getChild(i), start); other < 0.0 || other > clipStart) return i;
+    return layer.getNumChildren();
+}
+
+bool TimingProject::moveClipToLayer(const juce::String& clipId, const juce::String& layerId)
+{
+    auto clip = findClip(clipId);
+    auto target = findLayer(layerId);
+    if (!clip.isValid() || !target.isValid()) return false;
+    auto from = clip.getParent();
+    const auto clipKind = kindOf(from);
+    if (from == target || clipKind == LayerKind::subject || kindOf(target) != clipKind) return false;
+    removeTransitionsTouching(clipId);
+    // Its subjects, to go with it.
+    std::vector<juce::ValueTree> subjects;
+    if (clipKind == LayerKind::video)
+        for (const auto& layer : getLayers())
+            if (kindOf(layer) == LayerKind::subject)
+                for (const auto& other : layer)
+                    if (other[source].toString() == clipId) subjects.push_back(other);
+    from.removeChild(clip, &undo);
+    target.addChild(clip, timeOrderIndex(target, timeOf(clip, start)), &undo);
+    if (!subjects.empty())
+        if (auto subjectLayer = findLayer(subjectLayerFor(layerId, true)); subjectLayer.isValid())
+            for (auto& subject : subjects)
+            {
+                subject.getParent().removeChild(subject, &undo);
+                subjectLayer.appendChild(subject, &undo);
+            }
+    return true;
 }
 
 void TimingProject::moveClip(const juce::String& clipId, int newIndex)

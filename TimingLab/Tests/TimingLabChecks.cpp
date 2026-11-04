@@ -1454,6 +1454,57 @@ void checkEditor(const juce::File& video)
             for (int i = 0; i < 3; ++i) project.getUndoManager().undo();
             dispatch();
             require(project.findLayer(mediaLayer).getNumChildren() == before, "and the pastes go with Undo");
+
+            // Onto another track: its name clicked, pastes go there; a clip
+            // dragged down onto it goes there too.
+            project.beginTransaction("Add a layer");
+            const auto otherLayer = project.addLayer(LayerKind::video, "Video 2", 0);
+            dispatch();
+            const auto clickName = [&](const juce::String& layerId)
+            {
+                auto source = juce::Desktop::getInstance().getMainMouseSource();
+                const juce::Point<int> at(40, timeline.pointFor(layerId, 0.0).y);
+                const auto now = juce::Time::getCurrentTime();
+                const auto event = juce::MouseEvent(source, at.toFloat(), juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f,
+                                                    0.0f, 0.0f, 0.0f, &timeline, &timeline, now, at.toFloat(), now, 1, false);
+                timeline.mouseDown(event);
+                timeline.mouseUp(event);
+                dispatch();
+            };
+            clickName(otherLayer);
+            require(context.getPasteLayer() == otherLayer, "clicking a track's name makes it the paste target");
+            context.selectClips({ original });
+            editor->copyClips(false);
+            engine.setPlayPosition(originalStart + 0.05);
+            require(editor->pasteClips(), "pasted onto the track clicked");
+            dispatch();
+            const auto onOther = context.getPrimaryClip();
+            require(project.findClip(onOther).getParent()[TimingIds::id].toString() == otherLayer
+                        && near(startOf(onOther), originalStart + 0.05, 1.0e-6),
+                    "the paste is on that track, at the playhead (not after its original, which is on another track)");
+            clickName(otherLayer);
+            require(context.getPasteLayer().isEmpty(), "clicking its name again: each clip pastes onto its own track");
+
+            // Dragged from Video 2 down onto Video 1 (in time order there).
+            dispatch();
+            const double movedStart = startOf(onOther);
+            const auto from = timeline.pointFor(otherLayer, movedStart + 0.2);
+            const auto to = juce::Point<int>(from.x, timeline.pointFor(mediaLayer, movedStart + 0.2).y);
+            context.selectClips({ onOther });
+            drag(from, to);
+            dispatch();
+            require(project.findClip(onOther).getParent()[TimingIds::id].toString() == mediaLayer,
+                    "a clip dragged down onto another video track goes onto it");
+            require(near(startOf(onOther), movedStart, 1.0e-6), "where it was in time (dragged straight down)");
+            const auto mediaClips = project.findLayer(mediaLayer);
+            for (int i = 1; i < mediaClips.getNumChildren(); ++i)
+                if ((double)mediaClips.getChild(i)[TimingIds::start] >= 0.0)
+                    require((double)mediaClips.getChild(i - 1)[TimingIds::start] <= (double)mediaClips.getChild(i)[TimingIds::start],
+                            "it goes into the media script in time order");
+            for (int i = 0; i < 3; ++i) project.getUndoManager().undo();
+            dispatch();
+            require(!project.findLayer(otherLayer).isValid() && project.findLayer(mediaLayer).getNumChildren() == before,
+                    "and Undo takes it all back");
             engine.setTempo(0.0);
             engine.setBeatOffset(0.0);
         }
@@ -1530,6 +1581,33 @@ void checkEditor(const juce::File& video)
         project.getUndoManager().undo();
         require(project.getMedia().getNumChildren() == 1, "and Undo brings it back with its clips");
         dispatch();
+    }
+    // The panels resize by their edges: the timeline's top dragged up makes it taller.
+    {
+        const auto before = editor->getTimelineBounds();
+        editor->setVisible(true); // (Hit-testing finds what shows.)
+        auto* edge = editor->getComponentAt(before.getCentreX(), before.getY() - 2);
+        require(edge != nullptr && edge->getMouseCursor() == juce::MouseCursor(juce::MouseCursor::UpDownResizeCursor),
+                "the timeline's top edge can be dragged");
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const juce::Point<float> start(10.0f, 4.0f);
+        const auto event = [&](juce::Point<float> at, bool dragged)
+        {
+            return juce::MouseEvent(source, at, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                    edge, edge, now, start, now, 1, dragged);
+        };
+        edge->mouseDown(event(start, false));
+        edge->mouseDrag(event(start.translated(0.0f, -120.0f), true));
+        edge->mouseUp(event(start.translated(0.0f, -120.0f), true));
+        require(editor->getTimelineBounds().getHeight() == before.getHeight() + 120, "dragged up 120 px, the timeline is 120 px taller ("
+                                                                                     + juce::String(editor->getTimelineBounds().getHeight()) + ")");
+        paintWindow(*editor, "a taller timeline");
+        edge->mouseDoubleClick(event(start, false));
+        require(editor->getTimelineBounds() == before, "double-clicked, back to its usual size");
+        editor->setPanelSizes(4000, 4000, 4000);
+        require(editor->getTimelineBounds().getHeight() < editor->getHeight() / 2 + 200, "never so large the stage goes");
+        editor->setPanelSizes(-1, -1, -1);
     }
     editor->setSize(1000, 660);
     dispatch();

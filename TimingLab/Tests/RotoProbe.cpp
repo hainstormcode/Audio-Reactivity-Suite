@@ -47,7 +47,8 @@ int main(int argc, char** argv)
     std::vector<juce::Image> shots;
     auto picture = read(first);
     auto t0 = juce::Time::getMillisecondCounterHiRes();
-    auto matte = Roto::cutFromStrokes(picture, strokes);
+    const float spread = std::getenv("SPREAD") != nullptr ? (float)std::atof(std::getenv("SPREAD")) : 0.5f;
+    auto matte = Roto::cutFromStrokes(picture, strokes, 3, spread);
     std::cout << "frame 0 cut from strokes: " << juce::roundToInt(juce::Time::getMillisecondCounterHiRes() - t0) << " ms\n";
     const auto shot = [&](const Roto::Picture& p, const Roto::Matte& m)
     {

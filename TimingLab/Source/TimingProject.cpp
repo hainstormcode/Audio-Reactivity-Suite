@@ -914,6 +914,7 @@ Roto::Brush TimingProject::clipBrush(const juce::ValueTree& clip)
     const auto node = clip.getChildWithName(TimingIds::Roto);
     if (!node.isValid()) return brush;
     brush.baseTime = timeOf(node, base, -1.0);
+    brush.spread = juce::jlimit(0.0f, 1.0f, (float)node.getProperty(spread, 0.5f));
     for (const auto& keyNode : node)
     {
         if (!keyNode.hasType(Key)) continue;
@@ -989,6 +990,19 @@ void TimingProject::clearRotoKey(const juce::String& clipId, double keyTime)
         if (next >= 0.0) node.setProperty(base, next, &undo);
         else node.removeProperty(base, &undo);
     }
+}
+
+void TimingProject::setRotoSpread(const juce::String& clipId, float value)
+{
+    auto clip = findClip(clipId);
+    if (!clip.isValid()) return;
+    auto node = clip.getChildWithName(TimingIds::Roto);
+    if (!node.isValid())
+    {
+        node = juce::ValueTree(TimingIds::Roto);
+        clip.appendChild(node, &undo);
+    }
+    node.setProperty(spread, juce::jlimit(0.0f, 1.0f, value), &undo);
 }
 
 void TimingProject::clearRoto(const juce::String& clipId)

@@ -105,6 +105,14 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   imports media, Command-X/C/V/D cut, copy, paste and duplicate clips,
   Command-U quantizes them to the beat, Escape leaves Focus. Clicked
   buttons do not keep the keys.
+- **Trimming:** a clip's start dragged earlier shows more of its file
+  before it (the picture stays where it is in time; a subdivided piece
+  reveals the end of the piece before it), and stops at the file's
+  beginning; dragged later it hides the start. Its end shows more or less
+  of what follows. **Command-drag** either edge to stretch the clip instead,
+  as Ableton warps one: the same stretch of its file over a longer time
+  (slower) or a shorter one (faster), its speed shown by the pointer. Linked
+  clips trim and stretch with it. (Sound stretched plays at another pitch.)
 - **Moving clips between tracks:** drag a clip (or the selected clips) up
   or down onto another track of its kind (video onto video, lyrics onto
   text); it goes into that track's script in time order, its transitions
@@ -190,7 +198,12 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     it. The selection grows as you drag: the frame is cut again from the
     strokes so far a few times a second, in the background, and shown (the
     rest dimmed, the edge magenta); the strokes themselves show as thin
-    lines. Command-drag sideways, or [ and ], sizes the brush.
+    lines. Command-drag sideways, or [ and ], sizes the brush. **Spread**
+    (beside the brush's size) is how much a stroke selects: low, close to
+    what is painted; high, as far into like colours as they carry it.
+    Changing it tracks every frame again.
+  - **Hide the cut-out's track** (its eye) to see the clip under it while
+    masking: the brush and its overlay stand aside until it is shown again.
   - **The cut:** graph cut of the frame (Boykov-Kolmogorov max flow), each
     pixel's colour against colour models of the subject and of the rest
     (Gaussian mixtures, refined over three passes as GrabCut does), the

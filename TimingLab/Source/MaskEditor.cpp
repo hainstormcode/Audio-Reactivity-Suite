@@ -23,6 +23,7 @@ public:
         juce::int64 frame = 0, before = -1;
         std::vector<Roto::Stroke> strokes;
         std::shared_ptr<const Roto::Matte> beforeMatte; // A neighbour's cut (or this frame's own) to correct; else from the strokes alone.
+        float spread = 0.5f;
         int serial = 0;
     };
 
@@ -78,8 +79,9 @@ public:
                 return pictures[frame] = Roto::Picture::fromImage(image, job.grid.width, job.grid.height);
             };
             const auto picture = read(job.frame);
-            auto matte = job.beforeMatte != nullptr ? Roto::cutFromPrevious(read(job.before), *job.beforeMatte, picture, &job.strokes)
-                                                    : Roto::cutFromStrokes(picture, job.strokes, 2);
+            auto matte = job.beforeMatte != nullptr
+                             ? Roto::cutFromPrevious(read(job.before), *job.beforeMatte, picture, &job.strokes, nullptr, job.spread)
+                             : Roto::cutFromStrokes(picture, job.strokes, 2, job.spread);
             auto result = std::make_shared<const Roto::Matte>(std::move(matte));
             juce::MessageManager::callAsync([safe = owner, frame = job.frame, grid = job.grid, result]
             {
@@ -186,6 +188,7 @@ MaskEditor::Mapping MaskEditor::mapping() const
         const auto* media = snapshot->mediaOf(clip);
         if (media == nullptr || media->info.width <= 0 || media->info.height <= 0) return map;
         map.valid = true;
+        map.shown = layer.visible;
         map.clip = clip;
         map.onClip = playhead >= clip.start && playhead < clip.end;
         map.sourceTime = clip.sourceTimeAt(juce::jlimit(clip.start, clip.end, playhead), media->info.duration);
@@ -210,6 +213,7 @@ MaskEditor::State MaskEditor::getState() const
     state.editing = map.valid;
     if (!map.valid) return state;
     state.onClip = map.onClip;
+    state.hidden = !map.shown;
     state.sourceTime = map.sourceTime;
     state.clipStart = map.clip.start;
     state.clipEnd = map.clip.end;
@@ -346,6 +350,7 @@ void MaskEditor::askLiveCut(const Mapping& map)
     job.grid = map.clip.roto != nullptr ? map.clip.roto->grid : Roto::gridFor(media->info);
     job.frame = map.frame;
     const auto brush = TimingProject::clipBrush(subjectClip());
+    job.spread = brush.spread;
     if (const auto* key = brush.keyNear(map.sourceTime, map.fps)) job.strokes = key->strokes;
     Roto::Stroke stroke;
     stroke.keep = paintingKeep;
@@ -376,7 +381,8 @@ void MaskEditor::askLiveCut(const Mapping& map)
 void MaskEditor::paint(juce::Graphics& g)
 {
     const auto map = mapping();
-    if (!map.valid) return;
+    // Its track hidden: nothing over the preview (the clip under it shows, for reference).
+    if (!map.valid || !map.shown) return;
     const auto bounds = getLocalBounds().toFloat();
     const auto chip = [&](const juce::String& text, juce::Colour colour)
     {
@@ -473,7 +479,8 @@ void MaskEditor::mouseMove(const juce::MouseEvent& e)
 {
     mouse = e.position;
     mouseInside = true;
-    setMouseCursor(mapping().onClip ? juce::MouseCursor::NoCursor : juce::MouseCursor::NormalCursor);
+    const auto map = mapping();
+    setMouseCursor(map.onClip && map.shown ? juce::MouseCursor::NoCursor : juce::MouseCursor::NormalCursor);
     repaint();
 }
 
@@ -489,7 +496,7 @@ void MaskEditor::mouseDown(const juce::MouseEvent& e)
 {
     mouse = e.position;
     const auto map = mapping();
-    if (!map.valid || !map.onClip || e.mods.isPopupMenu()) return;
+    if (!map.valid || !map.onClip || !map.shown || e.mods.isPopupMenu()) return;
     if (e.mods.isCommandDown())
     {
         sizing = true;

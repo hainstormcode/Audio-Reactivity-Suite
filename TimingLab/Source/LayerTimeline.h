@@ -104,7 +104,19 @@ private:
     juce::String dragClip, dragLayer;
     double grabOffset = 0.0;
     // `follower`: linked to a clip being moved (it moves in time with it, never onto another track).
-    struct Moving { juce::String clipId; double start, end; bool endSet; bool follower = false; };
+    struct Moving
+    {
+        juce::String clipId;
+        double start = 0.0, end = 0.0;
+        bool endSet = false, follower = false;
+        bool media = false;              // A video or audio clip (it has a file under it).
+        double in = 0.0, speed = 1.0;    // Where in its file it starts, and how fast.
+    };
+    static Moving movingFrom(const ClipView& view, bool media, bool follower);
+    // Command held on an edge: the clip is stretched (its speed changes, its
+    // stretch of the file the same), as Ableton warps a clip.
+    bool warping = false;
+    juce::String warpLabel;            // Its speed as it is stretched, by the edge.
     std::vector<Moving> moving;
     int dragDrop = -1, layerTarget = -1;
     bool gestureOpen = false, dragMoved = false;
@@ -209,6 +221,7 @@ private:
     // `y`: where the pointer is (over another track of their kind, the clips go onto it).
     void dragMove(double mouseTime, int y, bool snapping);
     void dragTrim(double mouseTime, bool snapping);
+    void dragWarp(double mouseTime, bool snapping);
     void endGesture();
 
     void showClipMenu(const juce::String& clipId);

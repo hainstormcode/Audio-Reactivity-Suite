@@ -991,6 +991,7 @@ std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& i
     auto plan = std::make_shared<Plan>();
     plan->media = media;
     plan->grid = gridFor(info);
+    plan->spread = juce::jlimit(0.0f, 1.0f, brush.spread);
     const double fps = plan->grid.fps;
     // One key a frame (strokes on one frame together), in time order.
     auto sorted = brush.keys;
@@ -1030,6 +1031,7 @@ std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& i
     media0.add(plan->grid.height);
     media0.add(fps);
     media0.add(algorithmVersion);
+    media0.add(juce::jlimit(0.0f, 1.0f, brush.spread));
     const int n = (int)plan->keys.size(), b = plan->base;
     const auto next = [](juce::uint64 previous, juce::int64 frame, const std::vector<Stroke>& strokes, int direction)
     {
@@ -1179,7 +1181,7 @@ void rasterise(const std::vector<Stroke>& strokes, int width, int height, std::v
 
 // --- The cut ---------------------------------------------------------------------------------------------
 
-Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes, int passes)
+Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes, int passes, float spread)
 {
     const int width = picture.width, height = picture.height;
     const size_t n = (size_t)width * (size_t)height;
@@ -1190,7 +1192,12 @@ Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes,
     // it (it was painted roughly inside), the far parts of the frame are not.
     const auto distance = distanceTo(keep, width, height);
     const float radius = meanRadius(strokes, height);
-    const float far = juce::jmax(4.0f * radius, 0.06f * (float)juce::jmax(width, height));
+    // The spread: how far from the strokes the subject may reach (a third as
+    // far to three times as far), and how readily like colours are taken in.
+    spread = juce::jlimit(0.0f, 1.0f, spread);
+    const float reach = std::pow(3.0f, 2.0f * spread - 1.0f);
+    const float bias = (0.5f - spread) * 3.0f;
+    const float far = juce::jmax(4.0f * radius, 0.06f * (float)juce::jmax(width, height)) * reach;
     Costs costs;
     costs.area = { 0, 0, width, height };
     costs.hold.assign(n, 0);
@@ -1220,7 +1227,7 @@ Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes,
         for (size_t i = 0; i < n; ++i)
         {
             const float* c = &picture.rgb[i * 3];
-            costs.subject[i] = -subject.logLikelihood(c) + 3.0f * juce::jmax(0.0f, distance[i] - radius) / far
+            costs.subject[i] = -subject.logLikelihood(c) + 3.0f * juce::jmax(0.0f, distance[i] - radius) / far + bias
                              + (remove[i] == 1 ? rimLean : 0.0f);
             costs.other[i] = -other.logLikelihood(c) + (keep[i] == 1 ? rimLean : 0.0f);
         }
@@ -1265,7 +1272,7 @@ std::vector<float> subjectColours(const Picture& picture, const Matte& matte)
 }
 
 Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const Picture& next, const std::vector<Stroke>* strokes,
-                      const std::vector<float>* reference)
+                      const std::vector<float>* reference, float spread)
 {
     const int width = next.width, height = next.height;
     const size_t n = (size_t)width * (size_t)height;
@@ -1273,7 +1280,7 @@ Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const
     if (strokes != nullptr) rasterise(*strokes, width, height, keep, remove);
     const auto before = boundsOf(previousMatte, width, height);
     if (before.isEmpty() || isHardCut(previous, next))
-        return strokes != nullptr ? cutFromStrokes(next, *strokes) : Matte(n, 0);
+        return strokes != nullptr ? cutFromStrokes(next, *strokes, 3, spread) : Matte(n, 0);
     const int reach = juce::jmax(16, juce::roundToInt(0.1f * (float)juce::jmax(width, height)));
     const auto searched = before.expanded(reach).getIntersection({ 0, 0, width, height });
     const auto motion = motionBetween(previous, next, searched, previousMatte);
@@ -1384,7 +1391,10 @@ Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const
                 costs.other[k] = -other.logLikelihood(c);
                 continue;
             }
-            costs.subject[k] = -colourWeight * subject.logLikelihood(c) + perPixel * juce::jmax(0.0f, -signedDistance - tolerance)
+            // A key's strokes correct the cut here: the spread says how far they carry.
+            const float spreadBias = strokes != nullptr && signedDistance < 0.0f ? (0.5f - juce::jlimit(0.0f, 1.0f, spread)) * 3.0f : 0.0f;
+            costs.subject[k] = -colourWeight * subject.logLikelihood(c) + spreadBias + perPixel * juce::jmax(0.0f, -signedDistance - tolerance)
+                             * (strokes != nullptr ? std::pow(3.0f, 1.0f - 2.0f * juce::jlimit(0.0f, 1.0f, spread)) : 1.0f)
                              + (signedDistance < 0.0f ? lean : 0.0f) + (remove[i] == 1 ? rimLean : 0.0f);
             costs.other[k] = -colourWeight * other.logLikelihood(c) + perPixel * juce::jmax(0.0f, signedDistance - tolerance)
                            + (signedDistance > 0.0f ? lean : 0.0f) + (keep[i] == 1 ? rimLean : 0.0f);
@@ -1669,7 +1679,7 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
             auto picture = read(span.start, span.direction);
             Matte matte;
             if (span.fromBase)
-                matte = cutFromStrokes(picture, plan.keys[(size_t)span.key].strokes);
+                matte = cutFromStrokes(picture, plan.keys[(size_t)span.key].strokes, 3, plan.spread);
             else
             {
                 const auto before = span.start - span.direction;
@@ -1677,7 +1687,7 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
                 if (beforeMatte == nullptr) return false;
                 const auto beforePicture = read(before, span.direction);
                 matte = cutFromPrevious(beforePicture, *beforeMatte, picture,
-                                        span.key >= 0 ? &plan.keys[(size_t)span.key].strokes : nullptr);
+                                        span.key >= 0 ? &plan.keys[(size_t)span.key].strokes : nullptr, nullptr, plan.spread);
             }
             data->append(matte);
             ++version;

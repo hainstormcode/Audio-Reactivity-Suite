@@ -57,8 +57,11 @@ struct Brush
 {
     std::vector<Key> keys;
     double baseTime = -1.0;
+    // How far the cut spreads from the strokes (0: hardly past them, 0.5 as
+    // it starts, 1: as far as the colours carry it).
+    float spread = 0.5f;
     bool empty() const;
-    bool operator==(const Brush& other) const { return keys == other.keys && baseTime == other.baseTime; }
+    bool operator==(const Brush& other) const { return keys == other.keys && baseTime == other.baseTime && spread == other.spread; }
     // The key at a frame (within half a frame of `time`), or null.
     const Key* keyNear(double time, double fps) const;
 
@@ -103,6 +106,7 @@ struct Plan
     std::vector<Key> keys;                     // One a frame, in time order.
     std::vector<juce::int64> keyFrames;
     int base = -1;
+    float spread = 0.5f;
     std::vector<Span> spans;
     juce::uint64 id = 0;                       // The whole plan.
 
@@ -129,14 +133,16 @@ struct Picture
 // --- The cut (exposed for the checks) ----------------------------------------------------------
 // A frame cut from its strokes alone.
 // (`passes`: of refining the colour models; fewer is quicker, for the live cut while painting.)
-Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes, int passes = 3);
+// `spread`: how far the cut spreads from the strokes (Brush::spread).
+Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes, int passes = 3, float spread = 0.5f);
 // The next frame's cut: the previous frame's moved along the motion between
 // them and cut again; `strokes` (a key's, or none) correct it.
 // `reference`: the subject's colours where its stretch of tracking began
 // (subjectColours), so they hold it to what was painted (else what drifts
 // in is learnt as the subject, and it grows into its surroundings).
 Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const Picture& next,
-                      const std::vector<Stroke>* strokes = nullptr, const std::vector<float>* reference = nullptr);
+                      const std::vector<Stroke>* strokes = nullptr, const std::vector<float>* reference = nullptr,
+                      float spread = 0.5f);
 std::vector<float> subjectColours(const Picture& picture, const Matte& matte);
 // The next frame is another shot (a hard cut): tracking stops there (the
 // subject shows nothing on until strokes on that shot say what it is).

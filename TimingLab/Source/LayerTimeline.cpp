@@ -1122,6 +1122,17 @@ void LayerTimeline::paintOverChildren(juce::Graphics& g)
         g.setColour(LyricTheme::warning.withAlpha(0.8f));
         g.fillRect(x - 0.5f, area.getY(), 1.0f, area.getHeight());
     }
+    // Stretching: its speed now, by the pointer.
+    if (warping && warpLabel.isNotEmpty() && (drag == Drag::trimStart || drag == Drag::trimEnd) && dragMoved)
+    {
+        const auto at = getMouseXYRelative().toFloat();
+        const auto box = juce::Rectangle<float>(52.0f, 20.0f).withPosition(at.x + 10.0f, at.y - 26.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.75f));
+        g.fillRoundedRectangle(box, 5.0f);
+        g.setColour(LyricTheme::text);
+        g.setFont(LyricTheme::Type::caption());
+        g.drawText(warpLabel, box, juce::Justification::centred, false);
+    }
     if (drag == Drag::marquee && dragMoved)
     {
         const auto box = marqueeBounds().getIntersection(lanesArea().toFloat().getUnion(songArea().toFloat()));
@@ -1186,8 +1197,8 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
     {
         clipUnder = clip->id;
         if (edge != 0) cursor = juce::MouseCursor::LeftRightResizeCursor;
-        tip = edge < 0 ? "Drag to change when it starts"
-            : edge > 0 ? (clip->endSet ? "Drag to change when it ends (double-click: end where the next clip starts)"
+        tip = edge < 0 ? "Drag to change where it starts in its file (earlier: more of what came before). Command-drag: stretch it"
+            : edge > 0 ? (clip->endSet ? "Drag to change when it ends (Command-drag: stretch it faster or slower; double-click: end where the next clip starts)"
                                        : "Drag to set when it ends (it ends where the next clip starts until you do)")
                        : "Click to select (Command: add, Shift: a range), drag to move it. Right-click for more.";
     }
@@ -1401,6 +1412,16 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         juce::StringArray range;
         if (const auto* view = layerView(lane->layerId))
             for (const auto& other : view->clips) range.add(other.id);
+        // Command on an edge: stretched (warped), not added to the selection.
+        warping = edge != 0 && e.mods.isCommandDown() && (lane->kind == LayerKind::video || lane->kind == LayerKind::audio);
+        warpLabel.clear();
+        if (warping)
+        {
+            if (!context.isSelected(clipId)) context.selectClips({ clipId });
+            drag = edge < 0 ? Drag::trimStart : Drag::trimEnd;
+            beginMove(*clip, *lane, time);
+            return;
+        }
         if (!context.isSelected(clipId) || e.mods.isCommandDown() || e.mods.isShiftDown())
             context.clickClip(clipId, e.mods, range);
         if (!e.mods.isCommandDown() && !e.mods.isShiftDown() && context.isSelected(clipId))
@@ -1465,7 +1486,7 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
     // The selected clips of this layer move together (a trim is the one clip's).
     for (const auto& other : view->clips)
         if (other.id == clip.id || (drag == Drag::move && context.isSelected(other.id)))
-            moving.push_back({ other.id, other.start, other.end, other.endSet });
+            moving.push_back(movingFrom(other, lane.kind == LayerKind::video || lane.kind == LayerKind::audio, false));
     // Linked clips (an audio clip and its video) move, and trim, in time with them.
     const auto movingNow = moving;
     for (const auto& m : movingNow)
@@ -1476,7 +1497,7 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
                 if (const int index = layer.clipIndex(linkedId); index >= 0)
                 {
                     const auto& partnerView = layer.clips[(size_t)index];
-                    moving.push_back({ linkedId, partnerView.start, partnerView.end, partnerView.endSet, true });
+                    moving.push_back(movingFrom(partnerView, layer.kind == LayerKind::video || layer.kind == LayerKind::audio, true));
                 }
         }
 }
@@ -1627,10 +1648,11 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
         case Drag::trimEnd:
             if (!gestureOpen)
             {
-                context.project.beginGesture(drag == Drag::move ? "Move clips" : "Trim a clip");
+                context.project.beginGesture(drag == Drag::move ? "Move clips" : warping ? "Stretch a clip" : "Trim a clip");
                 gestureOpen = true;
             }
             if (drag == Drag::move) dragMove(time, pos.y, !e.mods.isAltDown());
+            else if (warping) dragWarp(time, !e.mods.isAltDown());
             else dragTrim(time, !e.mods.isAltDown());
             break;
         case Drag::layer:
@@ -1707,6 +1729,53 @@ void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
     repaint();
 }
 
+LayerTimeline::Moving LayerTimeline::movingFrom(const ClipView& view, bool media, bool follower)
+{
+    Moving m;
+    m.clipId = view.id;
+    m.start = view.start;
+    m.end = view.end;
+    m.endSet = view.endSet;
+    m.follower = follower;
+    m.media = media;
+    m.in = view.in;
+    m.speed = view.speed;
+    return m;
+}
+
+void LayerTimeline::dragWarp(double mouseTime, bool snapping)
+{
+    const auto primary = std::find_if(moving.begin(), moving.end(), [this](const Moving& m) { return m.clipId == dragClip; });
+    if (primary == moving.end()) return;
+    juce::StringArray ids;
+    for (const auto& m : moving) ids.add(m.clipId);
+    const double edge = snap(mouseTime - grabOffset, ids, snapping);
+    const bool atEnd = drag == Drag::trimEnd;
+    const double oldLength = juce::jmax(0.01, primary->end - primary->start);
+    // How much longer (or shorter) it gets: the same share for its linked
+    // clips, within the speeds each can take (a twentieth to sixteen times).
+    double factor = (atEnd ? edge - primary->start : primary->end - edge) / oldLength;
+    for (const auto& m : moving)
+    {
+        if (!m.media) continue;
+        const double length = juce::jmax(0.01, m.end - m.start);
+        factor = juce::jlimit(juce::jmax(m.speed / 16.0, 0.05 / length), m.speed / 0.05, factor);
+        if (!atEnd) factor = juce::jmin(factor, m.end / length); // Not before 0.
+    }
+    for (const auto& m : moving)
+    {
+        const double length = juce::jmax(0.01, m.end - m.start);
+        const double newLength = length * factor;
+        if (m.media)
+            context.project.setClipProperty(m.clipId, TimingIds::speed, juce::jlimit(0.05, 16.0, m.speed / factor));
+        // Its end set, so the stretch of the file it shows stays the same.
+        if (atEnd) context.project.setClipTiming(m.clipId, m.start, m.start + newLength);
+        else context.project.setClipTiming(m.clipId, juce::jmax(0.0, m.end - newLength), m.end);
+    }
+    warpLabel = juce::String(primary->speed / factor, 2) + "x";
+    repaint();
+}
+
 void LayerTimeline::dragTrim(double mouseTime, bool snapping)
 {
     const auto primary = std::find_if(moving.begin(), moving.end(), [this](const Moving& m) { return m.clipId == dragClip; });
@@ -1718,11 +1787,20 @@ void LayerTimeline::dragTrim(double mouseTime, bool snapping)
     // goes no further than any of them can take it.
     if (drag == Drag::trimStart)
     {
+        // The start's edge moves over the file: earlier, more of what comes
+        // before it in the file shows (a subdivided piece reveals the end of
+        // the piece before it); not past the file's beginning.
         double delta = edge - primary->start;
         for (const auto& m : moving)
+        {
             delta = juce::jlimit(-m.start, juce::jmax(-m.start, m.end - 0.05 - m.start), delta);
+            if (m.media) delta = juce::jmax(delta, -m.in / juce::jmax(0.01, m.speed));
+        }
         for (const auto& m : moving)
+        {
+            if (m.media) context.project.setClipProperty(m.clipId, TimingIds::in, juce::jmax(0.0, m.in + delta * m.speed));
             context.project.setClipTiming(m.clipId, m.start + delta, m.endSet ? m.end : -1.0);
+        }
     }
     else
     {
@@ -1774,6 +1852,8 @@ void LayerTimeline::mouseUp(const juce::MouseEvent& e)
         context.selectClips({ dragClip });
     layerTarget = -1;
     dragMoved = false;
+    warping = false;
+    warpLabel.clear();
     repaint();
 }
 

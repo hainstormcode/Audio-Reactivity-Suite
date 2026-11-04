@@ -34,6 +34,7 @@ public:
         bool baseHere = false;    // ... and tracking starts from it.
         bool tracking = false;    // Tracking is running.
         bool oldOutline = false;  // An outline drawn point by point (before Roto Brush) and no strokes.
+        bool hidden = false;      // Its track is hidden: the brush shows nothing (the clip under it shows).
         int keys = 0;
         float progress = 0.0f;    // How much of the clip is tracked.
         double sourceTime = 0.0;  // The playhead, in seconds into the clip's file.
@@ -70,6 +71,7 @@ private:
     struct Mapping
     {
         bool valid = false, onClip = false;
+        bool shown = true;             // Its track is not hidden (hidden: nothing over the preview, to see what is under it).
         juce::AffineTransform toView; // From shares of the media's upright frame to this component.
         ClipView clip;
         double sourceTime = 0.0, fps = 30.0;

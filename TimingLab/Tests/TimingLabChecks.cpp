@@ -1463,6 +1463,16 @@ void checkRoto()
         const auto cut = Roto::cutFromStrokes(picture(0), { across, down, away });
         require(cut[(size_t)70 * w + 80] == 0 && cut[(size_t)100 * w + 80] > 127, "a stroke of what is not it takes that part away");
     }
+    // The spread: how much a stroke selects.
+    {
+        Roto::Stroke dab;
+        dab.points = { { 80.0f / w, 90.0f / h } };
+        dab.radius = 5.0f / h;
+        const auto count = [](const Roto::Matte& m) { return (int)std::count_if(m.begin(), m.end(), [](juce::uint8 v) { return v > 127; }); };
+        const int little = count(Roto::cutFromStrokes(picture(0), { dab }, 3, 0.0f));
+        const int much = count(Roto::cutFromStrokes(picture(0), { dab }, 3, 1.0f));
+        require(much > little, "a higher spread selects more from the same stroke (" + juce::String(little) + " / " + juce::String(much) + ")");
+    }
 
     // The tracker on a video file: from a base in the middle, both ways.
     const auto ffmpeg = findFfmpeg();
@@ -1617,10 +1627,10 @@ void checkAudioTracks()
     auto& timeline = editor->getTimeline();
     const auto trackId = track[TimingIds::id].toString();
     const auto startOf = [&](const juce::String& clipId) { return (double)project.findClip(clipId)[TimingIds::start]; };
-    const auto drag = [&](juce::Point<int> from, juce::Point<int> to)
+    const auto drag = [&](juce::Point<int> from, juce::Point<int> to, int extra = 0)
     {
         auto source = juce::Desktop::getInstance().getMainMouseSource();
-        const auto mods = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier); // (No snapping.)
+        const auto mods = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier | extra); // (No snapping.)
         const auto now = juce::Time::getCurrentTime();
         const auto event = [&](juce::Point<int> at, bool dragged)
         {
@@ -1689,6 +1699,44 @@ void checkAudioTracks()
         drag(start, start.translated(pixels(0.2), 0));
         require(std::abs(startOf(videoClip) - (videoStart + 0.2)) < 0.05 && near(startOf(audioClip) - audioStart, startOf(videoClip) - videoStart),
                 "and its start, its partner's start");
+    }
+
+    // A start dragged earlier shows more of the file before it (the clip
+    // does not move over its file), stopping at the file's beginning.
+    {
+        project.beginTransaction("In points");
+        project.setClipProperty(videoClip, TimingIds::in, 1.0);
+        project.setClipProperty(audioClip, TimingIds::in, 1.0);
+        dispatch();
+        const double startBefore = startOf(videoClip), endBefore = endOf(videoClip), audioStartBefore = startOf(audioClip);
+        const auto edge = timeline.pointFor(videoLayer, startBefore).translated(2, 0);
+        drag(edge, edge.translated(-pixels(0.4), 0));
+        const double inNow = (double)project.findClip(videoClip)[TimingIds::in];
+        require(std::abs(startOf(videoClip) - (startBefore - 0.4)) < 0.05 && std::abs(inNow - (1.0 - (startBefore - startOf(videoClip)))) < 1.0e-6
+                    && std::abs(endOf(videoClip) - endBefore) < 1.0e-6,
+                "a start dragged earlier shows more of the file before it, its end where it was (" + juce::String(inNow, 3) + ")");
+        const auto edgeNow = timeline.pointFor(videoLayer, startOf(videoClip)).translated(2, 0);
+        drag(edgeNow, edgeNow.translated(-pixels(3.0), 0));
+        require(near((double)project.findClip(videoClip)[TimingIds::in], 0.0, 1.0e-6) && std::abs(startOf(videoClip) - (startBefore - 1.0)) < 1.0e-6,
+                "and stops at the file's beginning");
+        require(near((double)project.findClip(audioClip)[TimingIds::in], 0.0, 1.0e-6) && std::abs(startOf(audioClip) - (audioStartBefore - 1.0)) < 1.0e-6,
+                "its linked audio with it");
+    }
+
+    // Command-dragging an end stretches the clip: slower when longer (the same stretch of its file).
+    {
+        const double length = endOf(videoClip) - startOf(videoClip);
+        const double speedBefore = (double)project.findClip(videoClip).getProperty(TimingIds::speed, 1.0);
+        const auto edge = timeline.pointFor(videoLayer, endOf(videoClip)).translated(-2, 0);
+        drag(edge, edge.translated(pixels(length * 0.5), 0), juce::ModifierKeys::commandModifier);
+        const double speedNow = (double)project.findClip(videoClip)[TimingIds::speed];
+        require(std::abs((endOf(videoClip) - startOf(videoClip)) - length * 1.5) < 0.06 && std::abs(speedNow - speedBefore / 1.5) < 0.03
+                    && near((double)project.findClip(audioClip)[TimingIds::speed], speedNow, 1.0e-6),
+                "Command-dragging its end stretches it, slower, and its linked audio with it (" + juce::String(speedNow, 3) + "x)");
+        project.beginTransaction("Speed back");
+        project.setClipProperty(videoClip, TimingIds::speed, speedBefore);
+        project.setClipProperty(audioClip, TimingIds::speed, speedBefore);
+        dispatch();
     }
 
     // Dragging over empty space selects the clips in a rectangle; a click there selects nothing (the playhead stays).
@@ -2053,6 +2101,17 @@ void checkEditor(const juce::File& video)
         dispatch(100);
         const auto tracked = brush.getState();
         require(!tracked.tracking && tracked.progress > 0.999f, "and the cut-out is tracked through the clip");
+
+        // Its track hidden while painting: the brush shows nothing (the clip under it shows).
+        {
+            const auto cutoutLayer = project.findClip(subject).getParent()[TimingIds::id].toString();
+            project.setLayerVisible(cutoutLayer, false);
+            dispatch();
+            require(brush.getState().hidden, "a cut-out's track hidden: the brush stands aside");
+            project.setLayerVisible(cutoutLayer, true);
+            dispatch();
+            require(!brush.getState().hidden, "shown again: the brush is back");
+        }
 
         // Keyframes from the controls: a diamond starts them, an edit at another moment keys it there.
         processor->setEditPlayhead(0.5);

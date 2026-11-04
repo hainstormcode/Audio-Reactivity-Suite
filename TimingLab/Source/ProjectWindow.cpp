@@ -263,6 +263,21 @@ public:
         brushSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
         brushSlider.setTooltip("The brush's size on the preview (also Command-drag sideways on it, or [ and ])");
         brushSlider.onValueChange = [this] { owner.maskEditor.setBrushSize((float)brushSlider.getValue()); };
+        styleSlider(spreadSlider);
+        spreadSlider.setRange(0.0, 1.0, 0.01);
+        spreadSlider.setDoubleClickReturnValue(true, 0.5);
+        spreadSlider.textFromValueFunction = [](double value) { return juce::String(juce::roundToInt(value * 100.0)) + "%"; };
+        spreadSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
+        spreadSlider.setTooltip("How much the brush selects: how far the selection spreads from the strokes into like colours "
+                                "(lower: close to what you paint; higher: further). Every frame is tracked again with it");
+        spreadSlider.onDragStart = [this] { context.project.beginGesture("Roto Brush spread"); dragging = true; };
+        spreadSlider.onDragEnd = [this] { dragging = false; context.project.endGesture(); };
+        spreadSlider.onValueChange = [this]
+        {
+            if (!dragging) context.project.beginTransaction("Roto Brush spread");
+            context.project.setRotoSpread(owner.maskEditor.getSubject(), (float)spreadSlider.getValue());
+        };
+        spreadSlider.updateText();
 
         for (auto* slider : { &featherSlider, &expandSlider })
         {
@@ -298,7 +313,7 @@ public:
         clearButton.onClick = [this] { owner.maskEditor.clearAll(); };
         removeButton.onClick = [this] { removeCutout(); };
         for (auto* component : std::initializer_list<juce::Component*> {
-                 &cutButton, &doneButton, &goButton, &previousButton, &clearKeyButton, &nextButton, &brushSlider,
+                 &cutButton, &doneButton, &goButton, &previousButton, &clearKeyButton, &nextButton, &brushSlider, &spreadSlider,
                  &featherSlider, &expandSlider, &invertButton, &aloneButton, &clearButton, &removeButton })
             content.addChildComponent(component);
         refresh();
@@ -311,7 +326,7 @@ public:
     {
         const auto state = owner.maskEditor.getState();
         const int seen = (state.editing ? 1 : 0) | (state.onClip ? 2 : 0) | (state.painted ? 4 : 0) | (state.keyHere ? 8 : 0)
-                       | (state.tracking ? 16 : 0) | (state.baseHere ? 32 : 0) | (state.oldOutline ? 64 : 0);
+                       | (state.tracking ? 16 : 0) | (state.baseHere ? 32 : 0) | (state.oldOutline ? 64 : 0) | (state.hidden ? 128 : 0);
         const int percent = juce::roundToInt(state.progress * 100.0f);
         if (seen == lastSeen && state.keys == lastKeys && percent == lastPercent
             && juce::roundToInt(owner.maskEditor.getBrushSize()) == juce::roundToInt(brushSlider.getValue()))
@@ -333,7 +348,7 @@ public:
         cutButton.setButtonText(videoSelected && TimingProject::isCutout(primary) ? "Paint the selected cut-out"
                                                                                   : "Cut out the selected clip's subject");
         for (auto* component : std::initializer_list<juce::Component*> {
-                 &doneButton, &brushSlider, &featherSlider, &expandSlider, &invertButton, &aloneButton, &clearButton, &removeButton })
+                 &doneButton, &brushSlider, &spreadSlider, &featherSlider, &expandSlider, &invertButton, &aloneButton, &clearButton, &removeButton })
             component->setVisible(editing);
         goButton.setVisible(editing && !state.onClip);
         for (auto* button : { &previousButton, &clearKeyButton, &nextButton })
@@ -343,6 +358,9 @@ public:
         if (editing)
         {
             brushSlider.setValue(owner.maskEditor.getBrushSize(), juce::dontSendNotification);
+            if (!dragging)
+                spreadSlider.setValue(TimingProject::clipBrush(context.project.findClip(owner.maskEditor.getSubject())).spread,
+                                      juce::dontSendNotification);
             if (!dragging)
             {
                 const auto mask = TimingProject::clipMask(context.project.findClip(owner.maskEditor.getSubject()));
@@ -375,7 +393,7 @@ private:
     PaintedContent content;
     juce::TextButton cutButton { "Cut out the selected clip's subject" }, doneButton { "Done" }, goButton { "Go to the clip" };
     juce::TextButton previousButton { "< Painted" }, clearKeyButton { "Clear this frame" }, nextButton { "Painted >" };
-    NonScrollSlider brushSlider, featherSlider, expandSlider;
+    NonScrollSlider brushSlider, spreadSlider, featherSlider, expandSlider;
     juce::TextButton invertButton { "Invert" }, aloneButton { "Show the cut-out alone" };
     juce::TextButton clearButton { "Clear all strokes" }, removeButton { "Delete the cut-out" };
     juce::StringArray cutouts;
@@ -465,6 +483,8 @@ private:
         y += sectionHeight;
         brushSlider.setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
         y += rowHeight;
+        spreadSlider.setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
+        y += rowHeight;
         framesTop = y;
         if (previousButton.isVisible())
         {
@@ -522,7 +542,8 @@ private:
         g.setColour(LyricTheme::muted);
         g.setFont(LyricTheme::Type::caption());
         juce::String line;
-        if (!state.onClip) line = "The clip plays " + TimingUI::clock(state.clipStart) + " - " + TimingUI::clock(state.clipEnd) + ": go to it to paint";
+        if (state.hidden) line = "Its track is hidden: the preview shows what is under it. Show the track again to paint";
+        else if (!state.onClip) line = "The clip plays " + TimingUI::clock(state.clipStart) + " - " + TimingUI::clock(state.clipEnd) + ": go to it to paint";
         else if (!state.painted) line = "Paint roughly inside the subject on the preview. Option (Alt): paint over what is not it";
         else if (state.tracking) line = "Tracking through the clip: " + juce::String(juce::roundToInt(state.progress * 100.0f)) + "%";
         else line = "Tracked through the clip. Paint on any frame to correct it from there on";
@@ -537,6 +558,7 @@ private:
         }
         drawSection(g, { pad, brushTop, width, sectionHeight }, "BRUSH");
         drawRowLabel(g, { pad, brushTop + sectionHeight, width, rowHeight }, "Size");
+        drawRowLabel(g, { pad, brushTop + sectionHeight + rowHeight, width, rowHeight }, "Spread");
         if (previousButton.isVisible())
             drawSection(g, { pad, framesTop, width, sectionHeight },
                         juce::String(state.keys) + (state.keys == 1 ? " FRAME PAINTED" : " FRAMES PAINTED"));

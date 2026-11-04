@@ -30,7 +30,7 @@
 //           Keys                               (keyframes: each a setting's values over the clip)
 //             Track param
 //               Key time value [smooth]        (time: seconds from the clip's start)
-//           Roto  base                         (the strokes: base, the key tracking starts from)
+//           Roto  base [spread]                (the strokes: base, the key tracking starts from; how far the cut spreads)
 //             Key time
 //               Stroke keep radius points
 //     Transitions
@@ -53,7 +53,7 @@ TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
 TIMING_ID(partner) TIMING_ID(linked) TIMING_ID(Roto) TIMING_ID(Stroke) TIMING_ID(base) TIMING_ID(keep) TIMING_ID(radius)
-TIMING_ID(cutoutOf) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
+TIMING_ID(cutoutOf) TIMING_ID(spread) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
 #undef TIMING_ID
 }
 
@@ -238,6 +238,8 @@ public:
     // The strokes of the key at `keyTime`, or all of them.
     void clearRotoKey(const juce::String& id, double keyTime);
     void clearRoto(const juce::String& id);
+    // How far a cut-out's cut spreads from its strokes (0..1, 0.5 as it starts).
+    void setRotoSpread(const juce::String& id, float spread);
 
     // --- Transitions ---------------------------------------------------------------------------
     juce::ValueTree getTransitions() const { return tree.getChildWithName(TimingIds::Transitions); }

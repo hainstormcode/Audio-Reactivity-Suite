@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <map>
+#include <set>
 #include <memory>
 #include <vector>
 
@@ -24,6 +25,16 @@ juce::Result extractToWav(const juce::File& video, const juce::File& wav);
 juce::File cachedWavFor(const juce::File& video);
 // The checks keep their extractions in a folder of their own.
 void setCacheFolderForTesting(const juce::File& folder);
+
+// A sound at another speed with its pitch kept (as Ableton warps a clip):
+// `source` (a WAV) stretched in time by 1 / `speed` into `target`, by WSOLA
+// (overlapping windows of it, each placed where its waveform best continues
+// the one before, so nothing is resampled). Background threads only.
+juce::Result stretchToWav(const juce::File& source, const juce::File& target, double speed, const std::function<bool()>& keepGoing = {});
+// Where a sound stretched to a speed is kept (beside its extraction).
+juce::File cachedStretchFor(const juce::File& wav, double speed);
+// Speeds are kept to a thousandth.
+inline int speedKey(double speed) { return juce::roundToInt(speed * 1000.0); }
 
 class Mixer final : private juce::ChangeListener
 {
@@ -58,6 +69,7 @@ public:
     // What became of a file's sound: "" ready, else why not (or "Extracting...").
     juce::String problemFor(const juce::File& media) const;
     bool isExtracting() const;
+    bool isStretching() const;
     // A sound became ready or a waveform has more detail (message thread).
     std::function<void()> onChanged;
 
@@ -73,7 +85,12 @@ private:
         std::unique_ptr<juce::AudioThumbnail> thumbnail;
         bool extracting = false;
         juce::String problem;
+        // Its sound stretched to the speeds clips play it at (pitch kept), by speedKey.
+        std::map<int, std::shared_ptr<juce::AudioFormatReader>> stretched;
+        std::set<int> stretching;
     };
+    void stretch(const juce::String& path, int key);
+    void stretchReady(const juce::String& path, int key, const juce::File& wav);
     std::map<juce::String, Source> sources; // By the video file's path (message thread).
     struct Playing
     {
@@ -93,6 +110,7 @@ private:
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void extract(const juce::File& media);
+    void requestStretches();
     void sourceReady(const juce::String& path, const juce::File& wav, const juce::String& problem);
     void publish();
     void changeListenerCallback(juce::ChangeBroadcaster*) override;

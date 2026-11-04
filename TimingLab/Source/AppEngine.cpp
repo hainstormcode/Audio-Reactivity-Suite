@@ -7,6 +7,85 @@
 #include <cmath>
 #include <utility>
 
+// --- Held sound ------------------------------------------------------------------
+
+class AppEngine::HeldSound final : public juce::Thread
+{
+public:
+    explicit HeldSound(AppEngine& e) : juce::Thread("Held sound"), engine(e)
+    {
+        ClipAudio::Mixer::prepareScratch(scratch);
+        startThread();
+    }
+    ~HeldSound() override { stopThread(3000); }
+
+    void run() override
+    {
+        while (!threadShouldExit())
+        {
+            wait(35);
+            if (!engine.prepared.load() || engine.exporting.load() || engine.playheadPlaying.load()) continue;
+            const double at = engine.playheadSeconds.load();
+            const int version = engine.audioVersion.load(), sound = engine.soundVersion.load();
+            const double rate = engine.blockRate();
+            if (at == lastAt && version == lastVersion && sound == lastSound && rate == lastRate) continue;
+            lastAt = at;
+            lastSound = sound;
+            lastRate = rate;
+            if (version != lastVersion)
+            {
+                lastVersion = version;
+                juce::File file;
+                {
+                    const juce::ScopedLock lock(engine.songFileLock);
+                    file = engine.songForReading;
+                }
+                reader.reset(file.existsAsFile() ? engine.formats.createReaderFor(file) : nullptr);
+            }
+            // The quarter second before the playhead.
+            const int count = juce::jmax(64, juce::roundToInt(rate * 0.25));
+            const double from = juce::jmax(0.0, at - (double)count / rate);
+            auto window = std::make_shared<juce::AudioBuffer<float>>(2, count);
+            window->clear();
+            if (reader != nullptr && reader->sampleRate > 0.0)
+            {
+                const double sourceRate = reader->sampleRate;
+                const auto first = (juce::int64)std::floor(from * sourceRate);
+                const int needed = (int)std::ceil((double)count * sourceRate / rate) + 2;
+                juce::AudioBuffer<float> source(2, needed);
+                source.clear();
+                if (first < reader->lengthInSamples) reader->read(&source, 0, needed, first, true, true);
+                const float gain = engine.songGain.load();
+                const double end = engine.songLength();
+                for (int channel = 0; channel < 2; ++channel)
+                {
+                    const float* in = source.getReadPointer(channel);
+                    float* out = window->getWritePointer(channel);
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const double t = from + (double)i / rate;
+                        if (t >= end) break;
+                        const double position = t * sourceRate - (double)first;
+                        const int j = juce::jlimit(0, needed - 2, (int)position);
+                        const float f = (float)(position - j);
+                        out[i] = (in[j] * (1.0f - f) + in[j + 1] * f) * gain;
+                    }
+                }
+            }
+            engine.clipSound.mix(*window, count, from, rate, scratch);
+            const juce::SpinLock::ScopedLockType lock(engine.heldLock);
+            engine.heldWindow = std::move(window);
+        }
+    }
+
+private:
+    AppEngine& engine;
+    std::unique_ptr<juce::AudioFormatReader> reader;
+    juce::AudioBuffer<float> scratch;
+    double lastAt = -1.0, lastRate = 0.0;
+    int lastVersion = -1, lastSound = -1;
+};
+
 AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     : processor(p), thumbnail(512, formats, thumbnailCache)
 {
@@ -19,10 +98,12 @@ AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     clipSound.onChanged = [this] { ++audioVersion; }; // A clip's waveform to draw.
     processor.setPlayHead(&playHead);
     processor.setAppHost(this);
+    held = std::make_unique<HeldSound>(*this);
 }
 
 AppEngine::~AppEngine()
 {
+    held.reset();
     cancelExport();
     stopTempoDetection();
     thumbnail.removeChangeListener(this);
@@ -101,6 +182,7 @@ bool AppEngine::loadAudioFile(const juce::File& file, bool findTempo)
     transport.setSource(source.get(), 32768, &readAheadThread, sampleRate, 2);
     readerSource = std::move(source); // After the transport lets go of the previous one.
     audioFile = file;
+    setSongForReading(decoded != juce::File() ? decoded : file);
     audioLength.store(length);
     thumbnail.setSource(new juce::FileInputSource(decoded != juce::File() ? decoded : file));
     // The previous song's decoded copy, now that nothing reads it.
@@ -139,6 +221,7 @@ void AppEngine::removeAudio()
     transport.setSource(nullptr);
     readerSource.reset();
     thumbnail.clear();
+    setSongForReading({});
     std::exchange(decodedSong, juce::File()).deleteFile();
     audioFile = juce::File();
     audioLength.store(0.0);
@@ -256,9 +339,16 @@ void AppEngine::setBeatOffset(double seconds)
 void AppEngine::setTimelineSound(const TimingSnapshot& snapshot)
 {
     std::vector<ClipAudio::Mixer::Clip> clips;
+    // Soloed audio tracks (the song's lane too): only they sound.
+    bool anySolo = snapshot.songSolo;
+    for (const auto& layer : snapshot.layers) anySolo = anySolo || (layer.kind == LayerKind::audio && layer.solo);
+    songGain.store(anySolo && !snapshot.songSolo ? 0.0f : snapshot.songGain);
+    songEnd.store(snapshot.songEnd);
+    ++soundVersion;
     for (const auto& layer : snapshot.layers)
     {
         if (layer.kind != LayerKind::audio || !layer.visible) continue; // Hidden: muted.
+        if (anySolo && !layer.solo) continue;
         for (const auto& c : layer.clips)
         {
             if (c.media < 0 || c.media >= (int)snapshot.media.size()) continue;
@@ -380,6 +470,7 @@ void AppEngine::prepare(double sampleRate, int blockSize)
     deviceBlock = blockSize;
     transport.prepareToPlay(blockSize, sampleRate);
     buffer.setSize(2, juce::jmax(blockSize, 4096));
+    heldBlock.setSize(2, juce::jmax(blockSize, 4096));
     // An export in progress keeps the plug-in at the song's rate; it moves
     // back to the device's when the export finishes.
     if (!exporting.load()) prepareProcessor(sampleRate, blockSize);
@@ -418,7 +509,10 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         return;
     }
     if (numSamples > buffer.getNumSamples())
+    {
         buffer.setSize(2, numSamples, false, false, true); // Only if the device grows its blocks.
+        heldBlock.setSize(2, numSamples, false, false, true);
+    }
 
     juce::AudioBuffer<float> block(buffer.getArrayOfWritePointers(), 2, numSamples);
     // The silent clock: the plug-in hears silence at the play head, which
@@ -455,6 +549,26 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
     playheadPlaying.store(playing);
     const double blockFrom = transport.getCurrentPosition();
     transport.getNextAudioBlock(juce::AudioSourceChannelInfo(block));
+    // The song's volume, and its end where it is cut off.
+    if (playing)
+    {
+        block.applyGain(songGain.load());
+        const double cut = songLength();
+        if (blockFrom + (double)numSamples / blockRate() > cut)
+        {
+            const int keep = juce::jlimit(0, numSamples, (int)std::floor((cut - blockFrom) * blockRate()));
+            if (keep < numSamples) block.clear(keep, numSamples - keep);
+            if (cut < audioLength.load() - 1.0e-3)
+            {
+                // Cut off before its end: the song stops there (the clock plays on past it).
+                transport.stop(false);
+                transportMoving.store(false);
+                playheadSeconds.store(cut);
+                if (timelineLength.load() > cut + 0.01) clockRunning.store(true);
+                else playheadPlaying.store(false);
+            }
+        }
+    }
     // The audio tracks with the song (only while it plays).
     if (playing) clipSound.mix(block, numSamples, blockFrom, blockRate(), deviceScratch);
     // The song just ended inside a longer timeline: the clock plays on from there.
@@ -465,6 +579,30 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         clockRunning.store(true);
     }
     midi.clear();
+    // Stopped: the plug-in hears the sound at the playhead (its analysis
+    // shows that moment), the speakers stay quiet.
+    std::shared_ptr<const juce::AudioBuffer<float>> window;
+    if (!playing && !clockRunning.load())
+    {
+        const juce::SpinLock::ScopedTryLockType lock(heldLock);
+        if (lock.isLocked()) window = heldWindow;
+    }
+    if (window != nullptr && window->getNumSamples() > 0 && heldBlock.getNumSamples() >= numSamples)
+    {
+        juce::AudioBuffer<float> heard(heldBlock.getArrayOfWritePointers(), 2, numSamples);
+        const int length = window->getNumSamples();
+        for (int i = 0; i < numSamples;)
+        {
+            heldPosition %= length;
+            const int run = juce::jmin(numSamples - i, length - heldPosition);
+            for (int channel = 0; channel < 2; ++channel) heard.copyFrom(channel, i, *window, channel, heldPosition, run);
+            i += run;
+            heldPosition += run;
+        }
+        const juce::ScopedLock lock(processor.getCallbackLock());
+        if (!processor.isSuspended()) processor.processBlock(heard, midi);
+    }
+    else
     {
         const juce::ScopedLock lock(processor.getCallbackLock());
         if (processor.isSuspended()) block.clear();
@@ -560,8 +698,13 @@ void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader)
         const int count = (int)juce::jmin((juce::int64)exportBlockSize, total - position);
         block.setSize(2, count, false, false, true);
         block.clear();
-        if (position < songSamples)
-            reader->read(&block, 0, (int)juce::jmin((juce::int64)count, songSamples - position), position, true, true); // Mono songs fill both channels.
+        // The song as the timeline has it: its volume, cut off where its end was dragged.
+        const juce::int64 songCut = juce::jmin(songSamples, (juce::int64)std::floor(songLength() * rate));
+        if (position < songCut)
+        {
+            reader->read(&block, 0, (int)juce::jmin((juce::int64)count, songCut - position), position, true, true); // Mono songs fill both channels.
+            block.applyGain(songGain.load());
+        }
         clipSound.mix(block, count, (double)position / rate, rate, exportScratch); // The audio tracks.
         playheadSeconds.store((double)position / rate);
         playheadPlaying.store(true);

@@ -93,8 +93,14 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   scrolling over one scrolls the panel it is in.
 - **Layers** are added from the right-click menu of the layers' names (on
   a layer: above or below it; below them all: a video, text or audio layer).
-- **Selecting on the timeline:** click a clip (Command: add, Shift: a
-  range); drag over empty space (in the lanes or the song's) to draw a
+  Drag a name's top or bottom edge to make its track taller or shorter
+  (double-click the edge: its usual height). **S** solos a track: only the
+  soloed tracks of its sort play (video and text: what shows; audio, with
+  the song's own S: what sounds). Scrolling over the names scrolls the
+  tracks, as over the lanes; Command-scroll zooms (down: out, up: in).
+- **Selecting on the timeline:** click a clip (Command: add or take out,
+  Shift: a range; Option-click selects it alone); a double-click does not
+  move the playhead; drag over empty space (in the lanes or the song's) to draw a
   rectangle selecting the clips it touches (Shift or Command: added to the
   selection); a click on empty space selects nothing. Only the ruler at the
   top moves the playhead.
@@ -112,7 +118,9 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   of what follows. **Command-drag** either edge to stretch the clip instead,
   as Ableton warps one: the same stretch of its file over a longer time
   (slower) or a shorter one (faster), its speed shown by the pointer. Linked
-  clips trim and stretch with it. (Sound stretched plays at another pitch.)
+  clips trim and stretch with it. Sound at another speed keeps its pitch:
+  it is stretched in time (WSOLA) once in the background and kept beside
+  its extraction; until then it plays resampled.
 - **Moving clips between tracks:** drag a clip (or the selected clips) up
   or down onto another track of its kind (video onto video, lyrics onto
   text); it goes into that track's script in time order, its transitions
@@ -282,6 +290,12 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   moved clips, their edges, transitions' edges and drops snap to the beats
   (to whole bars when zoomed far out). The playhead, other clips' edges and
   drops nearby still take priority. Hold Alt (Option) to place one freely.
+- **The song's lane** has a volume line like an audio clip's (drag it;
+  double-click: 100%) and its end can be dragged left to cut the song off
+  sooner (playback and the export stop it there).
+- **Stopped or scrubbing**, the audio response and the visualizers show
+  the sound at the playhead: the quarter second before it (the song and the
+  audio tracks) is what the analysis hears, while the speakers stay quiet.
 - **Audio tracks** (right-click the layers' names > Audio track, at the bottom by the song): the sound of
   video files, in their own orange (the song is blue). Right-click a video
   clip > **Use its audio**: its sound goes onto the first audio track (one
@@ -295,7 +309,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   are linked to each other. Audio clips move, trim, copy, paste and
   quantize as other clips do, between audio tracks too. Each has a volume
   line: drag it up or down (0 to 200%, it catches at 100%; Shift for fine
-  steps), or right-click for set volumes; a track's eye mutes it and its
+  steps; double-click: 100%), or right-click for set volumes; a track's eye mutes it and its
   opacity is its volume. A file's sound is extracted once in the background
   (AVFoundation on the Mac, Media Foundation on Windows) into a WAV in the
   app's cache folder (`ClipAudio.cpp`), and mixed with the song as it plays

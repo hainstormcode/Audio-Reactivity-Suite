@@ -478,9 +478,11 @@ juce::Image Renderer::render(const TimingSnapshot& snapshot, const FrameRequest&
     auto layers = blank(request.width, request.height);
     {
         juce::Graphics g(layers);
+        const bool visualSolo = snapshot.visualSolo();
         for (const auto& layer : snapshot.layers)
         {
             if (!layer.visible || layer.opacity <= 0.0f || layer.kind == LayerKind::audio) continue; // (Sound: no picture.)
+            if (visualSolo && !layer.solo) continue; // Others soloed.
             const auto picture = renderLayer(snapshot, layer, request);
             if (!picture.isValid()) continue;
             const juce::Graphics::ScopedSaveState save(g);

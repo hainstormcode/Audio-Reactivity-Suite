@@ -273,6 +273,22 @@ void TimingProject::setLayerVisible(const juce::String& layerId, bool shown)
     if (auto layer = findLayer(layerId); layer.isValid()) layer.setProperty(visible, shown, &undo);
 }
 
+void TimingProject::setLayerSolo(const juce::String& layerId, bool soloed)
+{
+    auto layer = findLayer(layerId);
+    if (!layer.isValid()) return;
+    if (soloed) layer.setProperty(solo, true, &undo);
+    else layer.removeProperty(solo, &undo);
+}
+
+void TimingProject::setLayerHeight(const juce::String& layerId, int height)
+{
+    auto layer = findLayer(layerId);
+    if (!layer.isValid()) return;
+    if (height > 0) layer.setProperty(trackHeight, height, nullptr);
+    else layer.removeProperty(trackHeight, nullptr);
+}
+
 void TimingProject::setLayerOpacity(const juce::String& layerId, float value)
 {
     if (auto layer = findLayer(layerId); layer.isValid()) layer.setProperty(opacity, juce::jlimit(0.0f, 1.0f, value), &undo);
@@ -1179,6 +1195,9 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
     result->design.customFont = font;
     result->design.lut = lut;
     result->drops = getDrops();
+    result->songGain = juce::jlimit(0.0f, 2.0f, (float)getSetting("songGain", 1.0f));
+    result->songEnd = (double)getSetting("songEnd", -1.0);
+    result->songSolo = (bool)getSetting("songSolo", false);
 
     double lastEnd = juce::jmax(0.0, songLength);
     std::vector<std::pair<juce::ValueTree, LayerView>> layers;
@@ -1189,6 +1208,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         view.name = layer[name].toString();
         view.kind = kindOf(layer);
         view.visible = (bool)layer.getProperty(visible, true);
+        view.solo = (bool)layer.getProperty(solo, false);
         view.opacity = juce::jlimit(0.0f, 1.0f, (float)layer.getProperty(opacity, 1.0f));
         layers.emplace_back(layer, std::move(view));
     }

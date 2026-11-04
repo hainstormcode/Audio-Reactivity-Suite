@@ -43,6 +43,21 @@ double rulerStep(double pixelsPerSecond)
 
 constexpr double minimumPixelsPerSecond = 0.5, maximumPixelsPerSecond = 600.0;
 
+// Solo: an "S" in a rounded box (filled in the warning colour when on).
+void drawSolo(juce::Graphics& g, juce::Rectangle<float> box, bool on)
+{
+    if (on)
+    {
+        g.setColour(LyricTheme::warning);
+        g.fillRoundedRectangle(box, 3.0f);
+    }
+    g.setColour(on ? LyricTheme::warning : LyricTheme::subtle);
+    g.drawRoundedRectangle(box.reduced(0.5f), 3.0f, 1.0f);
+    g.setColour(on ? juce::Colours::black : LyricTheme::muted);
+    g.setFont(LyricTheme::ui(10.0f, true));
+    g.drawText("S", box, juce::Justification::centred, false);
+}
+
 void drawEye(juce::Graphics& g, juce::Rectangle<float> box, bool open, juce::Colour colour)
 {
     const auto c = box.getCentre();
@@ -133,8 +148,11 @@ void LayerTimeline::layOutLanes()
         lane.kind = TimingProject::kindOf(layer);
         lane.visible = (bool)layer.getProperty(visible, true);
         lane.opacity = (float)layer.getProperty(opacity, 1.0f);
+        lane.solo = (bool)layer.getProperty(solo, false);
         lane.top = y;
-        lane.height = laneHeightFor(lane.kind);
+        // Its own height when dragged to one.
+        const int own = (int)layer.getProperty(trackHeight, 0);
+        lane.height = own > 0 ? juce::jlimit(minimumLaneHeight, maximumLaneHeight, own) : laneHeightFor(lane.kind);
         y += lane.height + 1;
         lanes.push_back(lane);
     }
@@ -719,6 +737,9 @@ void LayerTimeline::paintNames(juce::Graphics& g)
         content.removeFromLeft(6);
         const auto eye = content.removeFromRight(20).toFloat().withSizeKeepingCentre(18.0f, 18.0f);
         drawEye(g, eye, lane.visible, lane.visible ? LyricTheme::muted : LyricTheme::subtle);
+        // Solo: only soloed tracks of its sort play (pictures, or sound).
+        content.removeFromRight(4);
+        drawSolo(g, content.removeFromRight(18).toFloat().withSizeKeepingCentre(16.0f, 15.0f), lane.solo);
         auto text = content.reduced(0, 6);
         g.setColour(lane.visible ? LyricTheme::text : LyricTheme::subtle);
         g.setFont(LyricTheme::ui(12.0f, true));
@@ -1064,6 +1085,9 @@ void LayerTimeline::paintSong(juce::Graphics& g)
     g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
     g.drawText(hasSong ? app->getAudioFile().getFileNameWithoutExtension() : juce::String("None yet"), label,
                juce::Justification::topLeft, true);
+    if (hasSong)
+        drawSolo(g, soloBox(name.reduced(10, 0).withTrimmedRight(-24)).toFloat().withSizeKeepingCentre(16.0f, 15.0f),
+                 (bool)context.project.getSetting("songSolo", false));
 
     if (!hasSong)
     {
@@ -1079,12 +1103,113 @@ void LayerTimeline::paintSong(juce::Graphics& g)
     auto& thumbnail = app->getThumbnail();
     if (thumbnail.getTotalLength() <= 0.0) return;
     const double from = xToTime((float)area.getX()), to = xToTime((float)area.getRight());
-    // The song's part of the view (none past its end).
-    const double songEnd = juce::jmin(to, app->getAudioLength());
-    if (songEnd <= from) return;
-    const auto wave = juce::Rectangle<int>(area.getX(), area.getY() + 4, juce::roundToInt(timeToX(songEnd)) - area.getX(), area.getHeight() - 8);
-    g.setColour(LyricTheme::audio.withAlpha(0.7f));
-    thumbnail.drawChannels(g, wave, juce::jmax(0.0, from), songEnd, 1.0f);
+    // The song's part of the view (none past its end); past where it is cut off, faint.
+    const double fileEnd = juce::jmin(to, app->getAudioLength());
+    const double cut = juce::jmin(fileEnd, songLengthNow());
+    const float gain = songGainNow();
+    if (fileEnd > from)
+    {
+        const auto waveAt = [&](double a, double b)
+        {
+            return juce::Rectangle<int>(juce::roundToInt(timeToX(juce::jmax(0.0, a))), area.getY() + 4,
+                                        juce::roundToInt(timeToX(b)) - juce::roundToInt(timeToX(juce::jmax(0.0, a))), area.getHeight() - 8);
+        };
+        if (cut > from)
+        {
+            g.setColour(LyricTheme::audio.withAlpha(0.7f));
+            thumbnail.drawChannels(g, waveAt(juce::jmax(0.0, from), cut), juce::jmax(0.0, from), cut, juce::jmax(0.05f, gain));
+        }
+        if (fileEnd > cut)
+        {
+            g.setColour(LyricTheme::audio.withAlpha(0.16f));
+            thumbnail.drawChannels(g, waveAt(juce::jmax(cut, from), fileEnd), juce::jmax(cut, from), fileEnd, juce::jmax(0.05f, gain));
+        }
+    }
+    // Its end (drag it to cut the song off sooner), and its volume line.
+    const float endX = timeToX(songLengthNow());
+    const bool endHot = drag == Drag::songEnd || (drag == Drag::none && songEndAt(getMouseXYRelative()));
+    g.setColour(endHot ? LyricTheme::accent : LyricTheme::audio.withAlpha(0.9f));
+    g.fillRect(endX - 2.0f, (float)area.getY() + 3.0f, 3.0f, (float)area.getHeight() - 6.0f);
+    const auto wave = songWave();
+    const float lineY = volumeLineY(wave, gain);
+    const bool lineHot = drag == Drag::songVolume || (drag == Drag::none && songLineAt(getMouseXYRelative()));
+    const float lineEnd = juce::jmin(endX, (float)area.getRight());
+    g.setColour(juce::Colours::black.withAlpha(0.5f));
+    g.fillRect((float)area.getX(), lineY - 1.0f, lineEnd - (float)area.getX(), 3.0f);
+    g.setColour(juce::Colours::white.withAlpha(lineHot ? 1.0f : 0.75f));
+    g.fillRect((float)area.getX(), lineY - (lineHot ? 1.0f : 0.5f), lineEnd - (float)area.getX(), lineHot ? 2.0f : 1.0f);
+    if (lineHot)
+    {
+        const auto tag = juce::String(juce::roundToInt(gain * 100.0f)) + "%";
+        const auto box = juce::Rectangle<float>(44.0f, 16.0f).withPosition((float)getMouseXYRelative().x + 8.0f, lineY - 18.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.7f));
+        g.fillRoundedRectangle(box, 4.0f);
+        g.setColour(LyricTheme::text);
+        g.setFont(LyricTheme::Type::caption());
+        g.drawText(tag, box, juce::Justification::centred, false);
+    }
+}
+
+float LayerTimeline::songGainNow() const { return juce::jlimit(0.0f, maximumGain, (float)context.project.getSetting("songGain", 1.0f)); }
+
+double LayerTimeline::songLengthNow() const
+{
+    auto* app = context.host();
+    const double full = app != nullptr ? app->getAudioLength() : 0.0;
+    const double end = (double)context.project.getSetting("songEnd", -1.0);
+    return end > 0.0 ? juce::jmin(end, full) : full;
+}
+
+juce::Rectangle<float> LayerTimeline::songWave() const { return songArea().toFloat().reduced(2.0f, 5.0f); }
+
+bool LayerTimeline::songEndAt(juce::Point<int> point) const
+{
+    auto* app = context.host();
+    if (app == nullptr || !app->hasAudio() || !songArea().contains(point)) return false;
+    return std::abs((float)point.x - timeToX(songLengthNow())) <= 5.0f;
+}
+
+bool LayerTimeline::songLineAt(juce::Point<int> point) const
+{
+    auto* app = context.host();
+    if (app == nullptr || !app->hasAudio() || !songArea().contains(point) || songEndAt(point)) return false;
+    if ((float)point.x > timeToX(songLengthNow())) return false;
+    return std::abs((float)point.y - volumeLineY(songWave(), songGainNow())) <= 4.0f;
+}
+
+juce::Point<int> LayerTimeline::songLinePoint(double seconds) const
+{
+    return { juce::roundToInt(timeToX(seconds)), juce::roundToInt(volumeLineY(songWave(), songGainNow())) };
+}
+
+juce::Point<int> LayerTimeline::songEndPoint() const { return { juce::roundToInt(timeToX(songLengthNow())), songArea().getCentreY() }; }
+
+int LayerTimeline::laneEdgeAt(int y, int& sign) const
+{
+    const auto area = namesArea();
+    for (size_t i = 0; i < lanes.size(); ++i)
+    {
+        const int top = area.getY() + lanes[i].top - scrollY;
+        const int bottom = top + lanes[i].height;
+        if (std::abs(y - bottom) <= 3) { sign = 1; return (int)i; }
+        if (i == 0 && std::abs(y - top) <= 3 && y >= area.getY()) { sign = -1; return (int)i; }
+    }
+    return -1;
+}
+
+juce::Point<int> LayerTimeline::laneBottomPoint(const juce::String& layerId) const
+{
+    for (const auto& lane : lanes)
+        if (lane.layerId == layerId) return { nameWidth / 2, namesArea().getY() + lane.top - scrollY + lane.height };
+    return {};
+}
+
+juce::Point<int> LayerTimeline::soloPoint(const juce::String& layerId) const
+{
+    for (const auto& lane : lanes)
+        if (lane.layerId == layerId)
+            return soloBox({ 0, namesArea().getY() + lane.top - scrollY, nameWidth, lane.height }).getCentre();
+    return {};
 }
 
 void LayerTimeline::paintOverChildren(juce::Graphics& g)
@@ -1202,6 +1327,21 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
                                        : "Drag to set when it ends (it ends where the next clip starts until you do)")
                        : "Click to select (Command: add, Shift: a range), drag to move it. Right-click for more.";
     }
+    else if (int sign = 0; namesArea().contains(pos) && laneEdgeAt(pos.y, sign) >= 0)
+    {
+        cursor = juce::MouseCursor::UpDownResizeCursor;
+        tip = "Drag to make the track taller or shorter (double-click: its usual height)";
+    }
+    else if (songEndAt(pos))
+    {
+        cursor = juce::MouseCursor::LeftRightResizeCursor;
+        tip = "The song's end: drag it left to cut the song off sooner (back to the right for all of it)";
+    }
+    else if (songLineAt(pos))
+    {
+        cursor = juce::MouseCursor::UpDownResizeCursor;
+        tip = "The song's volume (" + juce::String(juce::roundToInt(songGainNow() * 100.0f)) + "%): drag the line up or down; double-click: 100%";
+    }
     else if (rulerArea().contains(pos))
         tip = dropMarkerAt(pos) >= 0 ? "A drop: drag to move it, right-click to change or remove it"
                                      : "Click or drag to move the playhead. Right-click to add a drop (flash, zoom punch, glitch, glow burst) here";
@@ -1268,6 +1408,31 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         context.seek(time);
         return;
     }
+    // The song's name: its solo button.
+    if (songNameArea().contains(pos))
+    {
+        if (soloBox(songNameArea().reduced(10, 0).withTrimmedRight(-24)).contains(pos) && context.host() != nullptr && context.host()->hasAudio())
+        {
+            const bool soloed = (bool)context.project.getSetting("songSolo", false);
+            context.project.beginTransaction(soloed ? "Unsolo the song" : "Solo the song");
+            context.project.setSetting("songSolo", !soloed, true);
+            repaint();
+        }
+        return;
+    }
+    if (namesArea().contains(pos) && !e.mods.isPopupMenu())
+    {
+        // A track's edge: its height.
+        int sign = 1;
+        if (const int edgeLane = laneEdgeAt(pos.y, sign); edgeLane >= 0)
+        {
+            drag = Drag::laneHeight;
+            resizeLayer = lanes[(size_t)edgeLane].layerId;
+            resizeFrom = lanes[(size_t)edgeLane].height;
+            resizeSign = sign;
+            return;
+        }
+    }
     if (namesArea().contains(pos))
     {
         const int index = laneAt(pos.y);
@@ -1289,6 +1454,12 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
             // The eye.
             context.project.beginTransaction(lane.visible ? "Hide a layer" : "Show a layer");
             context.project.setLayerVisible(lane.layerId, !lane.visible);
+            return;
+        }
+        if (soloBox(row).contains(pos))
+        {
+            context.project.beginTransaction(lane.solo ? "Unsolo a layer" : "Solo a layer");
+            context.project.setLayerSolo(lane.layerId, !lane.solo);
             return;
         }
         drag = Drag::layer;
@@ -1351,6 +1522,18 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         if (!hasSong)
         {
             if (onChooseSong) onChooseSong();
+            return;
+        }
+        if (songEndAt(pos))
+        {
+            drag = Drag::songEnd;
+            return;
+        }
+        if (songLineAt(pos))
+        {
+            drag = Drag::songVolume;
+            songVolumeFrom = songGainNow();
+            volumeFromY = pos.y;
             return;
         }
         beginMarquee(e, time);
@@ -1417,7 +1600,7 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         warpLabel.clear();
         if (warping)
         {
-            if (!context.isSelected(clipId)) context.selectClips({ clipId });
+            warpClick = clipId; // (A click that does not drag: added to the selection, or taken out.)
             drag = edge < 0 ? Drag::trimStart : Drag::trimEnd;
             beginMove(*clip, *lane, time);
             return;
@@ -1581,7 +1764,7 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
     const double time = xToTime((float)pos.x);
     // Near the ends, the view scrolls along.
     const auto area = lanesArea();
-    if (drag != Drag::layer && drag != Drag::volume)
+    if (drag != Drag::layer && drag != Drag::volume && drag != Drag::laneHeight && drag != Drag::songVolume)
     {
         const double visible = (double)area.getWidth() / pixelsPerSecond;
         if (pos.x > area.getRight() - 12) setViewStart(viewStart + visible * 0.02);
@@ -1592,6 +1775,40 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
         case Drag::scrub:
             context.seek(juce::jmax(0.0, time));
             break;
+        case Drag::laneHeight:
+        {
+            const int height = juce::jlimit(minimumLaneHeight, maximumLaneHeight, resizeFrom + resizeSign * e.getDistanceFromDragStartY());
+            context.project.setLayerHeight(resizeLayer, height);
+            break;
+        }
+        case Drag::songVolume:
+        {
+            if (!gestureOpen)
+            {
+                context.project.beginGesture("Song volume");
+                gestureOpen = true;
+            }
+            const float speed = e.mods.isShiftDown() ? 0.1f : 1.0f;
+            float gain = songVolumeFrom + (float)(volumeFromY - pos.y) / juce::jmax(6.0f, songWave().getHeight()) * maximumGain * speed;
+            if (!e.mods.isAltDown() && std::abs(gain - 1.0f) < 0.05f) gain = 1.0f;
+            context.project.setSetting("songGain", juce::roundToInt(juce::jlimit(0.0f, maximumGain, gain) * 100.0f) / 100.0f, true);
+            repaint();
+            break;
+        }
+        case Drag::songEnd:
+        {
+            if (!gestureOpen)
+            {
+                context.project.beginGesture("Song length");
+                gestureOpen = true;
+            }
+            auto* app = context.host();
+            const double full = app != nullptr ? app->getAudioLength() : 0.0;
+            const double at = juce::jlimit(0.25, juce::jmax(0.25, full), snap(time, {}, !e.mods.isAltDown()));
+            context.project.setSetting("songEnd", at >= full - 0.02 ? -1.0 : at, true);
+            repaint();
+            break;
+        }
         case Drag::marquee:
         {
             // Near the top or bottom, the lanes scroll along.
@@ -1847,9 +2064,15 @@ void LayerTimeline::mouseUp(const juce::MouseEvent& e)
         context.notice("Pasting each clip onto its own track");
     }
     wasPasteLayer = false;
-    // A click (no drag) on one of several selected clips: that one alone.
-    if (wasDrag == Drag::move && !dragMoved && !e.mods.isAnyModifierKeyDown() && context.getSelectedClips().size() > 1)
+    // A click (no drag) on one of several selected clips: that one alone
+    // (Option too: only Command adds, Shift a range).
+    if (wasDrag == Drag::move && !dragMoved && !e.mods.isCommandDown() && !e.mods.isShiftDown() && context.getSelectedClips().size() > 1)
         context.selectClips({ dragClip });
+    // Command-clicked on an edge without dragging: added to the selection (or taken out).
+    if (warping && !dragMoved && warpClick.isNotEmpty()) context.clickClip(warpClick, e.mods);
+    // Stretched by its edge: the clip selected.
+    if (warping && dragMoved && warpClick.isNotEmpty() && !context.isSelected(warpClick)) context.selectClips({ warpClick });
+    warpClick.clear();
     layerTarget = -1;
     dragMoved = false;
     warping = false;
@@ -1862,7 +2085,27 @@ void LayerTimeline::mouseDoubleClick(const juce::MouseEvent& e)
     const auto pos = e.getPosition();
     if (namesArea().contains(pos))
     {
-        if (const int index = laneAt(pos.y); index >= 0) startRename(lanes[(size_t)index].layerId);
+        // A track's edge: its usual height again.
+        if (int sign = 1; laneEdgeAt(pos.y, sign) >= 0)
+        {
+            context.project.setLayerHeight(lanes[(size_t)laneEdgeAt(pos.y, sign)].layerId, 0);
+            return;
+        }
+        if (const int index = laneAt(pos.y); index >= 0 && pos.x < nameWidth - 60) // (Not on its solo button or eye.)
+            startRename(lanes[(size_t)index].layerId);
+        return;
+    }
+    // A volume line: back to 100%.
+    if (songLineAt(pos))
+    {
+        context.project.beginTransaction("Song volume");
+        context.project.setSetting("songGain", 1.0f, true);
+        return;
+    }
+    if (const auto* line = volumeLineAt(pos))
+    {
+        context.project.beginTransaction("Clip volume");
+        context.project.setClipProperty(line->id, TimingIds::gain, 1.0f);
         return;
     }
     int edge = 0;
@@ -1872,10 +2115,8 @@ void LayerTimeline::mouseDoubleClick(const juce::MouseEvent& e)
         {
             context.project.beginTransaction("End where the next clip starts");
             context.project.setClipTiming(clip->id, clip->start, -1.0);
-            return;
         }
-        context.seek(clip->start);
-        if (context.showClipTab) context.showClipTab(0);
+        // (Elsewhere a double-click does nothing more than its click: it never moves the playhead.)
     }
 }
 
@@ -1883,12 +2124,13 @@ void LayerTimeline::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseW
 {
     if (e.mods.isCommandDown())
     {
-        zoomBy(std::pow(2.0, (double)wheel.deltaY * 2.0));
+        zoomBy(std::pow(2.0, -(double)wheel.deltaY * 2.0)); // Scrolling down zooms out, up zooms in.
         return;
     }
     const auto area = lanesArea();
     const bool sideways = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) || e.mods.isShiftDown();
-    if (!sideways && lanesHeight > area.getHeight() && area.contains(e.getPosition()))
+    // Over the lanes or the tracks' names: up and down through the tracks.
+    if (!sideways && lanesHeight > area.getHeight() && (area.contains(e.getPosition()) || namesArea().contains(e.getPosition())))
     {
         scrollY = juce::jlimit(0, lanesHeight - area.getHeight(), scrollY - juce::roundToInt(wheel.deltaY * 80.0f));
         updateScrollBars();

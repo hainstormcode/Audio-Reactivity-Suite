@@ -86,6 +86,7 @@ private:
         float quality = 0.0f;
         juce::String solo, unmasked;
         int rotoVersion = -1;
+        float bass = -1.0f, mid = -1.0f, treble = -1.0f;
         const void* snapshot = nullptr;
     } drawn;                               // Render thread only.
 

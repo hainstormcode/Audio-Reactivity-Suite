@@ -31,7 +31,10 @@ void TimingPreview::setInputs(const Inputs& next)
     {
         const std::lock_guard<std::mutex> lock(inputLock);
         changed = next.snapshot != inputs.snapshot || next.time != inputs.time || next.soloLayer != inputs.soloLayer
-               || next.unmaskedClip != inputs.unmaskedClip || next.rotoVersion != inputs.rotoVersion;
+               || next.unmaskedClip != inputs.unmaskedClip || next.rotoVersion != inputs.rotoVersion
+               // (Stopped or scrubbing, the sound at the playhead still moves the audio response.)
+               || std::abs(next.bass - inputs.bass) > 0.004f || std::abs(next.mid - inputs.mid) > 0.004f
+               || std::abs(next.treble - inputs.treble) > 0.004f;
         inputs = next;
     }
     if (changed) requestFrame();
@@ -132,7 +135,8 @@ void TimingPreview::run()
         // Nothing new to show: the frame on show stays.
         if (!playing.load() && drawn.snapshot == in.snapshot.get() && drawn.time == in.time && drawn.width == renderWidth
             && drawn.height == renderHeight && drawn.solo == in.soloLayer && drawn.unmasked == in.unmaskedClip
-            && drawn.rotoVersion == in.rotoVersion)
+            && drawn.rotoVersion == in.rotoVersion
+            && std::abs(drawn.bass - in.bass) <= 0.004f && std::abs(drawn.mid - in.mid) <= 0.004f && std::abs(drawn.treble - in.treble) <= 0.004f)
             continue;
 
         const double started = juce::Time::getMillisecondCounterHiRes();
@@ -181,6 +185,9 @@ void TimingPreview::run()
         drawn.solo = in.soloLayer;
         drawn.unmasked = in.unmaskedClip;
         drawn.rotoVersion = in.rotoVersion;
+        drawn.bass = in.bass;
+        drawn.mid = in.mid;
+        drawn.treble = in.treble;
         triggerAsyncUpdate();
     }
 }

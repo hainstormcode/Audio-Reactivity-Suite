@@ -60,6 +60,7 @@ public:
     void fileDragExit(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
+    static constexpr int minimumLaneHeight = 26, maximumLaneHeight = 240;
     static constexpr int headerHeight = 38, rulerHeight = 26, nameWidth = 168, songHeight = 44, scrollbarSize = 9;
 
 private:
@@ -67,7 +68,7 @@ private:
     {
         juce::String layerId, name;
         LayerKind kind = LayerKind::video;
-        bool visible = true;
+        bool visible = true, solo = false;
         float opacity = 1.0f;
         int top = 0, height = 0; // In the lanes' own space (before scrolling).
     };
@@ -78,7 +79,7 @@ private:
         double time = 0.0;
         bool valid = false;
     };
-    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge, volume, marquee };
+    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge, volume, marquee, laneHeight, songVolume, songEnd };
 
     TimingContext& context;
     juce::TextButton zoomOutButton, fitButton { "Fit" }, zoomInButton;
@@ -155,6 +156,30 @@ private:
     int transitionEdge = 0;
     double transitionAnchor = 0.0;
     bool transitionAtCut = false;
+    // A track's height being dragged (its name's top or bottom edge).
+    juce::String resizeLayer;
+    int resizeFrom = 0, resizeSign = 1;
+    // The lane whose edge (in the names) is near a height: its index, and
+    // the sign a drag down moves its height by (bottom edge +1, top -1).
+    int laneEdgeAt(int y, int& sign) const;
+    // The song's lane: its volume line and its end (where it is cut off).
+    float songGainNow() const;
+    double songLengthNow() const;
+    juce::Rectangle<float> songWave() const;
+    bool songLineAt(juce::Point<int> point) const;
+    bool songEndAt(juce::Point<int> point) const;
+    juce::Rectangle<int> soloBox(juce::Rectangle<int> row) const { return { row.getRight() - 56, row.getY(), 24, row.getHeight() }; }
+    juce::Rectangle<int> songNameArea() const { const auto a = songArea(); return { 0, a.getY(), nameWidth, a.getHeight() }; }
+    float songVolumeFrom = 1.0f;
+    juce::String warpClick; // A Command-click on an edge that did not drag: added to the selection (or taken out).
+public:
+    // Where the song's volume line is (the checks drag it), and its end.
+    juce::Point<int> songLinePoint(double seconds) const;
+    juce::Point<int> songEndPoint() const;
+    // A track's name's bottom edge (the checks drag it) and its solo button.
+    juce::Point<int> laneBottomPoint(const juce::String& layerId) const;
+    juce::Point<int> soloPoint(const juce::String& layerId) const;
+private:
     // A selection rectangle being dragged over the lanes: its corners, as
     // times and heights in the lanes' own space (so it holds while scrolling),
     // and what was selected before it (Shift or Command: it adds to that).

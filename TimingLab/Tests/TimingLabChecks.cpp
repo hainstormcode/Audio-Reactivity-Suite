@@ -15,6 +15,7 @@
 #include "../Source/SubjectStages.h"
 #include "../Source/TempoDetection.h"
 #include "../Source/ClipAudio.h"
+#include "../Source/SongDecoder.h"
 #include "../Source/PresetManager.h"
 #include <iostream>
 #include <stdexcept>
@@ -1520,8 +1521,39 @@ void checkRoto()
     std::cout << "Passed: Roto Brush cuts a subject painted roughly, tracks it both ways through a clip and keeps the cut\n";
 }
 
+// A tone as a WAV (48 kHz stereo float).
+juce::File writeTone(const juce::String& name, double frequency, double seconds, float level)
+{
+    const auto file = scratchFolder().getChildFile(name);
+    SongDecoder::FloatWavWriter writer;
+    require(writer.open(file, 48000.0, 2).wasOk(), "a tone is written");
+    const int frames = (int)(seconds * 48000.0);
+    std::vector<float> samples((size_t)frames * 2);
+    for (int i = 0; i < frames; ++i)
+        samples[(size_t)i * 2] = samples[(size_t)i * 2 + 1] = level * (float)std::sin(juce::MathConstants<double>::twoPi * frequency * i / 48000.0);
+    writer.write(samples.data(), frames);
+    writer.close();
+    return file;
+}
+
 void checkAudioTracks()
 {
+    // Stretched with its pitch kept: twice as long, the same note.
+    {
+        const auto tone = writeTone("tone.wav", 440.0, 1.0, 0.5f);
+        const auto slow = scratchFolder().getChildFile("tone-slow.wav");
+        require(ClipAudio::stretchToWav(tone, slow, 0.5).wasOk(), "a sound is stretched");
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(new juce::FileInputStream(slow), true));
+        require(reader != nullptr && std::abs((double)reader->lengthInSamples / 48000.0 - 2.0) < 0.02, "at half speed, twice as long");
+        juce::AudioBuffer<float> some(2, 48000);
+        reader->read(&some, 0, 48000, 24000, true, true);
+        int crossings = 0;
+        const float* x = some.getReadPointer(0);
+        for (int i = 1; i < 48000; ++i) crossings += (x[i - 1] < 0.0f) != (x[i] < 0.0f) ? 1 : 0;
+        require(std::abs(crossings / 2 - 440) < 12 && some.getRMSLevel(0, 0, 48000) > 0.25f,
+                "and the same note, as loud (" + juce::String(crossings / 2) + " Hz)");
+    }
     const auto ffmpeg = findFfmpeg();
     if (ffmpeg == juce::File())
     {
@@ -1619,6 +1651,22 @@ void checkAudioTracks()
         mixer.mix(block, 4800, 0.2, 48000.0, scratch);
         require(full > 0.03f && block.getRMSLevel(0, 0, 4800) == 0.0f, "an export's block has the clip's sound where it is");
     }
+    // Stopped, the plug-in hears the song at the playhead (its audio response shows that moment).
+    {
+        engine.loadAudioFile(writeTone("bass.wav", 70.0, 3.0, 0.8f), false);
+        engine.setPlaying(false);
+        engine.setPlayPosition(1.5);
+        juce::AudioBuffer<float> out(2, 512);
+        for (int i = 0; i < 40; ++i)
+        {
+            dispatch(5);
+            engine.renderBlock(out.getArrayOfWritePointers(), 2, 512);
+        }
+        require(processor->getAnalyzer().getBassLevel() > 0.05f && out.getMagnitude(0, 512) < 1.0e-6f,
+                "stopped, the sound at the playhead drives the audio response, and the speakers stay quiet ("
+                    + juce::String(processor->getAnalyzer().getBassLevel(), 3) + ")");
+    }
+
     std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
     owner->setSize(1440, 900);
     dispatch(300);
@@ -1774,6 +1822,39 @@ void checkAudioTracks()
         drag(mark, mark);
         require(!smoothAt(0.3), "clicked again, linear");
         project.stopKeying(videoClip, "scale", 1.0f);
+        dispatch();
+    }
+
+    // Solo: a track's button; only soloed tracks of its sort play.
+    {
+        const auto at = timeline.soloPoint(trackId);
+        drag(at, at);
+        require((bool)project.findLayer(trackId)[TimingIds::solo] && processor->getSnapshot()->layers[0].solo, "a track's S solos it");
+        drag(at, at);
+        require(!(bool)project.findLayer(trackId)[TimingIds::solo], "clicked again, not");
+        // Its height: dragged by its name's bottom edge.
+        const auto bottom = timeline.laneBottomPoint(trackId);
+        drag(bottom, bottom.translated(0, 30));
+        require((int)project.findLayer(trackId)[TimingIds::trackHeight] > 60, "a track's name's edge dragged makes it taller");
+        project.setLayerHeight(trackId, 0);
+        dispatch();
+    }
+    // The song: its volume line and its end.
+    {
+        const auto line = timeline.songLinePoint(1.0);
+        drag(line, line.translated(0, 4));
+        const float quieter = (float)project.getSetting("songGain", 1.0f);
+        require(quieter < 0.95f, "the song's volume line dragged down makes it quieter (" + juce::String(quieter, 2) + ")");
+        timeline.mouseDoubleClick(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), timeline.songLinePoint(1.0).toFloat(), {}, 1.0f,
+                                                   0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, juce::Time::getCurrentTime(),
+                                                   timeline.songLinePoint(1.0).toFloat(), juce::Time::getCurrentTime(), 2, false));
+        require(near((float)project.getSetting("songGain", 0.0f), 1.0f), "double-clicked, 100% again");
+        const auto end = timeline.songEndPoint();
+        drag(end, end.translated(-pixels(1.0), 0));
+        const double cut = (double)project.getSetting("songEnd", -1.0);
+        require(cut > 1.5 && cut < 2.5, "the song's end dragged left cuts it off sooner (" + juce::String(cut, 2) + ")");
+        engine.setTimelineSound(*processor->getSnapshot());
+        project.setSetting("songEnd", -1.0, true);
         dispatch();
     }
 

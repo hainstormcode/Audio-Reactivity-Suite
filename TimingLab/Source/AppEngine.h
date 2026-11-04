@@ -186,6 +186,34 @@ private:
 
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
+    // The song as the timeline has it: its volume, and where it is cut off
+    // (< 0: its end); muted while another audio track is soloed.
+    std::atomic<float> songGain { 1.0f };
+    std::atomic<double> songEnd { -1.0 };
+    double songLength() const
+    {
+        const double end = songEnd.load();
+        return end > 0.0 ? juce::jmin(end, audioLength.load()) : audioLength.load();
+    }
+    // Held sound: stopped or scrubbing, the sound at the playhead (the song
+    // and the audio tracks just before it) is what the plug-in analyses, so
+    // the audio response and the visualizers show that moment, not silence.
+    // Read on a thread of its own, handed to the audio thread; the speakers
+    // stay quiet.
+    class HeldSound;
+    std::unique_ptr<HeldSound> held;
+    std::shared_ptr<const juce::AudioBuffer<float>> heldWindow; // At the device's rate.
+    juce::SpinLock heldLock;
+    juce::AudioBuffer<float> heldBlock; // Audio thread.
+    int heldPosition = 0;
+    std::atomic<int> soundVersion { 0 };
+    juce::CriticalSection songFileLock;
+    juce::File songForReading; // The file the song is read from (its decoded copy, if any).
+    void setSongForReading(const juce::File& file)
+    {
+        const juce::ScopedLock lock(songFileLock);
+        songForReading = file;
+    }
     std::atomic<bool> prepared { false };
     double deviceRate = 0.0;
     int deviceBlock = 512;

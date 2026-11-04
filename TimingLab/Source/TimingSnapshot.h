@@ -196,6 +196,7 @@ struct LayerView
     juce::String id, name;
     LayerKind kind = LayerKind::video;
     bool visible = true;
+    bool solo = false;               // Soloed: only soloed layers of its sort (pictures, or sound) play.
     float opacity = 1.0f;
     std::vector<ClipView> clips;     // Timed clips, in time order.
     // Lyric layers: every line in script order with its start (-1 untimed),
@@ -243,6 +244,17 @@ struct TimingSnapshot
     LookParams design;               // Project Design (custom font and LUT in it).
     std::vector<DropMarker> drops;
     double duration = 0.0;           // The project's length: the song's, or to the last clip's end.
+    // The song's lane: its volume, where it is cut off (< 0: its end), and soloed.
+    float songGain = 1.0f;
+    double songEnd = -1.0;
+    bool songSolo = false;
+    // A video or text layer soloed: only those (soloed) show.
+    bool visualSolo() const
+    {
+        for (const auto& layer : layers)
+            if (layer.solo && layer.kind != LayerKind::audio) return true;
+        return false;
+    }
 
     int layerIndex(const juce::String& id) const
     {

@@ -41,6 +41,89 @@ juce::File cachedWavFor(const juce::File& video)
                                + "-" + juce::String::toHexString(key.hashCode64()) + ".wav");
 }
 
+juce::File cachedStretchFor(const juce::File& wav, double speed)
+{
+    return wav.getSiblingFile(wav.getFileNameWithoutExtension() + "-x" + juce::String(speedKey(speed)) + ".wav");
+}
+
+juce::Result stretchToWav(const juce::File& source, const juce::File& target, double speed, const std::function<bool()>& keepGoing)
+{
+    juce::WavAudioFormat format;
+    std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(new juce::FileInputStream(source), true));
+    if (reader == nullptr || reader->lengthInSamples <= 0) return juce::Result::fail("Its sound could not be read.");
+    speed = juce::jlimit(0.05, 16.0, speed);
+    constexpr int window = 2048, hop = window / 2, tolerance = 512, overlap = window / 2;
+    const auto inputLength = reader->lengthInSamples;
+    const double analysisHop = hop * speed;
+    const int channels = 2;
+    SongDecoder::FloatWavWriter writer;
+    if (const auto opened = writer.open(target, reader->sampleRate, channels); opened.failed()) return opened;
+    // A Hann window: at half overlap they sum to one.
+    std::vector<float> hann((size_t)window);
+    for (int i = 0; i < window; ++i) hann[(size_t)i] = 0.5f - 0.5f * std::cos(juce::MathConstants<float>::twoPi * (float)i / (float)window);
+    juce::AudioBuffer<float> grain(channels, window), around(channels, window + 2 * tolerance + hop), natural(channels, overlap);
+    std::vector<float> pending((size_t)window * channels, 0.0f), out((size_t)hop * channels);
+    juce::int64 previous = 0;
+    const auto outputLength = (juce::int64)std::ceil((double)inputLength / speed);
+    juce::int64 written = 0;
+    for (juce::int64 k = 0; written < outputLength; ++k)
+    {
+        if (keepGoing && (k & 63) == 0 && !keepGoing()) return juce::Result::fail("Stopped.");
+        const auto ideal = (juce::int64)std::llround((double)k * analysisHop);
+        juce::int64 position = ideal;
+        if (k > 0)
+        {
+            // Where the last window's waveform would carry on, and the place
+            // near the ideal one that is most like it.
+            reader->read(&natural, 0, overlap, previous + hop, true, true);
+            const auto from = juce::jmax<juce::int64>(0, ideal - tolerance);
+            reader->read(&around, 0, around.getNumSamples(), from, true, true);
+            const float* n0 = natural.getReadPointer(0);
+            const float* n1 = natural.getReadPointer(1);
+            double best = -1.0e30;
+            juce::int64 bestShift = ideal - from;
+            const int span = (int)juce::jmin<juce::int64>(2 * tolerance, around.getNumSamples() - overlap);
+            const auto score = [&](int shift)
+            {
+                const float* a0 = around.getReadPointer(0) + shift;
+                const float* a1 = around.getReadPointer(1) + shift;
+                double dot = 0.0, energy = 1.0e-9;
+                for (int i = 0; i < overlap; i += 2)
+                {
+                    const float a = a0[i] + a1[i], b = n0[i] + n1[i];
+                    dot += (double)a * b;
+                    energy += (double)a * a;
+                }
+                return dot / std::sqrt(energy);
+            };
+            // Coarse, then fine around the best.
+            for (int shift = 0; shift <= span; shift += 8)
+                if (const double value = score(shift); value > best) { best = value; bestShift = shift; }
+            const int centre = (int)bestShift;
+            for (int shift = juce::jmax(0, centre - 7); shift <= juce::jmin(span, centre + 7); ++shift)
+                if (const double value = score(shift); value > best) { best = value; bestShift = shift; }
+            position = from + bestShift;
+        }
+        previous = position;
+        grain.clear();
+        if (position < inputLength) reader->read(&grain, 0, window, position, true, true);
+        for (int c = 0; c < channels; ++c)
+        {
+            const float* g = grain.getReadPointer(c);
+            for (int i = 0; i < window; ++i) pending[(size_t)i * channels + (size_t)c] += g[i] * hann[(size_t)i];
+        }
+        // The first hop is complete: out it goes.
+        const int frames = (int)juce::jmin<juce::int64>(hop, outputLength - written);
+        std::copy(pending.begin(), pending.begin() + (std::ptrdiff_t)frames * channels, out.begin());
+        if (!writer.write(out.data(), frames)) return juce::Result::fail("The stretched sound could not be written.");
+        written += frames;
+        std::copy(pending.begin() + (std::ptrdiff_t)hop * channels, pending.end(), pending.begin());
+        std::fill(pending.end() - (std::ptrdiff_t)hop * channels, pending.end(), 0.0f);
+    }
+    writer.close();
+    return juce::Result::ok();
+}
+
 Mixer::Mixer()
 {
     formats.registerFormat(new juce::WavAudioFormat(), true);
@@ -59,7 +142,69 @@ void Mixer::setClips(std::vector<Clip> clips)
     wanted = std::move(clips);
     for (const auto& clip : wanted)
         if (sources.find(clip.media.getFullPathName()) == sources.end()) extract(clip.media);
+    requestStretches();
     publish();
+}
+
+void Mixer::requestStretches()
+{
+    // Clips at another speed: their sound stretched, pitch kept (until then, resampled).
+    for (const auto& clip : wanted)
+    {
+        if (std::abs(clip.speed - 1.0) < 0.0005) continue;
+        const auto path = clip.media.getFullPathName();
+        auto found = sources.find(path);
+        if (found == sources.end() || found->second.reader == nullptr) continue;
+        const int key = speedKey(clip.speed);
+        if (found->second.stretched.count(key) > 0 || found->second.stretching.count(key) > 0) continue;
+        stretch(path, key);
+    }
+}
+
+void Mixer::stretch(const juce::String& path, int key)
+{
+    auto& source = sources[path];
+    source.stretching.insert(key);
+    const auto wav = source.wav;
+    const auto target = cachedStretchFor(wav, key / 1000.0);
+    std::weak_ptr<bool> token = alive;
+    extractor.addJob([this, token, path, key, wav, target]
+    {
+        bool ok = target.existsAsFile() && target.getSize() > 0;
+        if (!ok)
+        {
+            const auto part = target.getSiblingFile(target.getFileNameWithoutExtension() + ".part.wav");
+            const auto result = stretchToWav(wav, part, key / 1000.0, [token] { const auto live = token.lock(); return live != nullptr && *live; });
+            ok = result.wasOk() && part.moveFileTo(target);
+            part.deleteFile();
+        }
+        juce::MessageManager::callAsync([this, token, path, key, target, ok]
+        {
+            if (const auto live = token.lock(); live != nullptr && *live) stretchReady(path, key, ok ? target : juce::File());
+        });
+    });
+}
+
+void Mixer::stretchReady(const juce::String& path, int key, const juce::File& wav)
+{
+    auto& source = sources[path];
+    source.stretching.erase(key);
+    if (wav != juce::File())
+    {
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::MemoryMappedAudioFormatReader> mapped(format.createMemoryMappedReader(wav));
+        if (mapped != nullptr && mapped->mapEntireFile() && mapped->lengthInSamples > 0)
+            source.stretched[key] = std::shared_ptr<juce::AudioFormatReader>(mapped.release());
+    }
+    if (source.stretched.count(key) == 0) source.stretched[key] = nullptr; // (Not again: it failed.)
+    publish();
+}
+
+bool Mixer::isStretching() const
+{
+    for (const auto& [path, source] : sources)
+        if (!source.stretching.empty()) return true;
+    return false;
 }
 
 void Mixer::extract(const juce::File& media)
@@ -117,6 +262,7 @@ void Mixer::sourceReady(const juce::String& path, const juce::File& wav, const j
             wav.deleteFile(); // Extracted again next time.
         }
     }
+    requestStretches();
     publish();
     if (onChanged) onChanged();
 }
@@ -126,7 +272,23 @@ void Mixer::publish()
     auto next = std::make_shared<Plan>();
     for (const auto& clip : wanted)
         if (const auto found = sources.find(clip.media.getFullPathName()); found != sources.end() && found->second.reader != nullptr)
-            if (clip.end > clip.start && clip.gain > 0.0f) next->clips.push_back({ clip, found->second.reader });
+            if (clip.end > clip.start && clip.gain > 0.0f)
+            {
+                // At another speed: its stretched sound (pitch kept), played at its own rate from
+                // the same moments (the file's seconds over the speed), when it is ready.
+                if (std::abs(clip.speed - 1.0) >= 0.0005)
+                    if (const auto stretched = found->second.stretched.find(speedKey(clip.speed));
+                        stretched != found->second.stretched.end() && stretched->second != nullptr)
+                    {
+                        auto warped = clip;
+                        warped.in = clip.in / clip.speed;
+                        warped.out = clip.out >= 0.0 ? clip.out / clip.speed : -1.0;
+                        warped.speed = 1.0;
+                        next->clips.push_back({ warped, stretched->second });
+                        continue;
+                    }
+                next->clips.push_back({ clip, found->second.reader });
+            }
     const juce::SpinLock::ScopedLockType lock(planLock);
     plan = std::move(next);
 }
@@ -157,7 +319,7 @@ bool Mixer::isExtracting() const
 
 void Mixer::waitForExtractions()
 {
-    for (int i = 0; i < 6000 && isExtracting(); ++i)
+    for (int i = 0; i < 6000 && (isExtracting() || isStretching()); ++i)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
 }
 

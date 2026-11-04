@@ -17,7 +17,7 @@
 //     Media
 //       Item id path name duration width height fps rotation codec audio [relative]
 //     Layers                              (bottom first)
-//       Layer id kind name visible opacity [source]
+//       Layer id kind name visible opacity [solo trackHeight cutoutOf]
 //         Clip id start end [endSet]      (in script order)
 //              video:   media in out speed loop fit scale x y angle
 //              text:    text section marks
@@ -53,7 +53,7 @@ TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
 TIMING_ID(partner) TIMING_ID(linked) TIMING_ID(Roto) TIMING_ID(Stroke) TIMING_ID(base) TIMING_ID(keep) TIMING_ID(radius)
-TIMING_ID(cutoutOf) TIMING_ID(spread) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
+TIMING_ID(cutoutOf) TIMING_ID(spread) TIMING_ID(solo) TIMING_ID(trackHeight) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
 #undef TIMING_ID
 }
 
@@ -104,6 +104,11 @@ public:
     void setLayerName(const juce::String& id, const juce::String& name);
     void setLayerVisible(const juce::String& id, bool visible);
     void setLayerOpacity(const juce::String& id, float opacity);
+    // Soloed: only the soloed layers of its sort play (video and text: what
+    // shows; audio, with the song's lane: what sounds).
+    void setLayerSolo(const juce::String& id, bool solo);
+    // Its height on the timeline (pixels; 0: its kind's usual). Not undone (a view setting).
+    void setLayerHeight(const juce::String& id, int height);
     // The first layer of a kind (bottom up), or an invalid tree.
     juce::ValueTree firstLayerOf(LayerKind kind) const;
 

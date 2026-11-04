@@ -25,10 +25,13 @@ struct Result
 // now and then (false stops it: nothing found).
 Result analyse(juce::AudioFormatReader& reader, const std::function<bool()>& keepGoing = {}, double maximumSeconds = 360.0);
 
-// From an onset envelope already made (`framesPerSecond` of it), its low
-// end's (for the downbeat) and one of loudness itself, not compressed (to
-// tell a backbeat from hats; the onsets' when empty): the tempo and phase
-// steps.
-Result fromEnvelope(const std::vector<float>& envelope, const std::vector<float>& lowEnvelope, double framesPerSecond,
-                    const std::vector<float>& loudEnvelope = {});
+// The envelopes a song is analysed from, a value a frame: the onsets (the
+// spectral flux of the log magnitudes) and those of the low end alone
+// (kicks: the steadiest timekeeper), and the rises of the loudness itself
+// in the low end, the highs and the whole (empty: the onsets' stand in).
+struct Envelopes
+{
+    std::vector<float> onsets, lowOnsets, low, high, loud;
+};
+Result fromEnvelopes(const Envelopes& envelopes, double framesPerSecond);
 }

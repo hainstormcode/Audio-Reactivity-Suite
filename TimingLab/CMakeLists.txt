@@ -97,7 +97,9 @@ if(LYRICVST_BUILD_TESTS)
     # Checks of the app: identity, projects, and (as they come) media,
     # layers, rendering and the window.
     add_executable(TimingLabChecks Tests/TimingLabChecks.cpp)
-    foreach(tool TimingLabEditorSnapshot TimingLabChecks)
+    # Tempo detection on audio files, for tuning it (not a test).
+    add_executable(TimingLabTempoProbe Tests/TempoProbe.cpp)
+    foreach(tool TimingLabEditorSnapshot TimingLabChecks TimingLabTempoProbe)
         target_link_libraries(${tool} PRIVATE TimingLab
             juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
         target_compile_features(${tool} PRIVATE cxx_std_20)

@@ -1168,6 +1168,15 @@ void checkTempo()
                 "bar 1 is where it starts (" + what + ": found " + juce::String(found.firstBeat, 3) + " s)");
     }
     {
+        // A song truly between two whole tempos keeps its own.
+        const auto file = writeBeatTrack("beat-between", 127.5, 0.2, 60.0);
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        const auto found = TempoDetection::analyse(*reader);
+        std::cout << "  tempo: 127.5 BPM from 0.20 s: found " << found.bpm << " BPM from " << found.firstBeat << " s\n";
+        require(found.found && std::abs(found.bpm - 127.5) < 0.05, "a tempo between two whole ones is kept (" + juce::String(found.bpm, 2) + ")");
+        require(std::abs(found.firstBeat - 0.2) < 0.03, "and its bar 1");
+    }
+    {
         // Silence has no tempo.
         const auto file = scratchFolder().getChildFile("silence.wav");
         juce::AudioBuffer<float> quiet(2, 44100 * 20);

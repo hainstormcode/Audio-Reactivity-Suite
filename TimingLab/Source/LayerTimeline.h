@@ -31,6 +31,8 @@ public:
     void zoomBy(double factor);
     // Where a moment of a layer is drawn (the checks drop things there).
     juce::Point<int> pointFor(const juce::String& layerId, double seconds) const;
+    // Where an audio clip's volume line is, at a moment of it (the checks drag it).
+    juce::Point<int> volumeLinePoint(const juce::String& clipId, double seconds) const;
 
     // The song lane: choose a song (clicked without one), remove it.
     std::function<void()> onChooseSong, onRemoveSong;
@@ -76,7 +78,7 @@ private:
         double time = 0.0;
         bool valid = false;
     };
-    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge };
+    enum class Drag { none, scrub, move, trimStart, trimEnd, layer, drop, pan, transitionEdge, volume };
 
     TimingContext& context;
     juce::TextButton addVideoButton { "Video layer" }, addTextButton { "Text layer" }, addAudioButton { "Audio layer" };
@@ -101,7 +103,8 @@ private:
     Drag drag = Drag::none;
     juce::String dragClip, dragLayer;
     double grabOffset = 0.0;
-    struct Moving { juce::String clipId; double start, end; bool endSet; };
+    // `follower`: linked to a clip being moved (it moves in time with it, never onto another track).
+    struct Moving { juce::String clipId; double start, end; bool endSet; bool follower = false; };
     std::vector<Moving> moving;
     int dragDrop = -1, layerTarget = -1;
     bool gestureOpen = false, dragMoved = false;
@@ -110,7 +113,19 @@ private:
     juce::Point<int> panFrom;
     double panStart = 0.0;
     // Under the pointer.
-    juce::String hoverClip, hoverTransition;
+    juce::String hoverClip, hoverTransition, hoverVolume;
+    // An audio clip's volume line being dragged: which, its volume then, where the drag began.
+    juce::String volumeClip;
+    float volumeAtStart = 1.0f;
+    int volumeFromY = 0;
+    // An audio clip's volume line: where it is drawn (its wave area), and the clip whose line is under a point.
+    static juce::Rectangle<float> waveArea(juce::Rectangle<float> clipBounds) { return clipBounds.reduced(2.0f, 3.0f).withTrimmedTop(13.0f); }
+    static float volumeLineY(juce::Rectangle<float> wave, float gain)
+    {
+        return wave.getBottom() - juce::jlimit(0.0f, 1.0f, gain / maximumGain) * wave.getHeight();
+    }
+    static constexpr float maximumGain = 2.0f;
+    const ClipView* volumeLineAt(juce::Point<int> point) const;
     int hoverEdge = 0; // -1 the clip's start, 1 its end.
     int hoverTransitionEdge = 0; // -1 a transition's beginning, 1 its end.
     // A transition's edge being dragged: which, and the moment it is measured from.

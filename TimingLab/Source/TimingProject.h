@@ -22,7 +22,8 @@
 //              video:   media in out speed loop fit scale x y angle
 //              text:    text section marks
 //              subject: source
-//              audio:   media in out speed loop gain   (a video file's sound)
+//              audio:   media in out speed loop gain [partner linked]   (a video file's sound;
+//                       partner: the video clip it came from, linked: they move together)
 //           Look  (control id = value, where different from the kind's default)
 //           Mask  feather expand invert smooth
 //             Key time points
@@ -45,6 +46,7 @@ TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TI
 TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID(expand) TIMING_ID(invert)
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
+TIMING_ID(partner) TIMING_ID(linked)
 #undef TIMING_ID
 }
 
@@ -114,6 +116,14 @@ public:
     // snapshot). On the first audio track (one made below the others if
     // there is none). Returns the new clip's id (empty: not a video clip).
     juce::String useClipAudio(const juce::String& videoClipId, double shownEnd);
+    // Linked clips move together (an audio clip and the video clip its
+    // sound came from): the clips linked to this one (none when unlinked).
+    juce::StringArray linkedClips(const juce::String& clipId) const;
+    // The clips that came from or gave this one its sound, linked or not.
+    juce::StringArray partnerClips(const juce::String& clipId) const;
+    // Links or unlinks a clip with its partners (as it is now: linking
+    // keeps where each is, so they move together from there).
+    void setLinked(const juce::String& clipId, bool link);
     // A lyric chunk at `index` in a lyric layer's script, with the look of
     // the chunk before it (the layer's first: the default).
     juce::String addTextClip(const juce::String& layerId, const juce::String& text, int index = -1);

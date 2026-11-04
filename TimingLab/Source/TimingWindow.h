@@ -32,6 +32,7 @@ public:
     const juce::StringArray& getSelectedClips() const { return selectedClips; }
     juce::String getPrimaryClip() const { return selectedClips[0]; }
     bool isSelected(const juce::String& clipId) const { return selectedClips.contains(clipId); }
+    // (Linked clips come with them: an audio clip and its video.)
     void selectClips(const juce::StringArray& clipIds);
     // A click on a clip: alone; with Command, added or taken out; with
     // Shift, the clips of `range` (its layer's, in order) from the primary

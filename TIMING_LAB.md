@@ -209,9 +209,15 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   video files, in their own orange (the song is blue). Right-click a video
   clip > **Use its audio**: its sound goes onto the first audio track (one
   is made if there is none), at the same moment, from the same point of the
-  file, at the same speed and as long as the clip shows. Audio clips move,
-  trim, copy, paste and quantize as other clips do, between audio tracks
-  too; right-click one for its volume; a track's eye mutes it and its
+  file, at the same speed and as long as the clip shows, **linked** to it:
+  the two select together and move together (either one dragged, or
+  quantized), shown "(linked)". Right-click either > Unlink to move them on
+  their own; Link again keeps where each is now and moves them together
+  from there (it never snaps the audio back). Copied together, the copies
+  are linked to each other. Audio clips move, trim, copy, paste and
+  quantize as other clips do, between audio tracks too. Each has a volume
+  line: drag it up or down (0 to 200%, it catches at 100%; Shift for fine
+  steps), or right-click for set volumes; a track's eye mutes it and its
   opacity is its volume. A file's sound is extracted once in the background
   (AVFoundation on the Mac, Media Foundation on Windows) into a WAV in the
   app's cache folder (`ClipAudio.cpp`), and mixed with the song as it plays

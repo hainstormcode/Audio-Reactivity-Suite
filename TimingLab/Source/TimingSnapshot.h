@@ -82,6 +82,7 @@ struct ClipView
 
     // Video clips and audio clips (and subject clips: their source clip's).
     float gain = 1.0f;               // Audio clips: their volume (1 as the file is).
+    bool linked = false;             // Audio clips: moving with the video clip their sound came from.
     int media = -1;                  // Into TimingSnapshot::media (-1: missing).
     double in = 0.0, out = -1.0;     // Seconds into the media (out < 0: its end).
     double speed = 1.0;

@@ -19,6 +19,9 @@ void TimingContext::selectClips(const juce::StringArray& clipIds)
     juce::StringArray kept;
     for (const auto& id : clipIds)
         if (project.findClip(id).isValid() && !kept.contains(id)) kept.add(id);
+    // Linked clips are selected together (after those asked for: the first stays the one shown).
+    for (int i = 0; i < kept.size(); ++i)
+        for (const auto& other : project.linkedClips(kept[i])) kept.addIfNotAlreadyThere(other);
     if (kept == selectedClips && selectedTransition.isEmpty()) return;
     selectedClips = kept;
     selectedTransition.clear();
@@ -31,7 +34,12 @@ void TimingContext::clickClip(const juce::String& clipId, const juce::ModifierKe
     if (mods.isCommandDown())
     {
         auto next = selectedClips;
-        if (next.contains(clipId)) next.removeString(clipId);
+        if (next.contains(clipId))
+        {
+            // Its linked clips go with it.
+            next.removeString(clipId);
+            for (const auto& other : project.linkedClips(clipId)) next.removeString(other);
+        }
         else next.add(clipId);
         selectClips(next);
         return;

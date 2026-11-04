@@ -1369,6 +1369,78 @@ void checkAudioTracks()
     std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
     owner->setSize(1440, 900);
     dispatch(300);
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    auto& context = editor->getContext();
+    auto& timeline = editor->getTimeline();
+    const auto trackId = track[TimingIds::id].toString();
+    const auto startOf = [&](const juce::String& clipId) { return (double)project.findClip(clipId)[TimingIds::start]; };
+    const auto drag = [&](juce::Point<int> from, juce::Point<int> to)
+    {
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto mods = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier); // (No snapping.)
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&](juce::Point<int> at, bool dragged)
+        {
+            return juce::MouseEvent(source, at.toFloat(), mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, now, from.toFloat(), now, 1, dragged);
+        };
+        timeline.mouseDown(event(from, false));
+        timeline.mouseDrag(event(from + (to - from) / 2, true));
+        timeline.mouseDrag(event(to, true));
+        timeline.mouseUp(event(to, true));
+        dispatch();
+    };
+    const auto pixels = [&](double seconds) { return timeline.pointFor(trackId, 1.0 + seconds).x - timeline.pointFor(trackId, 1.0).x; };
+
+    // Linked: selected together, and moved together (either one dragged).
+    context.selectClips({ videoClip });
+    require(context.getSelectedClips().contains(audioClip) && context.getPrimaryClip() == videoClip,
+            "selecting a video clip selects its linked audio too");
+    const auto inVideo = timeline.pointFor(videoLayer, 1.5);
+    drag(inVideo, inVideo.translated(pixels(0.5), 0));
+    require(std::abs(startOf(videoClip) - 1.5) < 0.05 && std::abs(startOf(audioClip) - startOf(videoClip)) < 1.0e-6,
+            "moving a video clip moves its linked audio with it (" + juce::String(startOf(videoClip), 3) + ", "
+                + juce::String(startOf(audioClip), 3) + ")");
+    context.selectClips({ audioClip });
+    require(context.getSelectedClips().contains(videoClip), "and selecting the audio selects its video");
+    const auto inAudio = timeline.pointFor(trackId, startOf(audioClip) + 0.3);
+    drag(inAudio, inAudio.translated(-pixels(0.25), 0));
+    require(std::abs(startOf(videoClip) - startOf(audioClip)) < 1.0e-6 && std::abs(startOf(videoClip) - 1.25) < 0.05,
+            "moving the audio moves its video too");
+
+    // Unlinked: each on its own; linked again: together, from where they are now.
+    project.beginTransaction("Unlink");
+    project.setLinked(audioClip, false);
+    dispatch();
+    context.selectClips({ audioClip });
+    require(context.getSelectedClips().size() == 1, "an unlinked clip is selected alone");
+    const double videoBefore = startOf(videoClip);
+    const auto inAudioAgain = timeline.pointFor(trackId, startOf(audioClip) + 0.3);
+    drag(inAudioAgain, inAudioAgain.translated(pixels(0.4), 0));
+    const double offset = startOf(audioClip) - startOf(videoClip);
+    require(near(startOf(videoClip), videoBefore) && std::abs(offset - 0.4) < 0.05, "unlinked, the audio moves on its own");
+    project.beginTransaction("Link");
+    project.setLinked(audioClip, true);
+    dispatch();
+    context.selectClips({ videoClip });
+    const auto inVideoAgain = timeline.pointFor(videoLayer, startOf(videoClip) + 0.2);
+    drag(inVideoAgain, inVideoAgain.translated(pixels(0.3), 0));
+    require(std::abs((startOf(audioClip) - startOf(videoClip)) - offset) < 1.0e-6,
+            "linked again, they move together keeping the offset (not snapped back)");
+
+    // The volume line: dragged up, louder; it catches at 100% and stops at 200%.
+    context.clearSelection();
+    dispatch();
+    const auto line = timeline.volumeLinePoint(audioClip, startOf(audioClip) + 0.5);
+    require(line.y > 0, "an audio clip has a volume line");
+    drag(line, line.translated(0, -3));
+    const float louder = (float)project.findClip(audioClip)[TimingIds::gain];
+    require(louder > 0.5f && louder < 0.95f, "dragging its volume line up makes it louder (" + juce::String(louder, 2) + ")");
+    const auto lineNow = timeline.volumeLinePoint(audioClip, startOf(audioClip) + 0.5);
+    drag(lineNow, lineNow.translated(0, -400));
+    require(near((float)project.findClip(audioClip)[TimingIds::gain], 2.0f, 1.0e-4), "up to 200%");
+    project.getUndoManager().beginNewTransaction();
+    project.getUndoManager().undo();
+    require(near((float)project.findClip(audioClip)[TimingIds::gain], louder, 1.0e-4), "one Undo for a drag of it");
     paintWindow(*owner, "audio tracks");
     std::cout << "Passed: audio tracks (a video clip's sound extracted and used, played with the timeline, muted, mixed into the export)\n";
 }

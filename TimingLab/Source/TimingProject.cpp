@@ -355,8 +355,45 @@ juce::String TimingProject::useClipAudio(const juce::String& videoClipId, double
     if (clipId.isEmpty()) return {};
     setClipProperty(clipId, speed, video.getProperty(speed, 1.0));
     setClipProperty(clipId, loop, video.getProperty(loop, false));
+    setClipProperty(clipId, partner, videoClipId);
+    setClipProperty(clipId, linked, true);
     if (clipStart >= 0.0) setClipTiming(clipId, clipStart, shownEnd > clipStart ? shownEnd : -1.0);
     return clipId;
+}
+
+juce::StringArray TimingProject::partnerClips(const juce::String& clipId) const
+{
+    juce::StringArray found;
+    const auto clip = findClip(clipId);
+    if (!clip.isValid()) return found;
+    if (const auto other = clip[partner].toString(); other.isNotEmpty() && findClip(other).isValid()) found.add(other);
+    for (const auto& layer : getLayers())
+        if (kindOf(layer) == LayerKind::audio)
+            for (const auto& audioClip : layer)
+                if (audioClip[partner].toString() == clipId) found.addIfNotAlreadyThere(audioClip[id].toString());
+    return found;
+}
+
+juce::StringArray TimingProject::linkedClips(const juce::String& clipId) const
+{
+    juce::StringArray found;
+    const auto clip = findClip(clipId);
+    for (const auto& other : partnerClips(clipId))
+    {
+        // The link is the audio clip's (the one that names its partner).
+        const auto audioSide = (bool)clip[linked] && clip[partner].toString() == other ? clip : findClip(other);
+        if ((bool)audioSide[linked]) found.add(other);
+    }
+    return found;
+}
+
+void TimingProject::setLinked(const juce::String& clipId, bool link)
+{
+    const auto clip = findClip(clipId);
+    if (!clip.isValid()) return;
+    if (clip[partner].toString().isNotEmpty()) setClipProperty(clipId, linked, link);
+    for (const auto& other : partnerClips(clipId))
+        if (findClip(other)[partner].toString() == clipId) setClipProperty(other, linked, link);
 }
 
 juce::String TimingProject::addTextClip(const juce::String& layerId, const juce::String& words, int index)
@@ -456,6 +493,7 @@ std::vector<TimingProject::ClipCopy> TimingProject::copyClips(const juce::String
 std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>& copies, double at, const juce::String& intoLayer)
 {
     const auto chosen = findLayer(intoLayer);
+    std::map<juce::String, juce::String> renamed; // A copied clip's id: its copy's.
     std::vector<juce::String> pasted;
     double first = -1.0;
     for (const auto& copy : copies)
@@ -503,6 +541,21 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
         clip.setProperty(endSet, ends, nullptr);
         layer.addChild(clip, timeOrderIndex(layer, clipStart), &undo);
         pasted.push_back(clipId);
+        renamed[copy.clip[id].toString()] = clipId;
+    }
+    // Links between clips pasted together stay (to the copies); to a clip
+    // left behind, they go.
+    for (const auto& clipId : pasted)
+    {
+        auto clip = findClip(clipId);
+        const auto other = clip[partner].toString();
+        if (other.isEmpty()) continue;
+        if (const auto found = renamed.find(other); found != renamed.end()) setClipProperty(clipId, partner, found->second);
+        else
+        {
+            clip.removeProperty(partner, &undo);
+            clip.removeProperty(linked, &undo);
+        }
     }
     return pasted;
 }
@@ -519,6 +572,7 @@ int TimingProject::quantizeClips(const juce::StringArray& clipIds, double offset
         return juce::jmax(0.0, snapped);
     };
     int moved = 0;
+    std::set<juce::String> followed;
     for (const auto& clipId : clipIds)
     {
         const auto clip = findClip(clipId);
@@ -535,6 +589,17 @@ int TimingProject::quantizeClips(const juce::StringArray& clipIds, double offset
         if (std::abs(newStart - clipStart) < 1.0e-9 && (newEnd < 0.0 || std::abs(newEnd - timeOf(clip, end)) < 1.0e-9)) continue;
         setClipTiming(clipId, newStart, newEnd);
         ++moved;
+        // Its linked clips move with it (by as much as it moved).
+        for (const auto& other : linkedClips(clipId))
+        {
+            if (clipIds.contains(other) || !followed.insert(other).second) continue;
+            const auto partnerClip = findClip(other);
+            const double otherStart = timeOf(partnerClip, start);
+            if (otherStart < 0.0) continue;
+            const double delta = newStart - clipStart;
+            const bool ends = (bool)partnerClip[endSet];
+            setClipTiming(other, juce::jmax(0.0, otherStart + delta), ends ? timeOf(partnerClip, end) + delta : -1.0);
+        }
     }
     return moved;
 }
@@ -947,6 +1012,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 c.speed = juce::jlimit(0.05, 16.0, (double)clip.getProperty(speed, 1.0));
                 c.loop = (bool)clip[loop];
                 c.gain = juce::jlimit(0.0f, 4.0f, (float)clip.getProperty(gain, 1.0f));
+                c.linked = (bool)clip[linked] && findClip(clip[partner].toString()).isValid();
                 c.fit = TimingNames::fit(clip[fit].toString());
                 c.scale = juce::jlimit(0.05f, 20.0f, (float)clip.getProperty(scale, 1.0f));
                 c.x = juce::jlimit(-4.0f, 4.0f, (float)clip.getProperty(x, 0.0f));

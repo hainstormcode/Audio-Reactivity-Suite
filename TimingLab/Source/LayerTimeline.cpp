@@ -870,6 +870,24 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
         }
         g.setColour(kindColour.withAlpha(0.9f));
         g.fillRect(bounds.withWidth(juce::jmin(3.0f, bounds.getWidth())));
+        // Its volume line (drag it up or down), with the volume while it is hovered or dragged.
+        if (wave.getHeight() >= 6.0f)
+        {
+            const bool active = hoverVolume == clip.id || (drag == Drag::volume && volumeClip == clip.id);
+            const float y = volumeLineY(wave, clip.gain);
+            g.setColour(juce::Colours::white.withAlpha(active ? 0.95f : 0.55f));
+            g.fillRect(bounds.getX() + 2.0f, y - (active ? 1.0f : 0.5f), bounds.getWidth() - 4.0f, active ? 2.0f : 1.0f);
+            if (active)
+            {
+                const auto text = juce::String(juce::roundToInt(clip.gain * 100.0f)) + "%";
+                const auto tag = juce::Rectangle<float>(bounds.getRight() - 42.0f, juce::jlimit(wave.getY(), wave.getBottom() - 13.0f, y - 14.0f), 38.0f, 13.0f);
+                g.setColour(juce::Colours::black.withAlpha(0.6f));
+                g.fillRoundedRectangle(tag, 3.0f);
+                g.setColour(LyricTheme::text);
+                g.setFont(LyricTheme::Type::caption().withHeight(10.0f));
+                g.drawText(text, tag, juce::Justification::centred, false);
+            }
+        }
     }
     else
     {
@@ -916,6 +934,7 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
     if (lane.kind == LayerKind::text) label = bounds.reduced(7.0f, 3.0f);
     juce::String title;
     if (const auto tree = context.project.findClip(clip.id); tree.isValid()) title = context.clipName(tree);
+    if (lane.kind == LayerKind::audio && clip.linked) title << "  (linked)";
     if (lane.kind != LayerKind::text)
     {
         const float textWidth = juce::jmin(label.getWidth(), (float)juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), title) + 10.0f);
@@ -1111,7 +1130,7 @@ void LayerTimeline::paintOverChildren(juce::Graphics& g)
 void LayerTimeline::mouseMove(const juce::MouseEvent& e)
 {
     const auto pos = e.getPosition();
-    juce::String clipUnder, transitionUnder;
+    juce::String clipUnder, transitionUnder, volumeUnder;
     int edge = 0;
     juce::String tip;
     auto cursor = juce::MouseCursor::NormalCursor;
@@ -1129,6 +1148,13 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
         tip = TimingNames::transitionTitle(transition->kind) + " (" + TimingUI::length(transition->finish - transition->begin)
             + "): click to edit it in Transitions; right-click to change or remove it";
         cursor = juce::MouseCursor::PointingHandCursor;
+    }
+    else if (const auto* line = volumeLineAt(pos))
+    {
+        clipUnder = line->id;
+        volumeUnder = line->id;
+        cursor = juce::MouseCursor::UpDownResizeCursor;
+        tip = "Its volume (" + juce::String(juce::roundToInt(line->gain * 100.0f)) + "%): drag the line up or down (Shift: finely)";
     }
     else if (const auto* clip = clipAt(pos, &edge))
     {
@@ -1150,8 +1176,10 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
                                                                       : "Click to choose the song";
     setMouseCursor(cursor);
     if (tip != getTooltip()) setTooltip(tip);
-    if (clipUnder != hoverClip || edge != hoverEdge || transitionUnder != hoverTransition || transitionSide != hoverTransitionEdge)
+    if (clipUnder != hoverClip || edge != hoverEdge || transitionUnder != hoverTransition || transitionSide != hoverTransitionEdge
+        || volumeUnder != hoverVolume)
     {
+        hoverVolume = volumeUnder;
         hoverClip = clipUnder;
         hoverEdge = edge;
         hoverTransition = transitionUnder;
@@ -1306,6 +1334,15 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         if (e.mods.isPopupMenu()) showTransitionMenu(transitionId);
         return;
     }
+    if (const auto* line = volumeLineAt(pos); line != nullptr && !e.mods.isPopupMenu())
+    {
+        volumeClip = line->id;
+        volumeAtStart = line->gain;
+        volumeFromY = pos.y;
+        if (!context.isSelected(volumeClip)) context.selectClips({ volumeClip });
+        drag = Drag::volume;
+        return;
+    }
     int edge = 0;
     const Lane* lane = nullptr;
     if (const auto* clip = clipAt(pos, &edge, &lane))
@@ -1352,6 +1389,43 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
     for (const auto& other : view->clips)
         if (other.id == clip.id || (drag == Drag::move && context.isSelected(other.id)))
             moving.push_back({ other.id, other.start, other.end, other.endSet });
+    // Linked clips (an audio clip and its video) move in time with them.
+    if (drag != Drag::move) return;
+    const auto movingNow = moving;
+    for (const auto& m : movingNow)
+        for (const auto& linkedId : context.project.linkedClips(m.clipId))
+        {
+            if (std::any_of(moving.begin(), moving.end(), [&](const Moving& x) { return x.clipId == linkedId; })) continue;
+            for (const auto& layer : snapshot->layers)
+                if (const int index = layer.clipIndex(linkedId); index >= 0)
+                {
+                    const auto& partnerView = layer.clips[(size_t)index];
+                    moving.push_back({ linkedId, partnerView.start, partnerView.end, partnerView.endSet, true });
+                }
+        }
+}
+
+juce::Point<int> LayerTimeline::volumeLinePoint(const juce::String& clipId, double seconds) const
+{
+    for (const auto& lane : lanes)
+        if (const auto* view = layerView(lane.layerId))
+            if (const int index = view->clipIndex(clipId); index >= 0)
+            {
+                const auto& clip = view->clips[(size_t)index];
+                return { juce::roundToInt(timeToX(seconds)), juce::roundToInt(volumeLineY(waveArea(clipBounds(lane, clip)), clip.gain)) };
+            }
+    return {};
+}
+
+const ClipView* LayerTimeline::volumeLineAt(juce::Point<int> point) const
+{
+    int edge = 0;
+    const Lane* lane = nullptr;
+    const auto* clip = clipAt(point, &edge, &lane);
+    if (clip == nullptr || lane == nullptr || lane->kind != LayerKind::audio || edge != 0) return nullptr;
+    const auto wave = waveArea(clipBounds(*lane, *clip));
+    if (wave.getHeight() < 6.0f) return nullptr;
+    return std::abs((float)point.y - volumeLineY(wave, clip->gain)) <= 4.0f ? clip : nullptr;
 }
 
 void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
@@ -1363,7 +1437,7 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
     const double time = xToTime((float)pos.x);
     // Near the ends, the view scrolls along.
     const auto area = lanesArea();
-    if (drag != Drag::layer)
+    if (drag != Drag::layer && drag != Drag::volume)
     {
         const double visible = (double)area.getWidth() / pixelsPerSecond;
         if (pos.x > area.getRight() - 12) setViewStart(viewStart + visible * 0.02);
@@ -1374,6 +1448,27 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
         case Drag::scrub:
             context.seek(juce::jmax(0.0, time));
             break;
+        case Drag::volume:
+        {
+            if (!gestureOpen)
+            {
+                context.project.beginGesture("Clip volume");
+                gestureOpen = true;
+            }
+            float height = 30.0f;
+            for (const auto& laneNow : lanes)
+                if (const auto* view = layerView(laneNow.layerId))
+                    if (const int index = view->clipIndex(volumeClip); index >= 0)
+                        height = juce::jmax(6.0f, waveArea(clipBounds(laneNow, view->clips[(size_t)index])).getHeight());
+            // The line stays under the pointer (Shift: a tenth as fast, for fine steps).
+            const float speed = e.mods.isShiftDown() ? 0.1f : 1.0f;
+            float gain = volumeAtStart + (float)(volumeFromY - pos.y) / height * maximumGain * speed;
+            if (!e.mods.isAltDown() && std::abs(gain - 1.0f) < 0.05f) gain = 1.0f; // It catches at 100%.
+            gain = juce::jlimit(0.0f, maximumGain, gain);
+            context.project.setClipProperty(volumeClip, TimingIds::gain, juce::roundToInt(gain * 100.0f) / 100.0f);
+            repaint();
+            break;
+        }
         case Drag::transitionEdge:
         {
             if (!gestureOpen)
@@ -1456,12 +1551,11 @@ void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
         if (lane.layerId != dragLayer && from.isValid() && lane.kind == TimingProject::kindOf(from) && lane.kind != LayerKind::subject)
         {
             bool movedAll = true;
-            for (const auto& m : moving) movedAll = context.project.moveClipToLayer(m.clipId, lane.layerId) && movedAll;
+            for (const auto& m : moving)
+                if (!m.follower) movedAll = context.project.moveClipToLayer(m.clipId, lane.layerId) && movedAll;
             if (movedAll) dragLayer = lane.layerId;
-            else
-                for (const auto& m : moving)
-                    if (const auto clip = context.project.findClip(m.clipId); clip.isValid())
-                        dragLayer = clip.getParent()[TimingIds::id].toString();
+            else if (const auto clip = context.project.findClip(dragClip); clip.isValid())
+                dragLayer = clip.getParent()[TimingIds::id].toString();
         }
     }
     juce::StringArray ids;
@@ -1793,6 +1887,12 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
         const bool sounds = item.isValid() && TimingProject::mediaInfo(item).hasAudio;
         menu.addItem(13, sounds ? (count > 1 ? "Use their audio" : "Use its audio") : juce::String("Use its audio (it has no sound)"), sounds);
     }
+    // Linked to its video (or its audio): they move and select together.
+    const auto partners = context.project.partnerClips(clipId);
+    const bool isLinked = !context.project.linkedClips(clipId).isEmpty();
+    if (!partners.isEmpty() && (kind == LayerKind::audio || kind == LayerKind::video))
+        menu.addItem(14, kind == LayerKind::audio ? (isLinked ? "Unlink from its video" : "Link to its video")
+                                                  : (isLinked ? "Unlink its audio" : "Link its audio"));
     if (kind == LayerKind::audio)
     {
         menu.addSeparator();
@@ -1837,6 +1937,15 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
                 break;
             case 7: safe->removeSelected(); break;
             case 13: safe->useSelectedClipsAudio(); break;
+            case 14:
+            {
+                const bool link = c.project.linkedClips(clipId).isEmpty();
+                c.project.beginTransaction(link ? "Link" : "Unlink");
+                c.project.setLinked(clipId, link);
+                c.notice(link ? "Linked: they move and select together, as they are now"
+                              : "Unlinked: each moves on its own (right-click > Link to move them together again)");
+                break;
+            }
             case 8: case 9: case 10: case 11: case 12:
                 if (c.editClips) c.editClips(choice == 8 ? "cut" : choice == 9 ? "copy" : choice == 10 ? "paste" : choice == 11 ? "duplicate" : "quantize");
                 break;

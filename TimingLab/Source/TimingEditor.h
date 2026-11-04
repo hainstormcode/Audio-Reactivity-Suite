@@ -70,6 +70,9 @@ public:
     // The app's menus.
     void openExportPanel();
     void importMedia();
+    // A line being typed in the lyric script goes into the project now (the
+    // app saves after this).
+    void commitPendingEdits();
     // Left and Right step the playhead whole frames of the export's frame rate.
     bool stepFrames(int frames);
 

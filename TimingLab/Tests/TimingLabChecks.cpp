@@ -888,6 +888,72 @@ void checkRendering(const juce::File& video)
     std::cout << "Passed: Project Design over the picture, and Clip Effects on video\n";
 }
 
+// A project of two clips (a dissolve between them) and a lyric line,
+// exported as the app does it, without a song: the video plays the clips
+// where they were timed.
+void checkExport(const juce::File& video)
+{
+    if (!video.existsAsFile())
+    {
+        std::cout << "Skipped: export (no test video)\n";
+        return;
+    }
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    auto& project = processor->getProject();
+    juce::String error;
+    const auto reader = VideoReader::open(video, error);
+    require(reader != nullptr, "the test video opens for the export: " + error);
+    const auto mediaId = project.addMedia(video, reader->getInfo());
+    const auto layerId = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto first = project.addVideoClip(layerId, mediaId);
+    const auto second = project.addVideoClip(layerId, mediaId);
+    project.setClipTiming(first, 0.0);
+    project.setClipTiming(second, 1.5);
+    project.addTransition(layerId, first, second, TransitionKind::dissolve, 0.4);
+    const auto words = project.addTextClip(project.firstLayerOf(LayerKind::text)[TimingIds::id].toString(), "The end");
+    project.setClipTiming(words, 4.0);
+    const auto snapshot = processor->getSnapshot();
+    // (The lyric line at 4.0 shows for a second at least: the video lasts to 5.0.)
+    require(std::abs(snapshot->duration - 5.0) < 0.01, "the project lasts to its last line's second (" + juce::String(snapshot->duration, 3) + " s)");
+    engine.setTimelineLength(snapshot->duration);
+    require(engine.canPlay() && !engine.hasAudio(), "without a song, the timeline can still play");
+
+    const auto output = scratchFolder().getChildFile("export.mp4");
+    output.deleteFile();
+    VideoExporter::ExportSettings settings;
+    settings.width = 320;
+    settings.height = 180;
+    settings.fps = 10;
+    settings.bitrate = 3000000;
+    settings.renderThreads = 2;
+    settings.outputPath = output.getFullPathName();
+    require(engine.startExport(settings, {}, error), "an export starts without a song: " + error);
+    while (engine.isRenderingExport()) juce::Thread::sleep(10);
+    engine.waitForExport();
+    const auto progress = processor->getExportProgress();
+    require(progress.state == VideoExporter::State::complete, "the export completes: " + progress.errorText + progress.statusText);
+    const auto exported = VideoReader::open(output, error);
+    require(exported != nullptr, "the exported video opens: " + error);
+    const auto& info = exported->getInfo();
+    require(std::abs(info.duration - 5.0) < 0.2 && info.width == 320 && info.height == 180,
+            "the export is the whole timeline (" + juce::String(info.duration, 2) + " s, " + juce::String(info.width) + " x "
+                + juce::String(info.height) + ")");
+    // The frames: the test video's frame numbers, scaled to the export.
+    const auto at = [](int x, int y) { return juce::Point<int>(x * 2, y * 2); };
+    juce::Image frame;
+    require(exported->readFrame(0.25, frame), "the export's first frames decode");
+    const int early = frameNumberIn(frame, at);
+    require(early >= 2 && early <= 9, "the first clip plays at the start (frame " + juce::String(early) + ")");
+    require(exported->readFrame(3.05, frame), "the export's later frames decode");
+    const int later = frameNumberIn(frame, at);
+    require(later >= 43 && later <= 50, "the second clip plays from its own start at 1.5 s (frame " + juce::String(later) + ")");
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
+        output.copyFileTo(juce::File(folder).getChildFile("export.mp4"));
+    std::cout << "Passed: an export without a song renders the timeline (clips where they were timed)\n";
+}
+
 // Lets the message loop run: change messages, the window's timer, stills.
 void dispatch(int milliseconds = 80)
 {
@@ -1055,6 +1121,7 @@ int main()
         checkProjectModel();
         checkVideoFiles();
         checkEditor(scratchFolder().getChildFile("shots.mp4"));
+        checkExport(scratchFolder().getChildFile("shots.mp4"));
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

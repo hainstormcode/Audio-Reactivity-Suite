@@ -238,6 +238,8 @@ public:
     juce::Result saveProjectFile(const juce::File& file)
     {
         if (session == nullptr) return juce::Result::fail("Nothing to save.");
+        // A line still being typed is part of what is saved.
+        if (auto* editor = currentEditor()) editor->commitPendingEdits();
         const auto result = AppProject::save(file, *session->processor, *session->engine);
         if (result.wasOk()) recentFiles.addFile(file);
         return result;

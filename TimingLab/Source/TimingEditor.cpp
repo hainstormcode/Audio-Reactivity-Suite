@@ -1121,9 +1121,15 @@ void TimingEditor::startMasking(const juce::String& clipId)
 
 // --- Export ----------------------------------------------------------------------------------------------------------
 
+void TimingEditor::commitPendingEdits()
+{
+    scripts.getLyricEditor().commitPendingText();
+}
+
 void TimingEditor::openExportPanel()
 {
     if (showExport) return;
+    commitPendingEdits();
     setTimingArmed(false);
     setFocusMode(false);
     showExport = true;

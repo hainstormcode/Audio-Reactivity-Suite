@@ -669,6 +669,7 @@ public:
 
     void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override
     {
+        box.setWantsKeyboardFocus(false); // The arrow keys stay the timeline's (a dropdown never takes them).
         label.setBounds(11, 1, box.getWidth() - 34, box.getHeight() - 2);
         label.setFont(getComboBoxFont(box));
     }
@@ -744,9 +745,12 @@ public:
 
     // No slider takes the scroll wheel or a trackpad's scroll: scrolling
     // over one scrolls what it is in (laid out here, so every slider is).
+    // Nor the arrow keys: they never change a value, Left and Right always
+    // move the playhead (a slider never has the keyboard's focus).
     juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override
     {
         slider.setScrollWheelEnabled(false);
+        slider.setWantsKeyboardFocus(false);
         return LookAndFeel_V4::getSliderLayout(slider);
     }
 

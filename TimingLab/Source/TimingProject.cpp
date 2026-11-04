@@ -764,8 +764,7 @@ std::vector<KeyTrack> TimingProject::clipKeys(const juce::ValueTree& clip)
         }
         for (const auto& key : node)
             if (key.hasType(Key))
-                track.keys.push_back({ juce::jmax(0.0, timeOf(key, TimingIds::time, 0.0)), (float)key.getProperty(value, 0.0f),
-                                       (bool)key.getProperty(smooth, false) });
+                track.keys.push_back({ juce::jmax(0.0, timeOf(key, TimingIds::time, 0.0)), (float)key.getProperty(value, 0.0f) });
         std::sort(track.keys.begin(), track.keys.end(), [](const Keyframe& a, const Keyframe& b) { return a.time < b.time; });
         if (!track.keys.empty()) tracks.push_back(std::move(track));
     }
@@ -812,10 +811,6 @@ void TimingProject::setClipKey(const juce::String& clipId, const juce::String& w
     juce::ValueTree key(Key);
     key.setProperty(TimingIds::time, time, nullptr);
     key.setProperty(value, newValue, nullptr);
-    // Smooth like the keys already at this moment (of other settings).
-    for (const auto& other : keys)
-        for (const auto& otherKey : other)
-            if (std::abs(timeOf(otherKey, TimingIds::time, -1.0) - time) < 0.01 && (bool)otherKey[smooth]) key.setProperty(smooth, true, nullptr);
     track.addChild(key, index, &undo);
 }
 
@@ -838,15 +833,24 @@ void TimingProject::stopKeying(const juce::String& clipId, const juce::String& w
     else if (const auto* control = findControl(wanted)) setClipControl(clipId, *control, keptValue);
 }
 
-void TimingProject::setKeysSmooth(const juce::String& clipId, double time, bool smoothKeys)
+void TimingProject::removeKeysAt(const juce::String& clipId, double time)
 {
-    for (auto track : findClip(clipId).getChildWithName(Keys))
-        for (auto key : track)
-            if (std::abs(timeOf(key, TimingIds::time, -1.0) - time) < 0.01)
+    const auto clip = findClip(clipId);
+    std::vector<std::pair<juce::String, float>> emptied;
+    for (auto track : clip.getChildWithName(Keys))
+    {
+        float there = 0.0f;
+        bool removed = false;
+        for (int i = track.getNumChildren(); --i >= 0;)
+            if (std::abs(timeOf(track.getChild(i), TimingIds::time, -1.0) - time) < 0.01)
             {
-                if (smoothKeys) key.setProperty(smooth, true, &undo);
-                else key.removeProperty(smooth, &undo);
+                there = (float)track.getChild(i).getProperty(value, 0.0f);
+                track.removeChild(i, &undo);
+                removed = true;
             }
+        if (removed && track.getNumChildren() == 0) emptied.emplace_back(track[param].toString(), there);
+    }
+    for (const auto& [setting, kept] : emptied) stopKeying(clipId, setting, kept);
 }
 
 LookParams TimingProject::keyedLook(const juce::ValueTree& clip, double timelineTime) const
@@ -863,7 +867,7 @@ float TimingProject::keyedPlacement(const juce::ValueTree& clip, const juce::Str
     const double local = timelineTime - juce::jmax(0.0, timeOf(clip, start, 0.0));
     for (const auto& track : clipKeys(clip))
         if (track.param == wanted) return track.valueAt(local);
-    return (float)clip.getProperty(juce::Identifier(wanted), wanted == "scale" ? 1.0f : 0.0f);
+    return (float)clip.getProperty(juce::Identifier(wanted), wanted == "scale" || wanted == "alpha" ? 1.0f : 0.0f);
 }
 
 // --- Cut-outs (Masking) --------------------------------------------------------------------------------
@@ -1199,7 +1203,8 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
     result->songEnd = (double)getSetting("songEnd", -1.0);
     result->songSolo = (bool)getSetting("songSolo", false);
 
-    double lastEnd = juce::jmax(0.0, songLength);
+    // The project runs to the song's end, or to where it was cut off.
+    double lastEnd = juce::jmax(0.0, result->songEnd > 0.0 ? juce::jmin(songLength, result->songEnd) : songLength);
     std::vector<std::pair<juce::ValueTree, LayerView>> layers;
     for (const auto& layer : getLayers())
     {
@@ -1255,6 +1260,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 c.x = juce::jlimit(-4.0f, 4.0f, (float)clip.getProperty(x, 0.0f));
                 c.y = juce::jlimit(-4.0f, 4.0f, (float)clip.getProperty(y, 0.0f));
                 c.angle = (float)clip.getProperty(angle, 0.0f);
+                c.alpha = juce::jlimit(0.0f, 1.0f, (float)clip.getProperty(alpha, 1.0f));
                 if (view.kind == LayerKind::video && isCutout(clip))
                 {
                     c.cutout = true;
@@ -1446,7 +1452,7 @@ void TimingProject::migrateSubjects(juce::ValueTree& loaded)
                 layer.removeChild(i, nullptr);
                 continue;
             }
-            for (const auto& property : { media, TimingIds::in, out, speed, loop, fit, scale, x, y, angle, start, end, endSet })
+            for (const auto& property : { media, TimingIds::in, out, speed, loop, fit, scale, x, y, angle, alpha, start, end, endSet })
                 if (from.hasProperty(property)) clip.setProperty(property, from[property], nullptr);
                 else clip.removeProperty(property, nullptr);
             clip.removeProperty(source, nullptr);

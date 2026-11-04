@@ -85,13 +85,12 @@ struct Keyframe
 {
     double time = 0.0;
     float value = 0.0f;
-    bool smooth = false;
-    bool operator==(const Keyframe& other) const { return time == other.time && value == other.value && smooth == other.smooth; }
+    bool operator==(const Keyframe& other) const { return time == other.time && value == other.value; }
 };
 
 struct KeyTrack
 {
-    juce::String param;                  // A look control's id, or a placement: scale, x, y, angle.
+    juce::String param;                  // A look control's id, or a placement: scale, x, y, angle, alpha (opacity).
     const LookControl* control = nullptr; // The look control (null: a placement).
     std::vector<Keyframe> keys;          // In time order.
 
@@ -104,13 +103,9 @@ struct KeyTrack
         while (i + 2 < keys.size() && keys[i + 1].time <= time) ++i;
         const auto& a = keys[i];
         const auto& b = keys[i + 1];
+        // In a straight line between them.
         const double t = (time - a.time) / std::max(1.0e-9, b.time - a.time);
-        // Cubic Hermite on the share of the way: a slope of 1 at a linear key
-        // (straight through), 0 at a smooth one (eased).
-        const double m0 = a.smooth ? 0.0 : 1.0, m1 = b.smooth ? 0.0 : 1.0;
-        const double t2 = t * t, t3 = t2 * t;
-        const double f = (-2.0 * t3 + 3.0 * t2) + m0 * (t3 - 2.0 * t2 + t) + m1 * (t3 - t2);
-        return (float)(a.value + (b.value - a.value) * f);
+        return (float)(a.value + (b.value - a.value) * t);
     }
 };
 
@@ -119,7 +114,7 @@ namespace ClipKeys
 // The placement settings that take keyframes (beside the look's controls).
 inline const juce::StringArray& placements()
 {
-    static const juce::StringArray names { "scale", "x", "y", "angle" };
+    static const juce::StringArray names { "scale", "x", "y", "angle", "alpha" };
     return names;
 }
 inline bool isPlacement(const juce::String& param) { return placements().contains(param); }
@@ -143,6 +138,7 @@ struct ClipView
     bool loop = false;               // When the media runs out: loop it (else hold its last frame).
     ClipFit fit = ClipFit::fill;
     float scale = 1.0f, x = 0.0f, y = 0.0f, angle = 0.0f; // Placement: x, y as shares of the frame.
+    float alpha = 1.0f;              // Placement: its opacity (0..1).
 
     // Lyric chunks.
     juce::String text, section, marks;
@@ -170,6 +166,7 @@ struct ClipView
             else if (track.param == "x") at.x = std::clamp(value, -4.0f, 4.0f);
             else if (track.param == "y") at.y = std::clamp(value, -4.0f, 4.0f);
             else if (track.param == "angle") at.angle = value;
+            else if (track.param == "alpha") at.alpha = std::clamp(value, 0.0f, 1.0f);
         }
         return at;
     }

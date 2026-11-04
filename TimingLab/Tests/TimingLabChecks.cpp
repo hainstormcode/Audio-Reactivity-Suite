@@ -238,7 +238,16 @@ void checkProjectModel()
                 && subjectLayer[TimingIds::cutoutOf].toString() == videoLayer,
             "on a video track right above the clip's");
     require(project.linkedClips(a).contains(subject) && project.linkedClips(subject).contains(a), "linked to its clip");
-    // Keyframes: linear between keys, eased at a smooth one; they move with the clip.
+    // The song cut off sooner: the project (the video rendered) ends there.
+    {
+        TimingProject cutProject;
+        cutProject.setSetting("songEnd", 5.0, false);
+        require(near(cutProject.getSnapshot(20.0)->duration, 5.0), "a song cut off sooner ends the video there ("
+                    + juce::String(cutProject.getSnapshot(20.0)->duration, 2) + ")");
+        cutProject.setSetting("songEnd", -1.0, false);
+        require(near(cutProject.getSnapshot(20.0)->duration, 20.0), "and at the song's end otherwise");
+    }
+    // Keyframes: linear between keys; they move with the clip.
     {
         project.setClipKey(subject, "scale", 0.0, 1.0f);
         project.setClipKey(subject, "scale", 2.0, 2.0f);
@@ -248,12 +257,19 @@ void checkProjectModel()
         require(view.keys.size() == 2 && near(view.keyedAt(view.start + 0.5).scale, 1.25, 1.0e-4) && near(view.keyedAt(view.start + 5.0).scale, 2.0)
                     && near(view.keyedAt(view.start + 3.0).look.glow, 0.8, 1.0e-5),
                 "keyframed settings move in straight lines between keys, holding past the last");
-        project.setKeysSmooth(subject, 0.0, true);
-        project.setKeysSmooth(subject, 2.0, true);
-        const auto smoothSnapshot = project.getSnapshot(20.0);
-        const auto& eased = smoothSnapshot->layers[1].clips[0];
-        require(near(eased.keyedAt(eased.start + 0.5).scale, 1.15625, 1.0e-4) && near(eased.keyedAt(eased.start + 1.0).scale, 1.5, 1.0e-4),
-                "smooth keys ease into and out of them");
+        // Opacity is a placement setting too, keyed like the rest.
+        project.setClipKey(subject, "alpha", 0.0, 1.0f);
+        project.setClipKey(subject, "alpha", 2.0, 0.0f);
+        const auto fadedSnapshot = project.getSnapshot(20.0);
+        const auto& faded = fadedSnapshot->layers[1].clips[0];
+        require(near(faded.keyedAt(faded.start + 1.0).alpha, 0.5f, 1.0e-4), "a clip's opacity keyframes");
+        project.removeKeysAt(subject, 2.0);
+        require(TimingProject::isKeyed(project.findClip(subject), "scale") && TimingProject::isKeyed(project.findClip(subject), "alpha"),
+                "removing a moment's keys leaves the settings' other keys");
+        project.removeKeysAt(subject, 0.0);
+        require(!TimingProject::isKeyed(project.findClip(subject), "scale") && !TimingProject::isKeyed(project.findClip(subject), "alpha")
+                    && near((float)project.findClip(subject)[TimingIds::alpha], 1.0f) && near((float)project.findClip(subject)[TimingIds::scale], 1.0f),
+                "a setting left with no keys keeps the value it had there");
         project.stopKeying(subject, "scale", 1.3f);
         project.stopKeying(subject, "glow", 0.0f);
         require(!TimingProject::isKeyed(project.findClip(subject), "scale") && near((float)project.findClip(subject)[TimingIds::scale], 1.3f),
@@ -1665,6 +1681,14 @@ void checkAudioTracks()
         require(processor->getAnalyzer().getBassLevel() > 0.05f && out.getMagnitude(0, 512) < 1.0e-6f,
                 "stopped, the sound at the playhead drives the audio response, and the speakers stay quiet ("
                     + juce::String(processor->getAnalyzer().getBassLevel(), 3) + ")");
+        // ... and holds still there (heard once, not over and over).
+        const float held = processor->getAnalyzer().getBassLevel();
+        for (int i = 0; i < 20; ++i)
+        {
+            dispatch(5);
+            engine.renderBlock(out.getArrayOfWritePointers(), 2, 512);
+        }
+        require(processor->getAnalyzer().getBassLevel() == held, "stopped, the audio response holds still");
     }
 
     std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
@@ -1800,27 +1824,31 @@ void checkAudioTracks()
                 "a click on empty space selects nothing and leaves the playhead where it is");
     }
 
-    // Keyframes on the timeline: diamonds near a clip's top; a click makes one smooth (yellow), again linear (purple).
+    // Keyframes on the timeline: diamonds near a clip's top; a click selects one (yellow), Backspace removes it.
     {
         project.beginTransaction("Keys");
         project.setClipKey(videoClip, "scale", 0.3, 1.0f);
         project.setClipKey(videoClip, "scale", 0.8, 1.5f);
         dispatch();
         const auto mark = timeline.keyMarkPoint(videoClip, 0.3);
-        const auto smoothAt = [&](double time)
+        const auto keyAt = [&](double time)
         {
             for (const auto& track : TimingProject::clipKeys(project.findClip(videoClip)))
                 for (const auto& key : track.keys)
-                    if (std::abs(key.time - time) < 0.01) return key.smooth;
+                    if (std::abs(key.time - time) < 0.01) return true;
             return false;
         };
-        require(mark.y > 0 && !smoothAt(0.3), "a clip's keyframe shows on the timeline, linear at first");
+        require(mark.y > 0 && timeline.getSelectedKeyClip().isEmpty(), "a clip's keyframe shows on the timeline, not selected");
         const auto top = timeline.pointFor(videoLayer, startOf(videoClip) + 0.3);
         require(mark.y < top.y, "near the clip's top");
         drag(mark, mark);
-        require(smoothAt(0.3) && !smoothAt(0.8), "clicked, it is smooth");
-        drag(mark, mark);
-        require(!smoothAt(0.3), "clicked again, linear");
+        require(timeline.getSelectedKeyClip() == videoClip && near(timeline.getSelectedKeyTime(), 0.3) && keyAt(0.3),
+                "clicked, it is selected");
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::backspaceKey));
+        require(!keyAt(0.3) && keyAt(0.8) && timeline.getSelectedKeyClip().isEmpty(), "Backspace removes the selected keyframe");
+        drag(timeline.keyMarkPoint(videoClip, 0.8), timeline.keyMarkPoint(videoClip, 0.8));
+        drag(timeline.pointFor(videoLayer, 0.05), timeline.pointFor(videoLayer, 0.05));
+        require(timeline.getSelectedKeyClip().isEmpty(), "a click elsewhere lets a keyframe go");
         project.stopKeying(videoClip, "scale", 1.0f);
         dispatch();
     }
@@ -1853,6 +1881,16 @@ void checkAudioTracks()
         drag(end, end.translated(-pixels(1.0), 0));
         const double cut = (double)project.getSetting("songEnd", -1.0);
         require(cut > 1.5 && cut < 2.5, "the song's end dragged left cuts it off sooner (" + juce::String(cut, 2) + ")");
+        {
+            // The video rendered ends there too (unless clips run on past it).
+            const auto cutSnapshot = processor->getSnapshot();
+            double clipsEnd = 0.0;
+            for (const auto& layer : cutSnapshot->layers)
+                for (const auto& clip : layer.clips)
+                    if (std::isfinite(clip.end)) clipsEnd = juce::jmax(clipsEnd, clip.end);
+            require(cutSnapshot->duration < engine.getAudioLength() - 0.5 || clipsEnd > cut,
+                    "a song cut off sooner shortens the video rendered (" + juce::String(cutSnapshot->duration, 2) + ")");
+        }
         engine.setTimelineSound(*processor->getSnapshot());
         project.setSetting("songEnd", -1.0, true);
         dispatch();
@@ -1873,6 +1911,14 @@ void checkAudioTracks()
                                                now, 0, false),
                               wheel);
         require(near(slider.getValue(), 0.5), "a slider is not moved by the scroll wheel");
+        // Nor by the arrow keys: it never takes the keyboard's focus (they move the playhead).
+        slider.keyPressed(juce::KeyPress(juce::KeyPress::rightKey));
+        require(!slider.getWantsKeyboardFocus(), "a slider never takes the keyboard's focus (the arrow keys stay the timeline's)");
+        juce::ComboBox box;
+        box.setLookAndFeel(&look);
+        box.setBounds(0, 0, 200, 24);
+        require(!box.getWantsKeyboardFocus(), "nor a dropdown");
+        box.setLookAndFeel(nullptr);
         slider.setLookAndFeel(nullptr);
     }
 

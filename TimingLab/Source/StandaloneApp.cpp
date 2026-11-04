@@ -91,7 +91,8 @@ public:
             return true;
         }
         // Left and Right step the playhead one video frame (Shift: ten),
-        // when no text field, menu or slider takes the arrows.
+        // unless a text field is being typed in (sliders and dropdowns
+        // never take the arrows). Up and Down do nothing else.
         if (key.isKeyCode(juce::KeyPress::leftKey) || key.isKeyCode(juce::KeyPress::rightKey))
         {
             const int frames = (key.isKeyCode(juce::KeyPress::leftKey) ? -1 : 1) * (key.getModifiers().isShiftDown() ? 10 : 1);
@@ -99,6 +100,7 @@ public:
                                                    && !key.getModifiers().isAltDown())
                 return timingEditor->stepFrames(frames);
         }
+        if (key.isKeyCode(juce::KeyPress::upKey) || key.isKeyCode(juce::KeyPress::downKey)) return true;
         return false;
     }
 

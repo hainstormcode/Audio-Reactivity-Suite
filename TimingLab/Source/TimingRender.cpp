@@ -354,8 +354,10 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
         juce::Graphics g(picture);
         g.setImageResamplingQuality(request.quality >= 0.999f ? juce::Graphics::highResamplingQuality
                                                               : juce::Graphics::mediumResamplingQuality);
+        g.setOpacity(juce::jlimit(0.0f, 1.0f, clip.alpha)); // Its placement's opacity.
         g.drawImageTransformed(frame, toOutput, false);
     }
+    if (clip.alpha <= 0.0f) return picture;
     if (masked)
     {
         // A cut-out: only its subject, as Roto Brush tracked it (nothing

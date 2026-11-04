@@ -982,7 +982,7 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
         }
     }
 
-    // Keyframes: diamonds near the top (purple linear, yellow smooth).
+    // Keyframes: diamonds near the top (purple; yellow while selected).
     for (const auto& mark : keyMarks(lane, clip))
     {
         juce::Path diamond;
@@ -990,7 +990,7 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
         diamond.addQuadrilateral(mark.at.x, mark.at.y - r, mark.at.x + r, mark.at.y, mark.at.x, mark.at.y + r, mark.at.x - r, mark.at.y);
         g.setColour(juce::Colours::black.withAlpha(0.6f));
         g.strokePath(diamond, juce::PathStrokeType(2.4f));
-        g.setColour(mark.smooth ? juce::Colour(0xffffd23f) : juce::Colour(0xffa98bff));
+        g.setColour(isSelectedKey(mark) ? juce::Colour(0xffffd23f) : juce::Colour(0xffa98bff));
         g.fillPath(diamond);
     }
 
@@ -1309,7 +1309,7 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
     {
         clipUnder = mark.clipId;
         cursor = juce::MouseCursor::PointingHandCursor;
-        tip = mark.smooth ? "A smooth keyframe (eased): click to make it linear" : "A keyframe (linear): click to make it smooth (eased)";
+        tip = isSelectedKey(mark) ? "A keyframe (selected): Backspace or Delete removes it" : "A keyframe: click to select it";
     }
     else if (const auto* line = volumeLineAt(pos))
     {
@@ -1389,6 +1389,12 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
     drag = Drag::none;
     snappedTo = -1.0;
     const double time = juce::jmax(0.0, xToTime((float)pos.x));
+    // A selected keyframe: a click anywhere but on a keyframe lets it go.
+    if (KeyMark hit; selectedKey.clipId.isNotEmpty() && (e.mods.isPopupMenu() || !keyMarkAt(pos, hit)))
+    {
+        selectedKey = {};
+        repaint();
+    }
 
     if (rulerArea().contains(pos))
     {
@@ -1565,11 +1571,11 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
     }
     if (KeyMark mark; !e.mods.isPopupMenu() && keyMarkAt(pos, mark))
     {
-        // A keyframe: linear or smooth (every setting's key at that moment).
-        context.project.beginTransaction(mark.smooth ? "Linear keyframe" : "Smooth keyframe");
-        context.project.setKeysSmooth(mark.clipId, mark.time, !mark.smooth);
-        context.notice(mark.smooth ? "Linear keyframe: the values move straight to and from it"
-                                   : "Smooth keyframe: the values ease into and out of it");
+        // A keyframe: selected (every setting's key at that moment), its clip with it.
+        selectedKey = mark;
+        if (!context.isSelected(mark.clipId)) context.selectClips({ mark.clipId });
+        grabKeyboardFocus();
+        repaint();
         return;
     }
     if (const auto* line = volumeLineAt(pos); line != nullptr && !e.mods.isPopupMenu())
@@ -1707,16 +1713,29 @@ std::vector<LayerTimeline::KeyMark> LayerTimeline::keyMarks(const Lane& lane, co
         for (const auto& key : track.keys)
         {
             const auto already = std::find_if(marks.begin(), marks.end(), [&](const KeyMark& m) { return std::abs(m.time - key.time) < 0.01; });
-            if (already != marks.end())
-            {
-                already->smooth = already->smooth || key.smooth;
-                continue;
-            }
+            if (already != marks.end()) continue;
             const float x = timeToX(clip.start + key.time);
             if (x < bounds.getX() - 1.0f || x > bounds.getRight() + 1.0f) continue;
-            marks.push_back({ clip.id, key.time, key.smooth, { x, y } });
+            marks.push_back({ clip.id, key.time, { x, y } });
         }
     return marks;
+}
+
+void LayerTimeline::removeSelectedKey()
+{
+    const auto clip = context.project.findClip(selectedKey.clipId);
+    bool there = false;
+    for (const auto& track : TimingProject::clipKeys(clip))
+        for (const auto& key : track.keys)
+            there = there || std::abs(key.time - selectedKey.time) < 0.01;
+    if (there)
+    {
+        context.project.beginTransaction("Remove a keyframe");
+        context.project.removeKeysAt(selectedKey.clipId, selectedKey.time);
+        context.notice("Keyframe removed");
+    }
+    selectedKey = {};
+    repaint();
 }
 
 bool LayerTimeline::keyMarkAt(juce::Point<int> point, KeyMark& found) const
@@ -2151,6 +2170,11 @@ bool LayerTimeline::keyPressed(const juce::KeyPress& key)
     const auto command = juce::ModifierKeys::commandModifier;
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
+        if (selectedKey.clipId.isNotEmpty())
+        {
+            removeSelectedKey();
+            return true;
+        }
         if (const auto transition = context.getSelectedTransition(); transition.isNotEmpty())
         {
             context.project.beginTransaction("Remove a transition");
@@ -2175,6 +2199,7 @@ bool LayerTimeline::keyPressed(const juce::KeyPress& key)
     }
     if (key == juce::KeyPress::escapeKey)
     {
+        selectedKey = {};
         context.clearSelection();
         context.setPasteLayer({});
         return true;
@@ -2335,9 +2360,6 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     const int count = context.getSelectedClips().size();
     juce::PopupMenu menu;
     menu.addSectionHeader(context.clipName(clip));
-    menu.addItem(1, count > 1 ? "Edit their effects" : "Edit its effects");
-    menu.addItem(2, "Go to its start");
-    menu.addItem(3, count > 1 ? "Clear their timing" : "Clear its timing");
     menu.addItem(4, "End where the next clip starts", (bool)clip[endSet]);
     if (kind == LayerKind::video)
     {
@@ -2369,13 +2391,9 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
             volumes.addItem(200 + percent, juce::String(percent) + "%", true, juce::roundToInt(now * 100.0f) == percent);
         menu.addSubMenu(count > 1 ? "Their volume" : "Its volume", volumes);
     }
+    // (Cut, copy, paste and duplicate: the Edit menu and their keys.)
     menu.addSeparator();
-    const bool copiable = true;
-    menu.addItem(8, "Cut\tCmd-X", copiable);
-    menu.addItem(9, "Copy\tCmd-C", copiable);
-    menu.addItem(10, "Paste at the playhead\tCmd-V");
-    menu.addItem(11, "Duplicate\tCmd-D", copiable);
-    menu.addItem(12, "Quantize to the beat\tCmd-U", copiable && context.host() != nullptr && context.host()->getTempo() > 0.0);
+    menu.addItem(12, "Quantize to the beat\tCmd-U", context.host() != nullptr && context.host()->getTempo() > 0.0);
     menu.addSeparator();
     menu.addItem(7, count > 1 ? "Remove " + juce::String(count) + " clips" : juce::String("Remove"));
     juce::Component::SafePointer<LayerTimeline> safe(this);
@@ -2386,9 +2404,6 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
         const auto tree = c.project.findClip(clipId);
         switch (choice)
         {
-            case 1: if (c.showClipTab) c.showClipTab(0); break;
-            case 2: c.seek((double)tree[TimingIds::start]); break;
-            case 3: safe->clearSelectedTiming(); break;
             case 4:
                 c.project.beginTransaction("End where the next clip starts");
                 c.project.setClipTiming(clipId, (double)tree[TimingIds::start], -1.0);
@@ -2412,8 +2427,8 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
                               : "Unlinked: each moves on its own (right-click > Link to move them together again)");
                 break;
             }
-            case 8: case 9: case 10: case 11: case 12:
-                if (c.editClips) c.editClips(choice == 8 ? "cut" : choice == 9 ? "copy" : choice == 10 ? "paste" : choice == 11 ? "duplicate" : "quantize");
+            case 12:
+                if (c.editClips) c.editClips("quantize");
                 break;
             default:
                 if (choice > 200 && choice <= 400)

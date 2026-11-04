@@ -24,7 +24,11 @@ public:
         while (!threadShouldExit())
         {
             wait(35);
-            if (!engine.prepared.load() || engine.exporting.load() || engine.playheadPlaying.load()) continue;
+            if (!engine.prepared.load() || engine.exporting.load() || engine.playheadPlaying.load())
+            {
+                lastAt = -1.0; // Stopped again: heard afresh, even where it started.
+                continue;
+            }
             const double at = engine.playheadSeconds.load();
             const int version = engine.audioVersion.load(), sound = engine.soundVersion.load();
             const double rate = engine.blockRate();
@@ -42,8 +46,8 @@ public:
                 }
                 reader.reset(file.existsAsFile() ? engine.formats.createReaderFor(file) : nullptr);
             }
-            // The quarter second before the playhead.
-            const int count = juce::jmax(64, juce::roundToInt(rate * 0.25));
+            // The half second before the playhead (long enough for the analysis to settle as it plays).
+            const int count = juce::jmax(64, juce::roundToInt(rate * 0.5));
             const double from = juce::jmax(0.0, at - (double)count / rate);
             auto window = std::make_shared<juce::AudioBuffer<float>>(2, count);
             window->clear();
@@ -75,6 +79,8 @@ public:
             engine.clipSound.mix(*window, count, from, rate, scratch);
             const juce::SpinLock::ScopedLockType lock(engine.heldLock);
             engine.heldWindow = std::move(window);
+            engine.heldAt = at;
+            ++engine.heldSerial;
         }
     }
 
@@ -279,7 +285,7 @@ void AppEngine::setPlaying(bool playing)
     if (from >= end - 0.05) from = 0.0;
     setPlayPosition(from);
     // The song while it lasts; past its end (or without one), the clock.
-    if (hasAudio() && from < audioLength.load() - 0.01) transport.start();
+    if (hasAudio() && from < songLength() - 0.01) transport.start();
     else clockRunning.store(true);
 }
 
@@ -294,7 +300,7 @@ void AppEngine::setPlayPosition(double seconds)
     if (!std::isfinite(seconds)) seconds = 0.0; // (A damaged project's playhead.)
     seconds = juce::jlimit(0.0, getTimelineLength(), seconds);
     const bool playing = isPlaying();
-    const bool inSong = hasAudio() && seconds < audioLength.load() - 0.01;
+    const bool inSong = hasAudio() && seconds < songLength() - 0.01;
     // Playing on from there: the song, or the clock past its end.
     if (playing && !inSong && transport.isPlaying())
     {
@@ -579,30 +585,49 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         clockRunning.store(true);
     }
     midi.clear();
-    // Stopped: the plug-in hears the sound at the playhead (its analysis
-    // shows that moment), the speakers stay quiet.
-    std::shared_ptr<const juce::AudioBuffer<float>> window;
+    // Stopped: the plug-in hears the sound just before the playhead once
+    // (its analysis shows that moment), then nothing, so it holds still; the
+    // speakers stay quiet.
     if (!playing && !clockRunning.load())
     {
-        const juce::SpinLock::ScopedTryLockType lock(heldLock);
-        if (lock.isLocked()) window = heldWindow;
-    }
-    if (window != nullptr && window->getNumSamples() > 0 && heldBlock.getNumSamples() >= numSamples)
-    {
-        juce::AudioBuffer<float> heard(heldBlock.getArrayOfWritePointers(), 2, numSamples);
-        const int length = window->getNumSamples();
-        for (int i = 0; i < numSamples;)
+        std::shared_ptr<const juce::AudioBuffer<float>> window;
+        double windowAt = -1.0;
+        int serial = -1;
         {
-            heldPosition %= length;
-            const int run = juce::jmin(numSamples - i, length - heldPosition);
-            for (int channel = 0; channel < 2; ++channel) heard.copyFrom(channel, i, *window, channel, heldPosition, run);
-            i += run;
-            heldPosition += run;
+            const juce::SpinLock::ScopedTryLockType lock(heldLock);
+            if (lock.isLocked())
+            {
+                window = heldWindow;
+                windowAt = heldAt;
+                serial = heldSerial;
+            }
         }
-        const juce::ScopedLock lock(processor.getCallbackLock());
-        if (!processor.isSuspended()) processor.processBlock(heard, midi);
+        // (A window for where the playhead was before is not heard: it is on its way.)
+        const bool current = window != nullptr && std::abs(windowAt - playheadSeconds.load()) < 1.0e-6;
+        if (current && serial != heldFed)
+        {
+            heldFed = serial;
+            heldPosition = 0;
+        }
+        if (current && heldBlock.getNumSamples() >= numSamples)
+        {
+            // Up to a few blocks of it a callback, in order.
+            const int length = window->getNumSamples();
+            for (int budget = 4; budget > 0 && heldPosition < length; --budget)
+            {
+                const int run = juce::jmin(numSamples, length - heldPosition);
+                juce::AudioBuffer<float> heard(heldBlock.getArrayOfWritePointers(), 2, run);
+                for (int channel = 0; channel < 2; ++channel) heard.copyFrom(channel, 0, *window, channel, heldPosition, run);
+                heldPosition += run;
+                const juce::ScopedLock lock(processor.getCallbackLock());
+                if (!processor.isSuspended()) processor.processBlock(heard, midi);
+            }
+        }
+        block.clear();
+        toSpeakers(block, outputs, numOutputs, numSamples);
+        return;
     }
-    else
+    heldFed = -1; // Playing: heard afresh once it stops.
     {
         const juce::ScopedLock lock(processor.getCallbackLock());
         if (processor.isSuspended()) block.clear();
@@ -692,7 +717,9 @@ void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader)
     // silence throughout, without a song).
     const double rate = reader != nullptr ? reader->sampleRate : silentExportRate;
     const juce::int64 songSamples = reader != nullptr ? reader->lengthInSamples : 0;
-    const auto total = juce::jmax(songSamples, (juce::int64)std::ceil(timelineLength.load() * rate));
+    // (The song as far as it was cut off: the video ends there too, unless clips run on.)
+    const juce::int64 songKept = juce::jmin(songSamples, (juce::int64)std::floor(songLength() * rate));
+    const auto total = juce::jmax(songKept, (juce::int64)std::ceil(timelineLength.load() * rate));
     for (juce::int64 position = 0; position < total && !stopExport.load(); position += exportBlockSize)
     {
         const int count = (int)juce::jmin((juce::int64)exportBlockSize, total - position);

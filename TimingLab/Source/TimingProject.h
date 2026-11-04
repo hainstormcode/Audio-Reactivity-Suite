@@ -19,7 +19,7 @@
 //     Layers                              (bottom first)
 //       Layer id kind name visible opacity [solo trackHeight cutoutOf]
 //         Clip id start end [endSet]      (in script order)
-//              video:   media in out speed loop fit scale x y angle
+//              video:   media in out speed loop fit scale x y angle alpha (opacity)
 //              text:    text section marks
 //              video (a cut-out, Masking): its Mask (the edge) and Roto (the strokes) too
 //              audio:   media in out speed loop gain [partner linked]   (a video file's sound;
@@ -29,7 +29,7 @@
 //             Key time points                  (an outline drawn point by point, before Roto Brush)
 //           Keys                               (keyframes: each a setting's values over the clip)
 //             Track param
-//               Key time value [smooth]        (time: seconds from the clip's start)
+//               Key time value                 (time: seconds from the clip's start)
 //           Roto  base [spread]                (the strokes: base, the key tracking starts from; how far the cut spreads)
 //             Key time
 //               Stroke keep radius points
@@ -48,7 +48,7 @@ TIMING_ID(Arrangement) TIMING_ID(Drop) TIMING_ID(Settings)
 TIMING_ID(id) TIMING_ID(version) TIMING_ID(kind) TIMING_ID(name) TIMING_ID(path) TIMING_ID(duration) TIMING_ID(width)
 TIMING_ID(height) TIMING_ID(fps) TIMING_ID(rotation) TIMING_ID(codec) TIMING_ID(audio) TIMING_ID(visible) TIMING_ID(opacity)
 TIMING_ID(source) TIMING_ID(media) TIMING_ID(in) TIMING_ID(out) TIMING_ID(start) TIMING_ID(end) TIMING_ID(endSet)
-TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TIMING_ID(y) TIMING_ID(angle)
+TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TIMING_ID(y) TIMING_ID(angle) TIMING_ID(alpha)
 TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID(expand) TIMING_ID(invert)
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
@@ -205,18 +205,19 @@ public:
     static LookParams defaultLookFor(LayerKind kind);
 
     // --- Keyframes (Clip Effects) -------------------------------------------------------------
-    // A clip's keyframed settings (a look control's id, or scale, x, y, angle),
+    // A clip's keyframed settings (a look control's id, or scale, x, y, angle, alpha),
     // each a track of keys at seconds from the clip's start.
     static std::vector<KeyTrack> clipKeys(const juce::ValueTree& clip);
     static bool isKeyed(const juce::ValueTree& clip, const juce::String& param);
     // A key of a setting at `time` (seconds from the clip's start; one within
-    // a hundredth of a second is replaced, keeping whether it is smooth).
+    // a hundredth of a second is replaced). Keys move in straight lines between them.
     void setClipKey(const juce::String& id, const juce::String& param, double time, float value);
     void removeClipKey(const juce::String& id, const juce::String& param, double time);
     // A setting no longer keyframed: it keeps `value` (its value at the playhead).
     void stopKeying(const juce::String& id, const juce::String& param, float value);
-    // The keys of every setting at a moment of the clip made smooth (eased) or linear.
-    void setKeysSmooth(const juce::String& id, double time, bool smooth);
+    // Every setting's key at a moment of the clip removed (a setting left
+    // with none keeps the value it had there).
+    void removeKeysAt(const juce::String& id, double time);
     // The clip's look at a moment of the timeline, its keyframed controls at their values then.
     LookParams keyedLook(const juce::ValueTree& clip, double timelineTime) const;
     // A placement setting's value at a moment of the timeline (keyed or not).

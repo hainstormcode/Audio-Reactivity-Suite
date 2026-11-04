@@ -140,14 +140,24 @@ private:
     static constexpr float maximumGain = 2.0f;
     const ClipView* volumeLineAt(juce::Point<int> point) const;
     // A clip's keyframes, as diamonds near its top (one for each moment
-    // keyed, of any setting): purple linear, yellow smooth. The one under a
-    // point: its clip and moment (seconds from the clip's start).
-    struct KeyMark { juce::String clipId; double time = 0.0; bool smooth = false; juce::Point<float> at; };
+    // keyed, of any setting): purple, yellow while selected (a click selects
+    // one; Backspace or Delete removes it). The one under a point: its clip
+    // and moment (seconds from the clip's start).
+    struct KeyMark { juce::String clipId; double time = 0.0; juce::Point<float> at; };
+    KeyMark selectedKey; // (No clip: none.)
+    bool isSelectedKey(const KeyMark& mark) const
+    {
+        return mark.clipId == selectedKey.clipId && std::abs(mark.time - selectedKey.time) < 0.01;
+    }
+    void removeSelectedKey();
     std::vector<KeyMark> keyMarks(const Lane& lane, const ClipView& clip) const;
     bool keyMarkAt(juce::Point<int> point, KeyMark& found) const;
 public:
     // Where a clip's keyframe is drawn (the checks click it).
     juce::Point<int> keyMarkPoint(const juce::String& clipId, double time) const;
+    // The keyframe selected (its clip, or empty; and its moment from the clip's start).
+    juce::String getSelectedKeyClip() const { return selectedKey.clipId; }
+    double getSelectedKeyTime() const { return selectedKey.time; }
 private:
     int hoverEdge = 0; // -1 the clip's start, 1 its end.
     int hoverTransitionEdge = 0; // -1 a transition's beginning, 1 its end.

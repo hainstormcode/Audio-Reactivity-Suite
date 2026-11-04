@@ -40,7 +40,7 @@ public:
     bool isProjectFile(const juce::String& path) const override;
     void openProject(const juce::File& file) override { if (onOpenProject) onOpenProject(file); }
     juce::Array<juce::File> getRecentProjects() const override { return recentProjects ? recentProjects() : juce::Array<juce::File> {}; }
-    double getTimelineLength() const override { return juce::jmax(audioLength.load(), timelineLength.load()); }
+    double getTimelineLength() const override { return juce::jmax(songLength(), timelineLength.load()); }
     void setTimelineLength(double seconds) override;
     bool isPlaying() const override;
     void setPlaying(bool playing) override;
@@ -202,9 +202,15 @@ private:
     // stay quiet.
     class HeldSound;
     std::unique_ptr<HeldSound> held;
+    // The window is heard once, in order, ending at the playhead; then
+    // nothing more is fed, so the analysis holds still on that moment (a
+    // window heard over and over made it flicker).
     std::shared_ptr<const juce::AudioBuffer<float>> heldWindow; // At the device's rate.
+    double heldAt = -1.0;                                       // The playhead it ends at.
+    int heldSerial = 0;                                         // Counts the windows.
     juce::SpinLock heldLock;
     juce::AudioBuffer<float> heldBlock; // Audio thread.
+    int heldFed = -1; // The window being (or last) heard (audio thread).
     int heldPosition = 0;
     std::atomic<int> soundVersion { 0 };
     juce::CriticalSection songFileLock;

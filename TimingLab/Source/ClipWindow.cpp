@@ -226,6 +226,7 @@ public:
             { "Position X", "Moves the picture across the frame (a share of the frame's width)" },
             { "Position Y", "Moves the picture up or down the frame (a share of the frame's height)" },
             { "Rotation", "Turns the picture" },
+            { "Opacity", "How see-through the picture is (100%: solid)" },
             { "Speed", "How fast the clip plays (its length follows)" },
             { "In point", "Where in its file the clip starts" },
             { "Out point", "Where in its file the clip ends (all the way: the file's end)" } };
@@ -267,8 +268,14 @@ public:
         angle.textFromValueFunction = [](double value) { return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + juce::String::fromUTF8("\xc2\xb0"); };
         angle.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
         angle.onValueChange = [this] { applyPlacement("angle", (float)rows[angleRow].slider->getValue(), "Clip rotation"); };
+        auto& alpha = *rows[alphaRow].slider;
+        alpha.setRange(0.0, 1.0, 0.001);
+        alpha.setDoubleClickReturnValue(true, 1.0);
+        alpha.textFromValueFunction = [](double value) { return percent(value); };
+        alpha.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
+        alpha.onValueChange = [this] { applyPlacement("alpha", (float)rows[alphaRow].slider->getValue(), "Clip opacity"); };
         // Keyframes on the placement.
-        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow })
+        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow, (int)alphaRow })
         {
             auto& row = rows[(size_t)index];
             row.key = std::make_unique<KeyDiamond>();
@@ -318,7 +325,7 @@ public:
         holdButton.onClick = [this] { apply(TimingIds::loop, false, "Hold the last frame"); };
         loopButton.onClick = [this] { apply(TimingIds::loop, true, "Loop the clip"); };
         LyricTheme::setStyle(resetButton, LyricTheme::ButtonStyle::quiet);
-        resetButton.setTooltip("Fill the frame, at full size, centred, upright, at normal speed");
+        resetButton.setTooltip("Fill the frame, at full size, centred, upright, solid, at normal speed");
         resetButton.onClick = [this]
         {
             context.project.beginTransaction("Reset placement and playback");
@@ -329,6 +336,7 @@ public:
                 context.project.setClipProperty(clipId, TimingIds::x, 0.0f);
                 context.project.setClipProperty(clipId, TimingIds::y, 0.0f);
                 context.project.setClipProperty(clipId, TimingIds::angle, 0.0f);
+                context.project.setClipProperty(clipId, TimingIds::alpha, 1.0f);
                 context.project.setClipProperty(clipId, TimingIds::speed, 1.0);
             }
         };
@@ -366,7 +374,7 @@ public:
                                               || (i == 2 && fitName == "stretch"), juce::dontSendNotification);
         // (Keyframed: their values at the playhead.)
         const double at = context.processor.getEditPlayhead();
-        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow })
+        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow, (int)alphaRow })
         {
             const auto param = placementParam(index);
             rows[(size_t)index].slider->setValue(context.project.keyedPlacement(clip, param, at), juce::dontSendNotification);
@@ -389,7 +397,7 @@ public:
         repaint();
     }
 
-    int getIdealHeight() const { return sectionHeight * 2 + rowHeight * 10 + (showsSubject() ? 22 : 0) + 6; }
+    int getIdealHeight() const { return sectionHeight * 2 + rowHeight * 11 + (showsSubject() ? 22 : 0) + 6; }
 
     void paint(juce::Graphics& g) override
     {
@@ -397,7 +405,7 @@ public:
         const int width = getWidth() - pad * 2;
         drawSection(g, { pad, y, width, sectionHeight }, "PLACEMENT");
         y += sectionHeight;
-        for (const auto* title : { "Fit", "Scale", "Position X", "Position Y", "Rotation" })
+        for (const auto* title : { "Fit", "Scale", "Position X", "Position Y", "Rotation", "Opacity" })
         {
             drawRowLabel(g, { pad, y, width, rowHeight }, title);
             y += rowHeight;
@@ -426,7 +434,7 @@ public:
         const int fitWidth = fitRow.getWidth() / 3;
         for (auto& button : fitButtons) button->setBounds(fitRow.removeFromLeft(fitWidth).reduced(2, 0));
         y += rowHeight;
-        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow })
+        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow, (int)alphaRow })
         {
             rows[(size_t)index].key->setBounds(controlX - 4, y + 8, 18, 20);
             rows[(size_t)index].slider->setBounds(controlX + 16, y + 3, controlWidth - 16, rowHeight - 6);
@@ -449,7 +457,7 @@ public:
 
 private:
     enum class FitChoice { fill, fit, stretch };
-    enum RowIndex { scaleRow, xRow, yRow, angleRow, speedRow, inRow, outRow };
+    enum RowIndex { scaleRow, xRow, yRow, angleRow, alphaRow, speedRow, inRow, outRow };
     struct Row
     {
         juce::String title;
@@ -458,7 +466,7 @@ private:
     };
     static juce::String placementParam(int index)
     {
-        return index == scaleRow ? "scale" : index == xRow ? "x" : index == yRow ? "y" : "angle";
+        return index == scaleRow ? "scale" : index == xRow ? "x" : index == yRow ? "y" : index == angleRow ? "angle" : "alpha";
     }
     TimingContext& context;
     std::vector<std::unique_ptr<juce::TextButton>> fitButtons;
@@ -471,7 +479,7 @@ private:
     {
         if (!dragging) context.project.beginTransaction(step);
         for (const auto& clipId : targets()) context.processor.setPlacement(clipId, param, value);
-        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow })
+        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow, (int)alphaRow })
             rows[(size_t)index].key->setState(context.processor.keyframeState(placementParam(index)));
     }
 

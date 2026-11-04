@@ -105,8 +105,10 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   selection); a click on empty space selects nothing. Only the ruler at the
   top moves the playhead.
 - **Keys:** Space plays (with nothing to play, it asks for a song), Home
-  goes to the start, Left and Right step a frame (Shift: ten), Down Arrow
-  times while timing is armed, Delete removes the selected clips (while
+  goes to the start, Left and Right step a frame (Shift: ten; always,
+  unless a text field is being typed in: sliders and dropdowns never take
+  the arrow keys, and Up and Down do nothing else), Down Arrow
+  times while timing is armed, Delete removes the selected keyframe or clips (while
   timing: clears their timing), Command-F searches the effects, Command-I
   imports media, Command-X/C/V/D cut, copy, paste and duplicate clips,
   Command-U quantizes them to the beat, Escape leaves Focus. Clicked
@@ -151,21 +153,21 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   that belong to the whole video. Per clip: Quick, Words (lyric chunks),
   Colour (the lyric's colour, brightness, opacity, keep readable),
   Visualizers, Light and Lens, and for video clips their placement (fit,
-  scale, position, rotation), speed, in and out points and what happens at
+  scale, position, rotation, opacity), speed, in and out points and what happens at
   their end (hold the last frame, or loop). A video clip shows only the
   pages that do something to video. Lyric Video Maker's Medium stage
   (Watercolor, Cut-Paper Stage) is not there: those are transitions here.
 - **Keyframes:** every slider of Clip Effects, and the placement (scale,
-  position, rotation), has a diamond before it. Click it to keyframe the
+  position, rotation, opacity), has a diamond before it. Click it to keyframe the
   setting (a key at the playhead with its value now); then any change at
   another moment keys it there, and the controls show the keyed values as
   the playhead moves (a filled diamond: a key here; click it to remove it;
   the last one gone, the setting keeps its value). Keys are kept from the
   clip's start, so they move with it. Between keys values move in straight
-  lines; on the timeline a clip's keys show as diamonds near its top
-  (Masking's painted frames stay ticks at its bottom): click one to make it
-  smooth (yellow: eased into and out of, every setting keyed at that
-  moment), again for linear (purple).
+  lines; on the timeline a clip's keys show as purple diamonds near its top
+  (Masking's painted frames stay ticks at its bottom): click one to select
+  it (yellow while selected), and Backspace or Delete removes it (every
+  setting's key at that moment).
 - **Project Design:** Scene & frame (backdrop, camera, frame, grade),
   Movement (audio response, beat choreography, repetition) and the
   background colour (and transparency), once for the whole video.
@@ -270,8 +272,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   starts (and their ends, where set) move to the nearest beat; with nothing
   selected, every clip of the script on show (time the lyrics by tapping,
   then quantize them all). One Undo puts them back.
-- **Copy and paste** (Edit > Cut, Copy, Paste, Duplicate; Cmd-X, C, V, D;
-  also on a clip's right-click menu). A pasted clip is a new clip, as in
+- **Copy and paste** (Edit > Cut, Copy, Paste, Duplicate; Cmd-X, C, V, D). A pasted clip is a new clip, as in
   video editors: its own id and look, at the playhead, another reference to
   the same video file (a few numbers, never another copy of the media). No
   other clip's stored timing changes; a clip under a pasted one shows until
@@ -292,10 +293,13 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   drops nearby still take priority. Hold Alt (Option) to place one freely.
 - **The song's lane** has a volume line like an audio clip's (drag it;
   double-click: 100%) and its end can be dragged left to cut the song off
-  sooner (playback and the export stop it there).
+  sooner (playback and the export stop it there, and the video rendered
+  ends there too, unless clips run on past it).
 - **Stopped or scrubbing**, the audio response and the visualizers show
-  the sound at the playhead: the quarter second before it (the song and the
-  audio tracks) is what the analysis hears, while the speakers stay quiet.
+  the sound at the playhead: the half second before it (the song and the
+  audio tracks) is heard by the analysis once, in order, and then nothing
+  more, so the effects hold still on that moment (no flicker); the
+  speakers stay quiet.
 - **Audio tracks** (right-click the layers' names > Audio track, at the bottom by the song): the sound of
   video files, in their own orange (the song is blue). Right-click a video
   clip > **Use its audio**: its sound goes onto the first audio track (one

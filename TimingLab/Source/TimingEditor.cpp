@@ -188,7 +188,31 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
 
     // The transport.
     LyricTheme::setStyle(playButton, LyricTheme::ButtonStyle::secondary, "play");
+    playButton.getProperties().set("iconOnly", true);
+    playButton.getProperties().set("accentIcon", true);
+    playButton.setTitle("Play");
     playButton.setTooltip("Play or pause (Space)");
+    const struct { juce::TextButton* button; const char* icon; const char* title; const char* tip; } transport[] {
+        { &rewindButton, "rewind", "Rewind", "Rewind: a second back a click, on and on while held (Shift: to the start)" },
+        { &backButton, "stepBack", "Back one frame", "Back one frame (Left Arrow; Shift: ten)" },
+        { &forwardButton, "stepForward", "Forward one frame", "Forward one frame (Right Arrow; Shift: ten)" },
+        { &fastButton, "fastForward", "Fast forward", "Fast forward: a second on a click, on and on while held (Shift: to the end)" } };
+    for (const auto& item : transport)
+    {
+        LyricTheme::setStyle(*item.button, LyricTheme::ButtonStyle::secondary, item.icon);
+        item.button->getProperties().set("iconOnly", true);
+        item.button->setTitle(item.title);
+        item.button->setTooltip(item.tip);
+        item.button->setWantsKeyboardFocus(false);
+        addAndMakeVisible(*item.button);
+    }
+    rewindButton.setRepeatSpeed(350, 60);
+    fastButton.setRepeatSpeed(350, 60);
+    rewindButton.onClick = [this] { shuttle(-1, juce::ModifierKeys::currentModifiers.isShiftDown()); };
+    fastButton.onClick = [this] { shuttle(1, juce::ModifierKeys::currentModifiers.isShiftDown()); };
+    backButton.onClick = [this] { stepFrames(juce::ModifierKeys::currentModifiers.isShiftDown() ? -10 : -1); };
+    forwardButton.onClick = [this] { stepFrames(juce::ModifierKeys::currentModifiers.isShiftDown() ? 10 : 1); };
+    playButton.setWantsKeyboardFocus(false);
     playButton.onClick = [this]
     {
         auto* app = processor.getAppHost();
@@ -465,7 +489,8 @@ void TimingEditor::resized()
         component->setVisible(main && !focusMode);
     clipWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() < 2);
     projectWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() >= 2);
-    for (auto* component : std::initializer_list<juce::Component*> { &preview, &playButton, &timeLabel, &tempoLabel, &tempoEditor, &focusButton,
+    for (auto* component : std::initializer_list<juce::Component*> { &preview, &rewindButton, &backButton, &playButton, &forwardButton,
+                                                                       &fastButton, &timeLabel, &tempoLabel, &tempoEditor, &focusButton,
                                                                        &hoverHelp, &meters, &loadLabel, &aboutButton })
         component->setVisible(main);
     if (monitorVolume != nullptr) monitorVolume->setVisible(main);
@@ -524,8 +549,11 @@ void TimingEditor::layOutAppBar(juce::Rectangle<int> bar)
 void TimingEditor::layOutStageBar(juce::Rectangle<int> bar)
 {
     auto area = bar.reduced(12, 7);
-    const bool wide = playButton.getButtonText().length() > 5;
-    playButton.setBounds(area.removeFromLeft(wide ? 108 : 86));
+    for (auto* button : { &rewindButton, &backButton, &playButton, &forwardButton, &fastButton })
+    {
+        button->setBounds(area.removeFromLeft(button == &playButton ? 40 : 32));
+        area.removeFromLeft(2);
+    }
     area.removeFromLeft(10);
     timeLabel.setBounds(area.removeFromLeft(150));
     focusButton.setBounds(area.removeFromRight(86));
@@ -795,7 +823,15 @@ void TimingEditor::feedPreview()
     bool visuals = AudioVisual::active(inputs.snapshot->design.effects);
     for (const auto& layer : inputs.snapshot->layers)
         for (const auto& clip : layer.clips) visuals = visuals || AudioVisual::active(clip.look.effects);
-    if (visuals) inputs.audio = processor.getAudioVisualFrame();
+    if (visuals)
+    {
+        // The visualizers show the frame they are on (as the export does):
+        // the timeline's sound up to the playhead, not what was last heard.
+        auto* app = processor.getAppHost();
+        if (app != nullptr) inputs.audio = app->visualFrameAt(playhead);
+        if (app != nullptr) inputs.visualsVersion = app->getVisualsVersion();
+        if (inputs.audio == nullptr) inputs.audio = processor.getAudioVisualFrame(); // (While it is first worked out.)
+    }
     if (auto* app = processor.getAppHost(); app != nullptr && app->getTempo() > 0.0)
     {
         inputs.beat = (playhead - app->getBeatOffset()) * app->getTempo() / 60.0;
@@ -826,15 +862,16 @@ void TimingEditor::updateTransport()
     auto* app = processor.getAppHost();
     if (app == nullptr) return;
     const bool canPlay = app->canPlay();
-    const juce::String label = !canPlay ? "Add song" : playing ? "Pause" : "Play";
-    if (playButton.getButtonText() != label)
+    const juce::String icon = !canPlay ? "music" : playing ? "pause" : "play";
+    if (playButton.getProperties()["icon"].toString() != icon)
     {
-        playButton.setButtonText(label);
-        playButton.getProperties().set("icon", !canPlay ? "music" : playing ? "pause" : "play");
+        playButton.getProperties().set("icon", icon);
+        playButton.setTitle(!canPlay ? "Add a song" : playing ? "Pause" : "Play");
+        playButton.setTooltip(!canPlay ? "Add a song" : "Play or pause (Space)");
         playButton.repaint();
-        resized();
     }
     playButton.setEnabled(!app->isRenderingExport());
+    for (auto* button : { &rewindButton, &backButton, &forwardButton, &fastButton }) button->setEnabled(canPlay && !app->isRenderingExport());
     const auto text = canPlay ? TimingUI::clock(playhead) + "  /  " + TimingUI::clock(app->getTimelineLength(), false)
                               : juce::String("Nothing to play yet");
     if (timeLabel.getText() != text) timeLabel.setText(text, juce::dontSendNotification);
@@ -1206,6 +1243,15 @@ void TimingEditor::applyTempo()
     const double applied = app->getTempo();
     shownTempo = applied;
     tempoEditor.setText(applied > 0.0 ? juce::String(applied, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
+}
+
+void TimingEditor::shuttle(int direction, bool toEnd)
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr || !app->canPlay() || app->isRenderingExport()) return;
+    const double length = app->getTimelineLength();
+    const double to = toEnd ? (direction < 0 ? 0.0 : length) : app->getPlayPosition() + (double)direction;
+    app->setPlayPosition(juce::jlimit(0.0, length, to)); // (Playing, it plays on from there.)
 }
 
 bool TimingEditor::stepFrames(int frames)

@@ -13,6 +13,7 @@
 #include "../Source/TimingRender.h"
 #include "../Source/TimingTransitions.h"
 #include "../Source/SubjectStages.h"
+#include "../Source/SubjectEntrances.h"
 #include "../Source/TempoDetection.h"
 #include "../Source/ClipAudio.h"
 #include "../Source/SongDecoder.h"
@@ -1821,6 +1822,39 @@ void checkAudioTracks()
         }
         require(processor->getAnalyzer().getBassLevel() == held, "stopped, the audio response holds still");
     }
+    // The visualizers show the frame they are on: the timeline's sound up to
+    // there, however the playhead got there (not what was heard last).
+    {
+        engine.visualFrameAt(0.0);
+        engine.getTimelineVisuals()->waitUntilDone();
+        const auto at = [&](double seconds) { return engine.visualFrameAt(seconds); };
+        const auto first = at(2.0);
+        require(first != nullptr && first->historyEnd == 20, "the visualizers' view at 2 s: 20 loudness blocks heard ("
+                    + juce::String(first != nullptr ? first->historyEnd : -1) + ")");
+        at(2.9);
+        at(0.4);
+        const auto again = at(2.0);
+        require(again->historyEnd == first->historyEnd && again->momentary == first->momentary && again->columns.size() == first->columns.size()
+                    && again->left == first->left,
+                "back at the same moment (after going on and back), the same view");
+        require(at(1.0)->historyEnd == 10 && at(1.0)->historyEnd < first->historyEnd, "an earlier moment: fewer blocks (the skyline goes back too)");
+        // As the feed would hold it, had the song played from its start to there.
+        {
+            auto reader = std::unique_ptr<juce::AudioFormatReader>(engine.getFormats().createReaderFor(engine.getAudioFile()));
+            AudioVisualFeed feed;
+            feed.prepare(reader->sampleRate);
+            const int count = (int)std::llround(2.0 * reader->sampleRate);
+            juce::AudioBuffer<float> sound(2, count);
+            reader->read(&sound, 0, count, 0, true, true);
+            sound.applyGain((float)project.getSetting("songGain", 1.0f));
+            feed.process(sound.getReadPointer(0), sound.getReadPointer(1), count);
+            const auto heard = feed.snapshot();
+            require(heard->historyEnd == first->historyEnd && std::abs(heard->momentary - first->momentary) < 0.05f
+                        && std::abs(heard->integrated - first->integrated) < 0.05f,
+                    "the view is the feed's, had the song played from its start (" + juce::String(heard->momentary, 2) + " / "
+                        + juce::String(first->momentary, 2) + " LUFS)");
+        }
+    }
 
     std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
     owner->setSize(1440, 900);
@@ -2028,10 +2062,15 @@ void checkAudioTracks()
         require((bool)project.findLayer(trackId)[TimingIds::solo] && processor->getSnapshot()->layers[0].solo, "a track's S solos it");
         drag(at, at);
         require(!(bool)project.findLayer(trackId)[TimingIds::solo], "clicked again, not");
-        // Its height: dragged by its name's bottom edge.
+        // Its height: dragged by its name's top edge (up: taller); not by its bottom edge.
+        const auto top = timeline.laneTopPoint(trackId);
+        drag(top, top.translated(0, -30));
+        require((int)project.findLayer(trackId)[TimingIds::trackHeight] > 60, "a track's name's top edge dragged up makes it taller");
+        project.setLayerHeight(trackId, 0);
+        dispatch();
         const auto bottom = timeline.laneBottomPoint(trackId);
         drag(bottom, bottom.translated(0, 30));
-        require((int)project.findLayer(trackId)[TimingIds::trackHeight] > 60, "a track's name's edge dragged makes it taller");
+        require((int)project.findLayer(trackId).getProperty(TimingIds::trackHeight, 0) == 0, "its bottom edge does not resize it");
         project.setLayerHeight(trackId, 0);
         dispatch();
     }
@@ -2519,6 +2558,45 @@ void checkEditor(const juce::File& video)
             if (lyrics.getEvents()[(size_t)i].text.startsWith("Untimed")) lyrics.removeEvent(i);
         dispatch(100);
     }
+    // The transport: rewind, a frame back, play / pause, a frame on, fast forward, as icons.
+    {
+        std::map<juce::String, juce::Button*> buttons;
+        std::function<void(juce::Component&)> find = [&](juce::Component& c)
+        {
+            if (auto* button = dynamic_cast<juce::Button*>(&c)) buttons[button->getTitle()] = button;
+            for (auto* child : c.getChildren()) find(*child);
+        };
+        find(*editor);
+        for (const auto* title : { "Rewind", "Back one frame", "Forward one frame", "Fast forward" })
+            require(buttons.count(title) == 1 && buttons[title]->getButtonText().isEmpty() && buttons[title]->isVisible(),
+                    juce::String("the transport has ") + title + ", an icon");
+        require(buttons.count("Play") == 1 || buttons.count("Pause") == 1 || buttons.count("Add a song") == 1, "and play / pause");
+        const auto click = [&](const char* title)
+        {
+            auto* button = buttons[title];
+            const juce::Point<float> middle = button->getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent press { juce::Desktop::getInstance().getMainMouseSource(), middle, juce::ModifierKeys::leftButtonModifier,
+                                           1.0f, 0.0f, 0.0f, 0.0f, 0.0f, button, button, now, middle, now, 1, false };
+            button->setTriggeredOnMouseDown(true);
+            static_cast<juce::Component*>(button)->mouseDown(press);
+            static_cast<juce::Component*>(button)->mouseUp(press);
+            button->setTriggeredOnMouseDown(false);
+            dispatch();
+        };
+        engine.setPlayPosition(2.0);
+        const double fps = 30.0;
+        click("Forward one frame");
+        const double stepped = engine.getPlayPosition();
+        require(stepped > 2.0 && stepped < 2.0 + 2.0 / fps, "a frame on (" + juce::String(stepped, 4) + ")");
+        click("Back one frame");
+        require(near(engine.getPlayPosition(), 2.0, 1.0e-3), "a frame back");
+        click("Fast forward");
+        require(near(engine.getPlayPosition(), 3.0, 1.0e-3) || engine.getPlayPosition() >= engine.getTimelineLength() - 1.0e-3,
+                "fast forward: a second on (" + juce::String(engine.getPlayPosition(), 3) + ")");
+        click("Rewind");
+        require(engine.getPlayPosition() < 2.5, "rewind: back");
+    }
     // Typing lyrics: Enter makes the line, and typing carries on in the next box.
     {
         owner->addToDesktop(0);
@@ -2593,6 +2671,95 @@ void checkEditor(const juce::File& video)
     paintWindow(*editor, "the export page");
     std::cout << "Passed: the window (media script, timing taps, clip effects, transitions dropped on the timeline, masking, lyrics, export page)\n";
 }
+}
+
+// The ten transitions for subjects entering: nothing at their start, the
+// subject exactly at their end, something of it (and not just it) between.
+void checkSubjectEntrances()
+{
+    constexpr int width = 480, height = 270;
+    // A figure: a head and a body, coloured and textured (so edges and colours have something to work on).
+    juce::Image figure(juce::Image::ARGB, width, height, true);
+    {
+        juce::Graphics g(figure);
+        juce::ColourGradient body(juce::Colour(0xfff2c14e), 240.0f, 40.0f, juce::Colour(0xffe0457b), 240.0f, 270.0f, false);
+        body.addColour(0.5, juce::Colour(0xff3fb8c9));
+        g.setGradientFill(body);
+        g.fillEllipse(205.0f, 30.0f, 70.0f, 70.0f);
+        juce::Path torso;
+        torso.addRoundedRectangle(170.0f, 105.0f, 140.0f, 200.0f, 40.0f);
+        g.fillPath(torso);
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        for (int i = 0; i < 6; ++i) g.fillRect(180.0f + (float)i * 22.0f, 150.0f, 8.0f, 90.0f);
+    }
+    const auto alphaSum = [](const juce::Image& image)
+    {
+        double sum = 0.0;
+        for (int y = 0; y < image.getHeight(); y += 3)
+            for (int x = 0; x < image.getWidth(); x += 3) sum += image.getPixelAt(x, y).getAlpha();
+        return sum;
+    };
+    const auto differs = [](const juce::Image& a, const juce::Image& b)
+    {
+        int count = 0;
+        for (int y = 0; y < a.getHeight(); y += 3)
+            for (int x = 0; x < a.getWidth(); x += 3)
+            {
+                const auto p = a.getPixelAt(x, y), q = b.getPixelAt(x, y);
+                if (std::abs(p.getRed() - q.getRed()) + std::abs(p.getGreen() - q.getGreen()) + std::abs(p.getBlue() - q.getBlue())
+                    + std::abs(p.getAlpha() - q.getAlpha()) > 30) ++count;
+            }
+        return count;
+    };
+    const double full = alphaSum(figure);
+    const float moments[] { 0.15f, 0.3f, 0.45f, 0.6f, 0.75f, 0.9f };
+    juce::Image sheet(juce::Image::ARGB, width * 6, height * 10, true);
+    juce::Graphics sheetGraphics(sheet);
+    int row = 0;
+    for (const auto kind : TimingNames::allTransitions)
+    {
+        if (!TimingNames::isEntrance(kind)) continue;
+        require(SubjectEntrances::handles(kind) && TimingNames::transitionKind(TimingNames::transitionKind(kind)) == kind,
+                TimingNames::transitionTitle(kind) + ": a transition of its own, saved by name");
+        const auto title = TimingNames::transitionTitle(kind);
+        require(alphaSum(SubjectEntrances::render(kind, figure, 0.0f, 1.0f, 0.0f, 0.0, 2)) == 0.0, title + ": nothing at its start");
+        const auto end = SubjectEntrances::render(kind, figure, 1.0f, 1.0f, 0.0f, 1.0, 2);
+        require(differs(end, figure) == 0 && end.getPixelAt(240, 200) == figure.getPixelAt(240, 200), title + ": exactly the subject at its end");
+        const auto half = SubjectEntrances::render(kind, figure, 0.5f, 1.0f, 0.0f, 0.5, 2);
+        const auto again = SubjectEntrances::render(kind, figure, 0.5f, 1.0f, 0.0f, 0.5, 2);
+        require(alphaSum(half) > full * 0.05 && differs(half, figure) > 40, title + ": halfway, something of it, and not yet it ("
+                    + juce::String(alphaSum(half) / full, 2) + " of its coverage)");
+        require(differs(half, again) == 0, title + ": the same picture for the same moment");
+        // Leaving to nothing: the same, backwards.
+        TimingTransitions::Inputs in;
+        in.first = figure;
+        in.toNothing = true;
+        in.progress = 0.25f;
+        const auto leaving = TimingTransitions::combine(kind, in);
+        require(alphaSum(leaving) > full * 0.05, title + ": leaving, it goes the same way backwards");
+        for (int i = 0; i < 6; ++i)
+        {
+            sheetGraphics.setColour(juce::Colour(0xff26203a));
+            sheetGraphics.fillRect(i * width, row * height, width, height);
+            sheetGraphics.drawImageAt(SubjectEntrances::render(kind, figure, moments[i], 1.0f, 0.0f, moments[i] * 2.0, 2), i * width, row * height);
+        }
+        ++row;
+    }
+    require(row == 10, "ten transitions for subjects entering");
+    // How long each takes at 1080p (for the record).
+    {
+        const auto big = figure.rescaled(1920, 1080);
+        for (const auto kind : TimingNames::allTransitions)
+        {
+            if (!TimingNames::isEntrance(kind)) continue;
+            const double started = juce::Time::getMillisecondCounterHiRes();
+            SubjectEntrances::render(kind, big, 0.5f, 1.0f, 0.0f, 0.5, 0);
+            std::cout << "  " << TimingNames::transitionTitle(kind) << " at 1080p: "
+                      << juce::roundToInt(juce::Time::getMillisecondCounterHiRes() - started) << " ms\n";
+        }
+    }
+    review(sheet, "subject-entrances");
+    std::cout << "Passed: the ten transitions for subjects entering (from nothing to exactly the subject)\n";
 }
 
 // Watercolor on a lyric chunk: Lyric Video Maker's own Watercolor stage.
@@ -2671,6 +2838,7 @@ int main()
         checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
         checkSubjectStages();
         checkTextWatercolor();
+        checkSubjectEntrances();
         checkTempo();
         checkAudioTracks();
         std::cout << "Timing Lab checks passed\n";

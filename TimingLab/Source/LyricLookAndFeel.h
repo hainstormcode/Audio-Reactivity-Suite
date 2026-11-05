@@ -153,6 +153,31 @@ inline void draw(juce::Graphics& g, const juce::String& name, juce::Rectangle<fl
         p.addTriangle(at(5.0f, 3.5f), at(5.0f, 12.5f), at(12.5f, 8.0f));
         g.fillPath(p);
     }
+    else if (name == "stepBack" || name == "stepForward")
+    {
+        // A frame back or on: a bar and a triangle.
+        const bool on = name == "stepForward";
+        const float bar = on ? 11.5f : 3.0f;
+        g.fillRoundedRectangle(juce::Rectangle<float>(at(bar, 4.0f), at(bar + 1.6f, 12.0f)), 0.6f * u);
+        if (on) p.addTriangle(at(4.0f, 4.0f), at(4.0f, 12.0f), at(10.5f, 8.0f));
+        else p.addTriangle(at(12.0f, 4.0f), at(12.0f, 12.0f), at(5.5f, 8.0f));
+        g.fillPath(p);
+    }
+    else if (name == "rewind" || name == "fastForward")
+    {
+        // Two triangles, pointing back or on.
+        if (name == "fastForward")
+        {
+            p.addTriangle(at(2.5f, 4.0f), at(2.5f, 12.0f), at(8.0f, 8.0f));
+            p.addTriangle(at(8.0f, 4.0f), at(8.0f, 12.0f), at(13.5f, 8.0f));
+        }
+        else
+        {
+            p.addTriangle(at(13.5f, 4.0f), at(13.5f, 12.0f), at(8.0f, 8.0f));
+            p.addTriangle(at(8.0f, 4.0f), at(8.0f, 12.0f), at(2.5f, 8.0f));
+        }
+        g.fillPath(p);
+    }
     else if (name == "pause")
     {
         g.fillRoundedRectangle(juce::Rectangle<float>(at(4.5f, 3.5f), at(7.0f, 12.5f)), 1.0f * u);

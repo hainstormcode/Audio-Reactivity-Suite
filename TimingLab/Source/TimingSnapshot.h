@@ -20,7 +20,9 @@
 // audio: a track of sound from video files (a clip's "Use its audio"), mixed with the song.
 // (subject: only in projects from before cut-outs, made video tracks when they load.)
 enum class LayerKind { video, text, subject, audio };
-enum class TransitionKind { dissolve, swipe, channel, tear, watercolor, paper };
+enum class TransitionKind { dissolve, swipe, channel, tear, watercolor, paper,
+                            // For subjects entering (SubjectEntrances.h).
+                            chalk, thermal, silkscreen, rotoscope, shards, smoke, pixelSort, neon, stainedGlass, chrono };
 enum class ClipFit { fill, fit, stretch };
 
 namespace TimingNames
@@ -34,7 +36,14 @@ inline LayerKind layerKind(const juce::String& name)
     return name == "text" ? LayerKind::text : name == "subject" ? LayerKind::subject : name == "audio" ? LayerKind::audio : LayerKind::video;
 }
 inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::swipe, TransitionKind::channel,
-                                                   TransitionKind::tear, TransitionKind::watercolor, TransitionKind::paper };
+                                                   TransitionKind::tear, TransitionKind::watercolor, TransitionKind::paper,
+                                                   TransitionKind::chalk, TransitionKind::thermal, TransitionKind::silkscreen,
+                                                   TransitionKind::rotoscope, TransitionKind::shards, TransitionKind::smoke,
+                                                   TransitionKind::pixelSort, TransitionKind::neon, TransitionKind::stainedGlass,
+                                                   TransitionKind::chrono };
+inline constexpr int transitionCount = (int)(sizeof(allTransitions) / sizeof(allTransitions[0]));
+// The first of those made for subjects entering.
+inline bool isEntrance(TransitionKind kind) { return (int)kind >= (int)TransitionKind::chalk; }
 inline juce::String transitionKind(TransitionKind kind)
 {
     switch (kind)
@@ -44,6 +53,16 @@ inline juce::String transitionKind(TransitionKind kind)
         case TransitionKind::tear: return "tear";
         case TransitionKind::watercolor: return "watercolor";
         case TransitionKind::paper: return "paper";
+        case TransitionKind::chalk: return "chalk";
+        case TransitionKind::thermal: return "thermal";
+        case TransitionKind::silkscreen: return "silkscreen";
+        case TransitionKind::rotoscope: return "rotoscope";
+        case TransitionKind::shards: return "shards";
+        case TransitionKind::smoke: return "smoke";
+        case TransitionKind::pixelSort: return "pixelsort";
+        case TransitionKind::neon: return "neon";
+        case TransitionKind::stainedGlass: return "stainedglass";
+        case TransitionKind::chrono: return "chrono";
         default: return "dissolve";
     }
 }
@@ -63,6 +82,16 @@ inline juce::String transitionTitle(TransitionKind kind)
         case TransitionKind::tear: return "Tape tear";
         case TransitionKind::watercolor: return "Watercolor";
         case TransitionKind::paper: return "Cut paper";
+        case TransitionKind::chalk: return "Chalk outline";
+        case TransitionKind::thermal: return "Thermal cool-down";
+        case TransitionKind::silkscreen: return "Silkscreen pull";
+        case TransitionKind::rotoscope: return "Rotoscope sketch";
+        case TransitionKind::shards: return "Shard reassembly";
+        case TransitionKind::smoke: return "Smoke conjuring";
+        case TransitionKind::pixelSort: return "Pixel-sort drip";
+        case TransitionKind::neon: return "Neon ignition";
+        case TransitionKind::stainedGlass: return "Stained glass dawn";
+        case TransitionKind::chrono: return "Chronophotograph";
         default: return "Dissolve";
     }
 }

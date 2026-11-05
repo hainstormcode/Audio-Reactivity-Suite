@@ -189,7 +189,7 @@ private:
     bool transitionAtCut = false;
     // A track's height being dragged (its name's top or bottom edge).
     juce::String resizeLayer;
-    int resizeFrom = 0, resizeSign = 1;
+    int resizeFrom = 0, resizeSign = 1, resizeScrollFrom = 0;
     // The lane whose edge (in the names) is near a height: its index, and
     // the sign a drag down moves its height by (bottom edge +1, top -1).
     int laneEdgeAt(int y, int& sign) const;
@@ -212,6 +212,7 @@ public:
     juce::Point<int> songNamePoint() const { return songNameArea().getCentre().withX(40); }
     // A track's name's bottom edge (the checks drag it) and its solo button.
     juce::Point<int> laneBottomPoint(const juce::String& layerId) const;
+    juce::Point<int> laneTopPoint(const juce::String& layerId) const;
     juce::Point<int> soloPoint(const juce::String& layerId) const;
 private:
     // A selection rectangle being dragged over the lanes: its corners, as

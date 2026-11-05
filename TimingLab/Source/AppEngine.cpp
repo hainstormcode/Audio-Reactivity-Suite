@@ -92,6 +92,120 @@ private:
     int lastVersion = -1, lastSound = -1;
 };
 
+// --- The timeline's sound, for the visualizers ------------------------------------
+
+class AppEngine::TimelineSound final : public TimelineVisuals::Sound
+{
+public:
+    explicit TimelineSound(AppEngine& e) : engine(e)
+    {
+        ClipAudio::Mixer::prepareScratch(scratch);
+        juce::File file;
+        {
+            const juce::ScopedLock lock(engine.songFileLock);
+            file = engine.songForReading;
+        }
+        if (engine.hasAudio() && file.existsAsFile()) song.reset(engine.formats.createReaderFor(file));
+    }
+
+    // The song (its volume, cut off where it is), then the audio tracks, as the export mixes them.
+    void read(juce::AudioBuffer<float>& block, int numSamples, double from, double rate) override
+    {
+        block.setSize(2, numSamples, false, false, true);
+        block.clear();
+        if (song != nullptr && song->sampleRate > 0.0)
+        {
+            const double end = engine.songLength();
+            const float gain = engine.songGain.load();
+            const double sourceRate = song->sampleRate;
+            if (std::abs(sourceRate - rate) < 1.0e-6)
+            {
+                const auto first = (juce::int64)std::llround(from * rate);
+                const auto cut = (juce::int64)std::floor(end * rate);
+                const int count = (int)juce::jlimit((juce::int64)0, (juce::int64)numSamples, cut - first);
+                if (count > 0 && first >= 0) song->read(&block, 0, count, first, true, true);
+            }
+            else
+            {
+                const auto first = (juce::int64)std::floor(from * sourceRate);
+                const int needed = (int)std::ceil((double)numSamples * sourceRate / rate) + 2;
+                source.setSize(2, needed, false, false, true);
+                source.clear();
+                if (first < song->lengthInSamples) song->read(&source, 0, needed, juce::jmax((juce::int64)0, first), true, true);
+                for (int channel = 0; channel < 2; ++channel)
+                {
+                    const float* in = source.getReadPointer(channel);
+                    float* out = block.getWritePointer(channel);
+                    for (int i = 0; i < numSamples; ++i)
+                    {
+                        const double t = from + (double)i / rate;
+                        if (t >= end) break;
+                        const double position = t * sourceRate - (double)first;
+                        const int j = juce::jlimit(0, needed - 2, (int)position);
+                        const float f = (float)(position - j);
+                        out[i] = in[j] * (1.0f - f) + in[j + 1] * f;
+                    }
+                }
+            }
+            block.applyGain(gain);
+        }
+        // (In blocks the mixer's scratch holds.)
+        for (int done = 0; done < numSamples;)
+        {
+            const int count = juce::jmin(numSamples - done, 4096);
+            juce::AudioBuffer<float> part(block.getArrayOfWritePointers(), 2, done, count);
+            engine.clipSound.mix(part, count, from + (double)done / rate, rate, scratch);
+            done += count;
+        }
+    }
+
+private:
+    AppEngine& engine;
+    std::unique_ptr<juce::AudioFormatReader> song;
+    juce::AudioBuffer<float> scratch, source;
+};
+
+juce::String AppEngine::visualsKey() const
+{
+    // What the timeline's sound depends on: the song (its file, volume and
+    // end), the audio tracks' clips, and whether their sound is ready yet.
+    juce::String key;
+    {
+        const juce::ScopedLock lock(songFileLock);
+        key << songForReading.getFullPathName();
+    }
+    key << "|" << audioLength.load() << "|" << songGain.load() << "|" << songEnd.load() << "|" << getTimelineLength();
+    for (const auto& clip : soundedClips)
+        key << "|" << clip.media.getFullPathName() << ":" << clip.start << ":" << clip.end << ":" << clip.in << ":" << clip.out << ":"
+            << clip.speed << ":" << clip.gain << ":" << (int)clip.loop << ":" << clip.fadeIn << ":" << clip.fadeOut << ":"
+            << clipSound.problemFor(clip.media);
+    key << "|" << (int)clipSound.isStretching();
+    return key;
+}
+
+std::shared_ptr<const AudioVisualFrame> AppEngine::visualFrameAt(double seconds)
+{
+    if (visuals == nullptr) return nullptr;
+    // (The song's own rate, as the export runs at it; else the silent export's.)
+    double rate = silentExportRate;
+    {
+        juce::File file;
+        {
+            const juce::ScopedLock lock(songFileLock);
+            file = songForReading;
+        }
+        if (hasAudio() && file != visualsSongFile)
+        {
+            visualsSongFile = file;
+            std::unique_ptr<juce::AudioFormatReader> reader(file.existsAsFile() ? formats.createReaderFor(file) : nullptr);
+            visualsSongRate = reader != nullptr ? reader->sampleRate : silentExportRate;
+        }
+        if (hasAudio() && visualsSongRate > 0.0) rate = visualsSongRate;
+    }
+    visuals->analyse(visualsKey() + "|" + juce::String(rate), getTimelineLength(), rate);
+    return visuals->frameAt(seconds);
+}
+
 AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     : processor(p), thumbnail(512, formats, thumbnailCache)
 {
@@ -105,10 +219,12 @@ AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     processor.setPlayHead(&playHead);
     processor.setAppHost(this);
     held = std::make_unique<HeldSound>(*this);
+    visuals = std::make_unique<TimelineVisuals>([this] { return std::make_unique<TimelineSound>(*this); });
 }
 
 AppEngine::~AppEngine()
 {
+    visuals.reset();
     held.reset();
     cancelExport();
     stopTempoDetection();
@@ -372,6 +488,7 @@ void AppEngine::setTimelineSound(const TimingSnapshot& snapshot)
             clips.push_back(clip);
         }
     }
+    soundedClips = clips;
     clipSound.setClips(std::move(clips));
 }
 

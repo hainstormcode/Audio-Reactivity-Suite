@@ -147,7 +147,10 @@ private:
     ProjectWindow projectWindow;
 
     // Under the preview: the transport.
-    juce::TextButton playButton { "Play" }, focusButton { "Focus" };
+    // The transport: rewind, a frame back, play / pause, a frame on, fast forward (icons).
+    juce::TextButton rewindButton, backButton, playButton, forwardButton, fastButton, focusButton { "Focus" };
+    // Rewind and fast forward: a second a click (held: on and on); Shift: to the start or end.
+    void shuttle(int direction, bool toEnd);
     juce::Label timeLabel, tempoLabel;
     LyricTextEditor tempoEditor;
     // The tempo as the field last showed it, and the tempo detections seen.

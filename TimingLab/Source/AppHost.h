@@ -4,6 +4,8 @@
 #include "VideoExporter.h"
 #include "AppMode.h"
 
+struct AudioVisualFrame;
+
 struct TimingSnapshot;
 
 // What the editor asks of the app: the audio track, the transport and the
@@ -71,6 +73,11 @@ public:
     virtual void setTimelineSound(const TimingSnapshot&) {}
     virtual juce::AudioThumbnail* getClipWaveform(const juce::File&) { return nullptr; }
     virtual juce::String getClipSoundProblem(const juce::File&) const { return {}; }
+    // The audio visualizers' view of the timeline at a moment (Timing Lab):
+    // as if its sound had played from the start to there (null while it is
+    // first worked out). The version changes when it is worked out again.
+    virtual std::shared_ptr<const AudioVisualFrame> visualFrameAt(double) { return nullptr; }
+    virtual int getVisualsVersion() const { return 0; }
 
     // Renders the whole timeline through the plug-in into a video.
     virtual bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) = 0;

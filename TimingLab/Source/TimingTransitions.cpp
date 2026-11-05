@@ -1,4 +1,5 @@
 #include "TimingTransitions.h"
+#include "SubjectEntrances.h"
 #include "SubjectStages.h"
 #include "RenderKit.h"
 #include "Transitions.h"
@@ -398,6 +399,27 @@ juce::Image combine(TransitionKind kind, const Inputs& in)
         if (!in.fromNothing)
             SubjectStages::cutPaperCard(g, filled.first, elapsed, in.toNothing ? in.length : in.length * 0.5, true, in.amount, in.direction);
         if (!in.toNothing) SubjectStages::cutPaperCard(g, filled.second, elapsed, in.length, false, in.amount, in.direction);
+        return result;
+    }
+    if (SubjectEntrances::handles(kind))
+    {
+        // A subject entering: the next picture arrives this way (the last
+        // one fades away under it, or, leaving to nothing, goes the same way
+        // backwards).
+        auto result = blank(width, height);
+        juce::Graphics g(result);
+        if (!in.fromNothing)
+        {
+            if (in.toNothing)
+                g.drawImageAt(SubjectEntrances::render(kind, filled.first, 1.0f - p, in.amount, in.direction + 180.0f, in.time, in.threads), 0, 0);
+            else
+            {
+                g.setOpacity(1.0f - smoothstep(0.0f, 0.45f, p));
+                g.drawImageAt(filled.first, 0, 0);
+                g.setOpacity(1.0f);
+            }
+        }
+        if (!in.toNothing) g.drawImageAt(SubjectEntrances::render(kind, filled.second, p, in.amount, in.direction, in.time, in.threads), 0, 0);
         return result;
     }
     switch (kind)

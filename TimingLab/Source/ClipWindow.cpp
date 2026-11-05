@@ -3,6 +3,7 @@
 #include "HoverHelp.h"
 #include "PluginProcessor.h"
 #include "TimingLooks.h"
+#include "SubjectEntrances.h"
 #include <cmath>
 #include <optional>
 
@@ -60,6 +61,16 @@ juce::String transitionBlurb(TransitionKind kind)
         case TransitionKind::tear: return "The picture tears like a worn tape, into the next";
         case TransitionKind::watercolor: return "Wet paint soaks the next clip in, with a ragged edge";
         case TransitionKind::paper: return "Paper cutouts land stop-motion as the next clip; lovely on subjects";
+        case TransitionKind::chalk: return "A crime-scene chalk line traces the subject, then it fills in from the line: noir and true-crime intros";
+        case TransitionKind::thermal: return "Seen first on a heat camera, then it cools from its edges into colour: a hunter's view";
+        case TransitionKind::silkscreen: return "Pulled as a pop-art screen print, ink by ink into register, then the photo";
+        case TransitionKind::rotoscope: return "A boiling pencil sketch, hatched with flat colour, then real: the 80s rotoscoped music video";
+        case TransitionKind::shards: return "Glass shards fly in and lock together, the seams flashing: a mirror, or a villain re-forming";
+        case TransitionKind::smoke: return "Curling smoke rises and condenses into the subject from its feet up: a genie, a demon";
+        case TransitionKind::pixelSort: return "Its columns drip down pixel-sorted and settle into the picture: glitch art";
+        case TransitionKind::neon: return "Its outline buzzes on as a neon tube, then lights it from within: night, synthwave";
+        case TransitionKind::stainedGlass: return "Leaded stained glass of it, lit pane by pane as dawn passes, then the photo: a sacred reveal";
+        case TransitionKind::chrono: return "It arrives in sepia stroboscopic exposures, Muybridge-style, that collapse into it: dancers, athletes";
         case TransitionKind::dissolve:
         default: return "The next clip fades in over the last";
     }
@@ -67,7 +78,9 @@ juce::String transitionBlurb(TransitionKind kind)
 
 bool usesDirection(TransitionKind kind)
 {
-    return kind == TransitionKind::swipe || kind == TransitionKind::watercolor || kind == TransitionKind::paper;
+    return kind == TransitionKind::swipe || kind == TransitionKind::watercolor || kind == TransitionKind::paper
+        || kind == TransitionKind::silkscreen || kind == TransitionKind::shards || kind == TransitionKind::stainedGlass
+        || kind == TransitionKind::chrono;
 }
 
 juce::String strengthName(TransitionKind kind)
@@ -78,6 +91,16 @@ juce::String strengthName(TransitionKind kind)
         case TransitionKind::tear: return "Tearing";
         case TransitionKind::watercolor: return "Bleed";
         case TransitionKind::paper: return "Scatter";
+        case TransitionKind::chalk: return "Chalk";
+        case TransitionKind::thermal: return "Shimmer";
+        case TransitionKind::silkscreen: return "Dot size";
+        case TransitionKind::rotoscope: return "Boil";
+        case TransitionKind::shards: return "Shards";
+        case TransitionKind::smoke: return "Spread";
+        case TransitionKind::pixelSort: return "Sorting";
+        case TransitionKind::neon: return "Tube";
+        case TransitionKind::stainedGlass: return "Panes";
+        case TransitionKind::chrono: return "Distance";
         default: return "Strength";
     }
 }
@@ -107,6 +130,27 @@ void paintIllustration(juce::Graphics& g, TransitionKind kind, juce::Rectangle<f
         g.setColour(juce::Colours::black.withAlpha(0.25f * alpha));
         g.fillPath(hill);
     };
+    if (SubjectEntrances::handles(kind))
+    {
+        // A figure entering over a dark scene, drawn by the transition itself.
+        drawClip(area, juce::Colour(0xff26203a), 1.0f);
+        const int w = juce::jmax(8, juce::roundToInt(area.getWidth())), h = juce::jmax(8, juce::roundToInt(area.getHeight()));
+        juce::Image figure(juce::Image::ARGB, w, h, true);
+        {
+            juce::Graphics fg(figure);
+            const float fh = (float)h, fx = (float)w * 0.5f;
+            juce::ColourGradient body(juce::Colour(0xfff2c14e), fx, fh * 0.15f, juce::Colour(0xffe0457b), fx, fh, false);
+            body.addColour(0.55, juce::Colour(0xff3fb8c9));
+            fg.setGradientFill(body);
+            fg.fillEllipse(fx - fh * 0.11f, fh * 0.12f, fh * 0.22f, fh * 0.22f);
+            juce::Path torso;
+            torso.addRoundedRectangle(fx - fh * 0.2f, fh * 0.36f, fh * 0.4f, fh * 0.7f, fh * 0.12f);
+            fg.fillPath(torso);
+        }
+        g.drawImageAt(SubjectEntrances::render(kind, figure, p, 1.0f, 0.0f, (double)p * 2.0, 1), juce::roundToInt(area.getX()),
+                      juce::roundToInt(area.getY()));
+        return;
+    }
     switch (kind)
     {
         case TransitionKind::dissolve:
@@ -839,7 +883,7 @@ private:
             case TransitionKind::channel: return 0.32f;
             case TransitionKind::tear: return 0.45f;
             case TransitionKind::paper: return 0.62f;
-            default: return 0.5f;
+            default: return TimingNames::isEntrance(kind) ? 0.6f : 0.5f;
         }
     }
 
@@ -875,7 +919,7 @@ public:
         kindBox.onChange = [this]
         {
             if (kindBox.getSelectedId() <= 0 || shown.isEmpty()) return;
-            const auto kind = TimingNames::allTransitions[(size_t)juce::jlimit(0, 5, kindBox.getSelectedId() - 1)];
+            const auto kind = TimingNames::allTransitions[(size_t)juce::jlimit(0, TimingNames::transitionCount - 1, kindBox.getSelectedId() - 1)];
             context.project.beginTransaction("Change a transition");
             context.project.setTransitionProperty(shown, TimingIds::kind, TimingNames::transitionKind(kind));
         };
@@ -983,7 +1027,7 @@ private:
     juce::TextButton playButton { "Play it" }, removeButton { "Remove" };
     juce::String shown, strengthTitle { "Strength" };
     bool dragging = false;
-    int settingsTop = 0, tilesTop = 0, hintTop = 0;
+    int settingsTop = 0, tilesTop = 0, hintTop = 0, entrancesTop = -1;
 
     // The shown transition as it plays (none when its clips no longer meet).
     std::optional<TransitionView> shownView() const
@@ -1033,12 +1077,23 @@ private:
         const int columns = width >= 300 ? 2 : 1;
         const int tileWidth = (width - pad * 2 - (columns - 1) * 8) / columns;
         const int tileHeight = juce::roundToInt((float)(tileWidth - 14) * 9.0f / 16.0f) + 50;
+        // The general ones, then those made for subjects entering, under a heading of their own.
+        int placed = 0;
+        entrancesTop = -1;
         for (size_t i = 0; i < tiles.size(); ++i)
         {
-            const int column = (int)i % columns, row = (int)i / columns;
+            if (TimingNames::isEntrance(TimingNames::allTransitions[i]) && entrancesTop < 0)
+            {
+                y += (placed + columns - 1) / columns * (tileHeight + 8) + 8;
+                entrancesTop = y;
+                y += sectionHeight + 34;
+                placed = 0;
+            }
+            const int column = placed % columns, row = placed / columns;
             tiles[i]->setBounds(pad + column * (tileWidth + 8), y + row * (tileHeight + 8), tileWidth, tileHeight);
+            ++placed;
         }
-        y += ((int)tiles.size() + columns - 1) / columns * (tileHeight + 8) + 8;
+        y += (placed + columns - 1) / columns * (tileHeight + 8) + 8;
         if (shown.isEmpty()) y += 50; // The hint about selecting one.
         hintTop = y - 50;
         content.setSize(width, y);
@@ -1081,6 +1136,14 @@ private:
         g.drawFittedText("Drag one onto the timeline: onto the cut between two clips that touch (or two lyric lines), or onto a "
                          "clip's first or last moment to bring it in from nothing or take it out.",
                          pad, tilesTop + sectionHeight, width - pad * 2, 30, juce::Justification::topLeft, 2);
+        if (entrancesTop >= 0)
+        {
+            drawSection(g, { pad, entrancesTop, width - pad * 2, sectionHeight }, "FOR SUBJECTS ENTERING");
+            g.setColour(LyricTheme::muted);
+            g.setFont(LyricTheme::Type::caption());
+            g.drawFittedText("Made for a cut-out arriving: drag one onto its first moment. Each is for one kind of scene.",
+                             pad, entrancesTop + sectionHeight, width - pad * 2, 30, juce::Justification::topLeft, 2);
+        }
         if (shown.isEmpty())
         {
             g.setColour(LyricTheme::subtle);

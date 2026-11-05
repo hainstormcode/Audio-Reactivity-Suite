@@ -96,7 +96,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   scrolling over one scrolls the panel it is in.
 - **Layers** are added from the right-click menu of the layers' names (on
   a layer: above or below it; below them all: a video, text or audio layer).
-  Drag a name's top or bottom edge to make its track taller or shorter
+  Drag a name's top edge (as in DaVinci Resolve) to make its track taller or shorter
   (double-click the edge: its usual height). **S** solos a track: only the
   soloed tracks of its sort play (video and text: what shows; audio, with
   the song's own S: what sounds). Scrolling over the names scrolls the
@@ -107,6 +107,10 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   rectangle selecting the clips it touches (Shift or Command: added to the
   selection); a click on empty space selects nothing. Only the ruler at the
   top moves the playhead.
+- **The transport** (under the preview, icons): rewind (a second back a
+  click, on and on while held; Shift: to the start), a frame back,
+  play / pause (with nothing to play: add a song), a frame on, fast forward
+  (Shift: to the end).
 - **Keys:** Space plays (with nothing to play, it asks for a song), Home
   goes to the start, Left and Right step a frame (Shift: ten; always,
   unless a text field is being typed in: sliders and dropdowns never take
@@ -193,6 +197,22 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   bring it in from nothing or take it out. They work on any layer, and on
   cut-outs too. Drag a transition's edge on the timeline to make it
   longer or shorter (a cut's grows both ways from its middle).
+- **For subjects entering** (`SubjectEntrances.cpp`): ten transitions for
+  a cut-out arriving, each for one kind of scene, on its silhouette, from
+  nothing to exactly the subject. Chalk outline (a crime-scene chalk line
+  traces it, then it fills in from the line), Thermal cool-down (a heat
+  camera's view cooling from its edges into colour), Silkscreen pull (a
+  pop-art print, yellow, magenta and cyan halftones pulled into register,
+  then the photo), Rotoscope sketch (a boiling pencil sketch hatched with
+  flat colour), Shard reassembly (glass shards fly in and lock, the seams
+  flashing), Smoke conjuring (rising smoke condenses into it from its feet
+  and core), Pixel-sort drip (its columns drip in, pixel-sorted runs
+  shortening until it is itself), Neon ignition (its outline buzzes on as a
+  neon tube, then lights it from within), Stained glass dawn (leaded panes
+  of its colours lit one by one as the light passes, then the photo) and
+  Chronophotograph (sepia strobe exposures that collapse into it). Leaving
+  to nothing, each runs backwards; between two clips the last fades under
+  the next as it enters.
 - **Watercolor on lyrics** is Lyric Video Maker's own Watercolor stage: the
   line soaks into the paper from the transition's start, letter by letter
   along its arrival angle (the line before held as a fading stain), keeps
@@ -315,11 +335,18 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   double-click: 100%) and its end can be dragged left to cut the song off
   sooner (playback and the export stop it there, and the video rendered
   ends there too, unless clips run on past it).
-- **Stopped or scrubbing**, the audio response and the visualizers show
-  the sound at the playhead: the half second before it (the song and the
-  audio tracks) is heard by the analysis once, in order, and then nothing
-  more, so the effects hold still on that moment (no flicker); the
-  speakers stay quiet.
+- **Stopped or scrubbing**, the audio response shows the sound at the
+  playhead: the half second before it (the song and the audio tracks) is
+  heard by the analysis once, in order, and then nothing more, so the
+  effects hold still on that moment (no flicker); the speakers stay quiet.
+- **The audio visualizers show the frame they are on** (`TimelineVisuals`):
+  what they would hold had the timeline's sound played from its start to
+  that moment, as in the export. The song and audio tracks are analysed
+  once in the background (10 ms columns, 100 ms loudness blocks, the same
+  filters as the live feed), again when they change; a frame takes what is
+  up to its moment and the samples just before it. The skyline, the
+  loudness art and the waveform go back when the playhead does, and
+  nothing moves while it does not (resizing the window).
 - **Audio tracks** (right-click the layers' names > Audio track, at the bottom by the song): the sound of
   video files, in their own orange (the song is blue). Right-click a video
   clip > **Use its audio**: its sound goes onto the first audio track (one

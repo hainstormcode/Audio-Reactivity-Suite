@@ -3,6 +3,7 @@
 #include "AppHost.h"
 #include "SongTransport.h"
 #include "ClipAudio.h"
+#include "TimelineVisuals.h"
 #include <atomic>
 #include <thread>
 
@@ -64,6 +65,10 @@ public:
     void setTimelineSound(const TimingSnapshot& snapshot) override;
     juce::AudioThumbnail* getClipWaveform(const juce::File& media) override { return clipSound.thumbnailFor(media); }
     juce::String getClipSoundProblem(const juce::File& media) const override { return clipSound.problemFor(media); }
+    std::shared_ptr<const AudioVisualFrame> visualFrameAt(double seconds) override;
+    int getVisualsVersion() const override { return visuals != nullptr ? visuals->getVersion() : 0; }
+    // The visualizers' analysis of the timeline (the checks wait for it).
+    TimelineVisuals* getTimelineVisuals() { return visuals.get(); }
     // The audio tracks' sound (the checks wait for it).
     ClipAudio::Mixer& getClipSound() { return clipSound; }
     bool startExport(const VideoExporter::ExportSettings& settings, const LookParams& look, juce::String& error) override;
@@ -202,6 +207,14 @@ private:
     // stay quiet.
     class HeldSound;
     std::unique_ptr<HeldSound> held;
+    // The visualizers' view of the timeline (TimelineVisuals): its sound read
+    // by a reader of its own on each thread, analysed again when it changes.
+    class TimelineSound;
+    std::unique_ptr<TimelineVisuals> visuals;
+    std::vector<ClipAudio::Mixer::Clip> soundedClips; // The audio tracks, as last set.
+    juce::String visualsKey() const;
+    juce::File visualsSongFile;    // (Message thread: the song's rate, read once a song.)
+    double visualsSongRate = 0.0;
     // The window is heard once, in order, ending at the playhead; then
     // nothing more is fed, so the analysis holds still on that moment (a
     // window heard over and over made it flicker).

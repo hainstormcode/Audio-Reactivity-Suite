@@ -32,6 +32,7 @@ void TimingPreview::setInputs(const Inputs& next)
         const std::lock_guard<std::mutex> lock(inputLock);
         changed = next.snapshot != inputs.snapshot || next.time != inputs.time || next.soloLayer != inputs.soloLayer
                || next.unmaskedClip != inputs.unmaskedClip || next.rotoVersion != inputs.rotoVersion
+               || next.visualsVersion != inputs.visualsVersion
                // (Stopped or scrubbing, the sound at the playhead still moves the audio response.)
                || std::abs(next.bass - inputs.bass) > 0.004f || std::abs(next.mid - inputs.mid) > 0.004f
                || std::abs(next.treble - inputs.treble) > 0.004f;

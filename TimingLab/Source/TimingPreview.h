@@ -29,6 +29,7 @@ public:
         double time = 0.0;
         float bass = 0.0f, mid = 0.0f, treble = 0.0f;
         std::shared_ptr<const AudioVisualFrame> audio;
+        int visualsVersion = 0; // The visualizers' analysis of the timeline (worked out again: drawn again).
         double beat = 0.0;
         bool beatValid = false;
         juce::String soloLayer; // One layer alone (Masking), no Project Design.

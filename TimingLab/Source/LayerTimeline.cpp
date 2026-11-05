@@ -1283,8 +1283,9 @@ int LayerTimeline::laneEdgeAt(int y, int& sign) const
     {
         const int top = area.getY() + lanes[i].top - scrollY;
         const int bottom = top + lanes[i].height;
-        if (std::abs(y - bottom) <= 3) { sign = 1; return (int)i; }
-        if (i == 0 && std::abs(y - top) <= 3 && y >= area.getY()) { sign = -1; return (int)i; }
+        // Only a track's top edge resizes it (dragged up: taller), as in DaVinci Resolve.
+        juce::ignoreUnused(bottom);
+        if (std::abs(y - top) <= 3 && y >= area.getY()) { sign = -1; return (int)i; }
     }
     return -1;
 }
@@ -1293,6 +1294,13 @@ juce::Point<int> LayerTimeline::laneBottomPoint(const juce::String& layerId) con
 {
     for (const auto& lane : lanes)
         if (lane.layerId == layerId) return { nameWidth / 2, namesArea().getY() + lane.top - scrollY + lane.height };
+    return {};
+}
+
+juce::Point<int> LayerTimeline::laneTopPoint(const juce::String& layerId) const
+{
+    for (const auto& lane : lanes)
+        if (lane.layerId == layerId) return { nameWidth / 2, namesArea().getY() + lane.top - scrollY };
     return {};
 }
 
@@ -1429,7 +1437,7 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
     else if (int sign = 0; namesArea().contains(pos) && laneEdgeAt(pos.y, sign) >= 0)
     {
         cursor = juce::MouseCursor::UpDownResizeCursor;
-        tip = "Drag to make the track taller or shorter (double-click: its usual height)";
+        tip = "Drag the track's top edge up or down to make it taller or shorter (double-click: its usual height)";
     }
     else if (songEndAt(pos))
     {
@@ -1549,6 +1557,7 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
             resizeLayer = lanes[(size_t)edgeLane].layerId;
             resizeFrom = lanes[(size_t)edgeLane].height;
             resizeSign = sign;
+            resizeScrollFrom = scrollY;
             return;
         }
     }
@@ -1958,6 +1967,10 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
         {
             const int height = juce::jlimit(minimumLaneHeight, maximumLaneHeight, resizeFrom + resizeSign * e.getDistanceFromDragStartY());
             context.project.setLayerHeight(resizeLayer, height);
+            // The tracks above scroll up as it grows, so its top edge stays
+            // under the pointer (where there is room to scroll).
+            refresh();
+            vertical.setCurrentRangeStart(juce::jmax(0, resizeScrollFrom + (height - resizeFrom)));
             break;
         }
         case Drag::songVolume:
@@ -2754,7 +2767,7 @@ void LayerTimeline::showTransitionMenu(const juce::String& transitionId)
         auto& c = safe->context;
         if (choice >= 10)
         {
-            const auto chosen = TimingNames::allTransitions[(size_t)juce::jlimit(0, 5, choice - 10)];
+            const auto chosen = TimingNames::allTransitions[(size_t)juce::jlimit(0, TimingNames::transitionCount - 1, choice - 10)];
             c.project.beginTransaction("Change a transition");
             c.project.setTransitionProperty(transitionId, kind, TimingNames::transitionKind(chosen));
         }

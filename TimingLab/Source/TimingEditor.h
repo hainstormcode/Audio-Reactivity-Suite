@@ -97,6 +97,10 @@ public:
     bool pasteClips();
     bool duplicateClips();
     bool quantizeClips();
+    // Edit > Split at Playhead (Cmd-E): the selected video and audio clips
+    // under the playhead (none selected: those of the media script's layer)
+    // each become two clips there.
+    bool splitClips();
     bool canPaste() const { return !clipboard().empty(); }
     bool hasSelectedClips() const { return !context.getSelectedClips().isEmpty(); }
     ClipWindow& getClipWindow() { return clipWindow; }

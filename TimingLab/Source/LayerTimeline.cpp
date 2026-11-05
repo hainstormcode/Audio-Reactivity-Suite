@@ -401,6 +401,33 @@ double LayerTimeline::snap(double time, const juce::StringArray& ignoring, bool 
     return beat;
 }
 
+double LayerTimeline::snapPlayhead(double time, bool allowed)
+{
+    snappedTo = -1.0;
+    time = juce::jmax(0.0, time);
+    if (!allowed || snapshot == nullptr || pixelsPerSecond <= 0.0) return time;
+    double best = time;
+    float bestDistance = 8.0f;
+    const auto consider = [&](double candidate)
+    {
+        const float distance = std::abs((float)((candidate - time) * pixelsPerSecond));
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            best = candidate;
+            snappedTo = candidate;
+        }
+    };
+    consider(0.0);
+    for (const auto& layer : snapshot->layers)
+        for (const auto& clip : layer.clips)
+        {
+            consider(clip.start);
+            consider(clip.end);
+        }
+    return best;
+}
+
 bool LayerTimeline::beats(double& offset, double& beatLength) const
 {
     auto* app = context.host();
@@ -1345,7 +1372,7 @@ void LayerTimeline::paintOverChildren(juce::Graphics& g)
                            juce::Justification::centredLeft, false);
             }
     // Snapped: the line it snapped to.
-    if (snappedTo >= 0.0 && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd || drag == Drag::transitionEdge) && dragMoved)
+    if (snappedTo >= 0.0 && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd || drag == Drag::transitionEdge || drag == Drag::scrub))
     {
         const auto area = lanesArea().toFloat();
         const float x = timeToX(snappedTo);
@@ -1456,7 +1483,7 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
     }
     else if (rulerArea().contains(pos))
         tip = dropMarkerAt(pos) >= 0 ? "A drop: drag to move it, right-click to change or remove it"
-                                     : "Click or drag to move the playhead. Right-click to add a drop (flash, zoom punch, glitch, glow burst) here";
+                                     : "Click or drag to move the playhead (it snaps to clips' starts and ends; Alt: freely). Right-click to add a drop (flash, zoom punch, glitch, glow burst) here";
     else if (namesArea().contains(pos) && laneAt(pos.y) >= 0)
         tip = "Click to show this layer's script. Drag to reorder layers (the top one is drawn over the others); "
               "double-click to rename; the eye hides it; right-click for more (and to add layers)";
@@ -1526,7 +1553,8 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
             return;
         }
         drag = Drag::scrub;
-        context.seek(time);
+        context.seek(snapPlayhead(time, !e.mods.isAltDown()));
+        repaint();
         return;
     }
     // The song's name: its solo button; else a click selects the song, a right-click its menu.
@@ -1967,7 +1995,8 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
     switch (drag)
     {
         case Drag::scrub:
-            context.seek(juce::jmax(0.0, time));
+            context.seek(snapPlayhead(time, !e.mods.isAltDown()));
+            repaint();
             break;
         case Drag::laneHeight:
         {
@@ -2690,6 +2719,8 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     // (Cut, copy, paste and duplicate: the Edit menu and their keys.)
     menu.addSeparator();
     menu.addItem(12, "Quantize to the beat\tCmd-U", context.host() != nullptr && context.host()->getTempo() > 0.0);
+    if (kind == LayerKind::video || kind == LayerKind::audio)
+        menu.addItem(15, "Split at the playhead\tCmd-E");
     menu.addSeparator();
     menu.addItem(7, count > 1 ? "Remove " + juce::String(count) + " clips" : juce::String("Remove"));
     juce::Component::SafePointer<LayerTimeline> safe(this);
@@ -2725,6 +2756,10 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
             }
             case 12:
                 if (c.editClips) c.editClips("quantize");
+                break;
+            case 15:
+                if (!c.getSelectedClips().contains(clipId)) c.selectClips({ clipId });
+                if (c.editClips) c.editClips("split");
                 break;
             default:
                 if (choice > 200 && choice <= 400)

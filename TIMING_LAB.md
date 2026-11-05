@@ -165,8 +165,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   pages that do something to video. Lyric chunks have all of Lyric Video
   Maker's lyric effects, its Medium stage too (Watercolor, Cut-Paper
   Stage), drawn by its own renderer as there, on a transparent background
-  (the clips below show through). For video clips Watercolor and Cut paper
-  are transitions.
+  (the clips below show through). For video clips Watercolor is a
+  transition.
 - **Fades** (as DaVinci Resolve's): a small handle in each top corner of a
   clip (shown while it is hovered), dragged into the clip, fades it in from
   its start or out to its end: a picture's opacity, an audio clip's volume.
@@ -189,15 +189,17 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   background colour (and transparency), once for the whole video.
 - **Looks** apply to the selected clips (their clip settings only); saving a
   look saves the selected clip's look with the project's design.
-- **Transitions** replace Blend: dissolve, weighted swipe, CRT channel, tape
-  tear, and the two stage effects as transitions, **Watercolor** (the next
-  clip soaks in like wet paint) and **Cut paper** (it arrives as torn paper
-  pieces): dragged from the Transitions tab onto the meeting point of two
+- **Transitions** replace Blend: dissolve, CRT channel, tape tear, and
+  **Watercolor** (the next clip soaks in like wet paint): dragged from the Transitions tab onto the meeting point of two
   touching clips (or lyric chunks), or onto the start or end of a clip to
   bring it in from nothing or take it out. They work on any layer, and on
   cut-outs too. Drag a transition's edge on the timeline to make it
-  longer or shorter (a cut's grows both ways from its middle).
-- **For subjects entering** (`SubjectEntrances.cpp`): fifteen transitions
+  longer or shorter (a cut's grows both ways from its middle). The CRT
+  channel's snow and static bars go only where the clips it changes between
+  have picture: on a cut-out or a lyric, none past their edges (its rows
+  jitter sideways, and what jitters past the frame's edge is gone, not
+  wrapped round to the other side).
+- **For subjects entering** (`SubjectEntrances.cpp`): fourteen transitions
   for a cut-out, each for one kind of scene, on its silhouette, from nothing
   to exactly the subject. Chalk outline (a crime-scene chalk line traces it,
   then it fills in from the line), Silkscreen pull (a pop-art print, yellow,
@@ -208,8 +210,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   is itself), Neon ignition (its outline buzzes on as a neon tube, then
   lights it from within), Stained glass dawn (leaded panes of its colours lit
   one by one as the light passes, then the photo), Chronophotograph (sepia
-  strobe exposures that collapse into it), Pop-up book (a paper cut-out
-  hinged at its feet springs up off the page), Hologram projection (beamed
+  strobe exposures that collapse into it), Hologram projection (beamed
   up from an emitter in cyan scanlines), Rorschach blot (a mirrored ink blot
   resolving into it), Terminal type-in (green ASCII characters typed row by
   row), Film burn (a hole burns open from inside it, the edge glowing),
@@ -224,18 +225,16 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   spreading, and from about three quarters of the way soaks back into the
   plain letters, which are exactly themselves at its end. A line leaving to
   nothing turns to ink and drains away.
-- **Watercolor and Cut paper on a cut-out** are
-  Lyric Video Maker's lyric stages applied to the subject's silhouette
+- **Watercolor on a cut-out** is
+  Lyric Video Maker's lyric stage applied to the subject's silhouette
   (`SubjectStages.cpp`): the ink enters the subject at its own seep point
   and runs through it along the paper's fibres, a pale wet edge ahead of
   the colour and pigment crowding at the moving edge, over the first half
   of the transition; it stays wet and goes on bleeding into the paper
   around it (a soft halo of its colours, pooled and granulating), and from
   about three quarters of the way the halo and wash draw back into the
-  subject, which is exactly itself on the last frame; or the subject
-  is a card cut along its outline, flown in stop-motion from beyond the
-  frame edge (scatter, tumble, its backing sheet below it) and laid flat.
-  On whole clips they stay the frame-wide wash and torn pieces.
+  subject, which is exactly itself on the last frame. On whole clips it
+  stays the frame-wide wash.
 - **Masking (Roto Brush)**, as After Effects' Roto Brush works
   (`RotoBrush.cpp`, `MaskEditor.cpp`). Cut out its subject (a video clip's
   right-click menu, its media script menu, or the Masking tab) makes a
@@ -317,6 +316,14 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   starts (and their ends, where set) move to the nearest beat; with nothing
   selected, every clip of the script on show (time the lyrics by tapping,
   then quantize them all). One Undo puts them back.
+- **Split at Playhead** (Edit > Split at Playhead, Cmd-E, or a clip's
+  right-click menu): each selected video or audio clip under the playhead
+  (none selected: the media script's clip there) becomes two clips there,
+  each managed on its own. The first ends at the playhead; the second starts
+  there, playing on from where the file had got to, with the keyframes from
+  there on (the value at the cut its first key), the fade out and the
+  transition out; linked clips split together stay linked in pairs. One
+  Undo joins them. (Export is Cmd-Shift-E.)
 - **Copy and paste** (Edit > Cut, Copy, Paste, Duplicate; Cmd-X, C, V, D). A pasted clip is a new clip, as in
   video editors: its own id and look, at the playhead, another reference to
   the same video file (a few numbers, never another copy of the media). No
@@ -336,6 +343,10 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   moved clips, their edges, transitions' edges and drops snap to the beats
   (to whole bars when zoomed far out). The playhead, other clips' edges and
   drops nearby still take priority. Hold Alt (Option) to place one freely.
+- **The playhead snaps to clips:** clicked or dragged on the ruler, it
+  goes to a clip's start or end when within a few pixels of one (on any
+  track), never to the beats, whatever the magnet. Hold Alt (Option) to put
+  it anywhere.
 - **The song's lane** has a volume line like an audio clip's (drag it;
   double-click: 100%) and its end can be dragged left to cut the song off
   sooner (playback and the export stop it there, and the video rendered

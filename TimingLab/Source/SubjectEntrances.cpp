@@ -565,62 +565,6 @@ juce::Image chrono(const Subject& sub, const juce::Image& subject, float p, floa
     g.setOpacity(1.0f);
     return result;
 }
-// --- Pop-up book ---------------------------------------------------------------------------------------------
-
-juce::Image popUp(const Subject& sub, float p, float amount, int threads)
-{
-    // A paper cut-out hinged at its base, springing up from lying flat (a
-    // little past upright, then back), lit from above, a die-cut paper
-    // margin around it and its shadow on the page.
-    const float s = sub.s;
-    const float q = smooth(0.0f, 0.85f, p);
-    // pi/2: flat on the page, 0: upright. It rises over most of the way, then
-    // springs a little past upright and back.
-    float tilt = 0.0f;
-    if (q < 0.65f)
-        tilt = pi * 0.5f * std::cos(q / 0.65f * pi * 0.5f);
-    else
-    {
-        const float u = (q - 0.65f) / 0.35f;
-        tilt = -(0.15f + 0.35f * amount) * std::sin(u * pi * 2.0f) * (1.0f - u);
-    }
-    const float k = juce::jmax(0.02f, std::cos(tilt));
-    const float lean = std::sin(juce::jmax(0.0f, tilt));
-    const float base = (float)sub.bounds.getBottom();
-    const float tall = juce::jmax(1.0f, (float)sub.bounds.getHeight());
-    const float margin = 4.0f * s, paper = 1.0f - smooth(0.85f, 1.0f, p);
-    const float light = 0.62f + 0.38f * k;
-    const float shown = smooth(0.0f, 0.06f, p);
-    return perPixel(sub, threads, [&](int x, int y)
-    {
-        const float up = base - (float)y; // Above the hinge.
-        C colour;
-        if (up >= 0.0f)
-        {
-            const float ys = base - up / k;
-            const float depth = (base - ys) / tall;
-            const float narrow = 1.0f - 0.18f * lean * depth; // (Further away as it lies back.)
-            const float xs = sub.cx + ((float)x - sub.cx) / juce::jmax(0.2f, narrow);
-            const C src = sub.sampleAt(xs, ys);
-            float r, g, b;
-            Subject::straight(src, r, g, b);
-            colour = solid(r * light, g * light, b * light, src.a);
-            const float edge = src.a < 1.0f ? (1.0f - smooth(margin * 0.6f, margin, sub.sample(sub.outside, xs, ys))) * paper : 0.0f;
-            colour = over(colour, solid(0.97f * light, 0.95f * light, 0.9f * light, edge * (1.0f - src.a)));
-            colour = colour * shown;
-        }
-        // Its shadow on the page, thrown forward while it lies back.
-        const float below = (float)y - base;
-        if (below >= 0.0f && lean > 0.01f)
-        {
-            const float reach = tall * 0.25f * lean;
-            const float inShadow = sub.sampleAt((float)x, base - 1.0f - below * 3.0f).a > 0.0f || sub.alphaAt(x, (int)base - 1) > 0.0f ? 1.0f : 0.0f;
-            colour = over(colour, solid(0.0f, 0.0f, 0.0f, inShadow * 0.35f * lean * (1.0f - smooth(0.0f, reach, below)) * paper * shown));
-        }
-        return colour;
-    });
-}
-
 // --- Hologram projection --------------------------------------------------------------------------------------
 
 juce::Image hologram(const Subject& sub, float p, float amount, double time, int threads)
@@ -891,7 +835,7 @@ bool handles(TransitionKind kind)
     {
         case TransitionKind::chalk: case TransitionKind::silkscreen: case TransitionKind::rotoscope: case TransitionKind::smoke:
         case TransitionKind::pixelSort: case TransitionKind::neon: case TransitionKind::stainedGlass: case TransitionKind::chrono:
-        case TransitionKind::popUp: case TransitionKind::hologram: case TransitionKind::rorschach: case TransitionKind::terminal:
+        case TransitionKind::hologram: case TransitionKind::rorschach: case TransitionKind::terminal:
         case TransitionKind::filmBurn: case TransitionKind::polaroid: case TransitionKind::crossStitch:
             return true;
         default:
@@ -917,7 +861,6 @@ juce::Image render(TransitionKind kind, const juce::Image& subject, float progre
         case TransitionKind::neon: return neon(sub, p, a, threads);
         case TransitionKind::stainedGlass: return stainedGlass(sub, p, a, direction, time, threads);
         case TransitionKind::chrono: return chrono(sub, subject, p, a, direction, time, threads);
-        case TransitionKind::popUp: return popUp(sub, p, a, threads);
         case TransitionKind::hologram: return hologram(sub, p, a, time, threads);
         case TransitionKind::rorschach: return rorschach(sub, p, a, threads);
         case TransitionKind::terminal: return terminal(sub, p, a, time, threads);

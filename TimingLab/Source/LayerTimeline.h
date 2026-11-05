@@ -255,6 +255,10 @@ private:
     // tempo, to the nearest beat (or bar, zoomed far out). `allowed` false
     // (Alt held): where it is.
     double snap(double time, const juce::StringArray& ignoring, bool allowed);
+    // The playhead, clicked or dragged on the ruler: near a clip's start or
+    // end (within a few pixels) it goes there. Never to the beats. `allowed`
+    // false (Alt held): where it is.
+    double snapPlayhead(double time, bool allowed);
     // The song's beats (with a tempo): bar 1's downbeat and a beat's length.
     bool beats(double& offset, double& beatLength) const;
     bool beatSnapOn() const;

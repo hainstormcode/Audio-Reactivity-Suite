@@ -717,6 +717,78 @@ void TimingProject::setClipFont(const juce::String& clipId, int fontChoice)
     setClipLook(clipId, look);
 }
 
+juce::StringArray TimingProject::splitClips(const juce::StringArray& ids, const TimingSnapshot& snapshot, double time)
+{
+    juce::StringArray made;
+    std::map<juce::String, juce::String> second; // A clip's id: its second piece's.
+    for (const auto& clipId : ids)
+    {
+        auto clip = findClip(clipId);
+        if (!clip.isValid() || second.count(clipId) > 0) continue;
+        const auto layerKind = kindOf(clip.getParent());
+        if (layerKind != LayerKind::video && layerKind != LayerKind::audio) continue;
+        const ClipView* view = nullptr;
+        for (const auto& layer : snapshot.layers)
+            if (const int index = layer.clipIndex(clipId); index >= 0) view = &layer.clips[(size_t)index];
+        if (view == nullptr || time <= view->start + 0.02 || time >= view->end - 0.02) continue;
+        const auto* mediaView = snapshot.mediaOf(*view);
+        const double mediaDuration = mediaView != nullptr ? mediaView->info.duration : 0.0;
+        const double into = mediaDuration > 0.0 ? view->sourceTimeAt(time, mediaDuration) : view->in + (time - view->start) * view->speed;
+        const double local = time - view->start;
+        // The second piece: a copy, from here on.
+        auto piece = clip.createCopy();
+        const auto pieceId = newId();
+        piece.setProperty(id, pieceId, nullptr);
+        piece.setProperty(TimingIds::in, into, nullptr);
+        piece.setProperty(start, time, nullptr);
+        // It ends where the clip ended (a set end, even if the clip's followed the next clip).
+        piece.setProperty(end, view->end, nullptr);
+        piece.setProperty(endSet, true, nullptr);
+        piece.removeProperty(fadeIn, nullptr);
+        // Its keyframes from here (the value here becomes its first key).
+        if (auto keys = piece.getChildWithName(Keys); keys.isValid())
+        {
+            const auto tracks = clipKeys(clip);
+            for (auto track : keys)
+            {
+                float here = 0.0f;
+                for (const auto& known : tracks)
+                    if (known.param == track[param].toString()) here = known.valueAt(local);
+                for (int i = track.getNumChildren(); --i >= 0;)
+                {
+                    auto key = track.getChild(i);
+                    const double moved = timeOf(key, TimingIds::time, 0.0) - local;
+                    if (moved < 0.005) track.removeChild(i, nullptr);
+                    else key.setProperty(TimingIds::time, moved, nullptr);
+                }
+                juce::ValueTree first(Key);
+                first.setProperty(TimingIds::time, 0.0, nullptr);
+                first.setProperty(value, here, nullptr);
+                track.addChild(first, 0, nullptr);
+            }
+        }
+        auto layer = clip.getParent();
+        layer.addChild(piece, layer.indexOf(clip) + 1, &undo);
+        // The first piece ends here (it no longer fades out: the second does).
+        setClipTiming(clipId, view->start, time);
+        if (clip.hasProperty(fadeOut)) clip.removeProperty(fadeOut, &undo);
+        // A transition out of it goes with the second piece.
+        for (auto transition : getTransitions())
+            if (transition[from].toString() == clipId) transition.setProperty(from, pieceId, &undo);
+        second[clipId] = pieceId;
+        made.add(pieceId);
+    }
+    // Linked clips split together stay linked: the second pieces with each other.
+    for (const auto& [original, pieceId] : second)
+    {
+        auto piece = findClip(pieceId);
+        const auto partnerId = piece[partner].toString();
+        if (const auto found = second.find(partnerId); found != second.end()) piece.setProperty(partner, found->second, &undo);
+        juce::ignoreUnused(original);
+    }
+    return made;
+}
+
 std::vector<juce::String> TimingProject::subdivideClip(const juce::String& clipId, std::vector<double> cuts)
 {
     auto clip = findClip(clipId);

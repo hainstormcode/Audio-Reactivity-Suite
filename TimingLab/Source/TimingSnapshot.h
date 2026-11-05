@@ -20,10 +20,10 @@
 // audio: a track of sound from video files (a clip's "Use its audio"), mixed with the song.
 // (subject: only in projects from before cut-outs, made video tracks when they load.)
 enum class LayerKind { video, text, subject, audio };
-enum class TransitionKind { dissolve, swipe, channel, tear, watercolor, paper,
+enum class TransitionKind { dissolve, channel, tear, watercolor,
                             // For subjects entering (SubjectEntrances.h).
                             chalk, silkscreen, rotoscope, smoke, pixelSort, neon, stainedGlass, chrono,
-                            popUp, hologram, rorschach, terminal, filmBurn, polaroid, crossStitch };
+                            hologram, rorschach, terminal, filmBurn, polaroid, crossStitch };
 enum class ClipFit { fill, fit, stretch };
 
 namespace TimingNames
@@ -36,11 +36,11 @@ inline LayerKind layerKind(const juce::String& name)
 {
     return name == "text" ? LayerKind::text : name == "subject" ? LayerKind::subject : name == "audio" ? LayerKind::audio : LayerKind::video;
 }
-inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::swipe, TransitionKind::channel,
-                                                   TransitionKind::tear, TransitionKind::watercolor, TransitionKind::paper,
+inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::channel,
+                                                   TransitionKind::tear, TransitionKind::watercolor,
                                                    TransitionKind::chalk, TransitionKind::silkscreen, TransitionKind::rotoscope,
                                                    TransitionKind::smoke, TransitionKind::pixelSort, TransitionKind::neon,
-                                                   TransitionKind::stainedGlass, TransitionKind::chrono, TransitionKind::popUp,
+                                                   TransitionKind::stainedGlass, TransitionKind::chrono,
                                                    TransitionKind::hologram, TransitionKind::rorschach, TransitionKind::terminal,
                                                    TransitionKind::filmBurn, TransitionKind::polaroid, TransitionKind::crossStitch };
 inline constexpr int transitionCount = (int)(sizeof(allTransitions) / sizeof(allTransitions[0]));
@@ -50,11 +50,9 @@ inline juce::String transitionKind(TransitionKind kind)
 {
     switch (kind)
     {
-        case TransitionKind::swipe: return "swipe";
         case TransitionKind::channel: return "channel";
         case TransitionKind::tear: return "tear";
         case TransitionKind::watercolor: return "watercolor";
-        case TransitionKind::paper: return "paper";
         case TransitionKind::chalk: return "chalk";
         case TransitionKind::silkscreen: return "silkscreen";
         case TransitionKind::rotoscope: return "rotoscope";
@@ -63,7 +61,6 @@ inline juce::String transitionKind(TransitionKind kind)
         case TransitionKind::neon: return "neon";
         case TransitionKind::stainedGlass: return "stainedglass";
         case TransitionKind::chrono: return "chrono";
-        case TransitionKind::popUp: return "popup";
         case TransitionKind::hologram: return "hologram";
         case TransitionKind::rorschach: return "rorschach";
         case TransitionKind::terminal: return "terminal";
@@ -84,11 +81,9 @@ inline juce::String transitionTitle(TransitionKind kind)
 {
     switch (kind)
     {
-        case TransitionKind::swipe: return "Weighted swipe";
         case TransitionKind::channel: return "CRT channel";
         case TransitionKind::tear: return "Tape tear";
         case TransitionKind::watercolor: return "Watercolor";
-        case TransitionKind::paper: return "Cut paper";
         case TransitionKind::chalk: return "Chalk outline";
         case TransitionKind::silkscreen: return "Silkscreen pull";
         case TransitionKind::rotoscope: return "Rotoscope sketch";
@@ -97,7 +92,6 @@ inline juce::String transitionTitle(TransitionKind kind)
         case TransitionKind::neon: return "Neon ignition";
         case TransitionKind::stainedGlass: return "Stained glass dawn";
         case TransitionKind::chrono: return "Chronophotograph";
-        case TransitionKind::popUp: return "Pop-up book";
         case TransitionKind::hologram: return "Hologram projection";
         case TransitionKind::rorschach: return "Rorschach blot";
         case TransitionKind::terminal: return "Terminal type-in";
@@ -274,7 +268,7 @@ struct TransitionView
     int fromClip = -1, toClip = -1;  // Into the layer's clips (-1: from or to nothing).
     double begin = 0.0, finish = 0.0;
     float amount = 1.0f;             // Its strength (static, tearing, bleed, scatter).
-    float direction = 0.0f;          // Degrees: where the next clip comes from (swipe, watercolor, cut paper).
+    float direction = 0.0f;          // Degrees: where the next clip comes from (watercolor and some subject entrances).
 
     bool covers(double time) const { return time >= begin && time < finish; }
     // 0 at its beginning, 1 at its end.

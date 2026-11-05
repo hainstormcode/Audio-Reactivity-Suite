@@ -31,9 +31,6 @@
 //   exposures (Muybridge, Marey), each left behind where the strobe caught
 //   it, then the exposures collapse into it as its colour returns. Dancers,
 //   athletes.
-// - Pop-up book: a paper cut-out of it, hinged at its feet, springs up off
-//   the page (past upright and back), lit from above, a die-cut paper margin
-//   around it and its shadow thrown forward while it lies back. Storybooks.
 // - Hologram projection: beamed up from an emitter at its feet in a cone of
 //   light, scanned in from the bottom as cyan scanlines behind a bright scan
 //   front, flickering, rows jumping sideways, the red out of step; then

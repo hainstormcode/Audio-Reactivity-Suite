@@ -33,6 +33,7 @@ enum CommandIds
     pasteClips,
     duplicateClips,
     quantizeClips,
+    splitClipsCommand,
     playPause,
     goToStart,
     showAbout
@@ -612,6 +613,7 @@ private:
             menu.addCommandItem(&commandManager, duplicateClips);
             menu.addSeparator();
             menu.addCommandItem(&commandManager, quantizeClips);
+            menu.addCommandItem(&commandManager, splitClipsCommand);
         }
         else if (index == 2)
         {
@@ -635,7 +637,7 @@ private:
     {
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, importMedia, exportVideo,
-                            audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, quantizeClips,
+                            audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, quantizeClips, splitClipsCommand,
                             playPause, goToStart, showAbout });
     }
 
@@ -684,7 +686,7 @@ private:
                 break;
             case exportVideo:
                 info.setInfo("Export Video...", "Render the video", "File", 0);
-                info.addDefaultKeypress('e', command);
+                info.addDefaultKeypress('e', command | shift);
                 info.setActive(session != nullptr);
                 break;
             case audioSettings:
@@ -731,6 +733,11 @@ private:
             case quantizeClips:
                 info.setInfo("Quantize to the Beat", "Move the selected clips (or the script's) onto the song's beats", "Edit", 0);
                 info.addDefaultKeypress('u', command);
+                info.setActive(idle);
+                break;
+            case splitClipsCommand:
+                info.setInfo("Split at Playhead", "Split the selected clips in two where the playhead is", "Edit", 0);
+                info.addDefaultKeypress('e', command);
                 info.setActive(idle);
                 break;
             case playPause:
@@ -791,6 +798,7 @@ private:
                 return true;
             case duplicateClips: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->duplicateClips(); return true;
             case quantizeClips: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->quantizeClips(); return true;
+            case splitClipsCommand: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->splitClips(); return true;
             case playPause:
                 if (session != nullptr) session->engine->setPlaying(!session->engine->isPlaying());
                 return true;

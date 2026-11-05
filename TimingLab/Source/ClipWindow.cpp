@@ -56,11 +56,9 @@ juce::String transitionBlurb(TransitionKind kind)
 {
     switch (kind)
     {
-        case TransitionKind::swipe: return "The next clip pushes in with weight, the way you point it";
         case TransitionKind::channel: return "A TV channel change: static, a roll, a flash";
         case TransitionKind::tear: return "The picture tears like a worn tape, into the next";
         case TransitionKind::watercolor: return "Wet paint soaks the next clip in, with a ragged edge";
-        case TransitionKind::paper: return "Paper cutouts land stop-motion as the next clip; lovely on subjects";
         case TransitionKind::chalk: return "A crime-scene chalk line traces the subject, then it fills in from the line: noir and true-crime intros";
         case TransitionKind::silkscreen: return "Pulled as a pop-art screen print, ink by ink into register, then the photo";
         case TransitionKind::rotoscope: return "A boiling pencil sketch, hatched with flat colour, then real: the 80s rotoscoped music video";
@@ -69,7 +67,6 @@ juce::String transitionBlurb(TransitionKind kind)
         case TransitionKind::neon: return "Its outline buzzes on as a neon tube, then lights it from within: night, synthwave";
         case TransitionKind::stainedGlass: return "Leaded stained glass of it, lit pane by pane as dawn passes, then the photo: a sacred reveal";
         case TransitionKind::chrono: return "It arrives in sepia stroboscopic exposures, Muybridge-style, that collapse into it: dancers, athletes";
-        case TransitionKind::popUp: return "A paper cut-out hinged at its feet springs up off the page: storybooks, fairy tales";
         case TransitionKind::hologram: return "Beamed up from an emitter at its feet in flickering cyan scanlines, then solid: sci-fi calls";
         case TransitionKind::rorschach: return "A mirrored ink blot spreads from its middle line, then resolves into it: psychological thrillers";
         case TransitionKind::terminal: return "Typed in as green ASCII characters row by row behind a cursor: hackers, computers";
@@ -83,7 +80,7 @@ juce::String transitionBlurb(TransitionKind kind)
 
 bool usesDirection(TransitionKind kind)
 {
-    return kind == TransitionKind::swipe || kind == TransitionKind::watercolor || kind == TransitionKind::paper
+    return kind == TransitionKind::watercolor
         || kind == TransitionKind::silkscreen || kind == TransitionKind::stainedGlass
         || kind == TransitionKind::chrono;
 }
@@ -95,7 +92,6 @@ juce::String strengthName(TransitionKind kind)
         case TransitionKind::channel: return "Static";
         case TransitionKind::tear: return "Tearing";
         case TransitionKind::watercolor: return "Bleed";
-        case TransitionKind::paper: return "Scatter";
         case TransitionKind::chalk: return "Chalk";
         case TransitionKind::silkscreen: return "Dot size";
         case TransitionKind::rotoscope: return "Boil";
@@ -104,7 +100,6 @@ juce::String strengthName(TransitionKind kind)
         case TransitionKind::neon: return "Tube";
         case TransitionKind::stainedGlass: return "Panes";
         case TransitionKind::chrono: return "Distance";
-        case TransitionKind::popUp: return "Spring";
         case TransitionKind::hologram: return "Glitch";
         case TransitionKind::rorschach: return "Spread";
         case TransitionKind::terminal: return "Characters";
@@ -167,13 +162,6 @@ void paintIllustration(juce::Graphics& g, TransitionKind kind, juce::Rectangle<f
             drawClip(area, a, 1.0f);
             drawClip(area, b, p);
             break;
-        case TransitionKind::swipe:
-        {
-            const float eased = p * p * (3.0f - 2.0f * p);
-            drawClip(area.translated(area.getWidth() * eased, 0.0f), a, 1.0f);
-            drawClip(area.translated(area.getWidth() * (eased - 1.0f), 0.0f), b, 1.0f);
-            break;
-        }
         case TransitionKind::channel:
         {
             drawClip(area, p < 0.5f ? a : b, 1.0f);
@@ -184,8 +172,6 @@ void paintIllustration(juce::Graphics& g, TransitionKind kind, juce::Rectangle<f
                 g.setColour(juce::Colours::white.withAlpha(noise * 0.5f * random.nextFloat()));
                 g.fillRect(area.getX(), y, area.getWidth(), 1.0f);
             }
-            g.setColour(juce::Colours::white.withAlpha(juce::jmax(0.0f, 1.0f - std::abs(p - 0.5f) * 8.0f) * 0.8f));
-            g.fillRect(area);
             break;
         }
         case TransitionKind::tear:
@@ -220,32 +206,6 @@ void paintIllustration(juce::Graphics& g, TransitionKind kind, juce::Rectangle<f
             }
             g.setColour(juce::Colour(0xff1d3d6e).withAlpha(0.5f));
             g.strokePath(wet, juce::PathStrokeType(1.6f));
-            break;
-        }
-        case TransitionKind::paper:
-        {
-            drawClip(area, a, 1.0f);
-            const int columns = 4, rows = 3;
-            const float w = area.getWidth() / (float)columns, h = area.getHeight() / (float)rows;
-            for (int j = 0; j < rows; ++j)
-                for (int i = 0; i < columns; ++i)
-                {
-                    const float delay = (float)(i + j) / (float)(columns + rows);
-                    const float local = juce::jlimit(0.0f, 1.0f, (p - delay * 0.6f) / 0.4f);
-                    if (local <= 0.0f) continue;
-                    // Stop-motion: in steps.
-                    const float stepped = std::floor(local * 5.0f) / 5.0f;
-                    const auto piece = juce::Rectangle<float>(area.getX() + w * (float)i, area.getY() + h * (float)j, w, h);
-                    const float lift = (1.0f - stepped) * 10.0f;
-                    const auto placed = piece.translated(lift * 0.6f, -lift).reduced(0.5f);
-                    g.setColour(juce::Colours::black.withAlpha(0.3f * stepped));
-                    g.fillRect(placed.translated(1.5f, 1.5f));
-                    g.setColour(juce::Colours::white.withAlpha(0.9f));
-                    g.fillRect(placed.expanded(1.0f));
-                    juce::Graphics::ScopedSaveState pieceSave(g);
-                    g.reduceClipRegion(placed.toNearestInt());
-                    drawClip(area.translated(placed.getX() - piece.getX(), placed.getY() - piece.getY()), b, 1.0f);
-                }
             break;
         }
     }
@@ -892,7 +852,6 @@ private:
         {
             case TransitionKind::channel: return 0.32f;
             case TransitionKind::tear: return 0.45f;
-            case TransitionKind::paper: return 0.62f;
             default: return TimingNames::isEntrance(kind) ? 0.6f : 0.5f;
         }
     }

@@ -103,6 +103,12 @@ void crtChannel(juce::Graphics& g, const juce::Image& first, const juce::Image& 
             const bool inBar = x >= barStart && x < barEnd;
             if (alpha)
             {
+                // (Jittered past the frame's edge: nothing there, not the far side.)
+                if (x + shift < 0 || x + shift >= width)
+                {
+                    outRow[x].setARGB(0, 0, 0, 0);
+                    continue;
+                }
                 // Premultiplied: the looks mix with their alpha, and the
                 // snow and static bars are solid picture over transparency.
                 const float mix = inBar ? staticOpacity : snow, level = noise * 255.0f;
@@ -113,7 +119,9 @@ void crtChannel(juce::Graphics& g, const juce::Image& first, const juce::Image& 
                     const float scene = (float)from + ((float)to - (float)from) * eased;
                     return (juce::uint8)juce::jlimit(0, 255, juce::roundToInt(scene + (solid - scene) * mix));
                 };
-                const auto outAlpha = channel(a.getAlpha(), b.getAlpha(), 255.0f);
+                // The static goes only where there is picture (a cut-out or a
+                // lyric gets none past its edges), as opaque as the picture is there.
+                const auto outAlpha = channel(a.getAlpha(), b.getAlpha(), (float)juce::jmax(a.getAlpha(), b.getAlpha()));
                 outRow[x].setARGB(outAlpha, juce::jmin(outAlpha, channel(a.getRed(), b.getRed(), level)),
                                   juce::jmin(outAlpha, channel(a.getGreen(), b.getGreen(), level)),
                                   juce::jmin(outAlpha, channel(a.getBlue(), b.getBlue(), level)));

@@ -209,7 +209,7 @@ void checkProjectModel()
     require(project.addTransition(videoLayer, a, b, TransitionKind::watercolor, 0.8) == ab
                 && project.findTransitionAt(videoLayer, a, b)[TimingIds::kind] == "watercolor",
             "a transition dropped where one is replaces it");
-    const auto intoA = project.addTransition(videoLayer, {}, a, TransitionKind::paper, 0.6);
+    const auto intoA = project.addTransition(videoLayer, {}, a, TransitionKind::channel, 0.6);
     const auto outOfC = project.addTransition(videoLayer, c, {}, TransitionKind::dissolve, 10.0);
     snapshot = project.getSnapshot(20.0);
     require(snapshot->transitions.size() == 3, "the transitions are in the snapshot");
@@ -417,7 +417,7 @@ void checkProjectModel()
         original.setClipControl(clip, controlNamed("scanlines"), 0.3f);
         const auto subjectClip = original.cutOutClip(clip, 2.5);
         original.setClipMask(subjectClip, mask);
-        original.addTransition(layer, {}, clip, TransitionKind::paper, 0.7);
+        original.addTransition(layer, {}, clip, TransitionKind::channel, 0.7);
         original.setDesignControl(controlNamed("grade_contrast"), 1.3f);
         original.setDrops({ { 1.5, 2 } });
         original.setSetting("frameFormat", 2);
@@ -429,7 +429,7 @@ void checkProjectModel()
                     && near(after->layers[0].clips[0].start, 1.0) && near(after->layers[0].clips[0].end, 2.5)
                     && near(after->layers[0].clips[0].in, 0.5) && near(after->layers[0].clips[0].look.scanlines, 0.3)
                     && after->layers[1].clips.size() == 1 && after->layers[1].clips[0].mask == mask && after->layers[1].clips[0].cutout
-                    && after->transitions.size() == 1 && after->transitions[0].kind == TransitionKind::paper
+                    && after->transitions.size() == 1 && after->transitions[0].kind == TransitionKind::channel
                     && near(after->design.effects.gradeContrast, 1.3) && after->drops.size() == 1
                     && (int)reopened.getSetting("frameFormat") == 2 && !reopened.getUndoManager().canUndo(),
                 "the reopened project is the one saved");
@@ -974,14 +974,14 @@ void checkRendering(const juce::File& video)
         for (int step = 0; step <= 4; ++step)
             review(frameAt(1.7 + step * 0.15), "transition-" + TimingNames::transitionKind(kind) + "-" + juce::String(step));
     }
-    // Watercolor and Cut paper on their own: exact at the ends, in between halfway.
+    // Watercolor and dissolve on their own: exact at the ends, in between halfway.
     {
         TimingTransitions::Inputs in;
         in.first = juce::Image(juce::Image::ARGB, width, height, true);
         in.second = juce::Image(juce::Image::ARGB, width, height, true);
         juce::Graphics(in.first).fillAll(juce::Colours::blue);
         juce::Graphics(in.second).fillAll(juce::Colours::red);
-        for (const auto kind : { TransitionKind::watercolor, TransitionKind::paper, TransitionKind::dissolve, TransitionKind::swipe })
+        for (const auto kind : { TransitionKind::watercolor, TransitionKind::dissolve })
         {
             in.progress = 0.0f;
             const auto atStart = TimingTransitions::combine(kind, in);
@@ -1019,7 +1019,7 @@ void checkRendering(const juce::File& video)
             g.fillEllipse(100.0f, 30.0f, 120.0f, 120.0f);
         }
         in.fromNothing = true;
-        for (const auto kind : { TransitionKind::watercolor, TransitionKind::paper })
+        for (const auto kind : { TransitionKind::watercolor })
         {
             in.progress = 1.0f;
             const auto landed = TimingTransitions::combine(kind, in);
@@ -1186,8 +1186,7 @@ void checkExport(const juce::File& video)
     std::cout << "Passed: an export without a song renders the timeline (clips where they were timed)\n";
 }
 
-// Watercolor and Cut paper on a masked subject: Lyric Video Maker's lyric
-// stages on its silhouette.
+// Watercolor on a masked subject: Lyric Video Maker's lyric stage on its silhouette.
 void checkSubjectStages()
 {
     juce::Image subject(juce::Image::ARGB, 320, 180, true, juce::SoftwareImageType());
@@ -1226,26 +1225,6 @@ void checkSubjectStages()
                     + juce::String(haloEnd) + ")");
     }
 
-    const auto card = [&](double elapsed, bool leaving)
-    {
-        juce::Image frame(juce::Image::ARGB, 320, 180, true, juce::SoftwareImageType());
-        juce::Graphics g(frame);
-        SubjectStages::cutPaperCard(g, subject, elapsed, 1.0, leaving, 1.0f, 0.0f);
-        return frame;
-    };
-    const auto landed = card(1.0, false);
-    require(landed.getPixelAt(160, 90).getRed() > 150 && landed.getPixelAt(160, 90).getAlpha() > 250,
-            "Cut paper: the card lands where the subject is");
-    require(alphaAt(card(0.0, false), 160, 90) == 0, "Cut paper: it starts beyond the frame's edge");
-    const auto flying = card(0.5, false);
-    require(alphaAt(flying, 160, 90) < 250 || flying.getPixelAt(160, 90) != landed.getPixelAt(160, 90),
-            "Cut paper: on the way it is somewhere else (posed, stop-motion)");
-    require(card(0.25, false).getPixelAt(100, 90) == card(0.26, false).getPixelAt(100, 90), "Cut paper: a pose holds (stop-motion)");
-    int left = 0;
-    const auto gone = card(1.0, true);
-    for (int y = 0; y < 180; y += 4)
-        for (int x = 0; x < 320; x += 4) left += alphaAt(gone, x, y) > 0 ? 1 : 0;
-    require(left == 0, "Cut paper: leaving, it is gone by the end");
     if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
     {
         // A person-shaped subject with a picture in it, at moments of each stage.
@@ -1261,25 +1240,19 @@ void checkSubjectStages()
             for (int i = 0; i < 6; ++i) g.fillRect(124.0f, 80.0f + (float)i * 14.0f, 72.0f, 4.0f);
         }
         const float moments[] { 0.12f, 0.25f, 0.4f, 0.55f, 0.75f, 0.95f };
-        juce::Image sheet(juce::Image::ARGB, 320 * 6, 360, true, juce::SoftwareImageType());
+        juce::Image sheet(juce::Image::ARGB, 320 * 6, 180, true, juce::SoftwareImageType());
         juce::Graphics g(sheet);
         g.fillAll(juce::Colour(0xff3a4a40)); // The video under the subject.
         for (int i = 0; i < 6; ++i)
         {
             g.drawImageAt(SubjectStages::watercolor(figure, moments[i], 1.0f, 0.0f, 2), i * 320, 0);
-            juce::Image frame(juce::Image::ARGB, 320, 180, true, juce::SoftwareImageType());
-            {
-                juce::Graphics f(frame);
-                SubjectStages::cutPaperCard(f, figure, moments[i] * 1.2, 1.2, false, 1.0f, 0.0f);
-            }
-            g.drawImageAt(frame, i * 320, 180);
         }
         juce::FileOutputStream out(juce::File(folder).getChildFile("subject-stages.png"));
         out.setPosition(0);
         out.truncate();
         juce::PNGImageFormat().writeImageToStream(sheet, out);
     }
-    std::cout << "Passed: Watercolor and Cut paper on a masked subject (its silhouette soaks in; its card flies in, posed)\n";
+    std::cout << "Passed: Watercolor on a masked subject (its silhouette soaks in)\n";
 }
 
 // A project saved beside its videos, the folder moved: the videos are found.
@@ -2234,7 +2207,7 @@ void checkEditor(const juce::File& video)
         paintWindow(*editor, "clip effects");
 
         // A transition between the two clips, selected: the Transitions tab.
-        const auto transition = project.addTransition(mediaLayer, clips[0], clips[1], TransitionKind::paper, 0.6);
+        const auto transition = project.addTransition(mediaLayer, clips[0], clips[1], TransitionKind::channel, 0.6);
         context.selectTransition(transition);
         editor->showInspector(1);
         dispatch();
@@ -2677,7 +2650,7 @@ void checkEditor(const juce::File& video)
 }
 }
 
-// The fifteen transitions for subjects entering: nothing at their start, the
+// The fourteen transitions for subjects entering: nothing at their start, the
 // subject exactly at their end, something of it (and not just it) between.
 void checkSubjectEntrances()
 {
@@ -2752,7 +2725,7 @@ void checkSubjectEntrances()
         }
         ++row;
     }
-    require(row == 15, "fifteen transitions for subjects entering");
+    require(row == 14, "fourteen transitions for subjects entering");
     // How long each takes at 1080p (for the record).
     {
         const auto big = figure.rescaled(1920, 1080);
@@ -2766,7 +2739,7 @@ void checkSubjectEntrances()
         }
     }
     review(sheet, "subject-entrances");
-    std::cout << "Passed: the fifteen transitions for subjects entering (from nothing to exactly the subject)\n";
+    std::cout << "Passed: the fourteen transitions for subjects entering (from nothing to exactly the subject)\n";
 }
 
 // Watercolor on a lyric chunk: Lyric Video Maker's own Watercolor stage.
@@ -2824,6 +2797,73 @@ void checkTextWatercolor()
     std::cout << "Passed: Watercolor on a lyric (Lyric Video Maker's paint, soaking in)\n";
 }
 
+// Edit > Split at Playhead (Cmd-E): a clip becomes two where the playhead is,
+// the second playing on from where the first got to; Undo joins them.
+void checkSplit()
+{
+    TimingProject project;
+    const auto videoLayer = project.getLayers().getChild(0)[TimingIds::id].toString();
+    VideoInfo info;
+    info.duration = 10.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    const auto media = project.addMedia(juce::File("/tmp/split.mov"), info);
+    project.beginTransaction();
+    const auto clip = project.addVideoClip(videoLayer, media, 1.0, 9.0);
+    project.setClipTiming(clip, 2.0, 8.0);
+    project.setClipKey(clip, "scale", 0.0, 1.0f);
+    project.setClipKey(clip, "scale", 4.0, 2.0f);
+    auto snapshot = project.getSnapshot(20.0);
+    project.beginTransaction("Split at playhead");
+    require(project.splitClips({ clip }, *snapshot, 1.0).isEmpty() && project.splitClips({ clip }, *snapshot, 8.5).isEmpty(),
+            "split: nothing happens with the playhead outside the clip");
+    const auto made = project.splitClips({ clip }, *snapshot, 5.0);
+    snapshot = project.getSnapshot(20.0);
+    const auto& clips = snapshot->layers[0].clips;
+    require(made.size() == 1 && clips.size() == 2, "split: the clip becomes two clips");
+    const auto& first = clips[0];
+    const auto& second = clips[1];
+    require(first.id == clip && near(first.start, 2.0) && near(first.end, 5.0) && second.id == made[0]
+                && near(second.start, 5.0) && near(second.end, 8.0) && near(second.in, 4.0) && near(second.out, 9.0),
+            "split: the first ends at the playhead, the second starts there from where its media had got to");
+    require(near(second.sourceTimeAt(6.0, 10.0), first.sourceTimeAt(5.999, 10.0) + 0.001, 1.0e-3),
+            "split: the picture carries on without a jump");
+    require(near(first.keyedAt(5.0).scale, second.keyedAt(5.0).scale, 1.0e-3) && near(second.keyedAt(6.0).scale, 2.0, 1.0e-3),
+            "split: the keyframes carry on in the second piece");
+    project.getUndoManager().undo();
+    snapshot = project.getSnapshot(20.0);
+    require(snapshot->layers[0].clips.size() == 1 && near(snapshot->layers[0].clips[0].end, 8.0), "split: Undo joins them again");
+    std::cout << "Passed: split at the playhead\n";
+}
+
+// CRT channel on a cut-out: its static only on the subject, none past its edges.
+void checkChannelBounds()
+{
+    TimingTransitions::Inputs in;
+    in.first = juce::Image(juce::Image::ARGB, 320, 180, true);
+    in.second = juce::Image(juce::Image::ARGB, 320, 180, true);
+    {
+        juce::Graphics g(in.second);
+        g.setColour(juce::Colours::orange);
+        g.fillEllipse(100.0f, 30.0f, 120.0f, 120.0f);
+    }
+    in.fromNothing = true;
+    in.amount = 1.0f;
+    for (int step = 1; step < 10; ++step)
+    {
+        in.progress = (float)step / 10.0f;
+        in.time = step * 0.1;
+        const auto frame = TimingTransitions::combine(TransitionKind::channel, in);
+        for (int y = 0; y < 180; y += 2)
+            for (int x = 0; x < 320; x += 2)
+                // (Its rows jitter sideways by up to an eighth of the width: beyond that, nothing.)
+                if (y < 30 || y >= 150 || x < 55 || x >= 265)
+                    require(frame.getPixelAt(x, y).getAlpha() == 0, "CRT channel: no static past the subject's edge");
+    }
+    std::cout << "Passed: CRT channel stays on the clip it is on\n";
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -2838,6 +2878,8 @@ int main()
         checkIdentity();
         checkProjects();
         checkProjectModel();
+        checkSplit();
+        checkChannelBounds();
         checkRoto();
         checkVideoFiles();
         checkEditor(scratchFolder().getChildFile("shots.mp4"));

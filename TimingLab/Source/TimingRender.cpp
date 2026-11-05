@@ -549,7 +549,7 @@ juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerVie
             inputs.direction = transition.direction;
             inputs.time = request.time;
             inputs.length = transition.finish - transition.begin;
-            // Cut-outs: the subject's own stages (Watercolor and Cut paper on its shape).
+            // Cut-outs: the subject's own Watercolor stage (on its shape).
             inputs.subject = (transition.fromClip < 0 || layer.clips[(size_t)transition.fromClip].cutout)
                           && (transition.toClip < 0 || layer.clips[(size_t)transition.toClip].cutout)
                           && (transition.fromClip >= 0 || transition.toClip >= 0);

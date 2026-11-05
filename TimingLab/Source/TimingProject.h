@@ -163,6 +163,12 @@ public:
     // between its in and out): the pieces take its place in the script, each
     // with its look. Returns the pieces' ids (the first is the clip itself).
     std::vector<juce::String> subdivideClip(const juce::String& id, std::vector<double> cuts);
+    // The video and audio clips among `ids` that are on at `time` (timeline
+    // seconds), each split there into two clips (Edit > Split at Playhead):
+    // the first ends there, the second starts there from where its file had
+    // got to, with its keyframes and fades, linked as the first was. The
+    // second pieces' ids, in order.
+    juce::StringArray splitClips(const juce::StringArray& ids, const TimingSnapshot& snapshot, double time);
     // --- Copy and paste ------------------------------------------------------------------------
     // Clips as copied: each a copy of its tree (its look, its settings), its
     // layer and kind, its moment and how long it showed on the timeline

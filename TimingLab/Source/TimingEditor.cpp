@@ -144,6 +144,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
         else if (command == "paste") pasteClips();
         else if (command == "duplicate") duplicateClips();
         else if (command == "quantize") quantizeClips();
+        else if (command == "split") splitClips();
     };
     timeline.onRemoveSong = [this] { if (auto* app = processor.getAppHost()) app->removeAudio(); };
     addAndMakeVisible(timeline);
@@ -1182,6 +1183,39 @@ bool TimingEditor::quantizeClips()
                               : "Quantized " + juce::String(moved) + (moved == 1 ? " clip" : " clips") + " of " + which
                                     + " to the beat (Undo puts them back)");
     return moved > 0;
+}
+
+bool TimingEditor::splitClips()
+{
+    auto* app = processor.getAppHost();
+    const double at = app != nullptr ? app->getPlayPosition() : playhead;
+    auto& project = processor.getProject();
+    const auto snapshot = processor.getSnapshot();
+    if (snapshot == nullptr) return false;
+    auto clips = context.getSelectedClips();
+    if (clips.isEmpty())
+    {
+        // Nothing selected: the media script's clip under the playhead.
+        for (const auto& layer : snapshot->layers)
+            if (layer.id == context.getMediaLayer())
+                if (const int index = layer.clipAt(at); index >= 0) clips.add(layer.clips[(size_t)index].id);
+    }
+    if (clips.isEmpty())
+    {
+        context.notice("Split: select a video or audio clip under the playhead first");
+        return false;
+    }
+    project.beginTransaction("Split at playhead");
+    const auto made = project.splitClips(clips, *snapshot, at);
+    if (made.isEmpty())
+    {
+        context.notice("Split: the playhead is not inside a selected video or audio clip");
+        return false;
+    }
+    context.selectClips(made);
+    context.notice("Split " + juce::String(made.size()) + (made.size() == 1 ? " clip" : " clips") + " at " + TimingUI::clock(at)
+                   + " (Undo joins them again)");
+    return true;
 }
 
 void TimingEditor::clearAllTiming()

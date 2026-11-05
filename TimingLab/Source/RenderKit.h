@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -17,10 +18,123 @@
 
 namespace RenderKit
 {
+// Large layer buffers, kept for the next frame instead of being freed. A
+// frame makes and drops several layers of tens of megabytes (an overscanned
+// layer is up to three times the frame); Windows hands blocks that large back
+// to the system when freed, so each frame faulted all of them in again, and
+// that page-by-page zeroing was most of an export's time there. The sizes
+// repeat from frame to frame, so a block of the same size is waiting.
+class LayerMemory
+{
+public:
+    static constexpr size_t smallest = (size_t)1 << 18; // Smaller blocks: the heap keeps those itself.
+
+    static void* take(size_t bytes)
+    {
+        if (bytes >= smallest)
+        {
+            auto& pool = instance();
+            const std::lock_guard<std::mutex> lock(pool.mutex);
+            for (auto block = pool.blocks.begin(); block != pool.blocks.end(); ++block)
+                if (block->bytes == bytes)
+                {
+                    void* memory = block->memory;
+                    pool.kept -= bytes;
+                    pool.blocks.erase(block);
+                    return memory;
+                }
+        }
+        return ::operator new(bytes);
+    }
+
+    static void give(void* memory, size_t bytes)
+    {
+        if (memory == nullptr) return;
+        if (bytes >= smallest)
+        {
+            auto& pool = instance();
+            std::vector<void*> released;
+            {
+                const std::lock_guard<std::mutex> lock(pool.mutex);
+                pool.blocks.push_front({ memory, bytes });
+                pool.kept += bytes;
+                // At most this much kept: the blocks used longest ago go.
+                while (pool.kept > limit && !pool.blocks.empty())
+                {
+                    pool.kept -= pool.blocks.back().bytes;
+                    released.push_back(pool.blocks.back().memory);
+                    pool.blocks.pop_back();
+                }
+            }
+            for (void* block : released) ::operator delete(block);
+            return;
+        }
+        ::operator delete(memory);
+    }
+
+    // Frees every block kept (an export has finished: the preview's are smaller).
+    static void release()
+    {
+        auto& pool = instance();
+        std::deque<Block> released;
+        {
+            const std::lock_guard<std::mutex> lock(pool.mutex);
+            released.swap(pool.blocks);
+            pool.kept = 0;
+        }
+        for (const auto& block : released) ::operator delete(block.memory);
+    }
+
+private:
+    static constexpr size_t limit = (size_t)1536 << 20;
+    struct Block { void* memory; size_t bytes; };
+    std::mutex mutex;
+    std::deque<Block> blocks; // Most recently given first.
+    size_t kept = 0;
+
+    static LayerMemory& instance()
+    {
+        // Never destroyed: a render may still give a block back while the
+        // statics go (the memory goes with the process).
+        static auto& pool = *new LayerMemory();
+        return pool;
+    }
+};
+
+template <typename T>
+struct LayerAllocator
+{
+    using value_type = T;
+    LayerAllocator() noexcept = default;
+    template <typename U> LayerAllocator(const LayerAllocator<U>&) noexcept {}
+    T* allocate(size_t n) { return static_cast<T*>(LayerMemory::take(n * sizeof(T))); }
+    void deallocate(T* p, size_t n) noexcept { LayerMemory::give(p, n * sizeof(T)); }
+    // Grown without a value, the new elements are left as they are (no
+    // zeroing of a layer about to be written over): see resizeForOverwrite.
+    template <typename U> void construct(U* p) noexcept { ::new ((void*)p) U; }
+    template <typename U, typename... Args> void construct(U* p, Args&&... args) { ::new ((void*)p) U(std::forward<Args>(args)...); }
+    template <typename U> bool operator==(const LayerAllocator<U>&) const noexcept { return true; }
+    template <typename U> bool operator!=(const LayerAllocator<U>&) const noexcept { return false; }
+};
+
+// A channel of a layer.
+using LayerChannel = std::vector<float, LayerAllocator<float>>;
+
 inline float hwRandom(float x, float y)
 {
     float val = std::sin(x * 12.9898f + y * 78.233f) * 43758.5453123f;
     return val - std::floor(val);
+}
+
+// A lattice point's random value in 0..1, by integer hashing: the noise
+// below takes several a pixel, and the sine hash (hwRandom) made the CRT's
+// noise and static most of an export's time on Windows.
+inline float hwLatticeRandom(int x, int y)
+{
+    uint32_t n = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
+    n = (n ^ (n >> 13)) * 1274126177u;
+    n ^= n >> 16;
+    return (float)(n & 0xffffffu) * (1.0f / 16777216.0f);
 }
 
 inline float hwNoise2d(float x, float y)
@@ -32,10 +146,13 @@ inline float hwNoise2d(float x, float y)
     fx = fx * fx * (3.0f - 2.0f * fx);
     fy = fy * fy * (3.0f - 2.0f * fy);
 
-    float a = hwRandom(ix, iy);
-    float b = hwRandom(ix + 1.0f, iy);
-    float c = hwRandom(ix, iy + 1.0f);
-    float d = hwRandom(ix + 1.0f, iy + 1.0f);
+    // (Not a number, or out of int's range: one value, never an undefined conversion.)
+    const bool inRange = std::abs(ix) < 1.0e9f && std::abs(iy) < 1.0e9f;
+    const int cx = inRange ? (int)ix : 0, cy = inRange ? (int)iy : 0;
+    float a = hwLatticeRandom(cx, cy);
+    float b = hwLatticeRandom(cx + 1, cy);
+    float c = hwLatticeRandom(cx, cy + 1);
+    float d = hwLatticeRandom(cx + 1, cy + 1);
 
     return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
@@ -78,7 +195,7 @@ inline void hwCrtWarp(float u, float v, float amount, float& outU, float& outV)
 }
 
 struct FloatRgb {
-    std::vector<float> r, g, b;
+    LayerChannel r, g, b;
     int w = 0, h = 0;
     // Overscan: a layer may be larger than the frame, with more of the
     // picture on every side, for the tube's curvature, which looks beyond the
@@ -88,6 +205,8 @@ struct FloatRgb {
     float u0 = 0.0f, uScale = 1.0f, v0 = 0.0f, vScale = 1.0f;
 
     void resize(int width, int height) { w = width; h = height; r.resize(w * h, 0.0f); g.resize(w * h, 0.0f); b.resize(w * h, 0.0f); }
+    // Sized for a pass that writes every value: what is there is not cleared.
+    void resizeForOverwrite(int width, int height) { w = width; h = height; r.resize(w * h); g.resize(w * h); b.resize(w * h); }
     // The layer has `pad` more columns than the frame on each side, and
     // `rows` more rows above and below it.
     void setOverscan(int pad, int rows = 0)
@@ -147,7 +266,7 @@ struct FloatRgb {
         return tap;
     }
 
-    static float channel(const std::vector<float>& c, const Tap& tap)
+    static float channel(const LayerChannel& c, const Tap& tap)
     {
         if (!tap.valid) return 0.0f;
         const float x0 = c[tap.i00] + (c[tap.i10] - c[tap.i00]) * tap.fx;
@@ -177,47 +296,64 @@ inline void keepArtworkHue(FloatRgb& layer, const MaterialPalette& palette, size
     }
 }
 
+inline int renderThreadCount(int maxThreads);
+template <typename RowFn> void runRowsParallel(const RowFn& fn, int height, int numThreads);
+
 // The image as a layer, with `pad` empty columns added on each side and
 // `rows` empty rows above and below it (see FloatRgb's overscan; the caller
-// says what they are).
-inline void textImageToFloatRgb(const juce::Image& img, FloatRgb& out, int pad = 0, int rows = 0)
+// says what they are). Rows on up to `numThreads` threads (0: all).
+inline void textImageToFloatRgb(const juce::Image& img, FloatRgb& out, int pad = 0, int rows = 0, int numThreads = 0)
 {
     const int w = img.getWidth(), h = img.getHeight(), ow = w + 2 * pad;
     out.w = ow;
     out.h = h + 2 * rows;
     out.setOverscan(0);
+    const size_t size = (size_t)ow * (size_t)out.h;
     for (auto* channel : { &out.r, &out.g, &out.b })
-        channel->assign((size_t)ow * (size_t)out.h, 0.0f);
+        if (channel->size() != size)
+        {
+            channel->clear(); // (Nothing kept to copy: every value is written below.)
+            channel->resize(size);
+        }
     // One bitmap lock and direct rows, instead of a lock per getPixelAt call.
     const juce::Image::BitmapData pixels(img, juce::Image::BitmapData::readOnly);
     jassert(pixels.pixelFormat == juce::Image::ARGB);
-    for (int y = 0; y < h; ++y)
+    runRowsParallel([&](int y)
     {
-        const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
+        const size_t start = (size_t)y * (size_t)ow;
+        float* r = out.r.data() + start;
+        float* g = out.g.data() + start;
+        float* b = out.b.data() + start;
+        std::fill(r, r + ow, 0.0f);
+        std::fill(g, g + ow, 0.0f);
+        std::fill(b, b + ow, 0.0f);
+        const int imageRow = y - rows;
+        if (imageRow < 0 || imageRow >= h) return;
+        const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(imageRow));
         for (int x = 0; x < w; ++x)
         {
             // Most of a light layer is dark: nothing to convert there.
             if (row[x].getRed() == 0 && row[x].getGreen() == 0 && row[x].getBlue() == 0) continue;
             const auto c = row[x].getUnpremultiplied(); // As Colour/getPixelAt reports it.
-            int i = (y + rows) * ow + x + pad;
-            out.r[i] = (float)c.getRed() / 255.0f;
-            out.g[i] = (float)c.getGreen() / 255.0f;
-            out.b[i] = (float)c.getBlue() / 255.0f;
+            r[x + pad] = (float)c.getRed() / 255.0f;
+            g[x + pad] = (float)c.getGreen() / 255.0f;
+            b[x + pad] = (float)c.getBlue() / 255.0f;
         }
-    }
+    }, out.h, renderThreadCount(numThreads));
 }
 
 // Box-filter downsample used to compute preview glow/bloom cheaply.
-inline void downsampleBox(const FloatRgb& src, FloatRgb& dst, int factor)
+inline void downsampleBox(const FloatRgb& src, FloatRgb& dst, int factor, int numThreads = 0)
 {
     if (factor < 1) factor = 1;
     if (src.w <= 0 || src.h <= 0) { dst.resize(0, 0); return; }
     if (factor <= 1) { dst = src; return; }
     int dw = (src.w + factor - 1) / factor;
     int dh = (src.h + factor - 1) / factor;
-    dst.resize(dw, dh);
+    dst.resizeForOverwrite(dw, dh);
     dst.setOverscanOf(src);
-    for (int y = 0; y < dh; ++y)
+    runRowsParallel([&](int y)
+    {
         for (int x = 0; x < dw; ++x)
         {
             int y0 = y * factor, y1 = std::min(y0 + factor, src.h);
@@ -236,6 +372,7 @@ inline void downsampleBox(const FloatRgb& src, FloatRgb& dst, int factor)
             dst.g[i] = g / (float)count;
             dst.b[i] = b / (float)count;
         }
+    }, dh, renderThreadCount(numThreads));
 }
 
 // Persistent workers shared by every render (preview, export, other plugin
@@ -291,9 +428,12 @@ public:
         auto batch = std::make_shared<Batch>();
         batch->fn = &fn;
         batch->height = height;
-        batch->rowsPerChunk = (height + numThreads - 1) / numThreads;
+        // Several chunks a thread: rows differ in cost (the lyric's rows
+        // against empty sky), and with one chunk each the threads given the
+        // cheap rows sat waiting for the one given the dearest.
+        batch->rowsPerChunk = juce::jmax(1, height / (numThreads * chunksPerThread));
         batch->chunks = (height + batch->rowsPerChunk - 1) / batch->rowsPerChunk;
-        const int helpers = juce::jmin(batch->chunks - 1, maximumWorkers());
+        const int helpers = std::min({ batch->chunks - 1, numThreads - 1, maximumWorkers() });
         {
             const std::lock_guard<std::mutex> lock(mutex);
             while ((int)workers.size() < helpers)
@@ -319,6 +459,8 @@ private:
         std::condition_variable finished;
         int completed = 0;
     };
+
+    static constexpr int chunksPerThread = 8;
 
     static int maximumWorkers()
     {
@@ -388,6 +530,104 @@ void runRowsParallel(const RowFn& fn, int height, int numThreads)
     RowThreadPool::instance().run(rowFunction, height, numThreads);
 }
 
+// A frame's working images, from LayerMemory (see there): JUCE's own software
+// images take fresh memory each time, which Windows faults in page by page.
+// Drawn into and read as SoftwareImageType's are; clearing a reused block
+// is shared among the render threads.
+class LayerImageType : public juce::ImageType
+{
+public:
+    juce::ImagePixelData::Ptr create(juce::Image::PixelFormat format, int width, int height, bool clearImage) const override
+    {
+        return *new PixelData(format, width, height, clearImage);
+    }
+    int getTypeID() const override { return 0x4c61794c; } // ("LayL")
+
+private:
+    class PixelData : public juce::ImagePixelData
+    {
+    public:
+        PixelData(juce::Image::PixelFormat format, int w, int h, bool clearImage)
+            : juce::ImagePixelData(format, w, h),
+              pixelStride(format == juce::Image::RGB ? 3 : (format == juce::Image::ARGB ? 4 : 1)),
+              lineStride((pixelStride * juce::jmax(1, w) + 3) & ~3),
+              bytes((size_t)lineStride * (size_t)juce::jmax(1, h)),
+              data(static_cast<juce::uint8*>(LayerMemory::take(bytes)))
+        {
+            if (clearImage)
+            {
+                const int rows = juce::jmax(1, h);
+                const auto clear = [this](int row) { std::memset(data + (size_t)row * (size_t)lineStride, 0, (size_t)lineStride); };
+                if (bytes >= LayerMemory::smallest)
+                    runRowsParallel(clear, rows, renderThreadCount(0));
+                else
+                    for (int row = 0; row < rows; ++row) clear(row);
+            }
+        }
+        ~PixelData() override { LayerMemory::give(data, bytes); }
+
+        std::unique_ptr<juce::LowLevelGraphicsContext> createLowLevelContext() override
+        {
+            sendDataChangeMessage();
+            return std::make_unique<juce::LowLevelGraphicsSoftwareRenderer>(juce::Image(*this));
+        }
+        void initialiseBitmapData(juce::Image::BitmapData& bitmap, int x, int y, juce::Image::BitmapData::ReadWriteMode mode) override
+        {
+            const auto offset = (size_t)x * (size_t)pixelStride + (size_t)y * (size_t)lineStride;
+            bitmap.data = data + offset;
+            bitmap.size = bytes - offset;
+            bitmap.pixelFormat = pixelFormat;
+            bitmap.lineStride = lineStride;
+            bitmap.pixelStride = pixelStride;
+            if (mode != juce::Image::BitmapData::readOnly) sendDataChangeMessage();
+        }
+        Ptr clone() override
+        {
+            auto* copy = new PixelData(pixelFormat, width, height, false);
+            std::memcpy(copy->data, data, bytes);
+            return *copy;
+        }
+        std::unique_ptr<juce::ImageType> createType() const override { return std::make_unique<LayerImageType>(); }
+
+    private:
+        const int pixelStride, lineStride;
+        const size_t bytes;
+        juce::uint8* const data;
+    };
+};
+
+// A blank working image of a frame (see LayerImageType).
+inline juce::Image layerImage(juce::Image::PixelFormat format, int width, int height, bool clearImage)
+{
+    return juce::Image(format, width, height, clearImage, LayerImageType());
+}
+
+// Draws into `image` with JUCE's software renderer in horizontal bands at
+// once: `draw` runs once per band, on the render threads, clipped to its
+// band. The renderer fills pixels on one thread, and the visualizations'
+// many large gradients (skyline towers, aurora rays) made it most of a
+// frame's wait. `draw` must draw the same thing each time it is called.
+inline void drawInBands(juce::Image& image, const std::function<void(juce::Graphics&)>& draw, int numThreads)
+{
+    const int height = image.getHeight();
+    const int bands = juce::jlimit(1, 16, juce::jmin(numThreads, height / 48));
+    if (bands < 2)
+    {
+        juce::Graphics g(image);
+        draw(g);
+        return;
+    }
+    const int bandHeight = (height + bands - 1) / bands;
+    runRowsParallel([&](int band)
+    {
+        const juce::Rectangle<int> area(0, band * bandHeight, image.getWidth(), juce::jmin(bandHeight, height - band * bandHeight));
+        if (area.isEmpty()) return;
+        juce::Graphics g(image); // (Its own context: the bands only share the pixels, each its own rows.)
+        g.reduceClipRegion(area);
+        draw(g);
+    }, bands, numThreads);
+}
+
 // Box glow of 7x7 bilinear taps. Bilinear sampling factors into an x and a y
 // interpolation with per-axis clamping, so the 49-tap grid is computed exactly
 // as a 7-tap horizontal pass followed by a 7-tap vertical pass.
@@ -414,12 +654,12 @@ void separableBlur(const FloatRgb& src, FloatRgb& dst, float frameReachX, float 
     if (factor > 1 && src.w / factor >= 8 && src.h / factor >= 8)
     {
         FloatRgb small;
-        downsampleBox(src, small, factor);
+        downsampleBox(src, small, factor, numThreads);
         separableBlur(small, dst, frameReachX, frameReachY, weight, numThreads);
         return;
     }
     const int sw = src.w, sh = src.h;
-    dst.resize(sw, sh);
+    dst.resizeForOverwrite(sw, sh);
     dst.setOverscanOf(src);
     if (sw <= 0 || sh <= 0) return;
 
@@ -445,7 +685,7 @@ void separableBlur(const FloatRgb& src, FloatRgb& dst, float frameReachX, float 
             xTaps[(size_t)px * nx + (size_t)(i + kx)] = makeTap((float)px / (float)sw + reachX * (float)i / (float)kx,
                                                                 sw, wx[(size_t)(i + kx)] / sumX);
     FloatRgb rows;
-    rows.resize(sw, sh);
+    rows.resizeForOverwrite(sw, sh);
     runRowsParallel([&](int y)
     {
         const int off = y * sw;

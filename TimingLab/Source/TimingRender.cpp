@@ -15,7 +15,7 @@ namespace TimingRender
 {
 namespace
 {
-juce::Image blank(int width, int height) { return juce::Image(juce::Image::ARGB, juce::jmax(1, width), juce::jmax(1, height), true, juce::SoftwareImageType()); }
+juce::Image blank(int width, int height) { return juce::Image(juce::Image::ARGB, juce::jmax(1, width), juce::jmax(1, height), true, RenderKit::LayerImageType()); }
 
 // The context a clip's look is moved by at a moment (beats, drops; a lyric
 // chunk's own is LyricRenderContext::atTime).
@@ -130,7 +130,7 @@ std::vector<float> maskCover(const Mask& mask, double sourceTime, const juce::Af
         }
         outline = offsetPolygon(outline, mask.expand * (float)height);
         const auto path = maskPath(outline, 1.0f, 1.0f, mask.smooth);
-        juce::Image shape(juce::Image::SingleChannel, juce::jmax(1, width), juce::jmax(1, height), true, juce::SoftwareImageType());
+        juce::Image shape(juce::Image::SingleChannel, juce::jmax(1, width), juce::jmax(1, height), true, RenderKit::LayerImageType());
         {
             juce::Graphics g(shape);
             g.setColour(juce::Colours::white);
@@ -227,7 +227,7 @@ std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, 
 {
     std::vector<float> cover((size_t)juce::jmax(1, width) * (size_t)juce::jmax(1, height), 0.0f);
     if ((int)matte.size() != grid.width * grid.height) return cover;
-    juce::Image small(juce::Image::SingleChannel, grid.width, grid.height, false, juce::SoftwareImageType());
+    juce::Image small(juce::Image::SingleChannel, grid.width, grid.height, false, RenderKit::LayerImageType());
     {
         juce::Image::BitmapData pixels(small, juce::Image::BitmapData::writeOnly);
         for (int y = 0; y < grid.height; ++y)
@@ -238,7 +238,7 @@ std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, 
     }
     const auto toOutput = juce::AffineTransform::scale((float)frameWidth / (float)grid.width, (float)frameHeight / (float)grid.height)
                               .followedBy(frameToOutput);
-    juce::Image big(juce::Image::SingleChannel, juce::jmax(1, width), juce::jmax(1, height), true, juce::SoftwareImageType());
+    juce::Image big(juce::Image::SingleChannel, juce::jmax(1, width), juce::jmax(1, height), true, RenderKit::LayerImageType());
     {
         juce::Graphics g(big);
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
@@ -645,7 +645,7 @@ juce::Image projectPass(const juce::Image& layers, const LookParams& design, boo
     const auto shadowChroma = chroma(e.gradeShadowHue), highlightChroma = chroma(e.gradeHighlightHue);
     const int letterbox = juce::roundToInt(e.letterboxAmount * (float)height);
 
-    juce::Image result(juce::Image::ARGB, width, height, !transparent ? false : true, juce::SoftwareImageType());
+    juce::Image result(juce::Image::ARGB, width, height, !transparent ? false : true, RenderKit::LayerImageType());
     const juce::Image::BitmapData in(layers, juce::Image::BitmapData::readOnly);
     juce::Image::BitmapData out(result, juce::Image::BitmapData::writeOnly);
     // A premultiplied sample of the layers (bilinear; nothing outside them).

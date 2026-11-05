@@ -20,14 +20,14 @@ float preset(const char* id)
 
 juce::Image blank(int width, int height)
 {
-    return juce::Image(juce::Image::ARGB, juce::jmax(1, width), juce::jmax(1, height), true, juce::SoftwareImageType());
+    return juce::Image(juce::Image::ARGB, juce::jmax(1, width), juce::jmax(1, height), true, RenderKit::LayerImageType());
 }
 
 // The subject's silhouette on the stage's reference raster (`width` by 700,
 // white on black), as the letter effects draw a lyric for Watercolor.
 juce::Image silhouette(const juce::Image& subject, int width)
 {
-    juce::Image white(juce::Image::ARGB, subject.getWidth(), subject.getHeight(), true, juce::SoftwareImageType());
+    juce::Image white(juce::Image::ARGB, subject.getWidth(), subject.getHeight(), true, RenderKit::LayerImageType());
     {
         const juce::Image::BitmapData from(subject, juce::Image::BitmapData::readOnly);
         juce::Image::BitmapData to(white, juce::Image::BitmapData::writeOnly);
@@ -42,7 +42,7 @@ juce::Image silhouette(const juce::Image& subject, int width)
             }
         }
     }
-    auto mask = juce::Image(juce::Image::ARGB, width, 700, true, juce::SoftwareImageType());
+    auto mask = juce::Image(juce::Image::ARGB, width, 700, true, RenderKit::LayerImageType());
     juce::Graphics g(mask);
     g.fillAll(juce::Colours::black);
     g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);

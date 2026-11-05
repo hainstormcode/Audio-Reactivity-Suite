@@ -79,7 +79,7 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
             highlights.b[i] = colour.b[i] * keep;
         }
         FloatRgb small;
-        downsampleBox(highlights, small, juce::jmax(1, height / 270));
+        downsampleBox(highlights, small, juce::jmax(1, height / 270), frame.threads);
         if (needGlow) computeGlowFloat(small, glowRgb, look.glow * 0.015f * (1.0f + specBass * sensitivity), threads);
         if (needBloom) computeBloomFloat(small, bloomRgb, look.bloom * 0.03f, threads);
     }
@@ -88,13 +88,13 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
     FloatRgb vizRgb;
     if (frame.audio != nullptr && AudioVisual::active(e))
     {
-        juce::Image visuals(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        juce::Image visuals(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
+        drawInBands(visuals, [&](juce::Graphics& vg)
         {
-            juce::Graphics vg(visuals);
             vg.fillAll(juce::Colours::black);
             AudioVisual::draw(vg, width, height, e, *frame.audio, 1.0f, frame.time, AudioVisual::Layer::all);
-        }
-        textImageToFloatRgb(visuals, vizRgb);
+        }, renderThreadCount(frame.threads));
+        textImageToFloatRgb(visuals, vizRgb, 0, 0, frame.threads);
     }
 
     // The CRT texture's constants, as the lyric's (LookRenderer::prepareShading).
@@ -117,7 +117,7 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
     const float grainJump[2] { jump(9), jump(10) };
     const float opacity = juce::jlimit(0.0f, 1.0f, look.opacity);
 
-    juce::Image result(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+    juce::Image result(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
     juce::Image::BitmapData out(result, juce::Image::BitmapData::writeOnly);
     runRowsParallel([&](int py)
     {

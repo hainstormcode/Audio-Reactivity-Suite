@@ -48,7 +48,7 @@ float fbm(float x, float y)
     return sum / total;
 }
 
-juce::Image blank(int width, int height) { return juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType()); }
+juce::Image blank(int width, int height) { return juce::Image(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType()); }
 
 juce::Image swipe(const Inputs& in)
 {
@@ -273,7 +273,7 @@ juce::Image cutPaper(const Inputs& in)
     // The paper the picture is printed on: its silhouette, a little larger
     // (a subject's shape, or the whole frame), in white.
     const float rimWidth = juce::jmax(1.0f, 0.006f * (float)height);
-    juce::Image backing(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+    juce::Image backing(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
     {
         juce::Graphics bg(backing);
         const int reach = juce::roundToInt(rimWidth);

@@ -101,7 +101,9 @@ if(LYRICVST_BUILD_TESTS)
     add_executable(TimingLabTempoProbe Tests/TempoProbe.cpp)
     # Roto Brush tracking on a video file, for tuning it (not a test).
     add_executable(TimingLabRotoProbe Tests/RotoProbe.cpp)
-    foreach(tool TimingLabEditorSnapshot TimingLabChecks TimingLabTempoProbe TimingLabRotoProbe)
+    # Export speed on a real project, for tuning the renderer (not a test).
+    add_executable(TimingLabExportProbe Tests/ExportProbe.cpp)
+    foreach(tool TimingLabEditorSnapshot TimingLabChecks TimingLabTempoProbe TimingLabRotoProbe TimingLabExportProbe)
         target_link_libraries(${tool} PRIVATE TimingLab
             juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
         target_compile_features(${tool} PRIVATE cxx_std_20)
@@ -112,8 +114,10 @@ if(LYRICVST_BUILD_TESTS)
         target_compile_definitions(TimingLabChecks PRIVATE TIMINGLAB_TEST_FFMPEG="${TIMINGLAB_TEST_FFMPEG}")
         # Its exports look for ffmpeg.exe beside the program, as the app's do.
         if(WIN32)
-            add_custom_command(TARGET TimingLabChecks POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:TimingLabChecks>/ffmpeg.exe")
+            foreach(tool TimingLabChecks TimingLabExportProbe)
+                add_custom_command(TARGET ${tool} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:${tool}>/ffmpeg.exe")
+            endforeach()
         endif()
     endif()
     add_test(NAME TimingLabChecks COMMAND TimingLabChecks)

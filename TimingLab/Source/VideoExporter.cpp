@@ -1,6 +1,7 @@
 #include "VideoExporter.h"
 #include "AudioVisual.h"
 #include "TimingRender.h"
+#include "RenderKit.h"
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -187,7 +188,13 @@ void VideoExporter::exportThreadEntry()
     struct Release
     {
         VideoExporter& owner;
-        ~Release() { owner.renderer.reset(); owner.armedSnapshot.reset(); }
+        ~Release()
+        {
+            owner.renderer.reset();
+            owner.armedSnapshot.reset();
+            owner.frameImage = {};
+            RenderKit::LayerMemory::release(); // (The frame-sized layers it kept for the next frame.)
+        }
     } release { *this };
     bool started = false;
     bool succeeded = true;

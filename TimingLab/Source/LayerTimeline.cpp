@@ -475,6 +475,13 @@ void LayerTimeline::zoomBy(double factor)
     // Around the playhead when it is in view, else the middle.
     float anchor = timeToX(playhead);
     if (anchor < (float)area.getX() || anchor > (float)area.getRight()) anchor = (float)area.getCentreX();
+    zoomAround(factor, anchor);
+}
+
+void LayerTimeline::zoomAround(double factor, float anchor)
+{
+    const auto area = lanesArea();
+    anchor = juce::jlimit((float)area.getX(), (float)area.getRight(), anchor);
     const double anchorTime = xToTime(anchor);
     const double fitScale = (double)juce::jmax(1, area.getWidth()) / totalLength();
     pixelsPerSecond = juce::jlimit(juce::jmax(minimumPixelsPerSecond, fitScale), maximumPixelsPerSecond, pixelsPerSecond * factor);
@@ -594,8 +601,14 @@ void LayerTimeline::resized()
 
 // --- Painting ---------------------------------------------------------------------------------------------
 
+void LayerTimeline::drawOverPlayhead(juce::Graphics& g, std::function<void(juce::Graphics&)> draw)
+{
+    overPlayhead.push_back({ g.getClipBounds(), std::move(draw) });
+}
+
 void LayerTimeline::paint(juce::Graphics& g)
 {
+    overPlayhead.clear();
     g.fillAll(LyricTheme::panel);
     const auto header = getLocalBounds().removeFromTop(headerHeight);
     TimingUI::drawPanelTitle(g, header.withWidth(110), "Timeline");
@@ -637,6 +650,14 @@ void LayerTimeline::paint(juce::Graphics& g)
         head.addTriangle(x - 5.0f, (float)ruler.getY(), x + 5.0f, (float)ruler.getY(), x, (float)ruler.getY() + 7.0f);
         g.fillPath(head);
     }
+    // The volume tags, over it.
+    for (const auto& tag : overPlayhead)
+    {
+        const juce::Graphics::ScopedSaveState save(g);
+        g.reduceClipRegion(tag.clip);
+        tag.draw(g);
+    }
+    overPlayhead.clear();
 }
 
 void LayerTimeline::paintRuler(juce::Graphics& g)
@@ -888,11 +909,14 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
             {
                 const auto text = juce::String(juce::roundToInt(clip.gain * 100.0f)) + "%";
                 const auto tag = juce::Rectangle<float>(bounds.getRight() - 42.0f, juce::jlimit(wave.getY(), wave.getBottom() - 13.0f, y - 14.0f), 38.0f, 13.0f);
-                g.setColour(juce::Colours::black.withAlpha(0.6f));
-                g.fillRoundedRectangle(tag, 3.0f);
-                g.setColour(LyricTheme::text);
-                g.setFont(LyricTheme::Type::caption().withHeight(10.0f));
-                g.drawText(text, tag, juce::Justification::centred, false);
+                drawOverPlayhead(g, [text, tag](juce::Graphics& over)
+                {
+                    over.setColour(juce::Colours::black.withAlpha(0.6f));
+                    over.fillRoundedRectangle(tag, 3.0f);
+                    over.setColour(LyricTheme::text);
+                    over.setFont(LyricTheme::Type::caption().withHeight(10.0f));
+                    over.drawText(text, tag, juce::Justification::centred, false);
+                });
             }
         }
     }
@@ -1189,11 +1213,14 @@ void LayerTimeline::paintSong(juce::Graphics& g)
     {
         const auto tag = juce::String(juce::roundToInt(gain * 100.0f)) + "%";
         const auto box = juce::Rectangle<float>(44.0f, 16.0f).withPosition((float)getMouseXYRelative().x + 8.0f, lineY - 18.0f);
-        g.setColour(juce::Colours::black.withAlpha(0.7f));
-        g.fillRoundedRectangle(box, 4.0f);
-        g.setColour(LyricTheme::text);
-        g.setFont(LyricTheme::Type::caption());
-        g.drawText(tag, box, juce::Justification::centred, false);
+        drawOverPlayhead(g, [tag, box](juce::Graphics& over)
+        {
+            over.setColour(juce::Colours::black.withAlpha(0.7f));
+            over.fillRoundedRectangle(box, 4.0f);
+            over.setColour(LyricTheme::text);
+            over.setFont(LyricTheme::Type::caption());
+            over.drawText(tag, box, juce::Justification::centred, false);
+        });
     }
     if (songSelected)
     {
@@ -2374,7 +2401,12 @@ void LayerTimeline::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseW
 {
     if (e.mods.isCommandDown())
     {
-        zoomBy(std::pow(2.0, -(double)wheel.deltaY * 2.0)); // Scrolling down zooms out, up zooms in.
+        const double factor = std::pow(2.0, -(double)wheel.deltaY * 2.0); // Scrolling down zooms out, up zooms in.
+       #if JUCE_WINDOWS
+        zoomAround(factor, e.position.x); // Around the pointer, as Windows editors zoom.
+       #else
+        zoomBy(factor);
+       #endif
         return;
     }
     const auto area = lanesArea();
@@ -2391,9 +2423,14 @@ void LayerTimeline::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseW
     setViewStart(viewStart - (double)delta * 200.0 / pixelsPerSecond);
 }
 
-void LayerTimeline::mouseMagnify(const juce::MouseEvent&, float scaleFactor)
+void LayerTimeline::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
 {
+   #if JUCE_WINDOWS
+    zoomAround(scaleFactor, e.position.x); // Around the pointer, as Windows editors zoom.
+   #else
+    juce::ignoreUnused(e);
     zoomBy(scaleFactor);
+   #endif
 }
 
 bool LayerTimeline::keyPressed(const juce::KeyPress& key)

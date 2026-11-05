@@ -274,6 +274,17 @@ private:
     void paintTransitions(juce::Graphics& g, const Lane& lane);
     void paintNames(juce::Graphics& g);
     void paintSong(juce::Graphics& g);
+    // Volume tags, drawn after the playhead so it never cuts through them
+    // (each with the clip region it was painted in).
+    struct OverPlayhead
+    {
+        juce::Rectangle<int> clip;
+        std::function<void(juce::Graphics&)> draw;
+    };
+    std::vector<OverPlayhead> overPlayhead;
+    void drawOverPlayhead(juce::Graphics& g, std::function<void(juce::Graphics&)> draw);
+    // Zooms by `factor` keeping the time under `anchorX` where it is.
+    void zoomAround(double factor, float anchorX);
 
     void beginMove(const ClipView& clip, const Lane& lane, double mouseTime);
     void beginMarquee(const juce::MouseEvent& e, double time);

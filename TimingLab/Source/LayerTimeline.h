@@ -68,7 +68,7 @@ private:
     {
         juce::String layerId, name;
         LayerKind kind = LayerKind::video;
-        bool visible = true, solo = false;
+        bool visible = true, solo = false, locked = false;
         float opacity = 1.0f;
         int top = 0, height = 0; // In the lanes' own space (before scrolling).
     };
@@ -200,6 +200,8 @@ private:
     bool songLineAt(juce::Point<int> point) const;
     bool songEndAt(juce::Point<int> point) const;
     juce::Rectangle<int> soloBox(juce::Rectangle<int> row) const { return { row.getRight() - 56, row.getY(), 24, row.getHeight() }; }
+    // Pictures' tracks: the lock, left of the solo button.
+    juce::Rectangle<int> lockBox(juce::Rectangle<int> row) const { return { row.getRight() - 78, row.getY(), 22, row.getHeight() }; }
     juce::Rectangle<int> songNameArea() const { const auto a = songArea(); return { 0, a.getY(), nameWidth, a.getHeight() }; }
     float songVolumeFrom = 1.0f;
     juce::String warpClick; // A Command-click on an edge that did not drag: added to the selection (or taken out).
@@ -214,6 +216,7 @@ public:
     juce::Point<int> laneBottomPoint(const juce::String& layerId) const;
     juce::Point<int> laneTopPoint(const juce::String& layerId) const;
     juce::Point<int> soloPoint(const juce::String& layerId) const;
+    juce::Point<int> lockPoint(const juce::String& layerId) const;
 private:
     // A selection rectangle being dragged over the lanes: its corners, as
     // times and heights in the lanes' own space (so it holds while scrolling),

@@ -339,6 +339,7 @@ bool TransformTool::selectedGeometry(MoveTool::Geometry& out)
         if (index < 0) continue;
         const auto& clip = layer.clips[(size_t)index];
         if (time < clip.start || time >= clip.end || !layer.visible) return false; // (Not on show now.)
+        if (layer.locked) return false; // (Its track is locked: not the tool's.)
         return geometryOf(layer, clip, out);
     }
     return false;
@@ -353,6 +354,7 @@ juce::String TransformTool::clipAt(juce::Point<float> point)
     for (auto layer = snapshot->layers.rbegin(); layer != snapshot->layers.rend(); ++layer)
     {
         if (!layer->visible || layer->opacity <= 0.0f || layer->kind == LayerKind::audio) continue;
+        if (layer->locked) continue; // (Locked: clicks go through it to what is under it.)
         if (visualSolo && !layer->solo) continue;
         const int index = layer->clipAt(time);
         if (index < 0) continue;
@@ -555,7 +557,7 @@ void TransformTool::mouseDown(const juce::MouseEvent& e)
             if (TimingProject::kindOf(context.project.findClip(other).getParent()) != LayerKind::audio) ids.addIfNotAlreadyThere(other);
     for (const auto& clipId : ids)
         for (const auto& layer : snapshot->layers)
-            if (const int index = layer.clipIndex(clipId); index >= 0)
+            if (const int index = layer.clipIndex(clipId); index >= 0 && !layer.locked) // (A linked clip on a locked track stays.)
             {
                 const auto& clip = layer.clips[(size_t)index];
                 targets.push_back({ clipId, MoveTool::Values::of(clip.keys.empty() ? clip : clip.keyedAt(time)) });
@@ -650,7 +652,7 @@ bool TransformTool::keyPressed(const juce::KeyPress& key)
         if (TimingProject::kindOf(context.project.findClip(other).getParent()) != LayerKind::audio) ids.addIfNotAlreadyThere(other);
     for (const auto& clipId : ids)
         for (const auto& layer : snapshot->layers)
-            if (const int index = layer.clipIndex(clipId); index >= 0)
+            if (const int index = layer.clipIndex(clipId); index >= 0 && !layer.locked) // (A linked clip on a locked track stays.)
             {
                 const auto& clip = layer.clips[(size_t)index];
                 targets.push_back({ clipId, MoveTool::Values::of(clip.keys.empty() ? clip : clip.keyedAt(time)) });

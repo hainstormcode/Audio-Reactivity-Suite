@@ -199,6 +199,12 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   so its handles show past the frame's edges; turning it on shows the
   Position page, whose numbers follow the drag, and a whole drag is one Undo.
   Masking's brush takes the preview while Masking is open.
+- **Locked tracks:** a padlock by each picture track's name (left of S),
+  shut and lit when locked. The move tool passes over a locked track's
+  clips (a click goes through them to what is under them, and a linked
+  clip on it stays when its partner is dragged), and the Position page
+  says the clip is on a locked track instead of moving it. Its caption
+  says "locked"; the lock is saved with the project and undone like the eye.
 - **Fades** (as DaVinci Resolve's): a small handle in each top corner of a
   clip (shown while it is hovered), dragged into the clip, fades it in from
   its start or out to its end: a picture's opacity, an audio clip's volume.
@@ -506,7 +512,8 @@ the soundtrack.
   clip turned and flipped too: the opposite corner or side held, Alt about
   the centre, Shift's 15 degree steps, the snap to the middle), flips,
   stretch and crop in the picture, a lyric chunk placed and cropped and
-  keyed, and the tool in the window picking the clip under a click.
+  keyed, the tool in the window picking the clip under a click, passing
+  over a locked track's, and a track's lock clicked on and off.
 
 ## Status
 

@@ -15,7 +15,9 @@
 // its opposite corner or side. Moving, its centre snaps to the frame's
 // middle (Alt: freely). Arrow keys nudge it a pixel (Shift: ten). Linked
 // clips (a cut-out and the clip it came from) move together; Command held
-// as the drag starts moves the one clicked alone. Every edit is the
+// as the drag starts moves the one clicked alone. A locked track (its lock
+// on the timeline) is passed over: clicks go through its clips to what is
+// under them, and its clips never move with a linked one. Every edit is the
 // clip's placement (the Position page's settings, keyframed there too).
 namespace MoveTool
 {

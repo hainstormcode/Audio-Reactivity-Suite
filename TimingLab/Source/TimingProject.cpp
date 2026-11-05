@@ -282,6 +282,19 @@ void TimingProject::setLayerSolo(const juce::String& layerId, bool soloed)
     else layer.removeProperty(solo, &undo);
 }
 
+void TimingProject::setLayerLocked(const juce::String& layerId, bool isLocked)
+{
+    auto layer = findLayer(layerId);
+    if (!layer.isValid()) return;
+    if (isLocked) layer.setProperty(locked, true, &undo);
+    else layer.removeProperty(locked, &undo);
+}
+
+bool TimingProject::isLayerLocked(const juce::String& layerId) const
+{
+    return (bool)findLayer(layerId).getProperty(locked, false);
+}
+
 void TimingProject::setLayerHeight(const juce::String& layerId, int height)
 {
     auto layer = findLayer(layerId);
@@ -1337,6 +1350,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         view.kind = kindOf(layer);
         view.visible = (bool)layer.getProperty(visible, true);
         view.solo = (bool)layer.getProperty(solo, false);
+        view.locked = (bool)layer.getProperty(locked, false);
         view.opacity = juce::jlimit(0.0f, 1.0f, (float)layer.getProperty(opacity, 1.0f));
         layers.emplace_back(layer, std::move(view));
     }

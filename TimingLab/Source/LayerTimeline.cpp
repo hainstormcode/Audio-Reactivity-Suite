@@ -58,6 +58,25 @@ void drawSolo(juce::Graphics& g, juce::Rectangle<float> box, bool on)
     g.drawText("S", box, juce::Justification::centred, false);
 }
 
+// A padlock: shut and lit when locked, open and faint when not.
+void drawLock(juce::Graphics& g, juce::Rectangle<float> box, bool shut)
+{
+    const auto c = box.getCentre();
+    const float w = box.getWidth() * 0.62f, h = box.getHeight() * 0.42f;
+    const auto body = juce::Rectangle<float>(w, h).withCentre({ c.x, c.y + h * 0.42f });
+    juce::Path shackle;
+    const float r = w * 0.32f, top = body.getY() - r * 1.15f;
+    shackle.startNewSubPath(c.x - r, body.getY());
+    shackle.lineTo(c.x - r, top);
+    shackle.addCentredArc(c.x, top, r, r, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, false);
+    shackle.lineTo(c.x + r, shut ? body.getY() : top + r * 0.6f);
+    const auto colour = shut ? LyricTheme::accent : LyricTheme::subtle;
+    g.setColour(colour);
+    g.strokePath(shackle, juce::PathStrokeType(1.4f));
+    if (shut) g.fillRoundedRectangle(body, 1.5f);
+    else g.drawRoundedRectangle(body.reduced(0.5f), 1.5f, 1.2f);
+}
+
 void drawEye(juce::Graphics& g, juce::Rectangle<float> box, bool open, juce::Colour colour)
 {
     const auto c = box.getCentre();
@@ -153,6 +172,7 @@ void LayerTimeline::layOutLanes()
         lane.visible = (bool)layer.getProperty(visible, true);
         lane.opacity = (float)layer.getProperty(opacity, 1.0f);
         lane.solo = (bool)layer.getProperty(solo, false);
+        lane.locked = (bool)layer.getProperty(TimingIds::locked, false);
         lane.top = y;
         // Its own height when dragged to one.
         const int own = (int)layer.getProperty(trackHeight, 0);
@@ -797,6 +817,10 @@ void LayerTimeline::paintNames(juce::Graphics& g)
         // Solo: only soloed tracks of its sort play (pictures, or sound).
         content.removeFromRight(4);
         drawSolo(g, content.removeFromRight(18).toFloat().withSizeKeepingCentre(16.0f, 15.0f), lane.solo);
+        // Locked: the move tool passes over its clips (pictures' tracks only).
+        content.removeFromRight(4);
+        const auto lockArea = content.removeFromRight(18);
+        if (lane.kind != LayerKind::audio) drawLock(g, lockArea.toFloat().withSizeKeepingCentre(16.0f, 16.0f), lane.locked);
         auto text = content.reduced(0, 6);
         g.setColour(lane.visible ? LyricTheme::text : LyricTheme::subtle);
         g.setFont(LyricTheme::ui(12.0f, true));
@@ -805,6 +829,7 @@ void LayerTimeline::paintNames(juce::Graphics& g)
                             : "Audio";
         if (lane.opacity < 0.995f) detail << "  /  " << juce::roundToInt(lane.opacity * 100.0f) << "%";
         if (!lane.visible) detail << (lane.kind == LayerKind::audio ? "  /  muted" : "  /  hidden");
+        if (lane.locked && lane.kind != LayerKind::audio) detail << "  /  locked";
         const bool pasteHere = context.getPasteLayer() == lane.layerId;
         g.setColour(LyricTheme::subtle);
         g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
@@ -1344,6 +1369,14 @@ juce::Point<int> LayerTimeline::soloPoint(const juce::String& layerId) const
     return {};
 }
 
+juce::Point<int> LayerTimeline::lockPoint(const juce::String& layerId) const
+{
+    for (const auto& lane : lanes)
+        if (lane.layerId == layerId)
+            return lockBox({ 0, namesArea().getY() + lane.top - scrollY, nameWidth, lane.height }).getCentre();
+    return {};
+}
+
 void LayerTimeline::paintOverChildren(juce::Graphics& g)
 {
     // A transition being dragged in: the meeting point it would go on.
@@ -1484,9 +1517,13 @@ void LayerTimeline::mouseMove(const juce::MouseEvent& e)
     else if (rulerArea().contains(pos))
         tip = dropMarkerAt(pos) >= 0 ? "A drop: drag to move it, right-click to change or remove it"
                                      : "Click or drag to move the playhead (it snaps to clips' starts and ends; Alt: freely). Right-click to add a drop (flash, zoom punch, glitch, glow burst) here";
+    else if (namesArea().contains(pos) && laneAt(pos.y) >= 0 && lanes[(size_t)laneAt(pos.y)].kind != LayerKind::audio
+             && lockBox({ 0, namesArea().getY() + lanes[(size_t)laneAt(pos.y)].top - scrollY, nameWidth, lanes[(size_t)laneAt(pos.y)].height }).contains(pos))
+        tip = lanes[(size_t)laneAt(pos.y)].locked ? "Locked: the preview's move tool passes over this track's clips, and Position leaves them be. Click to unlock"
+                                                  : "Lock the track: the preview's move tool passes over its clips (pick what is under them), and Position leaves them be";
     else if (namesArea().contains(pos) && laneAt(pos.y) >= 0)
         tip = "Click to show this layer's script. Drag to reorder layers (the top one is drawn over the others); "
-              "double-click to rename; the eye hides it; right-click for more (and to add layers)";
+              "double-click to rename; the eye hides it, S solos it, the lock keeps the move tool off it; right-click for more (and to add layers)";
     else if (namesArea().contains(pos))
         tip = "Right-click to add a video, text or audio layer";
     else if (songArea().contains(pos))
@@ -1622,6 +1659,14 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         {
             context.project.beginTransaction(lane.solo ? "Unsolo a layer" : "Solo a layer");
             context.project.setLayerSolo(lane.layerId, !lane.solo);
+            return;
+        }
+        if (lane.kind != LayerKind::audio && lockBox(row).contains(pos))
+        {
+            context.project.beginTransaction(lane.locked ? "Unlock a layer" : "Lock a layer");
+            context.project.setLayerLocked(lane.layerId, !lane.locked);
+            context.notice(lane.locked ? lane.name + " unlocked: the move tool can pick its clips again"
+                                       : lane.name + " locked: the move tool passes over its clips, and they stay where they are");
             return;
         }
         drag = Drag::layer;

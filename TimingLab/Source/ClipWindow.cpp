@@ -526,16 +526,27 @@ public:
         };
     }
 
-    // The clips it edits: the selected ones with a picture.
+    // The clips it edits: the selected ones with a picture, not on a locked track.
     juce::StringArray targets() const
     {
         juce::StringArray ids;
         for (const auto& clipId : context.getChosenClips())
         {
             const auto clip = context.project.findClip(clipId);
-            if (clip.isValid() && TimingProject::kindOf(clip.getParent()) != LayerKind::audio) ids.addIfNotAlreadyThere(clipId);
+            if (clip.isValid() && TimingProject::kindOf(clip.getParent()) != LayerKind::audio && !(bool)clip.getParent()[TimingIds::locked])
+                ids.addIfNotAlreadyThere(clipId);
         }
         return ids;
+    }
+
+    // Some chosen, all on locked tracks.
+    bool onlyLocked() const
+    {
+        for (const auto& clipId : context.getChosenClips())
+            if (const auto clip = context.project.findClip(clipId);
+                clip.isValid() && TimingProject::kindOf(clip.getParent()) != LayerKind::audio && (bool)clip.getParent()[TimingIds::locked])
+                return targets().isEmpty();
+        return false;
     }
 
     void refresh()
@@ -676,11 +687,14 @@ private:
                  : TimingProject::isCutout(clip) ? juce::String("A cut-out")
                  : TimingProject::mediaFile(context.mediaOf(clip)).getFileNameWithoutExtension();
         }
+        const bool locked = onlyLocked();
+        if (locked) what = "On a locked track";
         g.drawFittedText(what, pad, 10, width, 22, juce::Justification::centredLeft, 1);
         g.setFont(LyricTheme::Type::caption());
         g.setColour(LyricTheme::subtle);
-        g.drawFittedText(clip.isValid() ? "Or drag it on the preview with the move tool (bottom left of the preview)"
-                                        : "Click a clip on the timeline, or on the preview with the move tool",
+        g.drawFittedText(locked ? "Its track is locked: unlock it (the lock by its name on the timeline) to move it"
+                         : clip.isValid() ? "Or drag it on the preview with the move tool (bottom left of the preview)"
+                                          : "Click a clip on the timeline, or on the preview with the move tool",
                          pad, 32, width, 18, juce::Justification::centredLeft, 1);
         if (!hasClip) return;
         int y = headerHeight;

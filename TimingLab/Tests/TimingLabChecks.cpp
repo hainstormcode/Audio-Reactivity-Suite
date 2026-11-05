@@ -2240,6 +2240,15 @@ void checkAudioTracks()
         require((bool)project.findLayer(trackId)[TimingIds::solo] && processor->getSnapshot()->layers[0].solo, "a track's S solos it");
         drag(at, at);
         require(!(bool)project.findLayer(trackId)[TimingIds::solo], "clicked again, not");
+        // The lock: on a picture's track, beside its S.
+        juce::String pictureTrack;
+        for (const auto& layer : project.getLayers())
+            if (TimingProject::kindOf(layer) == LayerKind::video) pictureTrack = layer[TimingIds::id].toString();
+        const auto lock = timeline.lockPoint(pictureTrack);
+        drag(lock, lock);
+        require(project.isLayerLocked(pictureTrack), "a picture track's lock locks it");
+        drag(lock, lock);
+        require(!project.isLayerLocked(pictureTrack) && !(bool)project.findLayer(trackId)[TimingIds::solo], "clicked again, unlocked (and nothing else)");
         // Its height: dragged by its name's top edge (up: taller); not by its bottom edge.
         const auto top = timeline.laneTopPoint(trackId);
         const int bottomBefore = timeline.laneBottomPoint(trackId).y;
@@ -2440,6 +2449,19 @@ void checkEditor(const juce::File& video)
             MoveTool::Geometry placed;
             require(tool.selectedGeometry(placed) && placed.corners()[0].x > 20.0f, "the outline follows its placement");
             paintWindow(*editor, "move tool");
+            // A locked track: the tool passes over it, and Position leaves it be.
+            const auto pickedLayer = project.findClip(picked).getParent()[TimingIds::id].toString();
+            project.setLayerLocked(pickedLayer, true);
+            dispatch();
+            MoveTool::Geometry none;
+            require(tool.clipAt(juce::Point<float>((float)frame.getWidth() * 0.5f, (float)frame.getHeight() * 0.5f)) != picked
+                        && !tool.selectedGeometry(none),
+                    "a clip on a locked track is passed over by the move tool");
+            paintWindow(*editor, "locked track");
+            project.setLayerLocked(pickedLayer, false);
+            dispatch();
+            require(tool.clipAt(juce::Point<float>((float)frame.getWidth() * 0.5f, (float)frame.getHeight() * 0.5f)) == picked,
+                    "unlocked, it is picked again");
             project.getUndoManager().undo();
             dispatch();
             editor->setMoveTool(false);

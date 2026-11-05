@@ -55,7 +55,7 @@ TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
 TIMING_ID(partner) TIMING_ID(linked) TIMING_ID(Roto) TIMING_ID(Stroke) TIMING_ID(base) TIMING_ID(keep) TIMING_ID(radius)
-TIMING_ID(cutoutOf) TIMING_ID(spread) TIMING_ID(solo) TIMING_ID(trackHeight) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
+TIMING_ID(cutoutOf) TIMING_ID(spread) TIMING_ID(solo) TIMING_ID(locked) TIMING_ID(trackHeight) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
 #undef TIMING_ID
 }
 
@@ -109,6 +109,10 @@ public:
     // Soloed: only the soloed layers of its sort play (video and text: what
     // shows; audio, with the song's lane: what sounds).
     void setLayerSolo(const juce::String& id, bool solo);
+    // Locked (its lock on the timeline): the preview's move tool passes over
+    // its clips, and the Position page does not move them.
+    void setLayerLocked(const juce::String& id, bool locked);
+    bool isLayerLocked(const juce::String& id) const;
     // Its height on the timeline (pixels; 0: its kind's usual). Not undone (a view setting).
     void setLayerHeight(const juce::String& id, int height);
     // The first layer of a kind (bottom up), or an invalid tree.

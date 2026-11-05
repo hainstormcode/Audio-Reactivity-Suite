@@ -324,6 +324,7 @@ struct LayerView
     LayerKind kind = LayerKind::video;
     bool visible = true;
     bool solo = false;               // Soloed: only soloed layers of its sort (pictures, or sound) play.
+    bool locked = false;             // Locked: the move tool and the Position page leave its clips where they are.
     float opacity = 1.0f;
     std::vector<ClipView> clips;     // Timed clips, in time order.
     // Lyric layers: every line in script order with its start (-1 untimed),

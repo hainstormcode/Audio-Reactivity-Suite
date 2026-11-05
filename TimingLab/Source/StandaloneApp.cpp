@@ -325,6 +325,7 @@ private:
     std::atomic<bool> sessionChanged { false };
     bool quitting = false;
     int lastMenuState = -1;
+    int outputCheckTicks = 0; // The system's output is checked every 8 ticks (2 seconds).
 
     juce::PropertiesFile& settings() { return *properties.getUserSettings(); }
     bool isExporting() const { return session != nullptr && session->engine->isRenderingExport(); }
@@ -384,9 +385,9 @@ private:
     // Following it (on unless turned off in Audio Settings), the song plays
     // through whatever the system plays through: headphones plugged in,
     // AirPods connected or another output chosen in the system's sound
-    // settings, the app moves to it as it changes (checked a few times a
-    // second: the Mac tells apps when outputs come and go, not when the
-    // chosen one changes).
+    // settings, the app moves to it as it changes (checked every 2 seconds:
+    // the Mac tells apps when outputs come and go, not when the chosen one
+    // changes).
     bool followsSystemOutput() { return settings().getBoolValue("followSystemOutput", true); }
     void setFollowsSystemOutput(bool follow)
     {
@@ -427,7 +428,13 @@ private:
 
     void timerCallback() override
     {
-        followSystemOutput();
+        // (Every 2 seconds: often enough to follow headphones or AirPods, and
+        // asking the system for its outputs costs a little each time.)
+        if (++outputCheckTicks >= 8)
+        {
+            outputCheckTicks = 0;
+            followSystemOutput();
+        }
         // Edits arrive from the plug-in (parameters, script, snapshots) and the
         // engine (the song, the tempo).
         if (sessionChanged.exchange(false) && !document.hasChangedSinceSaved())

@@ -143,7 +143,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 - **Audio output** follows the system's (Audio Settings > Follow the system
   output, on by default): headphones plugged in, AirPods connected or
   another output chosen in the system's sound settings, the song moves to it
-  while the app runs (checked a few times a second, as the Mac does not tell
+  while the app runs (checked every 2 seconds, as the Mac does not tell
   apps when the chosen output changes). Choosing a device in Audio Settings
   turns following off.
 

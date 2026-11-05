@@ -135,6 +135,9 @@ Mixer::~Mixer()
     extractor.removeAllJobs(true, 30000);
     for (auto& [path, source] : sources)
         if (source.thumbnail != nullptr) source.thumbnail->removeChangeListener(this);
+    // The waveforms go before the cache and the formats they use (members
+    // declared after `sources`, so otherwise gone first).
+    sources.clear();
 }
 
 void Mixer::setClips(std::vector<Clip> clips)

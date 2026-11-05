@@ -122,6 +122,15 @@ std::string codecName(const GUID& subtype)
     if (subtype == MFVideoFormat_MP4V || subtype == MFVideoFormat_M4S2 || subtype == MFVideoFormat_MP4S) return "MPEG-4";
     if (subtype == MFVideoFormat_WMV3 || subtype == MFVideoFormat_WMV2 || subtype == MFVideoFormat_WMV1) return "Windows Media Video";
     if (subtype == MFVideoFormat_MJPG) return "Motion JPEG";
+    // ProRes (by its four-character codes, which Windows' MP4/MOV reader gives
+    // either way round): Windows has no decoder for it.
+    for (const auto* fourCC : { "apco", "apcs", "apcn", "apch", "ap4h", "ap4x" })
+    {
+        const auto byte = [fourCC](int i) { return (DWORD)(BYTE)fourCC[i]; };
+        if (subtype.Data1 == (byte(0) | byte(1) << 8 | byte(2) << 16 | byte(3) << 24)
+            || subtype.Data1 == (byte(3) | byte(2) << 8 | byte(1) << 16 | byte(0) << 24))
+            return "ProRes";
+    }
     return {};
 }
 
@@ -209,6 +218,7 @@ private:
     int outputWidth = 0, outputHeight = 0;     // What it gives.
     LONG outputStride = 0;
     bool ended = false;
+    int systemTurns = -1;                      // The video processor turns the frames upright (-1: not seen yet).
 
     bool openReader()
     {
@@ -230,9 +240,26 @@ private:
             if (width > 0 && height > 0) MFSetAttributeSize(wanted.Get(), MF_MT_FRAME_SIZE, (UINT32)width, (UINT32)height);
             return SUCCEEDED(reader->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, wanted.Get()));
         };
+        // The video processor turns a video stored on its side upright itself
+        // (and would squeeze it into a stored-orientation size asked for). Seen
+        // once, at the file's own size: a sideways video coming out the other
+        // way round has been turned.
+        const bool sideways = info.rotation == 90 || info.rotation == 270;
+        if (info.rotation != 0 && systemTurns < 0)
+        {
+            if (!requestType(0, 0) || !readOutputType())
+            {
+                reader.Reset();
+                return false;
+            }
+            systemTurns = !sideways || (outputWidth == info.storedHeight && outputHeight == info.storedWidth) ? 1 : 0;
+        }
+        // Then the size wanted, turned as the frames come.
+        const bool swap = sideways && systemTurns == 1;
+        const int requestWidth = swap ? wantedHeight : wantedWidth, requestHeight = swap ? wantedWidth : wantedHeight;
         // Scaled by the video processor when it can; else the file's own size
         // (VideoReader scales the frames then).
-        if (!(wantedWidth > 0 && wantedHeight > 0 && requestType(wantedWidth, wantedHeight)) && !requestType(0, 0))
+        if (!(requestWidth > 0 && requestHeight > 0 && requestType(requestWidth, requestHeight)) && !requestType(0, 0))
         {
             reader.Reset();
             return false;
@@ -286,6 +313,7 @@ private:
             }
             first = pitch >= 0 ? data : data + rowBytes * (size_t)(height - 1);
         }
+        frame.upright = systemTurns == 1;
         frame.width = width;
         frame.height = height;
         frame.bgra.resize((size_t)width * (size_t)height * 4);
@@ -376,8 +404,9 @@ std::unique_ptr<Decoder> Decoder::open(const std::string& utf8Path, std::string&
     Frame frame;
     if (!decoder->start(0.0) || !decoder->next(frame))
     {
-        error = "Windows has no decoder for its video" + (facts.codec.empty() ? std::string(".") : " (" + facts.codec + ")")
-              + (facts.codec == "HEVC" ? " Install Microsoft's HEVC Video Extensions." : "");
+        error = "Windows has no decoder for its video" + (facts.codec.empty() ? std::string(".") : " (" + facts.codec + ").")
+              + (facts.codec == "HEVC" ? " Install Microsoft's HEVC Video Extensions." : "")
+              + (facts.codec == "ProRes" ? " Convert it to H.264 or HEVC to use it on Windows." : "");
         return nullptr;
     }
     decoder->setOutputSize(0, 0);

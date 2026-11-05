@@ -106,6 +106,16 @@ if(LYRICVST_BUILD_TESTS)
             juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
         target_compile_features(${tool} PRIVATE cxx_std_20)
     endforeach()
+    # The checks make their test videos with the ffmpeg the build ships, when there is one.
+    if(LYRICVST_FFMPEG_EXE)
+        file(TO_CMAKE_PATH "${LYRICVST_FFMPEG_EXE}" TIMINGLAB_TEST_FFMPEG) # (No backslashes in a C string.)
+        target_compile_definitions(TimingLabChecks PRIVATE TIMINGLAB_TEST_FFMPEG="${TIMINGLAB_TEST_FFMPEG}")
+        # Its exports look for ffmpeg.exe beside the program, as the app's do.
+        if(WIN32)
+            add_custom_command(TARGET TimingLabChecks POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy "${LYRICVST_FFMPEG_EXE}" "$<TARGET_FILE_DIR:TimingLabChecks>/ffmpeg.exe")
+        endif()
+    endif()
     add_test(NAME TimingLabChecks COMMAND TimingLabChecks)
     set_tests_properties(TimingLabChecks PROPERTIES TIMEOUT 120)
 endif()

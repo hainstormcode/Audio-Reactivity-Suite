@@ -158,7 +158,7 @@ void VideoReader::toImage(const VideoDecoding::Frame& source, juce::Image& image
 {
     const int w = source.width, h = source.height;
     if (w <= 0 || h <= 0 || source.bgra.size() < (size_t)w * (size_t)h * 4) return;
-    const int rotation = info.rotation;
+    const int rotation = source.upright ? 0 : info.rotation;
     const bool sideways = rotation == 90 || rotation == 270;
     const int outWidth = sideways ? h : w, outHeight = sideways ? w : h;
     // The caller's image is written over only when nothing else shares it.

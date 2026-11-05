@@ -167,7 +167,7 @@ private:
 
     void parameterChanged(const juce::String& parameterId, float value) override;
     void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
-    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override {}
+    void audioProcessorChanged(juce::AudioProcessor*, const juce::AudioProcessorListener::ChangeDetails&) override {}
     void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int) override;
     void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int) override;
     void changeListenerCallback(juce::ChangeBroadcaster*) override { projectChanged(); }

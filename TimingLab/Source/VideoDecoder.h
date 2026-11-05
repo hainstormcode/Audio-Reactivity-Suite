@@ -7,7 +7,8 @@
 //
 // A decoder is used by one thread at a time. Frames come out in presentation
 // order, as 32-bit BGRA (B, G, R, A bytes: JUCE's ARGB layout), in the file's
-// stored orientation (VideoReader turns them upright).
+// stored orientation (VideoReader turns them upright), unless the frame says
+// the system has already turned it (Frame::upright).
 
 #include <cstdint>
 #include <memory>
@@ -35,6 +36,9 @@ struct Frame
     int width = 0, height = 0;
     double time = 0.0;         // When it is first shown (seconds).
     double duration = 0.0;     // How long (0 when the file does not say).
+    // Already turned upright by the system (Windows' video processor does
+    // this itself): VideoReader shows it as it is.
+    bool upright = false;
 };
 
 class Decoder

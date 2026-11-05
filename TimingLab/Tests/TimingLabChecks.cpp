@@ -479,12 +479,24 @@ void checkProjectModel()
 
 juce::File findFfmpeg()
 {
+   #ifdef TIMINGLAB_TEST_FFMPEG
+    // The ffmpeg the build ships (LYRICVST_FFMPEG_EXE), when there is one.
+    if (const juce::File shipped(TIMINGLAB_TEST_FFMPEG); shipped.existsAsFile()) return shipped;
+   #endif
+   #if JUCE_WINDOWS
+    juce::ChildProcess which;
+    if (which.start(juce::StringArray { "where.exe", "ffmpeg" }))
+        if (const auto found = which.readAllProcessOutput().trim().upToFirstOccurrenceOf("\n", false, false).trim();
+            found.isNotEmpty() && juce::File(found).existsAsFile())
+            return juce::File(found);
+   #else
     for (const auto* path : { "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg" })
         if (juce::File(path).existsAsFile()) return juce::File(path);
     juce::ChildProcess which;
     if (which.start(juce::StringArray { "/usr/bin/which", "ffmpeg" }))
         if (const auto found = which.readAllProcessOutput().trim(); found.isNotEmpty() && juce::File(found).existsAsFile())
             return juce::File(found);
+   #endif
     return {};
 }
 
@@ -500,6 +512,18 @@ bool runFfmpeg(const juce::File& ffmpeg, juce::StringArray arguments)
     process.waitForProcessToFinish(60000);
     if (process.getExitCode() != 0) std::cerr << output << "\n";
     return process.getExitCode() == 0;
+}
+
+// The H.264 encoder for test videos: x264 where this ffmpeg has it, else
+// Windows' own (the LGPL ffmpeg the Windows build ships has no x264).
+juce::StringArray h264Arguments(const juce::File& ffmpeg, int crf)
+{
+    juce::ChildProcess process;
+    const bool hasX264 = process.start(juce::StringArray { ffmpeg.getFullPathName(), "-hide_banner", "-encoders" })
+                      && process.readAllProcessOutput().contains(" libx264 ");
+    if (hasX264) return { "-c:v", "libx264", "-crf", juce::String(crf), "-pix_fmt", "yuv420p" };
+    // A high bitrate for 160 x 90 and 320 x 180 pictures stands in for a low crf.
+    return { "-c:v", "h264_mf", "-b:v", "20M", "-pix_fmt", "nv12" };
 }
 
 // Three shots of a second each at 30 frames a second, 160 x 90: a gradient
@@ -573,10 +597,11 @@ juce::File makeTestVideo(const juce::File& ffmpeg, const juce::File& folder)
     }
     const auto video = folder.getChildFile("shots.mp4");
     // A keyframe every 15 frames, so reading at a time seeks to one and decodes on.
-    require(runFfmpeg(ffmpeg, { "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", juce::String(testWidth) + "x" + juce::String(testHeight),
-                                "-r", juce::String(testFps), "-i", raw.getFullPathName(), "-c:v", "libx264", "-crf", "8",
-                                "-pix_fmt", "yuv420p", "-g", "15", video.getFullPathName() }),
-            "ffmpeg makes the test video");
+    juce::StringArray arguments { "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", juce::String(testWidth) + "x" + juce::String(testHeight),
+                                  "-r", juce::String(testFps), "-i", raw.getFullPathName() };
+    arguments.addArray(h264Arguments(ffmpeg, 8));
+    arguments.addArray({ "-g", "15", video.getFullPathName() });
+    require(runFfmpeg(ffmpeg, arguments), "ffmpeg makes the test video");
     return video;
 }
 
@@ -649,15 +674,54 @@ void checkVideoFiles()
         require(turned->readFrame((index + 0.5) / testFps, frame) && frame.getWidth() == testHeight
                     && frameNumberIn(frame, counterClockwise) == index,
                 "the rotated video's frame " + juce::String(index) + " is turned the right way");
+   #if JUCE_WINDOWS
+    // Windows' video processor turns such videos itself: each way round, at
+    // the file's size and smaller, they are turned once, never squeezed.
+    {
+        struct Turn { const char* displayRotation; int rotation; std::function<juce::Point<int>(int, int)> at; int width, height; };
+        const std::vector<Turn> turns {
+            { "90", 270, counterClockwise, testHeight, testWidth },
+            { "-90", 90, [](int x, int y) { return juce::Point<int>(testHeight - 1 - y, x); }, testHeight, testWidth },
+            { "180", 180, [](int x, int y) { return juce::Point<int>(testWidth - 1 - x, testHeight - 1 - y); }, testWidth, testHeight } };
+        for (const auto& turn : turns)
+        {
+            const auto file = scratchFolder().getChildFile(juce::String("turned") + turn.displayRotation + ".mov");
+            require(runFfmpeg(ffmpeg, { "-y", "-display_rotation", turn.displayRotation, "-i", video.getFullPathName(), "-c", "copy",
+                                        file.getFullPathName() }),
+                    "ffmpeg makes a video turned " + juce::String(turn.displayRotation));
+            auto turnedReader = VideoReader::open(file, error);
+            require(turnedReader != nullptr && turnedReader->getInfo().rotation == turn.rotation,
+                    "a video turned " + juce::String(turn.displayRotation) + " opens, turned " + juce::String(turn.rotation) + ": " + error);
+            for (const int index : { 7, 52, 81 })
+            {
+                const auto label = "the video turned " + juce::String(turn.displayRotation) + ": frame " + juce::String(index);
+                turnedReader->setMaximumSize(0, 0);
+                require(turnedReader->readFrame((index + 0.5) / testFps, frame) && frame.getWidth() == turn.width
+                            && frame.getHeight() == turn.height && frameNumberIn(frame, turn.at) == index,
+                        label + " is upright");
+                turnedReader->setMaximumSize(turn.width / 2, turn.height / 2);
+                require(turnedReader->readFrame((index + 0.5) / testFps, frame)
+                            && frameNumberIn(frame.rescaled(turn.width, turn.height, juce::Graphics::lowResamplingQuality), turn.at) == index,
+                        label + " is upright when smaller (" + juce::String(frame.getWidth()) + " x " + juce::String(frame.getHeight()) + ")");
+            }
+        }
+    }
+   #endif
     std::cout << "Passed: a video stored on its side is turned upright\n";
 
     // The other codecs a Mac user brings: HEVC and ProRes.
+   #if JUCE_WINDOWS
+    // (On Windows: HEVC with Windows' own encoder; ProRes is refused, below.)
+    for (const auto& [codec, encoder, name] : { std::tuple<const char*, const char*, const char*> { "HEVC", "hevc_mf", "hevc.mp4" } })
+   #else
     for (const auto& [codec, encoder, name] : { std::tuple<const char*, const char*, const char*> { "HEVC", "hevc_videotoolbox", "hevc.mp4" },
                                                  std::tuple<const char*, const char*, const char*> { "ProRes 422", "prores", "prores.mov" } })
+   #endif
     {
         const auto other = scratchFolder().getChildFile(name);
         juce::StringArray arguments { "-y", "-i", video.getFullPathName(), "-c:v", encoder };
         if (juce::String(encoder) == "hevc_videotoolbox") arguments.addArray({ "-q:v", "80", "-tag:v", "hvc1" });
+        if (juce::String(encoder) == "hevc_mf") arguments.addArray({ "-b:v", "20M", "-pix_fmt", "nv12", "-tag:v", "hvc1" });
         arguments.add(other.getFullPathName());
         if (!runFfmpeg(ffmpeg, arguments))
         {
@@ -665,13 +729,35 @@ void checkVideoFiles()
             continue;
         }
         auto otherReader = VideoReader::open(other, error);
+       #if JUCE_WINDOWS
+        // Windows decodes HEVC only with Microsoft's HEVC Video Extensions installed.
+        if (otherReader == nullptr && error.contains("HEVC Video Extensions"))
+        {
+            std::cout << "Skipped: HEVC (this PC has no HEVC Video Extensions)\n";
+            continue;
+        }
+       #endif
         require(otherReader != nullptr && otherReader->getInfo().codec.startsWith(codec),
                 juce::String(codec) + " opens (" + error + (otherReader != nullptr ? otherReader->getInfo().codec : juce::String()) + ")");
         for (const int index : { 5, 44, 77 })
             require(otherReader->readFrame((index + 0.5) / testFps, frame) && frameNumberIn(frame, upright) == index,
                     juce::String(codec) + " frame " + juce::String(index));
     }
+   #if JUCE_WINDOWS
+    // ProRes: Windows has no decoder for it, so it is refused, saying what to do.
+    {
+        const auto prores = scratchFolder().getChildFile("prores.mov");
+        if (runFfmpeg(ffmpeg, { "-y", "-i", video.getFullPathName(), "-c:v", "prores", prores.getFullPathName() }))
+        {
+            error.clear();
+            auto proresReader = VideoReader::open(prores, error);
+            require(proresReader == nullptr && error.contains("ProRes"), "a ProRes video is refused, by name (" + error + ")");
+        }
+    }
+    std::cout << "Passed: HEVC videos read too, and ProRes is refused by name\n";
+   #else
     std::cout << "Passed: HEVC and ProRes videos read too\n";
+   #endif
 
     // Subdivide > Auto: the two hard cuts, and nothing within the shots.
     CutDetection::Options options;
@@ -1536,9 +1622,11 @@ void checkRoto()
     const juce::String inside = "lt(hypot(X-(80+T*80)\\,Y-90)\\,30)";
     const juce::String filter = "format=rgb24,geq=r='if(" + inside + "\\,215\\,40+X/6)':g='if(" + inside + "\\,70\\,70+Y/4)':b='if(" + inside
                               + "\\,50\\,110)'";
-    require(runFfmpeg(ffmpeg, { "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=24:d=2", "-vf", filter, "-c:v", "libx264",
-                                "-pix_fmt", "yuv420p", video.getFullPathName() }),
-            "ffmpeg makes a video of a moving disc");
+    // (A generator in -filter_complex, not -f lavfi: the ffmpeg the Windows build ships has no lavfi input.)
+    juce::StringArray arguments { "-y", "-filter_complex", "color=c=black:s=320x180:r=24:d=2," + filter };
+    arguments.addArray(h264Arguments(ffmpeg, 23));
+    arguments.add(video.getFullPathName());
+    require(runFfmpeg(ffmpeg, arguments), "ffmpeg makes a video of a moving disc");
     juce::String error;
     auto reader = VideoReader::open(video, error);
     require(reader != nullptr, "the disc video opens: " + error);
@@ -1611,10 +1699,12 @@ void checkAudioTracks()
         return;
     }
     const auto video = scratchFolder().getChildFile("voiced.mp4");
-    require(runFfmpeg(ffmpeg, { "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=30:duration=2", "-f", "lavfi", "-i",
-                                "sine=frequency=440:sample_rate=44100:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                                "-c:a", "aac", "-shortest", video.getFullPathName() }),
-            "ffmpeg makes a video with sound");
+    juce::StringArray arguments { "-y", "-filter_complex",
+                                  "testsrc=size=160x90:rate=30:duration=2[v];sine=frequency=440:sample_rate=44100:duration=2[a]",
+                                  "-map", "[v]", "-map", "[a]" };
+    arguments.addArray(h264Arguments(ffmpeg, 23));
+    arguments.addArray({ "-c:a", "aac", "-shortest", video.getFullPathName() });
+    require(runFfmpeg(ffmpeg, arguments), "ffmpeg makes a video with sound");
 
     // Its sound, extracted by the system.
     const auto wav = scratchFolder().getChildFile("voiced.wav");

@@ -22,8 +22,9 @@ struct Inputs
     double length = 0.5;         // Seconds the transition lasts.
     // The pictures are masked subjects (cut-outs): Watercolor is then Lyric
     // Video Maker's stage effect on their silhouettes (SubjectStages), not
-    // the whole-frame wash, and nothing of any transition shows past their
-    // masks (the result no more covered anywhere than the two pictures are).
+    // the whole-frame wash, and nothing shows past their masks (the result no
+    // more covered anywhere than the two pictures are), but for what the
+    // transitions made to draw around a subject add (SubjectEntrances::drawsPastMask).
     bool subject = false;
     int threads = 0;
 };

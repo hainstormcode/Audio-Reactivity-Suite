@@ -258,9 +258,11 @@ void keepWithin(juce::Image& picture, const juce::Image& first, const juce::Imag
 juce::Image combine(TransitionKind kind, const Inputs& in)
 {
     auto result = combineFreely(kind, in);
-    // Cut-outs: nothing past their masks (a Polaroid's card, Watercolor's
-    // bleed, a glow), so what shows is what Masking shows.
-    if (in.subject) keepWithin(result, in.first, in.second, in.threads);
+    // Cut-outs: nothing past their masks (Watercolor's bleed, a sketch's
+    // boiling edge), so what shows of the subject is what Masking shows;
+    // but what a transition is made to add around it (a Polaroid's card,
+    // trailing exposures, smoke, a glow) still shows.
+    if (in.subject && !SubjectEntrances::drawsPastMask(kind)) keepWithin(result, in.first, in.second, in.threads);
     return result;
 }
 }

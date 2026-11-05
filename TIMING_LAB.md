@@ -305,10 +305,16 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     a clip a cut-out was made of), going to Masking, or selecting one while
     it shows, opens that cut-out to paint, and takes the playhead into its
     clip when it is elsewhere.
-  - **Transitions on a cut-out stay inside its mask:** whatever a
-    transition draws (a Polaroid's undeveloped card, Watercolor's bleed, a
-    glow, a blur) is kept to the cover of the cut-outs it is between, so
-    nothing shows past what Masking's highlight shows.
+  - **Transitions on a cut-out keep the subject inside its mask:** what
+    shows of the subject (its picture, its edge) is no more than Masking's
+    highlight shows. Those made to add something around it keep that
+    (`SubjectEntrances::drawsPastMask`): Chronophotograph's trailing
+    exposures, the Polaroid's card and its window of undeveloped emulsion
+    (the subject develops in it only as far as its mask covers, so its
+    edge stays the mask's), Smoke's wisps, Neon's glow, the Hologram's beam
+    and glitches, Film burn's glowing rim and Rorschach's ink. The rest are
+    kept to the mask: Watercolor's bleed, the sketch's boiling edge, the
+    terminal's blocks, the drips, the dissolve, CRT channel and tape tear.
   - **Hide the cut-out's track** (its eye) to see the clip under it while
     masking: the brush and its overlay stand aside until it is shown again.
   - **The cut:** graph cut of the frame (Boykov-Kolmogorov max flow), each

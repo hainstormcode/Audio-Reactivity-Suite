@@ -15,6 +15,7 @@
 #include "../Source/TimingTransitions.h"
 #include "../Source/ClipEffects.h"
 #include "../Source/TransformTool.h"
+#include "../Source/SubjectEntrances.h"
 #include "../Source/SubjectStages.h"
 #include "../Source/SubjectEntrances.h"
 #include "../Source/TempoDetection.h"
@@ -3325,8 +3326,10 @@ void checkPositioning()
     std::cout << "Passed: positioning (the move tool's handles, turned and flipped too; position, stretch, flips and crop, on lyrics too)\n";
 }
 
-// A transition on a cut-out shows nothing past its mask (the pictures'
-// cover): not a Polaroid's card, Watercolor's bleed, a glow or a blur.
+// A transition on a cut-out shows nothing of the subject past its mask (no
+// Watercolor bleed, no boiling or blocky edge), but what a transition is
+// made to add around it still shows: Chronophotograph's exposures, the
+// Polaroid's card, Neon's glow, the Hologram's beam.
 void checkCutoutTransitions()
 {
     juce::Image subject(juce::Image::ARGB, 320, 180, true);
@@ -3336,6 +3339,9 @@ void checkCutoutTransitions()
         g.fillEllipse(110.0f, 40.0f, 100.0f, 100.0f);
     }
     for (const auto kind : TimingNames::allTransitions)
+    {
+        const bool designed = SubjectEntrances::drawsPastMask(kind);
+        int pastMask = 0;
         for (const bool fromNothing : { true, false })
         {
             TimingTransitions::Inputs in;
@@ -3352,11 +3358,39 @@ void checkCutoutTransitions()
                 const auto frame = TimingTransitions::combine(kind, in);
                 for (int y = 0; y < 180; y += 3)
                     for (int x = 0; x < 320; x += 3)
-                        require(frame.getPixelAt(x, y).getAlpha() <= subject.getPixelAt(x, y).getAlpha(),
-                                TimingNames::transitionTitle(kind) + " on a cut-out shows nothing past its mask");
+                    {
+                        const bool past = frame.getPixelAt(x, y).getAlpha() > subject.getPixelAt(x, y).getAlpha();
+                        pastMask += past ? 1 : 0;
+                        if (!designed) require(!past, TimingNames::transitionTitle(kind) + " on a cut-out shows nothing past its mask");
+                    }
             }
         }
-    std::cout << "Passed: transitions on a cut-out stay inside its mask\n";
+        if (designed)
+            require(pastMask > 0, TimingNames::transitionTitle(kind) + " on a cut-out still shows what it adds around the subject");
+    }
+    require(SubjectEntrances::drawsPastMask(TransitionKind::chrono) && SubjectEntrances::drawsPastMask(TransitionKind::polaroid)
+                && !SubjectEntrances::drawsPastMask(TransitionKind::watercolor) && !SubjectEntrances::drawsPastMask(TransitionKind::rotoscope),
+            "made to draw past the mask: Chronophotograph and Polaroid, not Watercolor or the sketch");
+    // The Polaroid: its card shows round the subject, and the subject's
+    // own picture is no more there than its mask is (its edge stays the mask's).
+    {
+        juce::Image soft(juce::Image::ARGB, 320, 180, true);
+        {
+            juce::Graphics g(soft);
+            g.setColour(juce::Colour(0xff40a0f0).withAlpha(0.5f));
+            g.fillRect(120, 50, 80, 80); // (A half-covered subject: all edge.)
+        }
+        const auto frame = SubjectEntrances::render(TransitionKind::polaroid, soft, 0.5f, 1.0f, 0.0f, 0.5, 1);
+        const auto card = frame.getPixelAt(160, 140); // Below the photo, on the card's wide bottom margin.
+        require(card.getAlpha() > 200 && card.getRed() > 200 && card.getGreen() > 200, "the Polaroid's card shows below the subject");
+        const auto inside = frame.getPixelAt(160, 90);
+        // Its own colour (developing) is no more than half there (premultiplied:
+        // before, its edge filled the window's whole cover in its colour).
+        const int premultipliedBlue = inside.getBlue() * inside.getAlpha() / 255;
+        require(premultipliedBlue <= juce::roundToInt(0.55f * 255.0f) && inside.getAlpha() > 100,
+                "the developing subject is no more covered than its mask (" + juce::String(premultipliedBlue) + ")");
+    }
+    std::cout << "Passed: transitions on a cut-out keep the subject inside its mask, and show what they are made to add around it\n";
 }
 
 int main()

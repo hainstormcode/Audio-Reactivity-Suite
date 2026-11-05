@@ -61,6 +61,14 @@
 namespace SubjectEntrances
 {
 bool handles(TransitionKind kind);
+// Whether it is made to draw past the subject's mask: what it adds around
+// the subject is its design (Chronophotograph's trailing exposures, the
+// Polaroid's card, Smoke's wisps, Neon's glow, the Hologram's beam and
+// glitches, Film burn's glowing rim, Rorschach's ink), while the subject's
+// own picture stays where its mask is. The others are kept to the mask on a
+// cut-out (their edges boil, block or drip out of it: the subject's edge
+// spreading, not something added).
+bool drawsPastMask(TransitionKind kind);
 juce::Image render(TransitionKind kind, const juce::Image& subject, float progress, float amount, float direction, double time,
                    int threads);
 }

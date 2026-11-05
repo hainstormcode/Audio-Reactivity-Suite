@@ -768,10 +768,13 @@ juce::Image polaroid(const Subject& sub, float p, float amount, int threads)
         const float ghost = smooth(0.0f, 0.5f, dev), warm = smooth(0.4f, 1.0f, dev);
         float pr = 0.13f + (l * 0.62f - 0.13f) * ghost, pg = 0.14f + (l * 0.75f - 0.14f) * ghost, pb = 0.1f + (l * 0.82f - 0.1f) * ghost;
         pr += (juce::jmin(1.0f, r * 1.06f) - pr) * warm; pg += (g - pg) * warm; pb += (b * 0.96f - pb) * warm;
-        // The picture's own background: murky while it develops, gone with the card.
-        const float picture = src.a + (inWindow ? (1.0f - src.a) * (1.0f - dev) * cardOut : 0.0f);
-        C colour = solid(pr, pg, pb, juce::jmin(1.0f, picture) * cardIn);
-        if (src.a > 0.0f) colour = mix(colour, src, smooth(0.9f, 1.0f, p));
+        // The subject developing, only as much as its mask covers (its edge
+        // stays the mask's), over the photo's own background: undeveloped
+        // emulsion in the window, murky while it develops, gone with the card.
+        const C developed = solid(pr, pg, pb, src.a * cardIn);
+        const float emulsion = inWindow ? (1.0f - dev) * cardOut * cardIn : 0.0f;
+        C colour = over(developed, solid(0.13f, 0.14f, 0.1f, emulsion));
+        if (src.a > 0.0f) colour = mix(colour, over(src, solid(0.13f, 0.14f, 0.1f, emulsion)), smooth(0.9f, 1.0f, p));
         if (onCard && !inWindow) colour = over(colour, solid(0.96f, 0.95f, 0.92f, cardIn * cardOut));
         return colour;
     });
@@ -837,6 +840,18 @@ bool handles(TransitionKind kind)
         case TransitionKind::pixelSort: case TransitionKind::neon: case TransitionKind::stainedGlass: case TransitionKind::chrono:
         case TransitionKind::hologram: case TransitionKind::rorschach: case TransitionKind::terminal:
         case TransitionKind::filmBurn: case TransitionKind::polaroid: case TransitionKind::crossStitch:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool drawsPastMask(TransitionKind kind)
+{
+    switch (kind)
+    {
+        case TransitionKind::chrono: case TransitionKind::polaroid: case TransitionKind::smoke: case TransitionKind::neon:
+        case TransitionKind::hologram: case TransitionKind::filmBurn: case TransitionKind::rorschach:
             return true;
         default:
             return false;

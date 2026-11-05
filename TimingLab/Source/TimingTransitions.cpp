@@ -5,6 +5,7 @@
 #include "Transitions.h"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 using namespace RenderKit;
 
@@ -129,7 +130,9 @@ juce::Image watercolor(const Inputs& in)
 
 // --- All of them -------------------------------------------------------------------------------------------
 
-juce::Image combine(TransitionKind kind, const Inputs& in)
+namespace
+{
+juce::Image combineFreely(TransitionKind kind, const Inputs& in)
 {
     const int width = juce::jmax(in.first.getWidth(), in.second.getWidth());
     const int height = juce::jmax(in.first.getHeight(), in.second.getHeight());
@@ -211,6 +214,53 @@ juce::Image combine(TransitionKind kind, const Inputs& in)
             Transitions::dissolve(g, filled.first, filled.second, eased(p), true, threads);
             break;
     }
+    return result;
+}
+
+// `picture` kept to where either of two pictures has something: no pixel
+// more covered than the more covered of theirs there.
+void keepWithin(juce::Image& picture, const juce::Image& first, const juce::Image& second, int threads)
+{
+    if (!picture.isValid()) return;
+    const int width = picture.getWidth(), height = picture.getHeight();
+    juce::Image::BitmapData out(picture, juce::Image::BitmapData::readWrite);
+    const bool haveFirst = first.isValid(), haveSecond = second.isValid();
+    std::optional<juce::Image::BitmapData> a, b;
+    if (haveFirst) a.emplace(first, juce::Image::BitmapData::readOnly);
+    if (haveSecond) b.emplace(second, juce::Image::BitmapData::readOnly);
+    const auto coverAt = [](const juce::Image& image, const juce::Image::BitmapData& data, int x, int y)
+    {
+        if (x >= image.getWidth() || y >= image.getHeight()) return 0;
+        if (image.getFormat() == juce::Image::ARGB) return (int)reinterpret_cast<const juce::PixelARGB*>(data.getPixelPointer(x, y))->getAlpha();
+        return (int)data.getPixelColour(x, y).getAlpha();
+    };
+    runRowsParallel([&](int y)
+    {
+        auto* row = reinterpret_cast<juce::PixelARGB*>(out.getLinePointer(y));
+        for (int x = 0; x < width; ++x)
+        {
+            const int limit = juce::jmax(haveFirst ? coverAt(first, *a, x, y) : 0, haveSecond ? coverAt(second, *b, x, y) : 0);
+            const int alpha = row[x].getAlpha();
+            if (alpha <= limit) continue;
+            if (limit == 0)
+            {
+                row[x].setARGB(0, 0, 0, 0);
+                continue;
+            }
+            const float k = (float)limit / (float)alpha;
+            row[x].setARGB((juce::uint8)limit, (juce::uint8)juce::roundToInt(row[x].getRed() * k), (juce::uint8)juce::roundToInt(row[x].getGreen() * k),
+                           (juce::uint8)juce::roundToInt(row[x].getBlue() * k));
+        }
+    }, height, renderThreadCount(threads));
+}
+}
+
+juce::Image combine(TransitionKind kind, const Inputs& in)
+{
+    auto result = combineFreely(kind, in);
+    // Cut-outs: nothing past their masks (a Polaroid's card, Watercolor's
+    // bleed, a glow), so what shows is what Masking shows.
+    if (in.subject) keepWithin(result, in.first, in.second, in.threads);
     return result;
 }
 }

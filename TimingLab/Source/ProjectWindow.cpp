@@ -598,7 +598,30 @@ void ProjectWindow::showTab(int tab)
     tabs.setCurrent(tab);
     design->setVisible(tab == designTab);
     masking->setVisible(tab == maskingTab);
+    if (tab == maskingTab) followSelection();
     masking->refresh();
+}
+
+void ProjectWindow::followSelection()
+{
+    const auto primary = context.project.findClip(context.getPrimaryClip());
+    if (!primary.isValid() || TimingProject::kindOf(primary.getParent()) != LayerKind::video) return;
+    juce::String cutout;
+    if (TimingProject::isCutout(primary))
+        cutout = primary[id].toString();
+    else
+        // A clip with a cut-out made of it: that cut-out.
+        for (const auto& other : context.project.partnerClips(primary[id].toString()))
+            if (const auto clip = context.project.findClip(other); clip.isValid() && TimingProject::isCutout(clip)
+                && TimingProject::kindOf(clip.getParent()) == LayerKind::video)
+            {
+                cutout = other;
+                break;
+            }
+    if (cutout.isEmpty()) return;
+    if (cutout != maskEditor.getSubject()) maskEditor.edit(cutout);
+    // Into the cut-out, when the playhead is elsewhere.
+    if (const auto state = maskEditor.getState(); state.editing && !state.onClip) maskEditor.goToClip();
 }
 
 void ProjectWindow::focusSearch()
@@ -610,6 +633,8 @@ void ProjectWindow::focusSearch()
 void ProjectWindow::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
     if (source == &context.project) design->refresh();
+    // Another clip selected while Masking shows: it follows.
+    if (source == &context && getTab() == maskingTab && isVisible()) followSelection();
     masking->refresh();
 }
 

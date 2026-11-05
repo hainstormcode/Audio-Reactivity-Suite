@@ -301,6 +301,14 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     (beside the brush's size) is how much a stroke selects: low, close to
     what is painted; high, as far into like colours as they carry it.
     Changing it tracks every frame again.
+  - **The Masking tab follows the selection:** with a cut-out selected (or
+    a clip a cut-out was made of), going to Masking, or selecting one while
+    it shows, opens that cut-out to paint, and takes the playhead into its
+    clip when it is elsewhere.
+  - **Transitions on a cut-out stay inside its mask:** whatever a
+    transition draws (a Polaroid's undeveloped card, Watercolor's bleed, a
+    glow, a blur) is kept to the cover of the cut-outs it is between, so
+    nothing shows past what Masking's highlight shows.
   - **Hide the cut-out's track** (its eye) to see the clip under it while
     masking: the brush and its overlay stand aside until it is shown again.
   - **The cut:** graph cut of the frame (Boykov-Kolmogorov max flow), each

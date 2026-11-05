@@ -2687,6 +2687,31 @@ void checkEditor(const juce::File& video)
         const auto state = brush.getState();
         require(state.editing && state.onClip && state.painted && state.keyHere && state.baseHere && state.keys == 1,
                 "a stroke painted on the preview is kept on this frame, where tracking starts");
+        {
+            // The Masking tab follows the selection: a cut-out selected
+            // elsewhere opens on it, the playhead taken into it.
+            const double before = engine.getPlayPosition();
+            editor->showInspector(0);
+            brush.edit({});
+            engine.setPlayPosition(3.5);
+            dispatch(120);
+            context.selectClips({ subject });
+            editor->showInspector(ClipWindow::tabCount + ProjectWindow::maskingTab);
+            dispatch(150);
+            const auto cutoutClip = project.findClip(subject);
+            const double cutStart = (double)cutoutClip[TimingIds::start];
+            require(brush.getSubject() == subject && brush.getState().onClip && engine.getPlayPosition() >= cutStart
+                        && engine.getPlayPosition() < 3.5,
+                    "going to Masking with a cut-out selected opens it, at its clip (" + juce::String(engine.getPlayPosition(), 3) + ")");
+            // Its source selected while Masking shows: its cut-out stays.
+            brush.edit({});
+            context.selectClips({ clips[0] });
+            dispatch();
+            require(brush.getSubject() == subject, "the clip a cut-out came from, selected in Masking, opens its cut-out");
+            engine.setPlayPosition(before);
+            context.selectClips({ subject });
+            dispatch(150);
+        }
         juce::SharedResourcePointer<Roto::Tracker> tracker;
         tracker->waitUntilIdle();
         dispatch(100);
@@ -3300,6 +3325,40 @@ void checkPositioning()
     std::cout << "Passed: positioning (the move tool's handles, turned and flipped too; position, stretch, flips and crop, on lyrics too)\n";
 }
 
+// A transition on a cut-out shows nothing past its mask (the pictures'
+// cover): not a Polaroid's card, Watercolor's bleed, a glow or a blur.
+void checkCutoutTransitions()
+{
+    juce::Image subject(juce::Image::ARGB, 320, 180, true);
+    {
+        juce::Graphics g(subject);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff40a0f0), 110.0f, 40.0f, juce::Colour(0xfff0a030), 210.0f, 140.0f, false));
+        g.fillEllipse(110.0f, 40.0f, 100.0f, 100.0f);
+    }
+    for (const auto kind : TimingNames::allTransitions)
+        for (const bool fromNothing : { true, false })
+        {
+            TimingTransitions::Inputs in;
+            in.subject = true;
+            in.first = fromNothing ? juce::Image(juce::Image::ARGB, 320, 180, true) : subject;
+            in.second = fromNothing ? subject : juce::Image(juce::Image::ARGB, 320, 180, true);
+            in.fromNothing = fromNothing;
+            in.toNothing = !fromNothing;
+            in.amount = 1.0f;
+            for (int step = 1; step < 8; ++step)
+            {
+                in.progress = (float)step / 8.0f;
+                in.time = step * 0.1;
+                const auto frame = TimingTransitions::combine(kind, in);
+                for (int y = 0; y < 180; y += 3)
+                    for (int x = 0; x < 320; x += 3)
+                        require(frame.getPixelAt(x, y).getAlpha() <= subject.getPixelAt(x, y).getAlpha(),
+                                TimingNames::transitionTitle(kind) + " on a cut-out shows nothing past its mask");
+            }
+        }
+    std::cout << "Passed: transitions on a cut-out stay inside its mask\n";
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -3318,6 +3377,7 @@ int main()
         checkChannelBounds();
         checkCutoutEffects();
         checkPositioning();
+        checkCutoutTransitions();
         checkRoto();
         checkVideoFiles();
         checkEditor(scratchFolder().getChildFile("shots.mp4"));

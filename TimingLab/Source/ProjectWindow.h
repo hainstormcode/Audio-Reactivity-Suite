@@ -31,6 +31,10 @@ public:
     // Masking: cuts a video clip's subject out (a cut-out made of it; a
     // cut-out itself: painted again) and paints it.
     void startMasking(const juce::String& clipId);
+    // The Masking tab follows the selection: a cut-out selected (or a clip
+    // with one cut out of it) is opened to paint, and the playhead goes into
+    // it when it is elsewhere.
+    void followSelection();
     // The cut-out being painted, shown whole (unless it is shown alone), or empty.
     juce::String getUnmaskedClip() const;
     // More frames were tracked.

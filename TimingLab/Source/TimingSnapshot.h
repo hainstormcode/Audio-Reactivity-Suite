@@ -22,7 +22,8 @@
 enum class LayerKind { video, text, subject, audio };
 enum class TransitionKind { dissolve, swipe, channel, tear, watercolor, paper,
                             // For subjects entering (SubjectEntrances.h).
-                            chalk, thermal, silkscreen, rotoscope, shards, smoke, pixelSort, neon, stainedGlass, chrono };
+                            chalk, silkscreen, rotoscope, smoke, pixelSort, neon, stainedGlass, chrono,
+                            popUp, hologram, rorschach, terminal, filmBurn, polaroid, crossStitch };
 enum class ClipFit { fill, fit, stretch };
 
 namespace TimingNames
@@ -37,10 +38,11 @@ inline LayerKind layerKind(const juce::String& name)
 }
 inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::swipe, TransitionKind::channel,
                                                    TransitionKind::tear, TransitionKind::watercolor, TransitionKind::paper,
-                                                   TransitionKind::chalk, TransitionKind::thermal, TransitionKind::silkscreen,
-                                                   TransitionKind::rotoscope, TransitionKind::shards, TransitionKind::smoke,
-                                                   TransitionKind::pixelSort, TransitionKind::neon, TransitionKind::stainedGlass,
-                                                   TransitionKind::chrono };
+                                                   TransitionKind::chalk, TransitionKind::silkscreen, TransitionKind::rotoscope,
+                                                   TransitionKind::smoke, TransitionKind::pixelSort, TransitionKind::neon,
+                                                   TransitionKind::stainedGlass, TransitionKind::chrono, TransitionKind::popUp,
+                                                   TransitionKind::hologram, TransitionKind::rorschach, TransitionKind::terminal,
+                                                   TransitionKind::filmBurn, TransitionKind::polaroid, TransitionKind::crossStitch };
 inline constexpr int transitionCount = (int)(sizeof(allTransitions) / sizeof(allTransitions[0]));
 // The first of those made for subjects entering.
 inline bool isEntrance(TransitionKind kind) { return (int)kind >= (int)TransitionKind::chalk; }
@@ -54,15 +56,20 @@ inline juce::String transitionKind(TransitionKind kind)
         case TransitionKind::watercolor: return "watercolor";
         case TransitionKind::paper: return "paper";
         case TransitionKind::chalk: return "chalk";
-        case TransitionKind::thermal: return "thermal";
         case TransitionKind::silkscreen: return "silkscreen";
         case TransitionKind::rotoscope: return "rotoscope";
-        case TransitionKind::shards: return "shards";
         case TransitionKind::smoke: return "smoke";
         case TransitionKind::pixelSort: return "pixelsort";
         case TransitionKind::neon: return "neon";
         case TransitionKind::stainedGlass: return "stainedglass";
         case TransitionKind::chrono: return "chrono";
+        case TransitionKind::popUp: return "popup";
+        case TransitionKind::hologram: return "hologram";
+        case TransitionKind::rorschach: return "rorschach";
+        case TransitionKind::terminal: return "terminal";
+        case TransitionKind::filmBurn: return "filmburn";
+        case TransitionKind::polaroid: return "polaroid";
+        case TransitionKind::crossStitch: return "crossstitch";
         default: return "dissolve";
     }
 }
@@ -83,15 +90,20 @@ inline juce::String transitionTitle(TransitionKind kind)
         case TransitionKind::watercolor: return "Watercolor";
         case TransitionKind::paper: return "Cut paper";
         case TransitionKind::chalk: return "Chalk outline";
-        case TransitionKind::thermal: return "Thermal cool-down";
         case TransitionKind::silkscreen: return "Silkscreen pull";
         case TransitionKind::rotoscope: return "Rotoscope sketch";
-        case TransitionKind::shards: return "Shard reassembly";
         case TransitionKind::smoke: return "Smoke conjuring";
         case TransitionKind::pixelSort: return "Pixel-sort drip";
         case TransitionKind::neon: return "Neon ignition";
         case TransitionKind::stainedGlass: return "Stained glass dawn";
         case TransitionKind::chrono: return "Chronophotograph";
+        case TransitionKind::popUp: return "Pop-up book";
+        case TransitionKind::hologram: return "Hologram projection";
+        case TransitionKind::rorschach: return "Rorschach blot";
+        case TransitionKind::terminal: return "Terminal type-in";
+        case TransitionKind::filmBurn: return "Film burn";
+        case TransitionKind::polaroid: return "Polaroid develop";
+        case TransitionKind::crossStitch: return "Cross-stitch";
         default: return "Dissolve";
     }
 }

@@ -2064,8 +2064,12 @@ void checkAudioTracks()
         require(!(bool)project.findLayer(trackId)[TimingIds::solo], "clicked again, not");
         // Its height: dragged by its name's top edge (up: taller); not by its bottom edge.
         const auto top = timeline.laneTopPoint(trackId);
+        const int bottomBefore = timeline.laneBottomPoint(trackId).y;
         drag(top, top.translated(0, -30));
         require((int)project.findLayer(trackId)[TimingIds::trackHeight] > 60, "a track's name's top edge dragged up makes it taller");
+        require(timeline.laneBottomPoint(trackId).y == bottomBefore && std::abs(timeline.laneTopPoint(trackId).y - (top.y - 30)) <= 1,
+                "it grows from its top (its bottom stays, its top follows the pointer: "
+                    + juce::String(timeline.laneBottomPoint(trackId).y - bottomBefore) + ")");
         project.setLayerHeight(trackId, 0);
         dispatch();
         const auto bottom = timeline.laneBottomPoint(trackId);
@@ -2673,7 +2677,7 @@ void checkEditor(const juce::File& video)
 }
 }
 
-// The ten transitions for subjects entering: nothing at their start, the
+// The fifteen transitions for subjects entering: nothing at their start, the
 // subject exactly at their end, something of it (and not just it) between.
 void checkSubjectEntrances()
 {
@@ -2713,7 +2717,7 @@ void checkSubjectEntrances()
     };
     const double full = alphaSum(figure);
     const float moments[] { 0.15f, 0.3f, 0.45f, 0.6f, 0.75f, 0.9f };
-    juce::Image sheet(juce::Image::ARGB, width * 6, height * 10, true);
+    juce::Image sheet(juce::Image::ARGB, width * 6, height * 15, true);
     juce::Graphics sheetGraphics(sheet);
     int row = 0;
     for (const auto kind : TimingNames::allTransitions)
@@ -2735,8 +2739,11 @@ void checkSubjectEntrances()
         in.first = figure;
         in.toNothing = true;
         in.progress = 0.25f;
+        in.time = 0.3;
         const auto leaving = TimingTransitions::combine(kind, in);
         require(alphaSum(leaving) > full * 0.05, title + ": leaving, it goes the same way backwards");
+        require(differs(leaving, SubjectEntrances::render(kind, figure, 0.75f, 1.0f, 0.0f, 0.3, 2)) == 0,
+                title + ": on a clip's end, its entrance played in reverse");
         for (int i = 0; i < 6; ++i)
         {
             sheetGraphics.setColour(juce::Colour(0xff26203a));
@@ -2745,7 +2752,7 @@ void checkSubjectEntrances()
         }
         ++row;
     }
-    require(row == 10, "ten transitions for subjects entering");
+    require(row == 15, "fifteen transitions for subjects entering");
     // How long each takes at 1080p (for the record).
     {
         const auto big = figure.rescaled(1920, 1080);
@@ -2759,7 +2766,7 @@ void checkSubjectEntrances()
         }
     }
     review(sheet, "subject-entrances");
-    std::cout << "Passed: the ten transitions for subjects entering (from nothing to exactly the subject)\n";
+    std::cout << "Passed: the fifteen transitions for subjects entering (from nothing to exactly the subject)\n";
 }
 
 // Watercolor on a lyric chunk: Lyric Video Maker's own Watercolor stage.

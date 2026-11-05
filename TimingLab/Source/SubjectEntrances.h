@@ -3,7 +3,7 @@
 #include <juce_graphics/juce_graphics.h>
 #include "TimingSnapshot.h"
 
-// Ten transitions for a subject (a cut-out: a masked subject, transparent
+// Fifteen transitions for a subject (a cut-out: a masked subject, transparent
 // around it) entering the video, each for one kind of scene. Each works on
 // the subject's silhouette (its alpha): from nothing at its start to the
 // picture given, exactly, at its end.
@@ -11,18 +11,12 @@
 // - Chalk outline: a crime-scene chalk line traces the silhouette around
 //   from its top, then the subject fills in from the line inward, chalk dust
 //   at the moving edge, the line fading as it finishes. Noir, true crime.
-// - Thermal cool-down: it shows first on a heat camera (an iron palette of
-//   its brightness, warmest at its core, shimmering, a heat halo around it)
-//   and cools from its edges inward into its colours. A hunter's view.
 // - Silkscreen pull: a pop-art screen print. A paper card of its shape, then
 //   yellow, magenta and cyan halftone inks pulled across it one at a time
 //   (the squeegee's way), each sliding into register, then the photograph.
 // - Rotoscope sketch: a pencil sketch of its edges that boils (redrawn on
 //   twos, wobbling), coloured in with hatching in flat posterised colour, then
 //   the real picture. The 80s rotoscoped music video.
-// - Shard reassembly: it is in glass shards (Voronoi pieces) that fly in from
-//   the way it comes, tumbling, and lock into place; each seam flashes as its
-//   shard lands, and the seams heal last. A mirror; a villain re-forming.
 // - Smoke conjuring: curling smoke rises around it and condenses into it from
 //   its feet and its core outward, the wisps thinning away. A genie, a demon.
 // - Pixel-sort drip: its columns drip down from its top, their pixels sorted
@@ -37,6 +31,31 @@
 //   exposures (Muybridge, Marey), each left behind where the strobe caught
 //   it, then the exposures collapse into it as its colour returns. Dancers,
 //   athletes.
+// - Pop-up book: a paper cut-out of it, hinged at its feet, springs up off
+//   the page (past upright and back), lit from above, a die-cut paper margin
+//   around it and its shadow thrown forward while it lies back. Storybooks.
+// - Hologram projection: beamed up from an emitter at its feet in a cone of
+//   light, scanned in from the bottom as cyan scanlines behind a bright scan
+//   front, flickering, rows jumping sideways, the red out of step; then
+//   solid. Sci-fi calls.
+// - Rorschach blot: an ink blot pressed in half spreads from its middle line,
+//   mirrored, pooling dark at its edges; then it resolves into the subject,
+//   the mirrored half drawing back. Psychological thrillers.
+// - Terminal type-in: typed in as green phosphor characters (a 5 by 7 font,
+//   darker to lighter for its shades) row after row behind a block cursor;
+//   then each character gives way to the picture. Hackers, computers.
+// - Film burn: a hole burns open in the celluloid from deep inside it, its
+//   edge glowing white, orange, then charred; it shows through, warm and
+//   flickering, until the frame steadies. Old film, memories.
+// - Polaroid develop: on an instant photo's card, it develops from murky
+//   olive through a cold ghost to warm colour, the chemicals spreading
+//   unevenly; then the card goes. Flashbacks.
+// - Cross-stitch: on aida cloth of its shape, stitched in its colours row by
+//   row up from its feet, each X's legs one after the other; then the
+//   stitches settle into the picture. Cosy, handmade.
+//
+// On a clip's end (to nothing) each plays in reverse: the subject leaves the
+// way it would have come.
 //
 // `amount` (0..1, 1 by default) and `direction` (degrees: 0 it comes from the
 // left, 90 from the top) shape each, as its strength names say. Everything

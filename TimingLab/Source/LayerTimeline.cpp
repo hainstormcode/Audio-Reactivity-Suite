@@ -160,7 +160,12 @@ void LayerTimeline::layOutLanes()
         y += lane.height + 1;
         lanes.push_back(lane);
     }
-    lanesHeight = y;
+    // Fewer than fill the view: they sit at its bottom, by the song (as
+    // DaVinci Resolve stacks its tracks), the room above them. So a track
+    // dragged taller by its top edge grows upward, its bottom where it was.
+    const int room = juce::jmax(0, lanesArea().getHeight() - y);
+    for (auto& lane : lanes) lane.top += room;
+    lanesHeight = y + room;
     scrollY = juce::jlimit(0, juce::jmax(0, lanesHeight - lanesArea().getHeight()), scrollY);
 }
 
@@ -1558,6 +1563,7 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
             resizeFrom = lanes[(size_t)edgeLane].height;
             resizeSign = sign;
             resizeScrollFrom = scrollY;
+            resizeBottomFrom = lanes[(size_t)edgeLane].top + lanes[(size_t)edgeLane].height - scrollY;
             return;
         }
     }
@@ -1566,7 +1572,7 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         const int index = laneAt(pos.y);
         if (index < 0)
         {
-            // Below the layers: new ones.
+            // Where no layer is (above them, or below): new ones.
             if (e.mods.isPopupMenu()) showAddLayerMenu();
             return;
         }
@@ -1967,10 +1973,16 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
         {
             const int height = juce::jlimit(minimumLaneHeight, maximumLaneHeight, resizeFrom + resizeSign * e.getDistanceFromDragStartY());
             context.project.setLayerHeight(resizeLayer, height);
-            // The tracks above scroll up as it grows, so its top edge stays
-            // under the pointer (where there is room to scroll).
+            // Its bottom stays where it was on screen (the tracks above move,
+            // or scroll), so its top edge follows the pointer.
             refresh();
-            vertical.setCurrentRangeStart(juce::jmax(0, resizeScrollFrom + (height - resizeFrom)));
+            for (const auto& lane : lanes)
+                if (lane.layerId == resizeLayer)
+                {
+                    scrollY = juce::jlimit(0, juce::jmax(0, lanesHeight - lanesArea().getHeight()), lane.top + lane.height - resizeBottomFrom);
+                    updateScrollBars();
+                    repaint();
+                }
             break;
         }
         case Drag::songVolume:

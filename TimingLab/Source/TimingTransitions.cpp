@@ -404,14 +404,14 @@ juce::Image combine(TransitionKind kind, const Inputs& in)
     if (SubjectEntrances::handles(kind))
     {
         // A subject entering: the next picture arrives this way (the last
-        // one fades away under it, or, leaving to nothing, goes the same way
-        // backwards).
+        // one fades away under it). On a clip's end, to nothing, it leaves by
+        // its entrance played in reverse (the same way it would have come).
         auto result = blank(width, height);
         juce::Graphics g(result);
         if (!in.fromNothing)
         {
             if (in.toNothing)
-                g.drawImageAt(SubjectEntrances::render(kind, filled.first, 1.0f - p, in.amount, in.direction + 180.0f, in.time, in.threads), 0, 0);
+                g.drawImageAt(SubjectEntrances::render(kind, filled.first, 1.0f - p, in.amount, in.direction, in.time, in.threads), 0, 0);
             else
             {
                 g.setOpacity(1.0f - smoothstep(0.0f, 0.45f, p));

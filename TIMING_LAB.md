@@ -197,22 +197,27 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   bring it in from nothing or take it out. They work on any layer, and on
   cut-outs too. Drag a transition's edge on the timeline to make it
   longer or shorter (a cut's grows both ways from its middle).
-- **For subjects entering** (`SubjectEntrances.cpp`): ten transitions for
-  a cut-out arriving, each for one kind of scene, on its silhouette, from
-  nothing to exactly the subject. Chalk outline (a crime-scene chalk line
-  traces it, then it fills in from the line), Thermal cool-down (a heat
-  camera's view cooling from its edges into colour), Silkscreen pull (a
-  pop-art print, yellow, magenta and cyan halftones pulled into register,
-  then the photo), Rotoscope sketch (a boiling pencil sketch hatched with
-  flat colour), Shard reassembly (glass shards fly in and lock, the seams
-  flashing), Smoke conjuring (rising smoke condenses into it from its feet
-  and core), Pixel-sort drip (its columns drip in, pixel-sorted runs
-  shortening until it is itself), Neon ignition (its outline buzzes on as a
-  neon tube, then lights it from within), Stained glass dawn (leaded panes
-  of its colours lit one by one as the light passes, then the photo) and
-  Chronophotograph (sepia strobe exposures that collapse into it). Leaving
-  to nothing, each runs backwards; between two clips the last fades under
-  the next as it enters.
+- **For subjects entering** (`SubjectEntrances.cpp`): fifteen transitions
+  for a cut-out, each for one kind of scene, on its silhouette, from nothing
+  to exactly the subject. Chalk outline (a crime-scene chalk line traces it,
+  then it fills in from the line), Silkscreen pull (a pop-art print, yellow,
+  magenta and cyan halftones pulled into register, then the photo),
+  Rotoscope sketch (a boiling pencil sketch hatched with flat colour), Smoke
+  conjuring (rising smoke condenses into it from its feet and core),
+  Pixel-sort drip (its columns drip in, pixel-sorted runs shortening until it
+  is itself), Neon ignition (its outline buzzes on as a neon tube, then
+  lights it from within), Stained glass dawn (leaded panes of its colours lit
+  one by one as the light passes, then the photo), Chronophotograph (sepia
+  strobe exposures that collapse into it), Pop-up book (a paper cut-out
+  hinged at its feet springs up off the page), Hologram projection (beamed
+  up from an emitter in cyan scanlines), Rorschach blot (a mirrored ink blot
+  resolving into it), Terminal type-in (green ASCII characters typed row by
+  row), Film burn (a hole burns open from inside it, the edge glowing),
+  Polaroid develop (it develops on an instant photo's card) and Cross-stitch
+  (stitched row by row up from its feet). Dropped on a clip's first moment
+  it brings the subject in; on its last moment it takes it out, the same
+  logic played in reverse. Between two clips the last fades under the next
+  as it enters.
 - **Watercolor on lyrics** is Lyric Video Maker's own Watercolor stage: the
   line soaks into the paper from the transition's start, letter by letter
   along its arrival angle (the line before held as a fading stain), keeps

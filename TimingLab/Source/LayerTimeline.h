@@ -189,7 +189,7 @@ private:
     bool transitionAtCut = false;
     // A track's height being dragged (its name's top or bottom edge).
     juce::String resizeLayer;
-    int resizeFrom = 0, resizeSign = 1, resizeScrollFrom = 0;
+    int resizeFrom = 0, resizeSign = 1, resizeScrollFrom = 0, resizeBottomFrom = 0;
     // The lane whose edge (in the names) is near a height: its index, and
     // the sign a drag down moves its height by (bottom edge +1, top -1).
     int laneEdgeAt(int y, int& sign) const;

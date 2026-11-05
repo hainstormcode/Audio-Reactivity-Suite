@@ -62,15 +62,20 @@ juce::String transitionBlurb(TransitionKind kind)
         case TransitionKind::watercolor: return "Wet paint soaks the next clip in, with a ragged edge";
         case TransitionKind::paper: return "Paper cutouts land stop-motion as the next clip; lovely on subjects";
         case TransitionKind::chalk: return "A crime-scene chalk line traces the subject, then it fills in from the line: noir and true-crime intros";
-        case TransitionKind::thermal: return "Seen first on a heat camera, then it cools from its edges into colour: a hunter's view";
         case TransitionKind::silkscreen: return "Pulled as a pop-art screen print, ink by ink into register, then the photo";
         case TransitionKind::rotoscope: return "A boiling pencil sketch, hatched with flat colour, then real: the 80s rotoscoped music video";
-        case TransitionKind::shards: return "Glass shards fly in and lock together, the seams flashing: a mirror, or a villain re-forming";
         case TransitionKind::smoke: return "Curling smoke rises and condenses into the subject from its feet up: a genie, a demon";
         case TransitionKind::pixelSort: return "Its columns drip down pixel-sorted and settle into the picture: glitch art";
         case TransitionKind::neon: return "Its outline buzzes on as a neon tube, then lights it from within: night, synthwave";
         case TransitionKind::stainedGlass: return "Leaded stained glass of it, lit pane by pane as dawn passes, then the photo: a sacred reveal";
         case TransitionKind::chrono: return "It arrives in sepia stroboscopic exposures, Muybridge-style, that collapse into it: dancers, athletes";
+        case TransitionKind::popUp: return "A paper cut-out hinged at its feet springs up off the page: storybooks, fairy tales";
+        case TransitionKind::hologram: return "Beamed up from an emitter at its feet in flickering cyan scanlines, then solid: sci-fi calls";
+        case TransitionKind::rorschach: return "A mirrored ink blot spreads from its middle line, then resolves into it: psychological thrillers";
+        case TransitionKind::terminal: return "Typed in as green ASCII characters row by row behind a cursor: hackers, computers";
+        case TransitionKind::filmBurn: return "A hole burns open in the celluloid from deep inside it, the edge glowing: old film, memories";
+        case TransitionKind::polaroid: return "It develops on an instant photo, murky to cold to warm colour, then the card goes: flashbacks";
+        case TransitionKind::crossStitch: return "Embroidered in cross-stitches row by row up from its feet, then real: cosy, handmade";
         case TransitionKind::dissolve:
         default: return "The next clip fades in over the last";
     }
@@ -79,7 +84,7 @@ juce::String transitionBlurb(TransitionKind kind)
 bool usesDirection(TransitionKind kind)
 {
     return kind == TransitionKind::swipe || kind == TransitionKind::watercolor || kind == TransitionKind::paper
-        || kind == TransitionKind::silkscreen || kind == TransitionKind::shards || kind == TransitionKind::stainedGlass
+        || kind == TransitionKind::silkscreen || kind == TransitionKind::stainedGlass
         || kind == TransitionKind::chrono;
 }
 
@@ -92,15 +97,20 @@ juce::String strengthName(TransitionKind kind)
         case TransitionKind::watercolor: return "Bleed";
         case TransitionKind::paper: return "Scatter";
         case TransitionKind::chalk: return "Chalk";
-        case TransitionKind::thermal: return "Shimmer";
         case TransitionKind::silkscreen: return "Dot size";
         case TransitionKind::rotoscope: return "Boil";
-        case TransitionKind::shards: return "Shards";
         case TransitionKind::smoke: return "Spread";
         case TransitionKind::pixelSort: return "Sorting";
         case TransitionKind::neon: return "Tube";
         case TransitionKind::stainedGlass: return "Panes";
         case TransitionKind::chrono: return "Distance";
+        case TransitionKind::popUp: return "Spring";
+        case TransitionKind::hologram: return "Glitch";
+        case TransitionKind::rorschach: return "Spread";
+        case TransitionKind::terminal: return "Characters";
+        case TransitionKind::filmBurn: return "Burn";
+        case TransitionKind::polaroid: return "Chemicals";
+        case TransitionKind::crossStitch: return "Stitch size";
         default: return "Strength";
     }
 }
@@ -1141,7 +1151,7 @@ private:
             drawSection(g, { pad, entrancesTop, width - pad * 2, sectionHeight }, "FOR SUBJECTS ENTERING");
             g.setColour(LyricTheme::muted);
             g.setFont(LyricTheme::Type::caption());
-            g.drawFittedText("Made for a cut-out arriving: drag one onto its first moment. Each is for one kind of scene.",
+            g.drawFittedText("Made for a cut-out: drag one onto its first moment to bring it in, or onto its last to take it out (it plays in reverse).",
                              pad, entrancesTop + sectionHeight, width - pad * 2, 30, juce::Justification::topLeft, 2);
         }
         if (shown.isEmpty())

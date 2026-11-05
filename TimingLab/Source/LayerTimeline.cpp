@@ -1045,11 +1045,14 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
             const auto text = TimingUI::length(length);
             const auto tag = juce::Rectangle<float>(48.0f, 13.0f)
                                  .withPosition(side < 0 ? handle.getRight() + 3.0f : handle.getX() - 51.0f, bounds.getY() + 2.0f);
-            g.setColour(juce::Colours::black.withAlpha(0.65f));
-            g.fillRoundedRectangle(tag, 3.0f);
-            g.setColour(LyricTheme::text);
-            g.setFont(LyricTheme::Type::caption().withHeight(10.0f));
-            g.drawText(text, tag, juce::Justification::centred, false);
+            drawOverPlayhead(g, [text, tag](juce::Graphics& over)
+            {
+                over.setColour(juce::Colours::black.withAlpha(0.65f));
+                over.fillRoundedRectangle(tag, 3.0f);
+                over.setColour(LyricTheme::text);
+                over.setFont(LyricTheme::Type::caption().withHeight(10.0f));
+                over.drawText(text, tag, juce::Justification::centred, false);
+            });
         }
     }
 

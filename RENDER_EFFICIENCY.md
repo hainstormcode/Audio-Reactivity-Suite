@@ -129,6 +129,21 @@ threading changes (3 and 5) should help on both.
   compares rendered noise pixel-for-pixel against a saved image would need a
   new reference. None of the Windows checks did.
 
+## Mac results (Apple M3 Pro, 12 threads)
+
+Checked on the Mac after pulling these commits: everything builds, and all
+of Lyric Video Maker's and Audio Playground's checks (22) and Timing Lab's
+pass, Timing Lab's under AddressSanitizer too.
+
+- `LyricVSTLookFilm`, 1920x1080, render only: TV City 80 ms a frame,
+  Driven Sound 97 ms a frame.
+- The same 25 frames from the build before these commits and after differ
+  only by the grain pattern (change 6): a mean difference under 4/255,
+  nothing over 40/255, and none at all once blurred.
+- No Mac-only code needed changing. The Mac's video decoder already
+  reuses its frame images, and macOS keeps large freed blocks itself
+  (change 1 matters less here).
+
 ## Tools
 
 - `TimingLabExportProbe` (built with `LYRICVST_BUILD_TESTS`): loads a

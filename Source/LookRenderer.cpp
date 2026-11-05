@@ -306,12 +306,12 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
     const auto toLayer = [this](const juce::Image& image, FloatRgb& layer)
     {
         textImageToFloatRgb(image, layer, (width + 2 * overscan - image.getWidth()) / 2,
-                            (height + 2 * overscanRows - image.getHeight()) / 2);
+                            (height + 2 * overscanRows - image.getHeight()) / 2, numThreads);
         layer.setOverscan(overscan, overscanRows);
     };
     if (needShadow)
     {
-        juce::Image shadowImg(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        juce::Image shadowImg(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
         {
             juce::Graphics sg(shadowImg);
             sg.fillAll(juce::Colours::black);
@@ -362,7 +362,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
             if (blurDown > 1)
             {
                 FloatRgb smallShadow;
-                downsampleBox(shadow, smallShadow, blurDown);
+                downsampleBox(shadow, smallShadow, blurDown, numThreads);
                 computeGlowFloat(smallShadow, blurred, blurRad, numThreads);
             }
             else
@@ -382,7 +382,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
     juce::Image textImg;
     if ((posedText && posedLayout) || styledLetters || visualize)
     {
-        textImg = juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        textImg = juce::Image(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
         juce::Graphics tg(textImg);
         tg.fillAll(juce::Colours::black);
         const float textAlpha = juce::jmax(0.1f, params.textBrightness);
@@ -391,23 +391,27 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         // glow, so a glow push never swallows the lyric.
         if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::tube))
         {
-            juce::Image vizImg(juce::Image::ARGB, width + 2 * overscan, height + 2 * overscanRows, true, juce::SoftwareImageType());
-            juce::Graphics vg(vizImg);
-            vg.fillAll(juce::Colours::black);
-            vg.setOrigin(overscan, overscanRows);
-            AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha, t, AudioVisual::Layer::tube,
-                              (float)overscan, (float)overscanRows);
+            juce::Image vizImg(juce::Image::ARGB, width + 2 * overscan, height + 2 * overscanRows, true, RenderKit::LayerImageType());
+            drawInBands(vizImg, [&](juce::Graphics& vg)
+            {
+                vg.fillAll(juce::Colours::black);
+                vg.setOrigin(overscan, overscanRows);
+                AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha, t, AudioVisual::Layer::tube,
+                                  (float)overscan, (float)overscanRows);
+            }, numThreads);
             toLayer(vizImg, vizRgb);
             keepHue(vizRgb);
         }
         if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::overlay))
         {
-            juce::Image overlayImg(juce::Image::ARGB, width + 2 * overscan, height + 2 * overscanRows, true, juce::SoftwareImageType());
-            juce::Graphics og(overlayImg);
-            og.fillAll(juce::Colours::black);
-            og.setOrigin(overscan, overscanRows);
-            AudioVisual::draw(og, width, height, params.effects, *context.audio, 1.0f, t, AudioVisual::Layer::overlay,
-                              (float)overscan, (float)overscanRows);
+            juce::Image overlayImg(juce::Image::ARGB, width + 2 * overscan, height + 2 * overscanRows, true, RenderKit::LayerImageType());
+            drawInBands(overlayImg, [&](juce::Graphics& og)
+            {
+                og.fillAll(juce::Colours::black);
+                og.setOrigin(overscan, overscanRows);
+                AudioVisual::draw(og, width, height, params.effects, *context.audio, 1.0f, t, AudioVisual::Layer::overlay,
+                                  (float)overscan, (float)overscanRows);
+            }, numThreads);
             toLayer(overlayImg, overlayRgb);
             keepHue(overlayRgb);
         }
@@ -423,7 +427,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         std::optional<juce::Graphics> unlit;
         if (growth != nullptr || paperLetters)
         {
-            unlitImg = juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+            unlitImg = juce::Image(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
             unlit.emplace(*unlitImg);
             unlit->fillAll(juce::Colours::black);
         }
@@ -449,7 +453,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
                 drawVines(*unlit);
                 if (params.glow > 0.01f)
                 {
-                    juce::Image vineImg(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+                    juce::Image vineImg(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
                     {
                         juce::Graphics vg(vineImg);
                         vg.fillAll(juce::Colours::black);
@@ -487,13 +491,18 @@ void LookFrame::buildLightLayers()
         const FloatRgb* lightSource = &textRgb;
         if (vizRgb.w == textRgb.w && vizRgb.h == textRgb.h && vizRgb.w > 0)
         {
-            litWithViz = textRgb;
-            for (size_t i = 0; i < litWithViz.r.size(); ++i)
+            litWithViz.resizeForOverwrite(textRgb.w, textRgb.h);
+            litWithViz.setOverscanOf(textRgb);
+            runRowsParallel([&](int y)
             {
-                litWithViz.r[i] += vizRgb.r[i] * 0.25f;
-                litWithViz.g[i] += vizRgb.g[i] * 0.25f;
-                litWithViz.b[i] += vizRgb.b[i] * 0.25f;
-            }
+                const size_t end = (size_t)(y + 1) * (size_t)textRgb.w;
+                for (size_t i = (size_t)y * (size_t)textRgb.w; i < end; ++i)
+                {
+                    litWithViz.r[i] = textRgb.r[i] + vizRgb.r[i] * 0.25f;
+                    litWithViz.g[i] = textRgb.g[i] + vizRgb.g[i] * 0.25f;
+                    litWithViz.b[i] = textRgb.b[i] + vizRgb.b[i] * 0.25f;
+                }
+            }, textRgb.h, numThreads);
             lightSource = &litWithViz;
         }
         // Overscanned layers are up to three times the frame: their glow and
@@ -507,7 +516,7 @@ void LookFrame::buildLightLayers()
             // when sampled. Radii are normalized UV distances, not pixels, so
             // downsampling must not divide them a second time.
             FloatRgb smallTextRgb;
-            downsampleBox(*lightSource, smallTextRgb, juce::jmax(preview ? blurDown : 1, overscanDown));
+            downsampleBox(*lightSource, smallTextRgb, juce::jmax(preview ? blurDown : 1, overscanDown), numThreads);
             if (needGlow)  computeGlowFloat(smallTextRgb, glowRgb, glowRadius, numThreads);
             if (needBloom) computeBloomFloat(smallTextRgb, bloomRgb, bloomRadius, numThreads);
         }
@@ -535,7 +544,7 @@ void LookFrame::buildLightLayers()
     if ((vizRgb.w > 0 || overlayRgb.w > 0) && textRgb.w > 0)
     {
         FloatRgb small;
-        downsampleBox(textRgb, small, juce::jmax(1, height / 180));
+        downsampleBox(textRgb, small, juce::jmax(1, height / 180), numThreads);
         computeGlowFloat(small, vizKeepOut, 0.0045f, numThreads);
     }
 }
@@ -564,7 +573,7 @@ void LookFrame::buildMaterials()
         if (LetterStyle::reshapes(params, context) || inkPosed)
         {
             const int referenceWidth = WatercolorFrame::referenceWidth(width, height);
-            styledMask = juce::Image(juce::Image::ARGB, referenceWidth, 700, true, juce::SoftwareImageType());
+            styledMask = juce::Image(juce::Image::ARGB, referenceWidth, 700, true, RenderKit::LayerImageType());
             juce::Graphics mg(*styledMask);
             mg.fillAll(juce::Colours::black);
             if (inkPosed)
@@ -588,7 +597,7 @@ void LookFrame::buildMaterials()
     const auto soften = [&](const FloatRgb& sharp, FloatRgb& soft, float radius)
     {
         FloatRgb small;
-        downsampleBox(sharp, small, juce::jmax(1, height / 240));
+        downsampleBox(sharp, small, juce::jmax(1, height / 240), numThreads);
         computeGlowFloat(small, soft, radius, numThreads);
     };
     // The materials are seen through the tube's curvature too, which looks
@@ -598,14 +607,24 @@ void LookFrame::buildMaterials()
     const bool curved = params.warp > 0.02f && effects.signalOverMaterials > 0.0f;
     const int pad = curved ? juce::roundToInt(0.5f * juce::jlimit(0.0f, 1.0f, params.warp) * (float)width) : 0;
     const int rows = curved ? juce::roundToInt(0.5f * juce::jlimit(0.0f, 1.0f, params.warp) * (float)height) : 0;
-    const auto layer = [&](const std::function<void(juce::Graphics&)>& draw, FloatRgb& out)
+    // (`banded`: drawn in bands at once, for a `draw` that draws the same each time: see drawInBands.)
+    const auto layer = [&](const std::function<void(juce::Graphics&)>& draw, FloatRgb& out, bool banded = false)
     {
-        juce::Image image(juce::Image::ARGB, width + 2 * pad, height + 2 * rows, true, juce::SoftwareImageType());
-        juce::Graphics lg(image);
-        lg.fillAll(juce::Colours::black);
-        lg.setOrigin(pad, rows);
-        draw(lg);
-        textImageToFloatRgb(image, out);
+        juce::Image image(juce::Image::ARGB, width + 2 * pad, height + 2 * rows, true, RenderKit::LayerImageType());
+        const auto drawLayer = [&](juce::Graphics& lg)
+        {
+            lg.fillAll(juce::Colours::black);
+            lg.setOrigin(pad, rows);
+            draw(lg);
+        };
+        if (banded)
+            drawInBands(image, drawLayer, numThreads);
+        else
+        {
+            juce::Graphics lg(image);
+            drawLayer(lg);
+        }
+        textImageToFloatRgb(image, out, 0, 0, numThreads);
         out.setOverscan(pad, rows);
     };
     if (visualize)
@@ -614,14 +633,14 @@ void LookFrame::buildMaterials()
         {
             AudioVisual::draw(lg, width, height, effects, *context.audio, 1.0f, t, AudioVisual::Layer::all,
                               (float)pad, (float)rows);
-        }, materialUnder);
+        }, materialUnder, true);
         if (ink) soften(materialUnder, materialUnderSoft, 0.004f + 0.006f * effects.inkBleed);
     }
     if (effects.livAmount > 0.0f)
     {
         // Vines grow from wherever each material places the letters.
         const float fontHeight = params.textSize * ((float)height / 700.0f);
-        juce::Image scratch(juce::Image::ARGB, 1, 1, true, juce::SoftwareImageType());
+        juce::Image scratch(juce::Image::ARGB, 1, 1, true, RenderKit::LayerImageType());
         juce::Graphics sg(scratch);
         if (ink)
         {
@@ -1368,7 +1387,7 @@ juce::Image LookFrame::shade() const
 {
     const auto& effects = params.effects;
     const auto& pal = *palette;
-    juce::Image outputImg(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+    juce::Image outputImg(juce::Image::ARGB, width, height, false, RenderKit::LayerImageType()); // (Every pixel is written below.)
     juce::Image::BitmapData outBitmap(outputImg, juce::Image::BitmapData::writeOnly);
     const auto letterboxPixel = pal.backgroundColour().getPixelARGB();
     const float materialWeight = juce::jmax(ink ? effects.inkAmount : 0.0f, cutPaper ? effects.cutAmount : 0.0f);

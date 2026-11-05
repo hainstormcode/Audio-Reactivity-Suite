@@ -1,6 +1,8 @@
 #include "AudioVisual.h"
 #include "MaterialMath.h"
+#include "RenderKit.h"
 #include <juce_dsp/juce_dsp.h>
+#include <array>
 #include <cmath>
 #include <map>
 
@@ -919,10 +921,18 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
     const float boost = 1.0f + 1.8f * e.auGlow * pulse;
     constexpr int curtains = 3;
     // Thin overlapping rays: bright near their lower edge, fading upward.
+    // Each ray is a vertical gradient (clear at its top, brightest 85% of the
+    // way down, clear at its bottom) over a strip a few pixels wide. There
+    // are thousands of them a frame: they are laid into one image here, rows
+    // shared among the render threads, in the order they were once filled
+    // one by one, and that image is drawn once.
+    struct Ray { float x0, x1, top, bottom, brightness; };
+    std::array<std::vector<Ray>, curtains> rays;
+    std::array<juce::Colour, curtains> tones;
     const float strip = juce::jmax(1.0f, w / 700.0f);
     for (int c = 0; c < curtains; ++c)
     {
-        const auto tone = hued(colour.getHue() * 360.0f + (float)(c - 1) * 16.0f, 1.0f, 0.7f);
+        tones[(size_t)c] = hued(colour.getHue() * 360.0f + (float)(c - 1) * 16.0f, 1.0f, 0.7f);
         const float offset = (float)c * 1.7f;
         // The curtains carry on past the frame, in rays twice as wide there
         // (the tube's curvature shows that part smaller).
@@ -933,18 +943,67 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
             const float fold = 0.5f + 0.5f * std::sin(u * (4.0f + c * 1.5f) + t * 0.22f * (1.0f + c * 0.3f) + offset);
             const float ripple = 0.5f + 0.5f * std::sin(u * 38.0f * (0.6f + e.auShimmer) + t * speed * 3.0f + offset * 2.0f);
             // Irregular rays: incommensurate waves, drifting slowly.
-            const float rays = juce::jlimit(0.0f, 1.0f, 0.55f + 0.2f * std::sin(u * 173.0f + fold * 7.0f + offset * 5.0f + t * 0.3f)
-                                                        + 0.15f * std::sin(u * 61.3f - t * 0.17f + offset)
-                                                        + 0.1f * std::sin(u * 419.0f + fold * 3.0f));
+            const float rays01 = juce::jlimit(0.0f, 1.0f, 0.55f + 0.2f * std::sin(u * 173.0f + fold * 7.0f + offset * 5.0f + t * 0.3f)
+                                                          + 0.15f * std::sin(u * 61.3f - t * 0.17f + offset)
+                                                          + 0.1f * std::sin(u * 419.0f + fold * 3.0f));
             const float bottom = h * (0.06f + 0.05f * (float)c) + reach * (0.55f + 0.45f * fold) * (0.9f + 0.1f * ripple);
-            const float length = reach * (0.7f + 0.3f * rays);
-            const float top = bottom - length;
-            const float brightness = a * rays * (0.14f + 0.2f * ripple * e.auShimmer + 0.12f * moment) * (1.0f - 0.2f * (float)c) * boost;
-            juce::ColourGradient curtain(tone.withAlpha(0.0f), x, top, tone.withAlpha(0.0f), x, bottom, false);
-            curtain.addColour(0.85, tone.withAlpha(juce::jlimit(0.0f, 1.0f, brightness)));
-            g.setGradientFill(curtain);
-            g.fillRect(x, top, step, length);
+            const float length = reach * (0.7f + 0.3f * rays01);
+            const float brightness = a * rays01 * (0.14f + 0.2f * ripple * e.auShimmer + 0.12f * moment) * (1.0f - 0.2f * (float)c) * boost;
+            if (length > 0.0f && brightness > 0.0f)
+                rays[(size_t)c].push_back({ x, x + step, bottom - length, bottom, juce::jlimit(0.0f, 1.0f, brightness) });
         }
+    }
+    const auto area = g.getClipBounds();
+    if (!area.isEmpty())
+    {
+        juce::Image layer(juce::Image::ARGB, area.getWidth(), area.getHeight(), false, RenderKit::LayerImageType());
+        {
+            juce::Image::BitmapData pixels(layer, juce::Image::BitmapData::writeOnly);
+            const int width = area.getWidth();
+            RenderKit::runRowsParallel([&](int row)
+            {
+                // Premultiplied colour and alpha of the row so far, from clear.
+                static thread_local std::vector<float> premultiplied;
+                premultiplied.assign((size_t)width * 4, 0.0f);
+                const float y0 = (float)(area.getY() + row), y1 = y0 + 1.0f;
+                for (int c = 0; c < curtains; ++c)
+                {
+                    const auto& tone = tones[(size_t)c];
+                    const float red = tone.getFloatRed(), green = tone.getFloatGreen(), blue = tone.getFloatBlue();
+                    for (const auto& ray : rays[(size_t)c])
+                    {
+                        const float down = juce::jmin(y1, ray.bottom) - juce::jmax(y0, ray.top); // Of this row, covered.
+                        if (down <= 0.0f) continue;
+                        const float along = juce::jlimit(0.0f, 1.0f, (y0 + 0.5f - ray.top) / (ray.bottom - ray.top));
+                        const float shade = along < 0.85f ? along / 0.85f : (1.0f - along) / 0.15f;
+                        const float rayAlpha = ray.brightness * shade * juce::jmin(1.0f, down);
+                        if (rayAlpha <= 0.0f) continue;
+                        const float left = ray.x0 - (float)area.getX(), right = ray.x1 - (float)area.getX();
+                        const int first = juce::jmax(0, (int)std::floor(left)), last = juce::jmin(width, (int)std::ceil(right));
+                        for (int px = first; px < last; ++px)
+                        {
+                            const float across = juce::jmin((float)px + 1.0f, right) - juce::jmax((float)px, left);
+                            if (across <= 0.0f) continue;
+                            const float cover = rayAlpha * juce::jmin(1.0f, across);
+                            float* p = premultiplied.data() + (size_t)px * 4;
+                            const float keep = 1.0f - cover;
+                            p[0] = red * cover + p[0] * keep;
+                            p[1] = green * cover + p[1] * keep;
+                            p[2] = blue * cover + p[2] * keep;
+                            p[3] = cover + p[3] * keep;
+                        }
+                    }
+                }
+                auto* out = reinterpret_cast<juce::PixelARGB*>(pixels.getLinePointer(row));
+                const auto byte = [](float v) { return (juce::uint8)juce::jlimit(0, 255, juce::roundToInt(v * 255.0f)); };
+                for (int px = 0; px < width; ++px)
+                {
+                    const float* p = premultiplied.data() + (size_t)px * 4;
+                    out[px].setARGB(byte(p[3]), byte(p[0]), byte(p[1]), byte(p[2])); // (Premultiplied, as JUCE's images are.)
+                }
+            }, area.getHeight(), RenderKit::renderThreadCount(0));
+        }
+        g.drawImageAt(layer, area.getX(), area.getY());
     }
     if (e.auGlow > 0.0f && pulse > 0.01f)
     {

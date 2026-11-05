@@ -1,5 +1,6 @@
 #include "VideoExporter.h"
 #include "FrameRenderer.h"
+#include "RenderKit.h"
 #include "PresetBlend.h"
 #include <cmath>
 #include <cstring>
@@ -191,6 +192,13 @@ VideoExporter::ExportProgress VideoExporter::getProgress() const
 
 void VideoExporter::exportThreadEntry()
 {
+    // However the export ends, the frame-sized layers the renderer kept for
+    // the next frame (RenderKit::LayerMemory) are freed with it.
+    struct Release
+    {
+        VideoExporter& owner;
+        ~Release() { owner.frameImage = {}; RenderKit::LayerMemory::release(); }
+    } release { *this };
     bool started = false;
     bool succeeded = true;
     int64_t capturedAudioFrames = 0;

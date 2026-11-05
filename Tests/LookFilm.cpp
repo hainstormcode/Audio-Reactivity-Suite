@@ -35,21 +35,26 @@ int main(int argc, char* argv[])
 
     auto look = PresetBlend::fromPreset(PresetManager::fromXml(*xml), font);
     const std::vector<LyricEvent> events { { "Before this", 0.0, 2.0, 0 }, { text, 2.0, seconds + 2.0, 1 } };
+    double renderMs = 0.0; // (Rendering alone: writing the PNGs takes a while too.)
     for (int frame = 0; frame <= juce::roundToInt(seconds * fps); ++frame)
     {
         const double time = 2.0 + frame / fps;
         auto context = LyricRenderContext::atTime(events, time, 1);
         context.audio = AudioVisual::demoFrame();
         juce::Image image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        const auto started = juce::Time::getMillisecondCounterHiRes();
         {
             juce::Graphics g(image);
             FrameRenderer::render(g, width, height, time, text, look, 0.45f, 0.3f, 0.2f, 1.0f, 0, false, context);
         }
+        renderMs += juce::Time::getMillisecondCounterHiRes() - started;
         const auto file = output.getChildFile("frame-" + juce::String(frame).paddedLeft('0', 3) + ".png");
         file.deleteFile();
         juce::FileOutputStream stream(file);
         juce::PNGImageFormat().writeImageToStream(image, stream);
     }
-    std::cout << "Wrote " << juce::roundToInt(seconds * fps) + 1 << " frames to " << output.getFullPathName() << '\n';
+    const int frames = juce::roundToInt(seconds * fps) + 1;
+    std::cout << "Wrote " << frames << " frames to " << output.getFullPathName() << " (rendered in "
+              << juce::roundToInt(renderMs / frames) << " ms each)\n";
     return 0;
 }

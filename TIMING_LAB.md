@@ -56,13 +56,14 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 ```
 ┌ App bar ───────────────────────────────────────────────────────────────────────────┐
 │ ▮▮▮▮ TL  Project ▾  [+ Import] [Looks] [∪]  Preview quality ━● 50% [Auto] [Export]  │
-├ Scripts ───────────────┬ Stage ───────────────────────┬ Clip Effects  Transitions ‖ │
-│ Lyric script  Media script 3/7  Video 1 ▾       │       │   Project Design  Masking   │
-│                        │       ┌──────────────┐       │ the tab on show:            │
-│                        │       │   PREVIEW    │       │  the selected clips' look   │
-│                        │       └──────────────┘       │  (placement, playback,      │
-│ [● Start timing] [Subdivide clips]              │       │  Looks,                     │
-│ Down Arrow starts: beach                        │       │  the look stack), or the    │
+├ Scripts ───────────────┬ Stage ───────────────────────┬ Clip Effects  Position     │
+│ Lyric script  Media script 3/7  Video 1 ▾       │       │  Transitions ‖ Project     │
+│                        │       ┌──────────────┐       │  Design  Masking            │
+│                        │       │   PREVIEW    │       │ the tab on show:            │
+│                        │       │✥             │       │  the selected clips' look   │
+│                        │       └──────────────┘       │  (playback, Looks, the look │
+│ [● Start timing] [Subdivide clips]              │       │  stack), or where they sit  │
+│ Down Arrow starts: beach                        │       │  (Position), or the         │
 │  1 ▣ beach   0:00.0                             │       │  transitions, or Project    │
 │  2 ▣ street  next                               │       │  Design, or Masking         │
 │  + drop the next clip                           │       │                             │
@@ -86,8 +87,10 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   is for (a project can have several text and video layers), or makes a new
   one. Start timing times the script on show.
 - **The right column** holds two windows as one strip of tabs: the **Clip**
-  window (**Clip Effects** and **Transitions**) and, after a wider gap, the
-  **Project** window (**Project Design** and **Masking**). Selecting a clip
+  window (**Clip Effects**, **Position** and **Transitions**) and, after a
+  wider gap, the **Project** window (**Project Design** and **Masking**).
+  Where the strip is too narrow its titles get smaller and closer, then
+  short (Effects, Design). Selecting a clip
   on the timeline or in a script shows it in Clip Effects; clicking a
   transition on the timeline opens Transitions; Masking draws on the stage.
 - **No quick macros:** Lyric Video Maker's Energy, Grit and Chaos are not
@@ -159,21 +162,50 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 - **Clip Effects** are the look stack of Lyric Video Maker without the parts
   that belong to the whole video. Per clip: Quick, Words (lyric chunks),
   Colour (the lyric's colour, brightness, opacity, keep readable),
-  Visualizers, Light and Lens, and for video clips their placement (fit,
-  scale, position, rotation, opacity), speed, in and out points and what happens at
-  their end (hold the last frame, or loop). A video clip shows only the
+  Visualizers, Light and Lens, and for video clips their speed, in and out
+  points and what happens at their end (hold the last frame, or loop).
+  Where a clip sits is the Position page's. A video clip shows only the
   pages that do something to video. Lyric chunks have all of Lyric Video
   Maker's lyric effects, its Medium stage too (Watercolor, Cut-Paper
   Stage), drawn by its own renderer as there, on a transparent background
   (the clips below show through). For video clips Watercolor is a
   transition.
+- **Position** (the Clip window's second tab): where the selected clips'
+  pictures sit, for any picture (a video clip, a cut-out, a lyric chunk,
+  whose picture is its whole rendered line): **fit** (video: fill, fit,
+  stretch), **position X and Y** (shares of the frame from its middle),
+  **scale**, **width** and **height** (stretched over the scale),
+  **rotation** (about the picture's centre), **opacity**, **flip**
+  horizontal and vertical, and **crop** (left, right, top, bottom: shares
+  cut off the picture, before it is placed). Every slider has its keyframe
+  diamond. Centre puts it back in the middle; Reset position puts all of it
+  back (and drops its keys). The settings are one table
+  (`Placement::settings` in `TimingSnapshot.h`) that the snapshot, the keys,
+  the render, the page and the move tool share.
+- **The move tool** (✥, the icon at the bottom left of the preview,
+  `TransformTool.cpp`): click a clip or a subject on the preview to select
+  it (the topmost with a picture there: on a cut-out, only where its subject
+  is; a lyric chunk, its words), and drag it. A rectangle outlines its
+  bounds (a cut-out's subject, a lyric's words, a video's picture, as
+  cropped), turned and stretched as it is: drag inside it to move it (Shift:
+  along one axis; its centre snaps to the frame's middle, Alt: freely), a
+  corner to scale it with its shape kept (Shift: freely), a side to stretch
+  it one way, and the circle above it to turn it (Shift: 15 degree steps;
+  where there is no room above, the circle is inside its top). The corner
+  or side opposite the one dragged stays where it is (Alt: its centre
+  does). Arrow keys nudge it a pixel (Shift: ten). A cut-out and the clip
+  it came from are linked, so they move together; hold Command as the drag
+  starts to move only the one clicked. The tool covers the whole preview,
+  so its handles show past the frame's edges; turning it on shows the
+  Position page, whose numbers follow the drag, and a whole drag is one Undo.
+  Masking's brush takes the preview while Masking is open.
 - **Fades** (as DaVinci Resolve's): a small handle in each top corner of a
   clip (shown while it is hovered), dragged into the clip, fades it in from
   its start or out to its end: a picture's opacity, an audio clip's volume.
   The faded corner is shaded under the fade's line; double-click a handle
   for no fade.
-- **Keyframes:** every slider of Clip Effects, and the placement (scale,
-  position, rotation, opacity), has a diamond before it. Click it to keyframe the
+- **Keyframes:** every slider of Clip Effects, and of Position (a lyric
+  chunk's too), has a diamond before it. Click it to keyframe the
   setting (a key at the playhead with its value now); then any change at
   another moment keys it there, and the controls show the keyed values as
   the playhead moves (a filled diamond: a key here; click it to remove it;
@@ -470,6 +502,11 @@ the soundtrack.
   through 40 (before the local colours its outline was left out on every
   frame, half its edge wrong; now all of it, its edge right), and a striped
   disc crossing a background in its own colours.
+- The checks' positioning: every handle of the move tool dragged (on a
+  clip turned and flipped too: the opposite corner or side held, Alt about
+  the centre, Shift's 15 degree steps, the snap to the middle), flips,
+  stretch and crop in the picture, a lyric chunk placed and cropped and
+  keyed, and the tool in the window picking the clip under a click.
 
 ## Status
 
@@ -483,8 +520,9 @@ Built in phases (see the git log):
 4. Rendering: video clips and their effects, layers, the project pass,
    transitions (with Watercolor), masks.
 5. The window: the two scripts and timing, Subdivide Clips,
-   the layered timeline, the right column (Clip Effects, Transitions,
-   Project Design, Masking), the stage, the Looks library, the export page.
+   the layered timeline, the right column (Clip Effects, Position,
+   Transitions, Project Design, Masking), the stage and its move tool, the
+   Looks library, the export page.
 6. Export without a song, the installers and the build scripts.
 
 Still to do or to know:

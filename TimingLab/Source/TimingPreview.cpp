@@ -79,15 +79,16 @@ juce::Rectangle<int> TimingPreview::getFrameArea() const
     return FrameFormats::fit(getLocalBounds().reduced(14), format);
 }
 
-void TimingPreview::setOverlay(juce::Component* component)
+void TimingPreview::setOverlay(juce::Component* component, bool wholePreview)
 {
-    if (overlay.getComponent() == component) return;
-    if (overlay != nullptr) removeChildComponent(overlay.getComponent());
+    if (overlay.getComponent() == component && overlayWhole == wholePreview) return;
+    if (overlay != nullptr && overlay.getComponent() != component) removeChildComponent(overlay.getComponent());
     overlay = component;
+    overlayWhole = wholePreview;
     if (component != nullptr)
     {
         addAndMakeVisible(component);
-        component->setBounds(getFrameArea());
+        component->setBounds(overlayWhole ? getLocalBounds() : getFrameArea());
     }
 }
 
@@ -96,7 +97,7 @@ void TimingPreview::resized()
     const auto area = getFrameArea();
     frameWidth.store(area.getWidth());
     frameHeight.store(area.getHeight());
-    if (overlay != nullptr) overlay->setBounds(area);
+    if (overlay != nullptr) overlay->setBounds(overlayWhole ? getLocalBounds() : area);
     requestFrame();
 }
 

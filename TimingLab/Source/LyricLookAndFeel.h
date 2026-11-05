@@ -1,5 +1,7 @@
 #pragma once
 
+#include <tuple>
+
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "Edition.h"
 #include "LyricTextEditor.h"
@@ -314,6 +316,18 @@ inline void draw(juce::Graphics& g, const juce::String& name, juce::Rectangle<fl
         g.strokePath(p, stroke);
         for (const auto& [x, y] : { std::pair { 5.5f, 5.5f }, std::pair { 10.5f, 10.5f }, std::pair { 8.0f, 8.0f } })
             g.fillEllipse(juce::Rectangle<float>(2.0f * u, 2.0f * u).withCentre(at(x, y)));
+    }
+    else if (name == "move")
+    {
+        // The move tool: a cross with an arrowhead at each end.
+        p.startNewSubPath(at(8.0f, 1.5f)); p.lineTo(at(8.0f, 14.5f));
+        p.startNewSubPath(at(1.5f, 8.0f)); p.lineTo(at(14.5f, 8.0f));
+        g.strokePath(p, stroke);
+        juce::Path heads;
+        for (const auto& [x, y, dx, dy] : { std::tuple { 8.0f, 0.8f, 0.0f, 1.0f }, std::tuple { 8.0f, 15.2f, 0.0f, -1.0f },
+                                             std::tuple { 0.8f, 8.0f, 1.0f, 0.0f }, std::tuple { 15.2f, 8.0f, -1.0f, 0.0f } })
+            heads.addTriangle(at(x, y), at(x + dx * 3.2f - dy * 2.4f, y + dy * 3.2f - dx * 2.4f), at(x + dx * 3.2f + dy * 2.4f, y + dy * 3.2f + dx * 2.4f));
+        g.fillPath(heads);
     }
     else if (name == "magnet")
     {

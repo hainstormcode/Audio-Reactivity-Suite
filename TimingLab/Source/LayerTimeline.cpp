@@ -1708,14 +1708,14 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         transitionAnchor = transitionAtCut ? (edged->begin + edged->finish) * 0.5 : edged->fromClip < 0 ? edged->begin : edged->finish;
         drag = Drag::transitionEdge;
         context.selectTransition(dragTransition);
-        if (context.showClipTab) context.showClipTab(1);
+        if (context.showClipTab) context.showClipTab(2); // (Transitions.)
         return;
     }
     if (const auto* transition = transitionAt(pos))
     {
         const auto transitionId = transition->id;
         context.selectTransition(transitionId);
-        if (context.showClipTab) context.showClipTab(1);
+        if (context.showClipTab) context.showClipTab(2); // (Transitions.)
         if (e.mods.isPopupMenu()) showTransitionMenu(transitionId);
         return;
     }
@@ -2593,7 +2593,7 @@ void LayerTimeline::itemDropped(const SourceDetails& details)
         context.project.beginTransaction("Add a " + TimingNames::transitionTitle(kind) + " transition");
         const auto transitionId = context.project.addTransition(target.layerId, target.from, target.to, kind, 0.6);
         context.selectTransition(transitionId);
-        if (context.showClipTab) context.showClipTab(1);
+        if (context.showClipTab) context.showClipTab(2); // (Transitions.)
         const auto name = [this](const juce::String& clipId)
         {
             return clipId.isEmpty() ? juce::String("nothing") : "\"" + context.clipName(context.project.findClip(clipId)) + "\"";
@@ -2821,7 +2821,7 @@ void LayerTimeline::showTransitionMenu(const juce::String& transitionId)
         else if (choice == 1)
         {
             c.selectTransition(transitionId);
-            if (c.showClipTab) c.showClipTab(1);
+            if (c.showClipTab) c.showClipTab(2); // (Transitions.)
         }
         else if (choice == 2)
         {

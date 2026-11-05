@@ -111,7 +111,16 @@ private:
 
 // Where a clip's picture (`sourceWidth` x `sourceHeight`, upright) sits in a
 // frame of `width` x `height`: its fit, scale, position and turn.
+// How much a fit scales a picture to the frame (across, and down).
+juce::Point<float> fitScale(ClipFit fit, int sourceWidth, int sourceHeight, int width, int height);
 juce::AffineTransform placement(const ClipView& clip, int sourceWidth, int sourceHeight, int width, int height);
+// The part of a clip's picture its crop keeps (in the picture's pixels), and
+// that part's outline where it sits in the frame.
+juce::Rectangle<float> cropOf(const ClipView& clip, int sourceWidth, int sourceHeight);
+juce::Path placedOutline(const ClipView& clip, int sourceWidth, int sourceHeight, int width, int height);
+// A frame-sized picture (a lyric chunk's line) moved, scaled, turned,
+// flipped, cropped and faded as its clip's placement says.
+juce::Image placedPicture(const ClipView& clip, const juce::Image& picture, float quality);
 
 // Project Design over the layers (premultiplied, the frame's size).
 juce::Image projectPass(const juce::Image& layers, const LookParams& design, bool opaque, int threads);

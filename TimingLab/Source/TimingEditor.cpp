@@ -117,6 +117,14 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &magnetButton, &exportButton,
                                                                        &qualityLabel, &qualitySlider, &autoQualityButton })
         addAndMakeVisible(component);
+    LyricTheme::setStyle(moveButton, LyricTheme::ButtonStyle::toggle, "move", true);
+    moveButton.setClickingTogglesState(false);
+    moveButton.setTitle("Move tool");
+    moveButton.setTooltip("Move tool: click a clip or a subject on the preview, then drag it, its corners (scale), "
+                          "its sides (stretch) or the circle above it (rotate)");
+    moveButton.onClick = [this] { setMoveTool(!moveButton.getToggleState()); };
+    addAndMakeVisible(moveButton);
+    transformTool.keysTaken = [this] { return timingArmed; };
 
     // The panels.
     addAndMakeVisible(scripts);
@@ -148,7 +156,8 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     };
     timeline.onRemoveSong = [this] { if (auto* app = processor.getAppHost()) app->removeAudio(); };
     addAndMakeVisible(timeline);
-    inspectorTabs.setGroupStart(2);
+    inspectorTabs.setGroupStart(ClipWindow::tabCount);
+    inspectorTabs.setShortTitles({ "Effects", "Position", "Transitions", "Design", "Masking" });
     inspectorTabs.onChange = [this](int tab) { showInspector(tab); };
     addAndMakeVisible(inspectorTabs);
     clipWindow.setTabsShown(false);
@@ -278,7 +287,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     };
     context.chooseVideos = [this](const juce::String& layerId, int index) { chooseVideos(layerId, index); };
     context.showClipTab = [this](int tab) { showInspector(tab); };
-    context.showProjectTab = [this](int tab) { showInspector(2 + tab); };
+    context.showProjectTab = [this](int tab) { showInspector(ClipWindow::tabCount + tab); };
     context.maskClip = [this](const juce::String& clipId) { startMasking(clipId); };
     context.openLooks = [this](bool save) { openLooks(save); };
     context.showScript = [this](int tab) { scripts.showTab(tab); };
@@ -488,9 +497,9 @@ void TimingEditor::resized()
     const bool main = !showExport;
     for (auto* component : std::initializer_list<juce::Component*> { &scripts, &timeline, &inspectorTabs })
         component->setVisible(main && !focusMode);
-    clipWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() < 2);
-    projectWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() >= 2);
-    for (auto* component : std::initializer_list<juce::Component*> { &preview, &rewindButton, &backButton, &playButton, &forwardButton,
+    clipWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() < ClipWindow::tabCount);
+    projectWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() >= ClipWindow::tabCount);
+    for (auto* component : std::initializer_list<juce::Component*> { &preview, &moveButton, &rewindButton, &backButton, &playButton, &forwardButton,
                                                                        &fastButton, &timeLabel, &tempoLabel, &tempoEditor, &focusButton,
                                                                        &hoverHelp, &meters, &loadLabel, &aboutButton })
         component->setVisible(main);
@@ -511,6 +520,12 @@ void TimingEditor::resized()
     }
     scripts.setBounds(r.scripts);
     preview.setBounds(r.preview);
+    {
+        // The move tool's icon, in the bottom left corner of the frame.
+        const auto frame = preview.getFrameArea() + preview.getPosition();
+        moveButton.setBounds(frame.getX() + 6, frame.getBottom() - 34, 28, 28);
+        moveButton.toFront(false);
+    }
     layOutStageBar(r.stageBar);
     inspectorTabs.setBounds(r.inspectorHeader);
     clipWindow.setBounds(r.inspector);
@@ -635,7 +650,7 @@ bool TimingEditor::keyPressed(const juce::KeyPress& key)
     }
     if (key == juce::KeyPress('f', juce::ModifierKeys::commandModifier, 0))
     {
-        if (inspectorTabs.getCurrent() >= 2) projectWindow.focusSearch();
+        if (inspectorTabs.getCurrent() >= ClipWindow::tabCount) projectWindow.focusSearch();
         else
         {
             showInspector(0);
@@ -711,12 +726,27 @@ std::unique_ptr<juce::ComponentTraverser> TimingEditor::createKeyboardFocusTrave
 
 void TimingEditor::showInspector(int tab)
 {
-    tab = juce::jlimit(0, 3, tab);
+    constexpr int clipTabs = ClipWindow::tabCount;
+    tab = juce::jlimit(0, clipTabs + 1, tab);
     inspectorTabs.setCurrent(tab);
-    if (tab < 2) clipWindow.showTab(tab);
-    else projectWindow.showTab(tab - 2);
-    clipWindow.setVisible(!showExport && !focusMode && tab < 2);
-    projectWindow.setVisible(!showExport && !focusMode && tab >= 2);
+    if (tab < clipTabs) clipWindow.showTab(tab);
+    else projectWindow.showTab(tab - clipTabs);
+    clipWindow.setVisible(!showExport && !focusMode && tab < clipTabs);
+    projectWindow.setVisible(!showExport && !focusMode && tab >= clipTabs);
+}
+
+void TimingEditor::setMoveTool(bool on)
+{
+    moveButton.setToggleState(on, juce::dontSendNotification);
+    if (on)
+    {
+        // Its numbers on the Position page while dragging (Masking steps aside).
+        showInspector(ClipWindow::positionTab);
+        context.notice("Move tool: click a clip or subject on the preview, then drag it; corners scale, sides stretch, "
+                       "the circle above turns it (Shift: keep straight or in 15 degree steps; Alt: from its centre)");
+    }
+    if (!projectWindow.isMasking()) preview.setOverlay(on && !showExport ? &transformTool : nullptr, true);
+    if (on) transformTool.grabKeyboardFocus();
 }
 
 void TimingEditor::setFocusMode(bool focus)
@@ -782,8 +812,10 @@ void TimingEditor::timerCallback()
         // An export running (the window was opened mid-export): its page shows how far it is.
         openExportPanel();
     }
-    // Masking: its outline editor over the preview.
-    preview.setOverlay(projectWindow.isMasking() && !showExport ? &projectWindow.getMaskEditor() : nullptr);
+    // Masking: its outline editor over the preview; else the move tool, when on.
+    if (showExport) preview.setOverlay(nullptr);
+    else if (projectWindow.isMasking()) preview.setOverlay(&projectWindow.getMaskEditor());
+    else preview.setOverlay(moveButton.getToggleState() ? &transformTool : nullptr, true);
 }
 
 void TimingEditor::updateTracking(const std::shared_ptr<const TimingSnapshot>& snapshot)
@@ -817,6 +849,7 @@ void TimingEditor::feedPreview()
     TimingPreview::Inputs inputs;
     inputs.snapshot = processor.getSnapshot();
     inputs.time = playhead;
+    transformTool.setTime(playhead);
     auto& analyzer = processor.getAnalyzer();
     inputs.bass = analyzer.getBassLevel();
     inputs.mid = analyzer.getMidLevel();
@@ -847,6 +880,11 @@ void TimingEditor::feedPreview()
     const bool drafting = autoQualityButton.getToggleState() && juce::Time::getMillisecondCounterHiRes() - lastInteractionMs < 450.0;
     preview.setQuality(drafting ? juce::jmin(chosen, 0.3f) : chosen);
     preview.setFormat(frameFormat());
+    {
+        // (The frame's shape may have changed: the move tool's icon stays in its corner.)
+        const auto frame = preview.getFrameArea() + preview.getPosition();
+        moveButton.setBounds(frame.getX() + 6, frame.getBottom() - 34, 28, 28);
+    }
     preview.setSafeAreas((bool)processor.getProject().getSetting("safeAreas", false));
     bool empty = true;
     for (const auto& layer : inputs.snapshot->layers) empty = empty && layer.clips.empty();
@@ -1611,7 +1649,7 @@ void TimingEditor::openColourPicker(const ColourSpec& spec)
 
 void TimingEditor::startMasking(const juce::String& clipId)
 {
-    showInspector(3);
+    showInspector(ClipWindow::tabCount + ProjectWindow::maskingTab);
     projectWindow.startMasking(clipId);
 }
 

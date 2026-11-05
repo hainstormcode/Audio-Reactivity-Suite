@@ -212,109 +212,43 @@ void paintIllustration(juce::Graphics& g, TransitionKind kind, juce::Rectangle<f
 }
 }
 
-// --- A video clip's placement and playback -----------------------------------------------------------------------
+// --- A video clip's playback ---------------------------------------------------------------------------------------
 
 class ClipWindow::ClipSettings final : public juce::Component
 {
 public:
     explicit ClipSettings(TimingContext& c) : context(c)
     {
-        setTitle("Placement and playback");
-        const struct { const char* title; FitChoice fit; } fits[] { { "Fill", FitChoice::fill }, { "Fit", FitChoice::fit }, { "Stretch", FitChoice::stretch } };
-        for (const auto& choice : fits)
-        {
-            auto button = std::make_unique<juce::TextButton>(choice.title);
-            LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::toggle);
-            button->setClickingTogglesState(false);
-            const auto name = TimingNames::fit(choice.fit == FitChoice::fill ? ClipFit::fill : choice.fit == FitChoice::fit ? ClipFit::fit : ClipFit::stretch);
-            button->onClick = [this, name] { apply(TimingIds::fit, name, "Clip fit"); };
-            addAndMakeVisible(*button);
-            fitButtons.push_back(std::move(button));
-        }
-        fitButtons[0]->setTooltip("Fill the frame (cropping what is over)");
-        fitButtons[1]->setTooltip("All of the picture in the frame (bars where the shapes differ)");
-        fitButtons[2]->setTooltip("Stretched to the frame's shape");
-
+        setTitle("Playback");
         const struct { const char* title; const char* tip; } rowInfo[] {
-            { "Scale", "How large the picture is, after its fit" },
-            { "Position X", "Moves the picture across the frame (a share of the frame's width)" },
-            { "Position Y", "Moves the picture up or down the frame (a share of the frame's height)" },
-            { "Rotation", "Turns the picture" },
-            { "Opacity", "How see-through the picture is (100%: solid)" },
             { "Speed", "How fast the clip plays (its length follows)" },
             { "In point", "Where in its file the clip starts" },
             { "Out point", "Where in its file the clip ends (all the way: the file's end)" } };
         for (const auto& info : rowInfo)
         {
-            Row row;
-            row.title = info.title;
-            row.slider = std::make_unique<NonScrollSlider>();
-            styleSlider(*row.slider);
-            row.slider->setTitle(info.title);
-            row.slider->setTooltip(info.tip);
-            row.slider->onDragStart = [this] { context.project.beginGesture("Clip settings"); dragging = true; };
-            row.slider->onDragEnd = [this] { dragging = false; context.project.endGesture(); };
-            addAndMakeVisible(*row.slider);
-            rows.push_back(std::move(row));
+            auto slider = std::make_unique<NonScrollSlider>();
+            styleSlider(*slider);
+            slider->setTitle(info.title);
+            slider->setTooltip(info.tip);
+            slider->onDragStart = [this] { context.project.beginGesture("Clip settings"); dragging = true; };
+            slider->onDragEnd = [this] { dragging = false; context.project.endGesture(); };
+            addAndMakeVisible(*slider);
+            rows.push_back(std::move(slider));
         }
-        auto& scale = *rows[scaleRow].slider;
-        scale.setRange(0.05, 4.0, 0.001);
-        scale.setSkewFactorFromMidPoint(1.0);
-        scale.setDoubleClickReturnValue(true, 1.0);
-        scale.textFromValueFunction = [](double value) { return percent(value); };
-        scale.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
-        scale.onValueChange = [this] { applyPlacement("scale", (float)rows[scaleRow].slider->getValue(), "Clip scale"); };
-        for (const int index : { (int)xRow, (int)yRow })
-        {
-            auto& slider = *rows[(size_t)index].slider;
-            slider.setRange(-1.0, 1.0, 0.001);
-            slider.setDoubleClickReturnValue(true, 0.0);
-            slider.textFromValueFunction = [](double value) { return percent(value); };
-            slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
-            slider.onValueChange = [this, index]
-            {
-                applyPlacement(index == xRow ? "x" : "y", (float)rows[(size_t)index].slider->getValue(), "Clip position");
-            };
-        }
-        auto& angle = *rows[angleRow].slider;
-        angle.setRange(-180.0, 180.0, 0.1);
-        angle.setDoubleClickReturnValue(true, 0.0);
-        angle.textFromValueFunction = [](double value) { return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + juce::String::fromUTF8("\xc2\xb0"); };
-        angle.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
-        angle.onValueChange = [this] { applyPlacement("angle", (float)rows[angleRow].slider->getValue(), "Clip rotation"); };
-        auto& alpha = *rows[alphaRow].slider;
-        alpha.setRange(0.0, 1.0, 0.001);
-        alpha.setDoubleClickReturnValue(true, 1.0);
-        alpha.textFromValueFunction = [](double value) { return percent(value); };
-        alpha.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
-        alpha.onValueChange = [this] { applyPlacement("alpha", (float)rows[alphaRow].slider->getValue(), "Clip opacity"); };
-        // Keyframes on the placement.
-        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow, (int)alphaRow })
-        {
-            auto& row = rows[(size_t)index];
-            row.key = std::make_unique<KeyDiamond>();
-            const juce::String param = placementParam(index);
-            row.key->onClick = [this, param]
-            {
-                context.processor.toggleKeyframe(param);
-                refresh();
-            };
-            addAndMakeVisible(*row.key);
-        }
-        auto& speed = *rows[speedRow].slider;
+        auto& speed = *rows[speedRow];
         speed.setRange(0.1, 8.0, 0.01);
         speed.setSkewFactorFromMidPoint(1.0);
         speed.setDoubleClickReturnValue(true, 1.0);
         speed.textFromValueFunction = [](double value) { return juce::String(value, 2) + "x"; };
         speed.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
-        speed.onValueChange = [this] { apply(TimingIds::speed, rows[speedRow].slider->getValue(), "Clip speed"); };
+        speed.onValueChange = [this] { apply(TimingIds::speed, rows[speedRow]->getValue(), "Clip speed"); };
         for (const int index : { (int)inRow, (int)outRow })
         {
-            auto& slider = *rows[(size_t)index].slider;
+            auto& slider = *rows[(size_t)index];
             slider.setRange(0.0, 1.0, 0.0);
             slider.textFromValueFunction = [this, index](double value)
             {
-                if (index == outRow && value >= rows[(size_t)index].slider->getMaximum() - 1.0e-3) return juce::String("End");
+                if (index == outRow && value >= rows[(size_t)index]->getMaximum() - 1.0e-3) return juce::String("End");
                 return TimingUI::clock(value);
             };
             slider.valueFromTextFunction = [](const juce::String& text)
@@ -327,8 +261,7 @@ public:
             };
             slider.onValueChange = [this, index] { applyRange(index); };
         }
-
-        for (auto& row : rows) row.slider->updateText();
+        for (auto& row : rows) row->updateText();
         for (auto* button : { &holdButton, &loopButton })
         {
             LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::toggle);
@@ -338,23 +271,6 @@ public:
         loopButton.setTooltip("When its file runs out, it plays again from its in point until the next clip");
         holdButton.onClick = [this] { apply(TimingIds::loop, false, "Hold the last frame"); };
         loopButton.onClick = [this] { apply(TimingIds::loop, true, "Loop the clip"); };
-        LyricTheme::setStyle(resetButton, LyricTheme::ButtonStyle::quiet);
-        resetButton.setTooltip("Fill the frame, at full size, centred, upright, solid, at normal speed");
-        resetButton.onClick = [this]
-        {
-            context.project.beginTransaction("Reset placement and playback");
-            for (const auto& clipId : targets())
-            {
-                context.project.setClipProperty(clipId, TimingIds::fit, "fill");
-                context.project.setClipProperty(clipId, TimingIds::scale, 1.0f);
-                context.project.setClipProperty(clipId, TimingIds::x, 0.0f);
-                context.project.setClipProperty(clipId, TimingIds::y, 0.0f);
-                context.project.setClipProperty(clipId, TimingIds::angle, 0.0f);
-                context.project.setClipProperty(clipId, TimingIds::alpha, 1.0f);
-                context.project.setClipProperty(clipId, TimingIds::speed, 1.0);
-            }
-        };
-        addAndMakeVisible(resetButton);
     }
 
     // The video clips the settings edit: those selected.
@@ -363,16 +279,10 @@ public:
         juce::StringArray ids;
         for (const auto& clipId : context.getChosenClips())
         {
-            const auto clip = context.sourceOf(context.project.findClip(clipId));
-            if (clip.isValid() && TimingProject::kindOf(clip.getParent()) == LayerKind::video) ids.addIfNotAlreadyThere(clip[id].toString());
+            const auto clip = context.project.findClip(clipId);
+            if (clip.isValid() && TimingProject::kindOf(clip.getParent()) == LayerKind::video) ids.addIfNotAlreadyThere(clipId);
         }
         return ids;
-    }
-
-    bool showsSubject() const
-    {
-        const auto primary = context.project.findClip(context.getPrimaryClip());
-        return false; // (Each clip, a cut-out too, has settings of its own.)
     }
 
     void refresh()
@@ -382,21 +292,9 @@ public:
         const auto clip = context.project.findClip(ids[0]);
         if (!clip.isValid()) return;
         const double duration = juce::jmax(0.05, TimingProject::mediaInfo(context.mediaOf(clip)).duration);
-        const auto fitName = clip[TimingIds::fit].toString();
-        for (size_t i = 0; i < fitButtons.size(); ++i)
-            fitButtons[i]->setToggleState((i == 0 && (fitName == "fill" || fitName.isEmpty())) || (i == 1 && fitName == "fit")
-                                              || (i == 2 && fitName == "stretch"), juce::dontSendNotification);
-        // (Keyframed: their values at the playhead.)
-        const double at = context.processor.getEditPlayhead();
-        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow, (int)alphaRow })
-        {
-            const auto param = placementParam(index);
-            rows[(size_t)index].slider->setValue(context.project.keyedPlacement(clip, param, at), juce::dontSendNotification);
-            rows[(size_t)index].key->setState(context.processor.keyframeState(param));
-        }
-        rows[speedRow].slider->setValue((double)clip.getProperty(TimingIds::speed, 1.0), juce::dontSendNotification);
-        auto& in = *rows[inRow].slider;
-        auto& out = *rows[outRow].slider;
+        rows[speedRow]->setValue((double)clip.getProperty(TimingIds::speed, 1.0), juce::dontSendNotification);
+        auto& in = *rows[inRow];
+        auto& out = *rows[outRow];
         in.setRange(0.0, duration, 0.001);
         out.setRange(0.0, duration, 0.001);
         const double inValue = juce::jlimit(0.0, duration, (double)clip.getProperty(TimingIds::in, 0.0));
@@ -411,19 +309,12 @@ public:
         repaint();
     }
 
-    int getIdealHeight() const { return sectionHeight * 2 + rowHeight * 11 + (showsSubject() ? 22 : 0) + 6; }
+    int getIdealHeight() const { return sectionHeight + rowHeight * 4 + 6; }
 
     void paint(juce::Graphics& g) override
     {
         int y = 0;
         const int width = getWidth() - pad * 2;
-        drawSection(g, { pad, y, width, sectionHeight }, "PLACEMENT");
-        y += sectionHeight;
-        for (const auto* title : { "Fit", "Scale", "Position X", "Position Y", "Rotation", "Opacity" })
-        {
-            drawRowLabel(g, { pad, y, width, rowHeight }, title);
-            y += rowHeight;
-        }
         drawSection(g, { pad, y, width, sectionHeight }, "PLAYBACK");
         y += sectionHeight;
         for (const auto* title : { "Speed", "At its end", "In point", "Out point" })
@@ -431,31 +322,13 @@ public:
             drawRowLabel(g, { pad, y, width, rowHeight }, title);
             y += rowHeight;
         }
-        if (showsSubject())
-        {
-            g.setColour(LyricTheme::subtle);
-            g.setFont(LyricTheme::Type::caption());
-            g.drawFittedText("A subject follows its video clip: these are that clip's.", pad, y + rowHeight, width, 20,
-                             juce::Justification::centredLeft, 1);
-        }
     }
 
     void resized() override
     {
         int y = sectionHeight;
         const int controlX = pad + labelWidth, controlWidth = getWidth() - pad - controlX;
-        auto fitRow = juce::Rectangle<int>(controlX, y + 4, controlWidth, rowHeight - 8);
-        const int fitWidth = fitRow.getWidth() / 3;
-        for (auto& button : fitButtons) button->setBounds(fitRow.removeFromLeft(fitWidth).reduced(2, 0));
-        y += rowHeight;
-        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow, (int)alphaRow })
-        {
-            rows[(size_t)index].key->setBounds(controlX - 4, y + 8, 18, 20);
-            rows[(size_t)index].slider->setBounds(controlX + 16, y + 3, controlWidth - 16, rowHeight - 6);
-            y += rowHeight;
-        }
-        y += sectionHeight;
-        rows[speedRow].slider->setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
+        rows[speedRow]->setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
         y += rowHeight;
         auto endRow = juce::Rectangle<int>(controlX, y + 4, controlWidth, rowHeight - 8);
         holdButton.setBounds(endRow.removeFromLeft(endRow.getWidth() * 3 / 5).reduced(2, 0));
@@ -463,39 +336,17 @@ public:
         y += rowHeight;
         for (const int index : { (int)inRow, (int)outRow })
         {
-            rows[(size_t)index].slider->setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
+            rows[(size_t)index]->setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
             y += rowHeight;
         }
-        resetButton.setBounds(controlX, y + 4, juce::jmin(controlWidth, 180), rowHeight - 8);
     }
 
 private:
-    enum class FitChoice { fill, fit, stretch };
-    enum RowIndex { scaleRow, xRow, yRow, angleRow, alphaRow, speedRow, inRow, outRow };
-    struct Row
-    {
-        juce::String title;
-        std::unique_ptr<NonScrollSlider> slider;
-        std::unique_ptr<KeyDiamond> key; // Placement: keyframes.
-    };
-    static juce::String placementParam(int index)
-    {
-        return index == scaleRow ? "scale" : index == xRow ? "x" : index == yRow ? "y" : index == angleRow ? "angle" : "alpha";
-    }
+    enum RowIndex { speedRow, inRow, outRow };
     TimingContext& context;
-    std::vector<std::unique_ptr<juce::TextButton>> fitButtons;
-    std::vector<Row> rows;
-    juce::TextButton holdButton { "Hold last frame" }, loopButton { "Loop" }, resetButton { "Reset placement" };
+    std::vector<std::unique_ptr<NonScrollSlider>> rows;
+    juce::TextButton holdButton { "Hold last frame" }, loopButton { "Loop" };
     bool dragging = false;
-
-    // A placement setting: keyframed, a key at the playhead.
-    void applyPlacement(const juce::String& param, float value, const juce::String& step)
-    {
-        if (!dragging) context.project.beginTransaction(step);
-        for (const auto& clipId : targets()) context.processor.setPlacement(clipId, param, value);
-        for (const int index : { (int)scaleRow, (int)xRow, (int)yRow, (int)angleRow, (int)alphaRow })
-            rows[(size_t)index].key->setState(context.processor.keyframeState(placementParam(index)));
-    }
 
     void apply(const juce::Identifier& property, const juce::var& value, const juce::String& step)
     {
@@ -505,8 +356,8 @@ private:
 
     void applyRange(int index)
     {
-        auto& in = *rows[inRow].slider;
-        auto& out = *rows[outRow].slider;
+        auto& in = *rows[inRow];
+        auto& out = *rows[outRow];
         if (!dragging) context.project.beginTransaction(index == inRow ? "Clip in point" : "Clip out point");
         for (const auto& clipId : targets())
         {
@@ -525,6 +376,332 @@ private:
                 const bool toEnd = value >= out.getMaximum() - 1.0e-3;
                 context.project.setClipProperty(clipId, TimingIds::out, toEnd ? -1.0 : juce::jmax(currentIn + 0.05, value));
             }
+        }
+    }
+};
+
+// --- Position -------------------------------------------------------------------------------------------------
+
+// Where the selected clips' pictures sit (any picture: a video clip, a
+// cut-out, a lyric chunk): fit, position, size, stretch, rotation, opacity,
+// flips and crop, each keyframed by its diamond. The preview's move tool
+// edits the same settings by dragging.
+class ClipWindow::PositionPage final : public juce::Component
+{
+public:
+    explicit PositionPage(TimingContext& c) : context(c)
+    {
+        setTitle("Position");
+        viewport.setViewedComponent(&content, false);
+        viewport.setScrollBarsShown(true, false);
+        viewport.setScrollBarThickness(6);
+        viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+        addAndMakeVisible(viewport);
+
+        const struct { const char* title; FitChoice fit; const char* tip; } fits[] {
+            { "Fill", FitChoice::fill, "Fill the frame (cropping what is over)" },
+            { "Fit", FitChoice::fit, "All of the picture in the frame (bars where the shapes differ)" },
+            { "Stretch", FitChoice::stretch, "Stretched to the frame's shape" } };
+        for (const auto& choice : fits)
+        {
+            auto button = std::make_unique<juce::TextButton>(choice.title);
+            LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::toggle);
+            button->setClickingTogglesState(false);
+            button->setTooltip(choice.tip);
+            const auto name = TimingNames::fit(choice.fit == FitChoice::fill ? ClipFit::fill : choice.fit == FitChoice::fit ? ClipFit::fit : ClipFit::stretch);
+            button->onClick = [this, name] { applyProperty(TimingIds::fit, name, "Clip fit"); };
+            content.addAndMakeVisible(*button);
+            fitButtons.push_back(std::move(button));
+        }
+
+        const auto percentText = [](double value) { return percent(value); };
+        const auto percentValue = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
+        const auto degreesText = [](double value)
+        {
+            return juce::String(value, 1).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + juce::String::fromUTF8("\xc2\xb0");
+        };
+        const struct
+        {
+            const char* param;
+            const char* title;
+            const char* tip;
+            double low, high, step, reset;
+            bool skewed, degrees;
+        } rowInfo[] {
+            { "x", "Position X", "Across the frame, from its centre (a share of the frame's width)", -1.0, 1.0, 0.001, 0.0, false, false },
+            { "y", "Position Y", "Up or down the frame, from its centre (a share of the frame's height)", -1.0, 1.0, 0.001, 0.0, false, false },
+            { "scale", "Scale", "How large the picture is, after its fit (both ways)", 0.05, 4.0, 0.001, 1.0, true, false },
+            { "stretchX", "Width", "Stretches the picture across, over its scale", 0.05, 4.0, 0.001, 1.0, true, false },
+            { "stretchY", "Height", "Stretches the picture up and down, over its scale", 0.05, 4.0, 0.001, 1.0, true, false },
+            { "angle", "Rotation", "Turns the picture about its centre (clockwise)", -180.0, 180.0, 0.1, 0.0, false, true },
+            { "alpha", "Opacity", "How see-through the picture is (100%: solid)", 0.0, 1.0, 0.001, 1.0, false, false },
+            { "cropLeft", "Left", "Cuts off the picture's left side", 0.0, 0.95, 0.001, 0.0, false, false },
+            { "cropRight", "Right", "Cuts off the picture's right side", 0.0, 0.95, 0.001, 0.0, false, false },
+            { "cropTop", "Top", "Cuts off the picture's top", 0.0, 0.95, 0.001, 0.0, false, false },
+            { "cropBottom", "Bottom", "Cuts off the picture's bottom", 0.0, 0.95, 0.001, 0.0, false, false } };
+        for (const auto& info : rowInfo)
+        {
+            Row row;
+            row.param = info.param;
+            row.title = info.title;
+            row.slider = std::make_unique<NonScrollSlider>();
+            auto& slider = *row.slider;
+            styleSlider(slider);
+            slider.setTitle(info.title);
+            slider.setTooltip(info.tip);
+            slider.setRange(info.low, info.high, info.step);
+            if (info.skewed) slider.setSkewFactorFromMidPoint(1.0);
+            slider.setDoubleClickReturnValue(true, info.reset);
+            if (info.degrees)
+            {
+                slider.textFromValueFunction = degreesText;
+                slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+            }
+            else
+            {
+                slider.textFromValueFunction = percentText;
+                slider.valueFromTextFunction = percentValue;
+            }
+            slider.onDragStart = [this] { context.project.beginGesture("Clip position"); dragging = true; };
+            slider.onDragEnd = [this] { dragging = false; context.project.endGesture(); refresh(); };
+            const juce::String param = info.param, title = info.title;
+            slider.onValueChange = [this, param, title, &slider] { applyPlacement(param, (float)slider.getValue(), "Clip " + title.toLowerCase()); };
+            content.addAndMakeVisible(slider);
+            row.key = std::make_unique<KeyDiamond>();
+            row.key->onClick = [this, param]
+            {
+                context.processor.toggleKeyframe(param);
+                refresh();
+            };
+            content.addAndMakeVisible(*row.key);
+            slider.updateText();
+            rows.push_back(std::move(row));
+        }
+
+        for (auto* button : { &flipXButton, &flipYButton })
+        {
+            LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::toggle);
+            button->setClickingTogglesState(false);
+            content.addAndMakeVisible(button);
+        }
+        flipXButton.setTooltip("Mirrors the picture left to right");
+        flipYButton.setTooltip("Mirrors the picture top to bottom");
+        flipXButton.onClick = [this] { applyProperty(TimingIds::flipX, !flipXButton.getToggleState(), "Flip horizontally"); };
+        flipYButton.onClick = [this] { applyProperty(TimingIds::flipY, !flipYButton.getToggleState(), "Flip vertically"); };
+
+        for (auto* button : { &centreButton, &resetButton })
+        {
+            LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::quiet);
+            content.addAndMakeVisible(button);
+        }
+        centreButton.setTooltip("Back to the middle of the frame");
+        centreButton.onClick = [this]
+        {
+            context.project.beginTransaction("Centre the clip");
+            for (const auto& clipId : targets())
+            {
+                context.processor.setPlacement(clipId, "x", 0.0f);
+                context.processor.setPlacement(clipId, "y", 0.0f);
+            }
+            refresh();
+        };
+        resetButton.setTooltip("Filling the frame, at full size, centred, upright, solid, unflipped and uncropped (its keyframes go too)");
+        resetButton.onClick = [this]
+        {
+            context.project.beginTransaction("Reset position");
+            for (const auto& clipId : targets())
+            {
+                for (const auto& setting : Placement::settings())
+                {
+                    if (TimingProject::isKeyed(context.project.findClip(clipId), setting.id))
+                        context.project.stopKeying(clipId, setting.id, setting.neutral);
+                    context.project.setClipProperty(clipId, juce::Identifier(setting.id), setting.neutral);
+                }
+                context.project.setClipProperty(clipId, TimingIds::flipX, false);
+                context.project.setClipProperty(clipId, TimingIds::flipY, false);
+                if (TimingProject::kindOf(context.project.findClip(clipId).getParent()) == LayerKind::video)
+                    context.project.setClipProperty(clipId, TimingIds::fit, "fill");
+            }
+            refresh();
+        };
+    }
+
+    // The clips it edits: the selected ones with a picture.
+    juce::StringArray targets() const
+    {
+        juce::StringArray ids;
+        for (const auto& clipId : context.getChosenClips())
+        {
+            const auto clip = context.project.findClip(clipId);
+            if (clip.isValid() && TimingProject::kindOf(clip.getParent()) != LayerKind::audio) ids.addIfNotAlreadyThere(clipId);
+        }
+        return ids;
+    }
+
+    void refresh()
+    {
+        const auto ids = targets();
+        const auto clip = context.project.findClip(ids[0]);
+        hasClip = clip.isValid();
+        isVideo = hasClip && TimingProject::kindOf(clip.getParent()) == LayerKind::video;
+        for (auto& button : fitButtons) button->setVisible(hasClip && isVideo);
+        for (auto& row : rows)
+        {
+            row.slider->setVisible(hasClip);
+            row.key->setVisible(hasClip);
+        }
+        for (auto* button : { &flipXButton, &flipYButton, &centreButton, &resetButton }) button->setVisible(hasClip);
+        if (hasClip && !dragging)
+        {
+            const auto fitName = clip[TimingIds::fit].toString();
+            for (size_t i = 0; i < fitButtons.size(); ++i)
+                fitButtons[i]->setToggleState((i == 0 && (fitName == "fill" || fitName.isEmpty())) || (i == 1 && fitName == "fit")
+                                                  || (i == 2 && fitName == "stretch"), juce::dontSendNotification);
+            // (Keyframed: their values at the playhead.)
+            const double at = context.processor.getEditPlayhead();
+            for (auto& row : rows)
+            {
+                row.slider->setValue(context.project.keyedPlacement(clip, row.param, at), juce::dontSendNotification);
+                row.key->setState(context.processor.keyframeState(row.param));
+            }
+            flipXButton.setToggleState((bool)clip[TimingIds::flipX], juce::dontSendNotification);
+            flipYButton.setToggleState((bool)clip[TimingIds::flipY], juce::dontSendNotification);
+        }
+        layOut();
+        content.repaint();
+    }
+
+    void resized() override
+    {
+        viewport.setBounds(getLocalBounds());
+        layOut();
+    }
+
+private:
+    enum class FitChoice { fill, fit, stretch };
+    struct Row
+    {
+        juce::String param, title;
+        std::unique_ptr<NonScrollSlider> slider;
+        std::unique_ptr<KeyDiamond> key;
+    };
+    class Content final : public juce::Component
+    {
+    public:
+        explicit Content(PositionPage& page) : owner(page) {}
+        void paint(juce::Graphics& g) override { owner.paintContent(g); }
+
+    private:
+        PositionPage& owner;
+    };
+    TimingContext& context;
+    juce::Viewport viewport;
+    Content content { *this };
+    std::vector<std::unique_ptr<juce::TextButton>> fitButtons;
+    std::vector<Row> rows;
+    juce::TextButton flipXButton { "Horizontal" }, flipYButton { "Vertical" }, centreButton { "Centre" }, resetButton { "Reset position" };
+    bool dragging = false, hasClip = false, isVideo = false;
+    static constexpr int headerHeight = 58;
+    static constexpr int cropFirst = 7; // Rows from here are the crop's.
+
+    void applyPlacement(const juce::String& param, float value, const juce::String& step)
+    {
+        if (!dragging) context.project.beginTransaction(step);
+        for (const auto& clipId : targets()) context.processor.setPlacement(clipId, param, value);
+        for (auto& row : rows) row.key->setState(context.processor.keyframeState(row.param));
+    }
+
+    void applyProperty(const juce::Identifier& property, const juce::var& value, const juce::String& step)
+    {
+        context.project.beginTransaction(step);
+        for (const auto& clipId : targets()) context.project.setClipProperty(clipId, property, value);
+        refresh();
+    }
+
+    // Where each row goes, from the top: the fit (video), the placement rows,
+    // the flips, the crop's heading and rows, the buttons.
+    void layOut()
+    {
+        const int width = juce::jmax(160, viewport.getMaximumVisibleWidth());
+        const int controlX = pad + labelWidth, controlWidth = width - pad - controlX;
+        int y = headerHeight;
+        if (hasClip)
+        {
+            y += sectionHeight;
+            if (isVideo)
+            {
+                auto fitRow = juce::Rectangle<int>(controlX, y + 4, controlWidth, rowHeight - 8);
+                const int fitWidth = fitRow.getWidth() / 3;
+                for (auto& button : fitButtons) button->setBounds(fitRow.removeFromLeft(fitWidth).reduced(2, 0));
+                y += rowHeight;
+            }
+            for (int i = 0; i < (int)rows.size(); ++i)
+            {
+                if (i == cropFirst)
+                {
+                    // The flips, then the crop.
+                    auto flipRow = juce::Rectangle<int>(controlX, y + 4, controlWidth, rowHeight - 8);
+                    flipXButton.setBounds(flipRow.removeFromLeft(flipRow.getWidth() / 2).reduced(2, 0));
+                    flipYButton.setBounds(flipRow.reduced(2, 0));
+                    y += rowHeight + sectionHeight;
+                }
+                rows[(size_t)i].key->setBounds(controlX - 4, y + 8, 18, 20);
+                rows[(size_t)i].slider->setBounds(controlX + 16, y + 3, controlWidth - 16, rowHeight - 6);
+                y += rowHeight;
+            }
+            y += 6;
+            auto buttons = juce::Rectangle<int>(pad, y, width - pad * 2, 30);
+            centreButton.setBounds(buttons.removeFromLeft(buttons.getWidth() / 2 - 3));
+            buttons.removeFromLeft(6);
+            resetButton.setBounds(buttons);
+            y += 40;
+        }
+        content.setSize(width, juce::jmax(y + 40, viewport.getMaximumVisibleHeight()));
+    }
+
+    void paintContent(juce::Graphics& g)
+    {
+        const int width = content.getWidth() - pad * 2;
+        // What it edits.
+        const auto ids = targets();
+        g.setFont(LyricTheme::Type::panelTitle());
+        g.setColour(LyricTheme::text);
+        const auto clip = context.project.findClip(ids[0]);
+        juce::String what = "Select a clip";
+        if (clip.isValid())
+        {
+            const auto kind = TimingProject::kindOf(clip.getParent());
+            what = ids.size() > 1 ? juce::String(ids.size()) + " clips"
+                 : kind == LayerKind::text ? "\"" + clip[TimingIds::text].toString().trim() + "\""
+                 : TimingProject::isCutout(clip) ? juce::String("A cut-out")
+                 : TimingProject::mediaFile(context.mediaOf(clip)).getFileNameWithoutExtension();
+        }
+        g.drawFittedText(what, pad, 10, width, 22, juce::Justification::centredLeft, 1);
+        g.setFont(LyricTheme::Type::caption());
+        g.setColour(LyricTheme::subtle);
+        g.drawFittedText(clip.isValid() ? "Or drag it on the preview with the move tool (bottom left of the preview)"
+                                        : "Click a clip on the timeline, or on the preview with the move tool",
+                         pad, 32, width, 18, juce::Justification::centredLeft, 1);
+        if (!hasClip) return;
+        int y = headerHeight;
+        drawSection(g, { pad, y, width, sectionHeight }, "PLACEMENT");
+        y += sectionHeight;
+        if (isVideo)
+        {
+            drawRowLabel(g, { pad, y, width, rowHeight }, "Fit");
+            y += rowHeight;
+        }
+        for (int i = 0; i < (int)rows.size(); ++i)
+        {
+            if (i == cropFirst)
+            {
+                drawRowLabel(g, { pad, y, width, rowHeight }, "Flip");
+                y += rowHeight;
+                drawSection(g, { pad, y, width, sectionHeight }, "CROP");
+                y += sectionHeight;
+            }
+            drawRowLabel(g, { pad, y, width, rowHeight }, rows[(size_t)i].title);
+            y += rowHeight;
         }
     }
 };
@@ -1128,8 +1305,10 @@ ClipWindow::ClipWindow(TimingContext& c) : context(c)
 {
     setTitle("Clip window");
     effects = std::make_unique<EffectsPage>(*this, context);
+    position = std::make_unique<PositionPage>(context);
     transitions = std::make_unique<TransitionsPage>(context);
     addAndMakeVisible(*effects);
+    addChildComponent(*position);
     addChildComponent(*transitions);
     tabs.onChange = [this](int tab) { showTab(tab); };
     addAndMakeVisible(tabs);
@@ -1158,7 +1337,9 @@ void ClipWindow::showTab(int tab)
 {
     tabs.setCurrent(tab);
     effects->setVisible(tab == effectsTab);
+    position->setVisible(tab == positionTab);
     transitions->setVisible(tab == transitionsTab);
+    if (tab == positionTab) position->refresh();
 }
 
 void ClipWindow::setPlayhead(double seconds)
@@ -1166,6 +1347,7 @@ void ClipWindow::setPlayhead(double seconds)
     if (seconds == context.processor.getEditPlayhead()) return;
     context.processor.setEditPlayhead(seconds);
     effects->playheadMoved();
+    if (position->isVisible()) position->refresh();
 }
 
 void ClipWindow::changeListenerCallback(juce::ChangeBroadcaster* source)
@@ -1180,8 +1362,10 @@ void ClipWindow::changeListenerCallback(juce::ChangeBroadcaster* source)
         effects->projectChanged();
         transitions->refresh();
     }
+    if (position->isVisible()) position->refresh();
     const int count = context.getChosenClips().size();
     tabs.setDetail(effectsTab, count > 1 ? juce::String(count) : juce::String());
+    tabs.setDetail(positionTab, count > 1 ? juce::String(count) : juce::String());
 }
 
 void ClipWindow::setTabsShown(bool shown)
@@ -1205,5 +1389,6 @@ void ClipWindow::resized()
     auto bounds = getLocalBounds();
     if (tabsShown) tabs.setBounds(bounds.removeFromTop(headerHeight));
     effects->setBounds(bounds);
+    position->setBounds(bounds);
     transitions->setBounds(bounds);
 }

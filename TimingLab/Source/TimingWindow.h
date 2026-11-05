@@ -206,6 +206,8 @@ public:
     int getIdealWidth() const;
     // Tabs from `index` on are another window's: a wider gap before them.
     void setGroupStart(int index) { groupStart = index; repaint(); }
+    // Shorter titles for when even the narrow ones do not fit (empty: the same).
+    void setShortTitles(juce::StringArray shorter) { shortTitles = std::move(shorter); repaint(); }
 
     void paint(juce::Graphics& g) override;
     void mouseMove(const juce::MouseEvent& e) override;
@@ -214,14 +216,17 @@ public:
     juce::String getTooltip() override;
 
 private:
-    juce::StringArray titles, tips, details;
+    juce::StringArray titles, tips, details, shortTitles;
     juce::Array<juce::Colour> detailColours;
     int current = 0, hover = -1, groupStart = -1;
-    // Narrow: smaller titles, closer together.
-    bool narrow() const;
+    // How tight it is (0: as it is; 1: smaller titles, closer together;
+    // 2: smaller and closer still; 3: and the short titles).
+    int level() const;
+    bool narrow() const { return level() > 0; }
+    juce::String titleOf(int index, int atLevel) const;
     juce::FontOptions titleFont() const;
     int gap(int beforeTab) const;
-    int widthFor(bool small) const;
+    int widthFor(int atLevel) const;
     std::vector<juce::Rectangle<int>> tabAreas() const;
     int tabAt(juce::Point<int> point) const;
 };

@@ -86,21 +86,56 @@ void blurCover(std::vector<float>& cover, int width, int height, int radius)
 
 // --- Placement and looks -------------------------------------------------------------------------------
 
+juce::Point<float> fitScale(ClipFit fit, int sourceWidth, int sourceHeight, int width, int height)
+{
+    const float sw = (float)juce::jmax(1, sourceWidth), sh = (float)juce::jmax(1, sourceHeight);
+    switch (fit)
+    {
+        case ClipFit::fit: { const float k = juce::jmin((float)width / sw, (float)height / sh); return { k, k }; }
+        case ClipFit::stretch: return { (float)width / sw, (float)height / sh };
+        case ClipFit::fill:
+        default: { const float k = juce::jmax((float)width / sw, (float)height / sh); return { k, k }; }
+    }
+}
+
 juce::AffineTransform placement(const ClipView& clip, int sourceWidth, int sourceHeight, int width, int height)
 {
     const float sw = (float)juce::jmax(1, sourceWidth), sh = (float)juce::jmax(1, sourceHeight);
-    float sx = 1.0f, sy = 1.0f;
-    switch (clip.fit)
-    {
-        case ClipFit::fit: sx = sy = juce::jmin((float)width / sw, (float)height / sh); break;
-        case ClipFit::stretch: sx = (float)width / sw; sy = (float)height / sh; break;
-        case ClipFit::fill:
-        default: sx = sy = juce::jmax((float)width / sw, (float)height / sh); break;
-    }
+    const auto fitted = fitScale(clip.fit, sourceWidth, sourceHeight, width, height);
+    const float sx = fitted.x, sy = fitted.y;
     return juce::AffineTransform::translation(-sw * 0.5f, -sh * 0.5f)
-        .scaled(sx * clip.scale, sy * clip.scale)
+        .scaled(sx * clip.scale * clip.stretchX * (clip.flipX ? -1.0f : 1.0f), sy * clip.scale * clip.stretchY * (clip.flipY ? -1.0f : 1.0f))
         .rotated(juce::degreesToRadians(clip.angle))
         .translated((float)width * (0.5f + clip.x), (float)height * (0.5f + clip.y));
+}
+
+juce::Rectangle<float> cropOf(const ClipView& clip, int sourceWidth, int sourceHeight)
+{
+    const float sw = (float)juce::jmax(1, sourceWidth), sh = (float)juce::jmax(1, sourceHeight);
+    const float left = clip.cropLeft, top = clip.cropTop;
+    const float across = juce::jmax(0.02f, 1.0f - left - clip.cropRight), down = juce::jmax(0.02f, 1.0f - top - clip.cropBottom);
+    return { sw * left, sh * top, sw * across, sh * down };
+}
+
+juce::Path placedOutline(const ClipView& clip, int sourceWidth, int sourceHeight, int width, int height)
+{
+    juce::Path outline;
+    outline.addRectangle(cropOf(clip, sourceWidth, sourceHeight));
+    outline.applyTransform(placement(clip, sourceWidth, sourceHeight, width, height));
+    return outline;
+}
+
+juce::Image placedPicture(const ClipView& clip, const juce::Image& picture, float quality)
+{
+    if (!picture.isValid() || (!clip.isPlaced() && clip.alpha >= 1.0f)) return picture;
+    const int width = picture.getWidth(), height = picture.getHeight();
+    auto placed = juce::Image(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
+    juce::Graphics g(placed);
+    g.setImageResamplingQuality(quality >= 0.999f ? juce::Graphics::highResamplingQuality : juce::Graphics::mediumResamplingQuality);
+    g.reduceClipRegion(placedOutline(clip, width, height, width, height));
+    g.setOpacity(juce::jlimit(0.0f, 1.0f, clip.alpha));
+    g.drawImageTransformed(picture, placement(clip, width, height, width, height), false);
+    return placed;
 }
 
 LookParams resolvedLook(const LookParams& clipLook, const LookParams& design, const LyricRenderContext& context,
@@ -355,6 +390,9 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
         g.setImageResamplingQuality(request.quality >= 0.999f ? juce::Graphics::highResamplingQuality
                                                               : juce::Graphics::mediumResamplingQuality);
         g.setOpacity(juce::jlimit(0.0f, 1.0f, clip.alpha)); // Its placement's opacity.
+        // (Cropped: only its crop of the picture.)
+        if (clip.cropLeft > 0.0f || clip.cropRight > 0.0f || clip.cropTop > 0.0f || clip.cropBottom > 0.0f)
+            g.reduceClipRegion(placedOutline(clip, frame.getWidth(), frame.getHeight(), width, height));
         g.drawImageTransformed(frame, toOutput, false);
     }
     if (clip.alpha <= 0.0f) return picture;
@@ -474,7 +512,8 @@ juce::Image Renderer::textWatercolor(const TimingSnapshot& snapshot, const Layer
         }
         if (opacity > 0.0f)
         {
-            const auto image = textClip(snapshot, layer, keyed(transition.fromClip), request, &ink);
+            const auto fromClip = keyed(transition.fromClip);
+            const auto image = placedPicture(fromClip, textClip(snapshot, layer, fromClip, request, &ink), request.quality);
             if (image.isValid())
             {
                 g.setOpacity(opacity);
@@ -489,7 +528,8 @@ juce::Image Renderer::textWatercolor(const TimingSnapshot& snapshot, const Layer
         ink.amount = 1.0f - ease(0.72f, 1.0f, p);
         ink.absorb = (float)(length * 0.6);
         ink.elapsed = juce::jmax(0.0, request.time - transition.begin);
-        const auto image = textClip(snapshot, layer, keyed(transition.toClip), request, &ink);
+        const auto toClip = keyed(transition.toClip);
+        const auto image = placedPicture(toClip, textClip(snapshot, layer, toClip, request, &ink), request.quality);
         if (image.isValid())
         {
             g.setOpacity(1.0f);
@@ -508,7 +548,7 @@ juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView
     juce::Image picture;
     switch (layer.kind)
     {
-        case LayerKind::text: picture = textClip(snapshot, layer, clip, request); break;
+        case LayerKind::text: picture = placedPicture(clip, textClip(snapshot, layer, clip, request), request.quality); break;
         case LayerKind::audio: return {}; // Sound: no picture.
         case LayerKind::video:
         default: picture = videoClip(snapshot, clip, request, clip.cutout && clip.id != request.unmaskedClip); break;

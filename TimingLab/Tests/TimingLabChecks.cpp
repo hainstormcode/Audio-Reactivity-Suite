@@ -14,6 +14,7 @@
 #include "../Source/TimingRender.h"
 #include "../Source/TimingTransitions.h"
 #include "../Source/ClipEffects.h"
+#include "../Source/TransformTool.h"
 #include "../Source/SubjectStages.h"
 #include "../Source/SubjectEntrances.h"
 #include "../Source/TempoDetection.h"
@@ -2410,12 +2411,48 @@ void checkEditor(const juce::File& video)
                 "Clip Effects edits the selected clip, not the others");
         paintWindow(*editor, "clip effects");
 
+        // The move tool: a click on the preview picks the clip there; its
+        // outline is the clip's; the Position page shows it.
+        {
+            editor->setMoveTool(true);
+            dispatch();
+            auto& tool = editor->getTransformTool();
+            require(editor->isMoveToolOn() && tool.getParentComponent() == &editor->getPreview() && tool.isVisible()
+                        && tool.getBounds() == editor->getPreview().getLocalBounds() && tool.frameArea() == editor->getPreview().getFrameArea(),
+                    "the move tool lies over the preview (its handles can reach past the frame)");
+            require(editor->getInspector() == ClipWindow::positionTab, "the Position page beside it (" + juce::String(editor->getInspector()) + ")");
+            context.selectClips({});
+            tool.setTime(engine.getPlayPosition());
+            const auto frame = tool.frameArea();
+            const auto picked = tool.clipAt(juce::Point<float>((float)frame.getWidth() * 0.5f, (float)frame.getHeight() * 0.5f));
+            require(picked.isNotEmpty(), "a click on the preview finds the clip on show there");
+            context.selectClips({ picked });
+            MoveTool::Geometry geometry;
+            require(tool.selectedGeometry(geometry), "the selected clip's outline is worked out");
+            const auto corners = geometry.corners();
+            require(std::abs(corners[0].x) < 2.0f && std::abs(corners[2].x - (float)frame.getWidth()) < 2.0f,
+                    "a clip filling the frame is outlined at the frame's edges");
+            // Smaller and turned: its box inside the frame, the circle above it.
+            project.beginTransaction("Placed for the picture");
+            project.setClipProperty(picked, TimingIds::scale, 0.6f);
+            project.setClipProperty(picked, TimingIds::angle, 12.0f);
+            dispatch();
+            MoveTool::Geometry placed;
+            require(tool.selectedGeometry(placed) && placed.corners()[0].x > 20.0f, "the outline follows its placement");
+            paintWindow(*editor, "move tool");
+            project.getUndoManager().undo();
+            dispatch();
+            editor->setMoveTool(false);
+            dispatch();
+            require(tool.getParentComponent() == nullptr, "and the move tool goes when turned off");
+        }
+
         // A transition between the two clips, selected: the Transitions tab.
         const auto transition = project.addTransition(mediaLayer, clips[0], clips[1], TransitionKind::channel, 0.6);
         context.selectTransition(transition);
-        editor->showInspector(1);
+        editor->showInspector(2);
         dispatch();
-        require(editor->getInspector() == 1, "a selected transition is edited in the Transitions tab");
+        require(editor->getInspector() == 2, "a selected transition is edited in the Transitions tab");
         paintWindow(*editor, "transitions");
 
         // Dragged onto the timeline: a transition onto the cut, another onto
@@ -2599,7 +2636,7 @@ void checkEditor(const juce::File& video)
         require(subject.isNotEmpty() && subject != clips[0] && TimingProject::isCutout(project.findClip(subject))
                     && TimingProject::kindOf(project.findClip(subject).getParent()) == LayerKind::video,
                 "Masking cuts a clip's subject out onto a video track above it");
-        require(editor->getInspector() == 3, "and opens Masking on it");
+        require(editor->getInspector() == 4, "and opens Masking on it");
         engine.setPlayPosition(0.5);
         dispatch(150);
         require(editor->getProjectWindow().isMasking() && editor->getProjectWindow().getUnmaskedClip() == subject,
@@ -2663,7 +2700,7 @@ void checkEditor(const juce::File& video)
         dispatch();
         require(TimingProject::clipKeys(project.findClip(subject)).size() == 2, "a look control keyframes too (its diamond, then an edit)");
         paintWindow(*editor, "masking");
-        editor->showInspector(2);
+        editor->showInspector(3);
         dispatch();
         paintWindow(*editor, "project design");
         // (The cut-out goes again, with its track.)
@@ -3114,6 +3151,133 @@ void checkCutoutEffects()
     std::cout << "Passed: a cut-out's effects match the clip under it (no seam at its edge)\n";
 }
 
+// Positioning: the move tool's drags (each handle, on a clip turned and
+// flipped too), and the placement settings in the picture (position,
+// stretch, flips, crop; a lyric chunk placed as a video clip is).
+void checkPositioning()
+{
+    using namespace MoveTool;
+    const auto close = [](juce::Point<float> a, juce::Point<float> b, float tolerance = 0.6f) { return a.getDistanceFrom(b) < tolerance; };
+    for (const bool turnedAndFlipped : { false, true })
+    {
+        Geometry start;
+        start.width = 640;
+        start.height = 360;
+        start.sourceWidth = 1920;
+        start.sourceHeight = 1080;
+        start.clip.fit = ClipFit::fit;
+        start.clip.scale = 0.5f;
+        start.clip.x = 0.1f;
+        if (turnedAndFlipped)
+        {
+            start.clip.angle = 30.0f;
+            start.clip.flipX = true;
+            start.clip.stretchY = 1.3f;
+        }
+        start.box = { 300.0f, 200.0f, 900.0f, 600.0f }; // (A subject's bounds in the picture.)
+        const juce::ModifierKeys none, shift(juce::ModifierKeys::shiftModifier), alt(juce::ModifierKeys::altModifier);
+        const auto after = [&](const Values& values) { auto moved = start; values.applyTo(moved.clip); return moved; };
+        const juce::String which = turnedAndFlipped ? " (turned and flipped)" : "";
+        // Moved: everything with it.
+        {
+            const auto moved = after(drag(start, Handle::body, { 300, 200 }, { 340, 170 }, none));
+            require(close(moved.at(0, 0), start.at(0, 0) + juce::Point<float>(40, -30)), "the move tool moves a clip with the pointer" + which);
+        }
+        // A corner: its opposite corner stays; its shape is kept.
+        {
+            const auto grabbed = start.at(1, 1);
+            const auto values = drag(start, Handle::bottomRight, grabbed, grabbed + (grabbed - start.at(0, 0)) * 0.5f, none);
+            const auto moved = after(values);
+            require(close(moved.at(0, 0), start.at(0, 0)) && std::abs(values.scale / start.clip.scale - 1.5f) < 0.01f
+                        && values.stretchX == start.clip.stretchX && values.stretchY == start.clip.stretchY,
+                    "a corner scales it, its opposite corner held and its shape kept" + which);
+            require(close(moved.at(1, 1), grabbed + (grabbed - start.at(0, 0)) * 0.5f, 1.0f), "the corner follows the pointer" + which);
+            // Alt: about its centre.
+            const auto centred = after(drag(start, Handle::bottomRight, grabbed, grabbed + (grabbed - start.at(0.5f, 0.5f)), alt));
+            require(close(centred.at(0.5f, 0.5f), start.at(0.5f, 0.5f)), "Alt scales it about its centre" + which);
+        }
+        // A side: one way only, the other side held.
+        {
+            const auto grabbed = start.at(1, 0.5f);
+            const auto values = drag(start, Handle::right, grabbed, grabbed + (grabbed - start.at(0, 0.5f)), none);
+            const auto moved = after(values);
+            require(close(moved.at(0, 0.5f), start.at(0, 0.5f)) && std::abs(values.stretchX / start.clip.stretchX - 2.0f) < 0.01f
+                        && values.scale == start.clip.scale && values.stretchY == start.clip.stretchY,
+                    "a side stretches it one way, the other side held" + which);
+            const auto top = start.at(0.5f, 0);
+            const auto down = drag(start, Handle::top, top, top + (start.at(0.5f, 1) - top) * 0.5f, none);
+            require(std::abs(down.stretchY / start.clip.stretchY - 0.5f) < 0.01f && close(after(down).at(0.5f, 1), start.at(0.5f, 1)),
+                    "the top squashes it from above, its bottom held" + which);
+        }
+        // The circle: turned about its middle (Shift: in steps).
+        {
+            const auto middle = start.at(0.5f, 0.5f);
+            const juce::Point<float> from = middle + juce::Point<float>(0, -100), to = middle + juce::Point<float>(100, 0);
+            const auto values = drag(start, Handle::rotate, from, to, none);
+            require(std::abs(std::remainder(values.angle - start.clip.angle - 90.0f, 360.0f)) < 0.5f && close(after(values).at(0.5f, 0.5f), middle),
+                    "the circle turns it about its middle" + which);
+            const auto stepped = drag(start, Handle::rotate, from, middle + juce::Point<float>(100, -12), shift);
+            require(std::abs(std::remainder(stepped.angle, 15.0f)) < 0.01f, "Shift turns it in 15 degree steps" + which);
+        }
+        // Snapped to the frame's middle while moving.
+        {
+            Snaps snaps;
+            const auto middle = start.at(0.5f, 0.5f);
+            const auto values = drag(start, Handle::body, middle, juce::Point<float>(322, 177), none, 6.0f, &snaps);
+            require(snaps.across && snaps.down && close(after(values).at(0.5f, 0.5f), { 320, 180 }), "moved near the middle, it snaps there" + which);
+        }
+    }
+
+    // In the picture: a frame of a test pattern, placed.
+    {
+        TimingProject project;
+        const auto layer = project.getLayers().getChild(0)[TimingIds::id].toString();
+        juce::Image pattern(juce::Image::RGB, 64, 36, false);
+        pattern.clear(pattern.getBounds(), juce::Colours::red);
+        { juce::Graphics g(pattern); g.setColour(juce::Colours::blue); g.fillRect(32, 0, 32, 36); }
+        ClipView clip;
+        clip.fit = ClipFit::fill;
+        const auto placedAt = [&](float x, float y) { return juce::Point<float>(x, y).transformedBy(TimingRender::placement(clip, 64, 36, 640, 360)); };
+        require(placedAt(0, 0).getDistanceFrom({ 0, 0 }) < 0.01f && placedAt(64, 36).getDistanceFrom({ 640, 360 }) < 0.01f,
+                "a clip filling the frame, placed as it is");
+        clip.flipX = true;
+        require(placedAt(0, 0).getDistanceFrom({ 640, 0 }) < 0.01f, "flipped, its left is on the right");
+        clip.flipX = false;
+        clip.stretchX = 0.5f;
+        require(placedAt(0, 18).getDistanceFrom({ 160, 180 }) < 0.01f && placedAt(32, 0).y < 0.01f, "a width of 50% narrows it about its centre");
+        clip.stretchX = 1.0f;
+        clip.cropLeft = 0.5f;
+        const auto crop = TimingRender::cropOf(clip, 64, 36);
+        require(std::abs(crop.getX() - 32.0f) < 0.01f && std::abs(crop.getWidth() - 32.0f) < 0.01f, "a crop keeps the rest of the picture");
+        // A lyric line placed: its picture moved and cropped.
+        juce::Image words(juce::Image::ARGB, 320, 180, true);
+        { juce::Graphics g(words); g.setColour(juce::Colours::white); g.fillRect(140, 80, 40, 20); }
+        ClipView line;
+        line.x = 0.25f;
+        const auto moved = TimingRender::placedPicture(line, words, 1.0f);
+        require(moved.getPixelAt(160, 90).getAlpha() == 0 && moved.getPixelAt(240, 90).getAlpha() > 250, "a lyric chunk moves as its position says");
+        line.x = 0.0f;
+        line.cropRight = 0.5f;
+        const auto cut = TimingRender::placedPicture(line, words, 1.0f);
+        require(cut.getPixelAt(150, 90).getAlpha() > 250 && cut.getPixelAt(170, 90).getAlpha() == 0, "and its crop cuts it");
+        // Saved with the project, keyed as the others are.
+        project.beginTransaction();
+        const auto text = project.addLayer(LayerKind::text);
+        const auto chunk = project.addTextClip(text, "Placed");
+        project.setClipTiming(chunk, 0.0);
+        project.setClipProperty(chunk, TimingIds::flipY, true);
+        project.setClipKey(chunk, "stretchX", 0.0, 1.0f);
+        project.setClipKey(chunk, "stretchX", 2.0, 2.0f);
+        project.setClipProperty(chunk, TimingIds::cropTop, 0.2f);
+        const auto snapshot = project.getSnapshot(10.0);
+        const auto& placed = snapshot->layers[(size_t)snapshot->layerIndex(text)].clips[0];
+        require(placed.flipY && std::abs(placed.cropTop - 0.2f) < 1.0e-5f && std::abs(placed.keyedAt(1.0).stretchX - 1.5f) < 1.0e-4f,
+                "a lyric chunk's placement is in the snapshot, keyed as a video clip's");
+        juce::ignoreUnused(layer);
+    }
+    std::cout << "Passed: positioning (the move tool's handles, turned and flipped too; position, stretch, flips and crop, on lyrics too)\n";
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -3131,6 +3295,7 @@ int main()
         checkSplit();
         checkChannelBounds();
         checkCutoutEffects();
+        checkPositioning();
         checkRoto();
         checkVideoFiles();
         checkEditor(scratchFolder().getChildFile("shots.mp4"));

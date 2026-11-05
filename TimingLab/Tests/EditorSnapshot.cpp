@@ -97,12 +97,12 @@ int main(int argc, char* argv[])
         if (layer.getNumChildren() >= 2)
         {
             const auto transition = timing.addTransition(layer[TimingIds::id].toString(), layer.getChild(0)[TimingIds::id].toString(),
-                                                         layer.getChild(1)[TimingIds::id].toString(), TransitionKind::paper, 0.8);
+                                                         layer.getChild(1)[TimingIds::id].toString(), TransitionKind::watercolor, 0.8);
             context.selectTransition(transition);
         }
-        editor.showInspector(1);
+        editor.showInspector(2);
     }
-    else if (scenario == "design") editor.showInspector(2);
+    else if (scenario == "design") editor.showInspector(3);
     else if (scenario == "masking" && video.isNotEmpty())
     {
         // A cut-out of the first clip, painted at the playhead (SNAPSHOT_STROKES:

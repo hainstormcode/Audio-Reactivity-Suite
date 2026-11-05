@@ -990,7 +990,7 @@ float TimingProject::keyedPlacement(const juce::ValueTree& clip, const juce::Str
     const double local = timelineTime - juce::jmax(0.0, timeOf(clip, start, 0.0));
     for (const auto& track : clipKeys(clip))
         if (track.param == wanted) return track.valueAt(local);
-    return (float)clip.getProperty(juce::Identifier(wanted), wanted == "scale" || wanted == "alpha" ? 1.0f : 0.0f);
+    return (float)clip.getProperty(juce::Identifier(wanted), Placement::neutral(wanted));
 }
 
 // --- Cut-outs (Masking) --------------------------------------------------------------------------------
@@ -1357,6 +1357,11 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
             c.fadeOut = juce::jmax(0.0, (double)clip.getProperty(fadeOut, 0.0));
             c.look = clipLook(clip);
             c.keys = clipKeys(clip);
+            // Its placement (any picture: a video clip, a cut-out, a lyric chunk).
+            for (const auto& setting : Placement::settings())
+                c.setPlacement(setting.id, (float)clip.getProperty(juce::Identifier(setting.id), setting.neutral));
+            c.flipX = (bool)clip[flipX];
+            c.flipY = (bool)clip[flipY];
             if (view.kind == LayerKind::text)
             {
                 c.text = clip[text].toString();
@@ -1381,11 +1386,6 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 c.gain = juce::jlimit(0.0f, 4.0f, (float)clip.getProperty(gain, 1.0f));
                 c.linked = (bool)clip[linked] && findClip(clip[partner].toString()).isValid();
                 c.fit = TimingNames::fit(clip[fit].toString());
-                c.scale = juce::jlimit(0.05f, 20.0f, (float)clip.getProperty(scale, 1.0f));
-                c.x = juce::jlimit(-4.0f, 4.0f, (float)clip.getProperty(x, 0.0f));
-                c.y = juce::jlimit(-4.0f, 4.0f, (float)clip.getProperty(y, 0.0f));
-                c.angle = (float)clip.getProperty(angle, 0.0f);
-                c.alpha = juce::jlimit(0.0f, 1.0f, (float)clip.getProperty(alpha, 1.0f));
                 if (view.kind == LayerKind::video && isCutout(clip))
                 {
                     c.cutout = true;

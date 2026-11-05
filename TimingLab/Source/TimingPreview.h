@@ -48,9 +48,10 @@ public:
     // Shown over an empty project.
     void setPlaceholder(const juce::String& text);
 
-    // Where the frame is drawn, and a component laid over exactly it.
+    // Where the frame is drawn, and a component laid over exactly it (or,
+    // `wholePreview`, over all of the preview: one that draws past the frame's edges).
     juce::Rectangle<int> getFrameArea() const;
-    void setOverlay(juce::Component* overlay);
+    void setOverlay(juce::Component* overlay, bool wholePreview = false);
 
     // For the load meter: the render thread's busy time so far, and a frame's average.
     double getBusyMs() const { return busyMs.load(); }
@@ -69,6 +70,7 @@ private:
     bool safeAreas = false;
     juce::String placeholder;
     juce::Component::SafePointer<juce::Component> overlay;
+    bool overlayWhole = false;
 
     // The render thread, and the frame it finished last.
     std::thread thread;

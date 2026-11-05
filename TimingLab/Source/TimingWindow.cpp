@@ -271,39 +271,54 @@ void TabStrip::setDetail(int index, const juce::String& text, juce::Colour colou
     repaint();
 }
 
-int TabStrip::widthFor(bool small) const
+namespace
 {
-    const auto font = small ? LyricTheme::ui(12.0f, true) : LyricTheme::Type::panelTitle();
-    int width = small ? 10 : 14;
+juce::FontOptions tabFont(int level) { return level == 0 ? LyricTheme::Type::panelTitle() : LyricTheme::ui(level == 1 ? 12.0f : 11.0f, true); }
+int tabGap(int level, bool group) { return (level == 0 ? 18 : level == 1 ? 12 : 8) + (group ? (level == 0 ? 16 : level == 1 ? 10 : 6) : 0); }
+int tabStart(int level) { return level == 0 ? 14 : level == 1 ? 10 : 7; }
+}
+
+juce::String TabStrip::titleOf(int index, int atLevel) const
+{
+    return atLevel >= 3 && shortTitles[index].isNotEmpty() ? shortTitles[index] : titles[index];
+}
+
+int TabStrip::widthFor(int atLevel) const
+{
+    const auto font = tabFont(atLevel);
+    int width = tabStart(atLevel);
     for (int i = 0; i < titles.size(); ++i)
     {
-        width += juce::GlyphArrangement::getStringWidthInt(font, titles[i]) + 4;
+        width += juce::GlyphArrangement::getStringWidthInt(font, titleOf(i, atLevel)) + 4;
         if (details[i].isNotEmpty()) width += juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), details[i]) + 8;
-        if (i + 1 < titles.size()) width += (small ? 12 : 18) + (i + 1 == groupStart ? (small ? 10 : 16) : 0);
+        if (i + 1 < titles.size()) width += tabGap(atLevel, i + 1 == groupStart);
     }
     return width + 8;
 }
 
-int TabStrip::getIdealWidth() const { return widthFor(false); }
+int TabStrip::getIdealWidth() const { return widthFor(0); }
 
-bool TabStrip::narrow() const { return getWidth() > 0 && widthFor(false) > getWidth(); }
-
-juce::FontOptions TabStrip::titleFont() const { return narrow() ? LyricTheme::ui(12.0f, true) : LyricTheme::Type::panelTitle(); }
-
-int TabStrip::gap(int beforeTab) const
+int TabStrip::level() const
 {
-    const bool small = narrow();
-    return (small ? 12 : 18) + (beforeTab == groupStart ? (small ? 10 : 16) : 0);
+    if (getWidth() <= 0) return 0;
+    for (int atLevel = 0; atLevel < 3; ++atLevel)
+        if (widthFor(atLevel) <= getWidth()) return atLevel;
+    return shortTitles.isEmpty() ? 2 : 3;
 }
+
+juce::FontOptions TabStrip::titleFont() const { return tabFont(level()); }
+
+int TabStrip::gap(int beforeTab) const { return tabGap(level(), beforeTab == groupStart); }
 
 std::vector<juce::Rectangle<int>> TabStrip::tabAreas() const
 {
     std::vector<juce::Rectangle<int>> areas;
     const auto font = titleFont();
-    int x = narrow() ? 10 : 14;
+    const int atLevel = level();
+    int x = tabStart(atLevel);
     for (int i = 0; i < titles.size(); ++i)
     {
-        int width = juce::GlyphArrangement::getStringWidthInt(font, titles[i]) + 4;
+        int width = juce::GlyphArrangement::getStringWidthInt(font, titleOf(i, atLevel)) + 4;
         if (details[i].isNotEmpty()) width += juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), details[i]) + 8;
         areas.emplace_back(x - 6, 0, width + 12, getHeight());
         x += width + (i + 1 < titles.size() ? gap(i + 1) : 0);
@@ -329,8 +344,9 @@ void TabStrip::paint(juce::Graphics& g)
         g.setColour(shown ? LyricTheme::text : i == hover ? LyricTheme::text.withAlpha(0.85f) : LyricTheme::muted);
         const auto font = titleFont();
         g.setFont(font);
-        const int titleWidth = juce::GlyphArrangement::getStringWidthInt(font, titles[i]) + 4;
-        g.drawText(titles[i], area.removeFromLeft(titleWidth), juce::Justification::centredLeft, false);
+        const auto title = titleOf(i, level());
+        const int titleWidth = juce::GlyphArrangement::getStringWidthInt(font, title) + 4;
+        g.drawText(title, area.removeFromLeft(titleWidth), juce::Justification::centredLeft, false);
         if (details[i].isNotEmpty())
         {
             area.removeFromLeft(6);

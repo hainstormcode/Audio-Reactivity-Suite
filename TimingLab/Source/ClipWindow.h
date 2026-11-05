@@ -4,12 +4,14 @@
 #include "DesignPanel.h"
 #include "QuickMacros.h"
 
-// The Clip window: two tabs.
+// The Clip window: three tabs.
 // - Clip Effects: the selected clips' own look (a video clip's or a lyric
 //   chunk's: Lyric Video Maker's Design, less what is the project's), with a
-//   video clip's placement (fit, scale, position, turn) and playback (speed,
-//   in and out, hold or loop at its end) above it, and the Looks library for
-//   clips. Every edit goes to all the selected clips.
+//   video clip's playback (speed, in and out, hold or loop at its end) above
+//   it, and the Looks library for clips. Every edit goes to all the selected clips.
+// - Position: where the selected clips' pictures sit (any picture, a lyric
+//   chunk's too): fit, position, scale, width and height, rotation, opacity,
+//   flips and crop, each keyframed. The preview's move tool edits the same.
 // - Transitions: the six transitions as tiles, dragged onto the timeline
 //   (onto the cut between two clips that touch, or a clip's first or last
 //   moment), and the selected transition's settings.
@@ -19,7 +21,8 @@ public:
     explicit ClipWindow(TimingContext& context);
     ~ClipWindow() override;
 
-    enum Tab { effectsTab = 0, transitionsTab = 1 };
+    enum Tab { effectsTab = 0, positionTab = 1, transitionsTab = 2 };
+    static constexpr int tabCount = 3;
     void showTab(int tab);
     int getTab() const { return tabs.getCurrent(); }
 
@@ -42,13 +45,16 @@ public:
 private:
     class ClipSettings;
     class EffectsPage;
+    class PositionPage;
     class TransitionTile;
     class TransitionsPage;
     TimingContext& context;
-    TimingUI::TabStrip tabs { { "Clip Effects", "Transitions" },
-                              { "The selected clips' own look: placement, playback and effects (each clip has its own)",
+    TimingUI::TabStrip tabs { { "Clip Effects", "Position", "Transitions" },
+                              { "The selected clips' own look: playback and effects (each clip has its own)",
+                                "Where the selected clips sit: position, size, rotation, crop (or drag them on the preview)",
                                 "Transitions between clips: drag one onto the timeline" } };
     std::unique_ptr<EffectsPage> effects;
+    std::unique_ptr<PositionPage> position;
     std::unique_ptr<TransitionsPage> transitions;
 
     bool tabsShown = true;

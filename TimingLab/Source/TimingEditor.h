@@ -15,6 +15,7 @@
 #include "ScriptPanel.h"
 #include "TimingPreview.h"
 #include "TimingWindow.h"
+#include "TransformTool.h"
 
 // The sound the song makes now, low to high (the status bar).
 class TimingMeters final : public juce::Component, public juce::SettableTooltipClient
@@ -106,6 +107,10 @@ public:
     ClipWindow& getClipWindow() { return clipWindow; }
     ProjectWindow& getProjectWindow() { return projectWindow; }
     TimingPreview& getPreview() { return preview; }
+    // The preview's move tool, on or off (its icon at the preview's bottom left).
+    void setMoveTool(bool on);
+    bool isMoveToolOn() const { return moveButton.getToggleState(); }
+    TransformTool& getTransformTool() { return transformTool; }
     bool isTimingArmed() const { return timingArmed; }
     void setTimingArmed(bool armed);
     // Down Arrow while timing is armed (the window, or the app's content
@@ -141,9 +146,14 @@ private:
     // The panels.
     ScriptPanel scripts;
     TimingPreview preview;
+    // The move tool (its icon at the preview's bottom left): clips and
+    // subjects dragged, scaled and turned on the preview.
+    TransformTool transformTool { context };
+    juce::TextButton moveButton;
     LayerTimeline timeline;
-    TimingUI::TabStrip inspectorTabs { { "Clip Effects", "Transitions", "Project Design", "Masking" },
-                                       { "The selected clips' own look: placement, playback and effects",
+    TimingUI::TabStrip inspectorTabs { { "Clip Effects", "Position", "Transitions", "Project Design", "Masking" },
+                                       { "The selected clips' own look: playback and effects",
+                                         "Where the selected clips sit: position, size, rotation, crop (or drag them on the preview)",
                                          "Transitions between clips: drag one onto the timeline",
                                          "What the whole video shares: frame, background, scene and movement",
                                          "Cut a video clip's subject out (the masking brush): paint it, and it is tracked through the clip" } };

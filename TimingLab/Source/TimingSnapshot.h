@@ -144,12 +144,58 @@ struct KeyTrack
     }
 };
 
+// A clip's placement (the Position page, the preview's move tool): where its
+// picture sits in the frame. Each is a clip property of that name, and takes
+// keyframes. The flips are properties too (flipX, flipY), not keyed.
+namespace Placement
+{
+struct Setting
+{
+    const char* id;
+    float neutral, minimum, maximum;
+};
+inline const std::vector<Setting>& settings()
+{
+    static const std::vector<Setting> all {
+        { "x", 0.0f, -4.0f, 4.0f },          // Shares of the frame's width from its centre.
+        { "y", 0.0f, -4.0f, 4.0f },          // Shares of its height.
+        { "scale", 1.0f, 0.05f, 20.0f },     // After its fit.
+        { "stretchX", 1.0f, 0.05f, 20.0f },  // Its width, over the scale (a side handle stretches it).
+        { "stretchY", 1.0f, 0.05f, 20.0f },  // Its height.
+        { "angle", 0.0f, -3600.0f, 3600.0f },// Degrees, clockwise.
+        { "alpha", 1.0f, 0.0f, 1.0f },       // Opacity.
+        { "cropLeft", 0.0f, 0.0f, 0.95f },   // Shares of the picture cut off each side.
+        { "cropRight", 0.0f, 0.0f, 0.95f },
+        { "cropTop", 0.0f, 0.0f, 0.95f },
+        { "cropBottom", 0.0f, 0.0f, 0.95f },
+    };
+    return all;
+}
+inline const Setting* find(const juce::String& id)
+{
+    for (const auto& setting : settings())
+        if (id == setting.id) return &setting;
+    return nullptr;
+}
+inline float neutral(const juce::String& id) { const auto* s = find(id); return s != nullptr ? s->neutral : 0.0f; }
+inline float limit(const juce::String& id, float value)
+{
+    const auto* s = find(id);
+    return s != nullptr ? std::clamp(value, s->minimum, s->maximum) : value;
+}
+}
+
 namespace ClipKeys
 {
 // The placement settings that take keyframes (beside the look's controls).
 inline const juce::StringArray& placements()
 {
-    static const juce::StringArray names { "scale", "x", "y", "angle", "alpha" };
+    static const juce::StringArray names = []
+    {
+        juce::StringArray ids;
+        for (const auto& setting : Placement::settings()) ids.add(setting.id);
+        return ids;
+    }();
     return names;
 }
 inline bool isPlacement(const juce::String& param) { return placements().contains(param); }
@@ -183,8 +229,50 @@ struct ClipView
     double speed = 1.0;
     bool loop = false;               // When the media runs out: loop it (else hold its last frame).
     ClipFit fit = ClipFit::fill;
-    float scale = 1.0f, x = 0.0f, y = 0.0f, angle = 0.0f; // Placement: x, y as shares of the frame.
-    float alpha = 1.0f;              // Placement: its opacity (0..1).
+    // Placement (Placement::settings: x, y as shares of the frame), for
+    // pictures of any kind (a lyric chunk's is its whole rendered line).
+    float scale = 1.0f, x = 0.0f, y = 0.0f, angle = 0.0f;
+    float stretchX = 1.0f, stretchY = 1.0f; // Its width and height over the scale.
+    bool flipX = false, flipY = false;
+    float cropLeft = 0.0f, cropRight = 0.0f, cropTop = 0.0f, cropBottom = 0.0f; // Shares cut off each side.
+    float alpha = 1.0f;              // Its opacity (0..1).
+    // A placement setting by its id (Placement::settings), kept in its range.
+    void setPlacement(const juce::String& id, float value)
+    {
+        value = Placement::limit(id, value);
+        if (id == "x") x = value;
+        else if (id == "y") y = value;
+        else if (id == "scale") scale = value;
+        else if (id == "stretchX") stretchX = value;
+        else if (id == "stretchY") stretchY = value;
+        else if (id == "angle") angle = value;
+        else if (id == "alpha") alpha = value;
+        else if (id == "cropLeft") cropLeft = value;
+        else if (id == "cropRight") cropRight = value;
+        else if (id == "cropTop") cropTop = value;
+        else if (id == "cropBottom") cropBottom = value;
+    }
+    float getPlacement(const juce::String& id) const
+    {
+        if (id == "x") return x;
+        if (id == "y") return y;
+        if (id == "scale") return scale;
+        if (id == "stretchX") return stretchX;
+        if (id == "stretchY") return stretchY;
+        if (id == "angle") return angle;
+        if (id == "alpha") return alpha;
+        if (id == "cropLeft") return cropLeft;
+        if (id == "cropRight") return cropRight;
+        if (id == "cropTop") return cropTop;
+        if (id == "cropBottom") return cropBottom;
+        return 0.0f;
+    }
+    // Moved, scaled, turned, flipped or cropped (else its picture is drawn as it is).
+    bool isPlaced() const
+    {
+        return x != 0.0f || y != 0.0f || scale != 1.0f || stretchX != 1.0f || stretchY != 1.0f || angle != 0.0f || flipX || flipY
+            || cropLeft > 0.0f || cropRight > 0.0f || cropTop > 0.0f || cropBottom > 0.0f;
+    }
 
     // Lyric chunks.
     juce::String text, section, marks;
@@ -208,11 +296,7 @@ struct ClipView
         {
             const float value = track.valueAt(local);
             if (track.control != nullptr) track.control->ref(at.look) = value;
-            else if (track.param == "scale") at.scale = std::clamp(value, 0.05f, 20.0f);
-            else if (track.param == "x") at.x = std::clamp(value, -4.0f, 4.0f);
-            else if (track.param == "y") at.y = std::clamp(value, -4.0f, 4.0f);
-            else if (track.param == "angle") at.angle = value;
-            else if (track.param == "alpha") at.alpha = std::clamp(value, 0.0f, 1.0f);
+            else at.setPlacement(track.param, value);
         }
         return at;
     }

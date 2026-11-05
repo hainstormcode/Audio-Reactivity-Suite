@@ -335,7 +335,7 @@ void LyricVSTAudioProcessor::toggleKeyframe(const juce::String& param)
         const auto clip = project.findClip(clipId);
         if (!clip.isValid()) continue;
         if (control != nullptr && TimingProject::kindOf(clip.getParent()) != LayerKind::text && !TimingLooks::appliesToVideo(*control)) continue;
-        if (control == nullptr && TimingProject::kindOf(clip.getParent()) != LayerKind::video) continue;
+        if (control == nullptr && TimingProject::kindOf(clip.getParent()) == LayerKind::audio) continue; // (Placement: any picture.)
         const double local = editPlayhead - juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0));
         const float now = control != nullptr ? control->get(project.keyedLook(clip, editPlayhead))
                                              : project.keyedPlacement(clip, param, editPlayhead);

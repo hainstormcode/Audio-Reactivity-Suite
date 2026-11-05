@@ -2690,7 +2690,7 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     {
         menu.addSeparator();
         menu.addItem(5, "Subdivide...");
-        menu.addItem(6, TimingProject::isCutout(clip) ? "Paint its subject (Masking)" : "Cut out its subject (Roto Brush)...", count == 1);
+        menu.addItem(6, TimingProject::isCutout(clip) ? "Paint its subject (Masking)" : "Cut out its subject (Masking)...", count == 1);
     }
     if (kind == LayerKind::video)
     {

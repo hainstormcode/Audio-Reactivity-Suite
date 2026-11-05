@@ -358,11 +358,15 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
         g.drawImageTransformed(frame, toOutput, false);
     }
     if (clip.alpha <= 0.0f) return picture;
+    // Masking paints on this clip: its picture as placed, without its Clip
+    // Effects (the subject is found in the video itself, so it is painted on that).
+    if (clip.id == request.unmaskedClip) return picture;
+    std::vector<float> cover;
     if (masked)
     {
-        // A cut-out: only its subject, as Roto Brush tracked it (nothing
+        // A cut-out: only its subject, as the masking brush tracked it (nothing
         // before it is tracked there), or as its outline drawn point by point.
-        std::vector<float> cover;
+        // (Applied with its effects, not before them: ClipEffects::apply.)
         if (clip.roto != nullptr)
         {
             const auto frameIndex = Roto::frameAt(sourceTime, clip.roto->grid.fps);
@@ -380,18 +384,6 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
         }
         else
             cover = maskCover(clip.mask, sourceTime, toOutput, frame.getWidth(), frame.getHeight(), width, height);
-        juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readWrite);
-        runRowsParallel([&](int y)
-        {
-            auto* row = reinterpret_cast<juce::PixelARGB*>(pixels.getLinePointer(y));
-            for (int x = 0; x < width; ++x)
-            {
-                const float keep = cover[(size_t)y * (size_t)width + (size_t)x];
-                if (keep >= 0.999f) continue;
-                const auto scaled = [keep](juce::uint8 value) { return (juce::uint8)juce::roundToInt((float)value * keep); };
-                row[x].setARGB(scaled(row[x].getAlpha()), scaled(row[x].getRed()), scaled(row[x].getGreen()), scaled(row[x].getBlue()));
-            }
-        }, height, renderThreadCount(request.threads));
     }
     const auto context = clipContext(snapshot, clip, request);
     const auto look = resolvedLook(clip.look, snapshot.design, context, request.bass, request.mid, request.treble);
@@ -403,7 +395,7 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     effectsFrame.audio = request.audio;
     effectsFrame.quality = request.quality;
     effectsFrame.threads = request.threads;
-    return ClipEffects::apply(picture, look, effectsFrame);
+    return ClipEffects::apply(picture, look, effectsFrame, masked ? &cover : nullptr);
 }
 
 juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request,

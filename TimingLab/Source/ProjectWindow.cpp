@@ -270,11 +270,11 @@ public:
         spreadSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
         spreadSlider.setTooltip("How much the brush selects: how far the selection spreads from the strokes into like colours "
                                 "(lower: close to what you paint; higher: further). Every frame is tracked again with it");
-        spreadSlider.onDragStart = [this] { context.project.beginGesture("Roto Brush spread"); dragging = true; };
+        spreadSlider.onDragStart = [this] { context.project.beginGesture("Masking brush spread"); dragging = true; };
         spreadSlider.onDragEnd = [this] { dragging = false; context.project.endGesture(); };
         spreadSlider.onValueChange = [this]
         {
-            if (!dragging) context.project.beginTransaction("Roto Brush spread");
+            if (!dragging) context.project.beginTransaction("Masking brush spread");
             context.project.setRotoSpread(owner.maskEditor.getSubject(), (float)spreadSlider.getValue());
         };
         spreadSlider.updateText();
@@ -519,7 +519,7 @@ private:
         {
             g.setColour(LyricTheme::text);
             g.setFont(LyricTheme::Type::panelTitle());
-            g.drawText("Cut a subject out (Roto Brush)", pad, 12, width, 18, juce::Justification::centredLeft);
+            g.drawText("Cut a subject out (masking brush)", pad, 12, width, 18, juce::Justification::centredLeft);
             g.setColour(LyricTheme::muted);
             g.setFont(LyricTheme::Type::caption());
             g.drawFittedText("Select a video clip and cut its subject out: a copy of the clip goes on a track above it, showing only "

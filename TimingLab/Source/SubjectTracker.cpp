@@ -1,4 +1,4 @@
-#include "RotoBrush.h"
+#include "SubjectTracker.h"
 #include "Edition.h"
 #include <algorithm>
 #include <array>
@@ -12,7 +12,7 @@ namespace Roto
 namespace
 {
 // Bumped when the cut changes: older cache files are not used.
-constexpr int algorithmVersion = 1;
+constexpr int algorithmVersion = 2;
 // The cut is made at most this many pixels across: thin outlines (drawn
 // animation, hair) survive it, and a frame takes some 30-60 ms.
 constexpr int gridSide = 640;
@@ -530,6 +530,10 @@ struct Costs
     juce::Rectangle<int> area;            // The pixels cut (the rest: not the subject).
     std::vector<float> subject, other;    // Per pixel of `area`.
     std::vector<juce::uint8> hold;        // Per pixel of the whole frame: 1 the subject, 2 not.
+    // Per pixel of the whole frame (or none): how much a cut beside it costs
+    // (1 as the picture says; less along the edge the shape expects where the
+    // colours cannot show it, so the cut can follow it there).
+    std::vector<float> ease;
 };
 
 constexpr float edgeWeight = 30.0f;
@@ -560,7 +564,11 @@ Matte graphCut(const Picture& picture, const Costs& costs)
             if (x + 1 < area.getRight()) { sum += difference(x, y, x + 1, y); ++count; }
             if (y + 1 < area.getBottom()) { sum += difference(x, y, x, y + 1); ++count; }
         }
-    const float beta = count > 0 && sum > 0.0 ? (float)(1.0 / (2.0 * sum / (double)count)) : 0.0f;
+    // (At least about 9 levels a channel: on flat colours, drawn animation,
+    // the mean is near nothing, and every speck of encoding noise would be an
+    // edge the cut could run along.)
+    const double meanSquared = count > 0 ? juce::jmax(250.0, sum / (double)count) : 250.0;
+    const float beta = (float)(1.0 / (2.0 * meanSquared));
 
     Graph graph(aw * ah);
     const auto node = [&](int x, int y) { return (y - area.getY()) * aw + (x - area.getX()); };
@@ -577,7 +585,9 @@ Matte graphCut(const Picture& picture, const Costs& costs)
             graph.addTerminal(node(x, y), terminal);
             const auto link = [&](int x2, int y2, float distanceFactor)
             {
-                const float w = edgeWeight * distanceFactor * std::exp(-beta * difference(x, y, x2, y2));
+                float w = edgeWeight * distanceFactor * std::exp(-beta * difference(x, y, x2, y2));
+                if (!costs.ease.empty())
+                    w *= juce::jmin(costs.ease[full], costs.ease[(size_t)y2 * (size_t)width + (size_t)x2]);
                 const int capacity = juce::roundToInt(w * (float)scale);
                 if (capacity > 0) graph.addEdge(node(x, y), node(x2, y2), capacity, capacity);
             };
@@ -842,6 +852,93 @@ Motion motionBetween(const Picture& previous, const Picture& next, juce::Rectang
         }
     motion.dx = std::move(sx);
     motion.dy = std::move(sy);
+
+    // The subject's motion as a whole (an affine fit to its own points'
+    // motion, the outliers dropped): where a point's own motion disagrees with
+    // it, whichever explains the picture better there is kept. Flow alone
+    // sides with what is behind the subject wherever the two look alike (a
+    // green sleeve over a green hedge), and the edge is left behind there.
+    {
+        std::vector<size_t> members;
+        for (size_t i = 0; i < points; ++i)
+            if (side[i] != 0 && weights[i] > 0.3f) members.push_back(i);
+        double a[6] {};
+        bool fitted = false;
+        for (int round = 0; round < 3 && members.size() >= 12; ++round)
+        {
+            // Least squares: d = (a0 x + a1 y + a2, a3 x + a4 y + a5), x and y about the area's centre.
+            double m[3][3] {}, bx[3] {}, by[3] {};
+            for (const auto i : members)
+            {
+                const double x = (double)(i % (size_t)motion.columns) * motion.step, y = (double)(i / (size_t)motion.columns) * motion.step;
+                const double v[3] { x, y, 1.0 };
+                for (int r = 0; r < 3; ++r)
+                {
+                    for (int c = 0; c < 3; ++c) m[r][c] += v[r] * v[c];
+                    bx[r] += v[r] * motion.dx[i];
+                    by[r] += v[r] * motion.dy[i];
+                }
+            }
+            const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                             + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+            if (std::abs(det) < 1.0e-6) break;
+            const auto solve = [&](const double* b, double* out)
+            {
+                for (int k = 0; k < 3; ++k)
+                {
+                    double n[3][3];
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 3; ++c) n[r][c] = c == k ? b[r] : m[r][c];
+                    out[k] = (n[0][0] * (n[1][1] * n[2][2] - n[1][2] * n[2][1]) - n[0][1] * (n[1][0] * n[2][2] - n[1][2] * n[2][0])
+                              + n[0][2] * (n[1][0] * n[2][1] - n[1][1] * n[2][0])) / det;
+                }
+            };
+            solve(bx, a);
+            solve(by, a + 3);
+            fitted = true;
+            std::vector<size_t> kept;
+            for (const auto i : members)
+            {
+                const double x = (double)(i % (size_t)motion.columns) * motion.step, y = (double)(i / (size_t)motion.columns) * motion.step;
+                const double ex = a[0] * x + a[1] * y + a[2] - motion.dx[i], ey = a[3] * x + a[4] * y + a[5] - motion.dy[i];
+                if (ex * ex + ey * ey < 2.5 * 2.5) kept.push_back(i);
+            }
+            if (kept.size() == members.size()) break;
+            members = std::move(kept);
+        }
+        if (fitted)
+        {
+            const Pyramid nextLevels(next, 1), previousLevels(previous, 1);
+            constexpr int patch = 3;
+            const auto mismatch = [&](float px, float py, float ux, float uy)
+            {
+                float sum = 0.0f;
+                for (int v = -patch; v <= patch; ++v)
+                    for (int u = -patch; u <= patch; ++u)
+                    {
+                        const float e = nextLevels.at(0, px + (float)u, py + (float)v) - previousLevels.at(0, px + (float)u + ux, py + (float)v + uy);
+                        sum += e * e;
+                    }
+                return sum;
+            };
+            for (size_t i = 0; i < points; ++i)
+            {
+                const float gx = (float)(i % (size_t)motion.columns) * (float)motion.step, gy = (float)(i / (size_t)motion.columns) * (float)motion.step;
+                const float ax = (float)(a[0] * gx + a[1] * gy + a[2]), ay = (float)(a[3] * gx + a[4] * gy + a[5]);
+                const float ox = motion.dx[i], oy = motion.dy[i];
+                if ((ax - ox) * (ax - ox) + (ay - oy) * (ay - oy) < 1.0f) continue;
+                const float px = (float)area.getX() + gx, py = (float)area.getY() + gy;
+                // Only where the subject would be by its own motion.
+                const int sx = juce::jlimit(0, next.width - 1, juce::roundToInt(px + ax)), sy = juce::jlimit(0, next.height - 1, juce::roundToInt(py + ay));
+                if (previousMatte[(size_t)sy * (size_t)next.width + (size_t)sx] <= 127) continue;
+                if (mismatch(px, py, ax, ay) < 0.9f * mismatch(px, py, ox, oy))
+                {
+                    motion.dx[i] = ax;
+                    motion.dy[i] = ay;
+                }
+            }
+        }
+    }
     return motion;
 }
 
@@ -868,6 +965,189 @@ float meanRadius(const std::vector<Stroke>& strokes, int height)
         if (stroke.keep) { sum += stroke.radius * (float)height; ++count; }
     return count > 0 ? juce::jmax(1.0f, sum / (float)count) : 4.0f;
 }
+
+// --- Local colours along the edge (Video SnapCut's local classifiers) -------------------------------------
+
+// A colour no model of the subject has seen, just outside its edge (an ink
+// outline, a dark rim): how likely (log) it is as the subject anyway. Unlike
+// the background beside it, it goes with the subject.
+constexpr float rimNovelty = -22.0f;
+
+// Overlapping windows along the subject's edge, each with colour models of
+// its own (the subject's and the background's just there, from a frame
+// already cut), so colours that are both somewhere in the frame are still
+// told apart where they meet. Each pixel near the edge: the subject's share
+// by them (`probability`), how well they told the two apart on the frame
+// they came from (`confidence`), and how much window covers it (`weight`).
+struct LocalColours
+{
+    std::vector<float> probability, confidence, weight;
+};
+
+// `from` and `fromMatte`: a frame cut already; `to`: the frame to cut, and
+// `shape` the subject's shape there as it is so far (the previous cut moved
+// along the motion, or the cut being refined); `motion` (or null: the same
+// frame) takes a window's centre back to where it was. `rim`: how far outside
+// the shape a colour unlike the background is taken in.
+LocalColours localColours(const Picture& from, const Matte& fromMatte, const Picture& to, const std::vector<juce::uint8>& shape,
+                          const Motion* motion, int window, float rim)
+{
+    const int width = to.width, height = to.height;
+    const size_t n = (size_t)width * (size_t)height;
+    LocalColours out;
+    out.probability.assign(n, 0.0f);
+    out.confidence.assign(n, 0.0f);
+    out.weight.assign(n, 0.0f);
+    std::vector<juce::uint8> fromInside(n), fromOutside(n), shapeOutside(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        fromInside[i] = fromMatte[i] > 127 ? 1 : 0;
+        fromOutside[i] = fromInside[i] != 0 ? 0 : 1;
+        shapeOutside[i] = shape[i] != 0 ? 0 : 1;
+    }
+    const auto depth = distanceTo(fromOutside, width, height);   // Inside the cut: how far from its edge.
+    const auto beyond = distanceTo(fromInside, width, height);   // Outside it: how far.
+    const auto outsideShape = distanceTo(shape, width, height);  // Outside the shape: how far from it.
+    const auto insideShape = distanceTo(shapeOutside, width, height);
+    const int half = juce::jmax(4, window / 2);
+    const int spacing = juce::jmax(3, window / 3);
+    // The windows' centres: along the shape's edge, about a third of a window apart.
+    std::vector<juce::Point<int>> centres;
+    {
+        const int cellsX = width / spacing + 1, cellsY = height / spacing + 1;
+        std::vector<juce::uint8> taken((size_t)cellsX * (size_t)cellsY, 0);
+        for (int y = 1; y < height - 1; ++y)
+            for (int x = 1; x < width - 1; ++x)
+            {
+                const size_t i = (size_t)y * (size_t)width + (size_t)x;
+                if (shape[i] == 0) continue;
+                if (shape[i - 1] != 0 && shape[i + 1] != 0 && shape[i - (size_t)width] != 0 && shape[i + (size_t)width] != 0) continue;
+                auto& cell = taken[(size_t)(y / spacing) * (size_t)cellsX + (size_t)(x / spacing)];
+                if (cell != 0) continue;
+                cell = 1;
+                centres.push_back({ x, y });
+            }
+    }
+    const float sigmaWindow = (float)half * 0.6f, sigmaConfidence = (float)half * 0.5f;
+    std::vector<float> fgSamples, bgSamples;
+    for (const auto& centre : centres)
+    {
+        juce::Point<float> was = centre.toFloat();
+        if (motion != nullptr) was += motion->at((float)centre.x, (float)centre.y);
+        const int fx = juce::roundToInt(was.x), fy = juce::roundToInt(was.y);
+        const juce::Rectangle<int> fromArea = juce::Rectangle<int>(fx - half, fy - half, half * 2 + 1, half * 2 + 1).getIntersection({ 0, 0, width, height });
+        if (fromArea.isEmpty()) continue;
+        // The subject's colours here (not its very edge, which is half the
+        // background), and the background's beyond the rim (so a rim the cut
+        // left out is not learnt as background).
+        fgSamples.clear();
+        bgSamples.clear();
+        int fgCount = 0, bgCount = 0;
+        for (int y = fromArea.getY(); y < fromArea.getBottom(); ++y)
+            for (int x = fromArea.getX(); x < fromArea.getRight(); ++x)
+            {
+                const size_t i = (size_t)y * (size_t)width + (size_t)x;
+                if (fromInside[i] != 0 ? depth[i] >= 1.5f : beyond[i] >= rim + 1.0f) (fromInside[i] != 0 ? fgCount : bgCount)++;
+            }
+        if (fgCount < 12 || bgCount < 12) continue;
+        const int fgStride = juce::jmax(1, fgCount / 300), bgStride = juce::jmax(1, bgCount / 300);
+        int fgSeen = 0, bgSeen = 0;
+        for (int y = fromArea.getY(); y < fromArea.getBottom(); ++y)
+            for (int x = fromArea.getX(); x < fromArea.getRight(); ++x)
+            {
+                const size_t i = (size_t)y * (size_t)width + (size_t)x;
+                const float* c = &from.rgb[i * 3];
+                if (fromInside[i] != 0 && depth[i] >= 1.5f)
+                {
+                    if ((fgSeen++ % fgStride) == 0) fgSamples.insert(fgSamples.end(), c, c + 3);
+                }
+                else if (fromInside[i] == 0 && beyond[i] >= rim + 1.0f && (bgSeen++ % bgStride) == 0)
+                    bgSamples.insert(bgSamples.end(), c, c + 3);
+            }
+        Mixture fg, bg;
+        fg.fit(fgSamples, 3, 71u);
+        bg.fit(bgSamples, 3, 73u);
+        // How well they tell the two apart where they were learnt, most of all near the edge.
+        float wrong = 0.0f, total = 0.0f;
+        for (int y = fromArea.getY(); y < fromArea.getBottom(); ++y)
+            for (int x = fromArea.getX(); x < fromArea.getRight(); ++x)
+            {
+                const size_t i = (size_t)y * (size_t)width + (size_t)x;
+                const bool inside = fromInside[i] != 0;
+                const float d = inside ? depth[i] : beyond[i];
+                const float w = std::exp(-d * d / (sigmaConfidence * sigmaConfidence));
+                const float* c = &from.rgb[i * 3];
+                const float p = 1.0f / (1.0f + std::exp(juce::jlimit(-60.0f, 60.0f, bg.logLikelihood(c) - fg.logLikelihood(c))));
+                wrong += w * (inside ? 1.0f - p : p);
+                total += w;
+            }
+        const float confidence = total > 0.0f ? 1.0f - wrong / total : 0.0f;
+        // On the frame being cut.
+        const juce::Rectangle<int> toArea = juce::Rectangle<int>(centre.x - half, centre.y - half, half * 2 + 1, half * 2 + 1).getIntersection({ 0, 0, width, height });
+        for (int y = toArea.getY(); y < toArea.getBottom(); ++y)
+            for (int x = toArea.getX(); x < toArea.getRight(); ++x)
+            {
+                const size_t i = (size_t)y * (size_t)width + (size_t)x;
+                const float* c = &to.rgb[i * 3];
+                float subjectLog = fg.logLikelihood(c);
+                const float backgroundLog = bg.logLikelihood(c);
+                // Near the edge, on either side: a colour unlike the background is the subject's.
+                if ((shape[i] == 0 ? outsideShape[i] : insideShape[i]) <= rim)
+                    subjectLog = juce::jmax(subjectLog, rimNovelty) + std::log1p(std::exp(-std::abs(subjectLog - rimNovelty)));
+                const float p = 1.0f / (1.0f + std::exp(juce::jlimit(-60.0f, 60.0f, backgroundLog - subjectLog)));
+                const float dx = (float)(x - centre.x), dy = (float)(y - centre.y);
+                const float w = std::exp(-(dx * dx + dy * dy) / (2.0f * sigmaWindow * sigmaWindow));
+                out.probability[i] += w * p;
+                out.confidence[i] += w * confidence;
+                out.weight[i] += w;
+            }
+    }
+    for (size_t i = 0; i < n; ++i)
+        if (out.weight[i] > 0.0f)
+        {
+            out.probability[i] /= out.weight[i];
+            out.confidence[i] /= out.weight[i];
+        }
+    return out;
+}
+
+// The local colours and the shape together (Video SnapCut's integration):
+// where the local colours told the subject from the background well, they
+// decide the edge (and as far as the window reaches); where they did not,
+// the shape does, but for the pixels right at its edge. Over the costs
+// already there (`global`), as far as windows cover.
+void addLocalCosts(Costs& costs, int width, const LocalColours& local, const std::vector<juce::uint8>& shape,
+                   const std::vector<float>& toOutside, const std::vector<float>& toInside, int window)
+{
+    constexpr float strength = 2.5f, cutoff = 0.75f, sigmaLeast = 1.5f;
+    const float sigmaMost = juce::jmax(sigmaLeast + 1.0f, (float)window * 1.0f);
+    size_t k = 0;
+    for (int y = costs.area.getY(); y < costs.area.getBottom(); ++y)
+        for (int x = costs.area.getX(); x < costs.area.getRight(); ++x, ++k)
+        {
+            const size_t i = (size_t)y * (size_t)width + (size_t)x;
+            const float cover = juce::jmin(1.0f, local.weight[i] / 0.6f);
+            if (cover <= 0.02f) continue;
+            const float fc = local.confidence[i];
+            const float sure = fc > cutoff ? (fc - cutoff) / (1.0f - cutoff) : 0.0f;
+            const float sigma = sigmaLeast + (sigmaMost - sigmaLeast) * sure * sure;
+            const bool inside = shape[i] != 0;
+            const float d = inside ? toOutside[i] : toInside[i];
+            const float shapeShare = 1.0f - std::exp(-d * d / (sigma * sigma));
+            // The shape, soft at its edge (so the edge can settle on the picture's within a pixel).
+            const float shapeP = 1.0f / (1.0f + std::exp(-(inside ? d : -d) / 0.75f));
+            // Colours that could not tell the two apart are not trusted even
+            // at the edge (else it wanders a pixel a frame, and drifts away).
+            const float trust = juce::jlimit(0.0f, 1.0f, (fc - 0.5f) / 0.3f);
+            const float colourP = trust * local.probability[i] + (1.0f - trust) * shapeP;
+            const float p = juce::jlimit(0.005f, 0.995f, shapeShare * shapeP + (1.0f - shapeShare) * colourP);
+            costs.subject[k] = cover * (-std::log(p) * strength) + (1.0f - cover) * costs.subject[k];
+            costs.other[k] = cover * (-std::log(1.0f - p) * strength) + (1.0f - cover) * costs.other[k];
+        }
+}
+
+int windowFor(int width, int height) { return juce::jlimit(12, 64, juce::roundToInt(0.05f * (float)juce::jmax(width, height))); }
+float rimFor(int width, int height) { return juce::jmax(1.5f, 0.004f * (float)juce::jmax(width, height)); }
 
 // --- Cache files of tracked frames ------------------------------------------------------------------------
 
@@ -1235,6 +1515,29 @@ Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes,
         tidy(matte, width, height, keep, &remove);
         labels = matte;
     }
+    // Then along its edge with local colours: each stretch of the edge told
+    // apart by what is on either side of it just there (a colour that is in
+    // the subject here and in the background over there no longer confuses
+    // it), and a rim unlike the background beside it (an ink outline, a dark
+    // edge) taken in. Twice when there is time: the second learns what the first took in.
+    const int window = windowFor(width, height);
+    const float rim = rimFor(width, height);
+    for (int refinement = 0; refinement < (passes >= 3 ? 2 : 1); ++refinement)
+    {
+        std::vector<juce::uint8> shape(n), outside(n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            shape[i] = matte[i] > 127 ? 1 : 0;
+            outside[i] = shape[i] != 0 ? 0 : 1;
+        }
+        if (std::none_of(shape.begin(), shape.end(), [](juce::uint8 v) { return v != 0; })) break;
+        const auto toOutside = distanceTo(outside, width, height), toInside = distanceTo(shape, width, height);
+        const auto local = localColours(picture, matte, picture, shape, nullptr, window, rim);
+        Costs refined = costs;
+        addLocalCosts(refined, width, local, shape, toOutside, toInside, window);
+        matte = graphCut(picture, refined);
+        tidy(matte, width, height, keep, &remove);
+    }
     return matte;
 }
 
@@ -1399,6 +1702,36 @@ Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const
             costs.other[k] = -colourWeight * other.logLikelihood(c) + perPixel * juce::jmax(0.0f, signedDistance - tolerance)
                            + (signedDistance > 0.0f ? lean : 0.0f) + (keep[i] == 1 ? rimLean : 0.0f);
         }
+    // Along the edge, the local colours of the previous frame (as cut) decide
+    // where they told the subject from its surroundings, the moved shape where not.
+    {
+        const int window = windowFor(width, height);
+        const auto local = localColours(previous, previousMatte, next, moved, &motion, window, rimFor(width, height));
+        addLocalCosts(costs, width, local, moved, toOutside, toInside, window);
+        // The cut may follow the moved edge where the picture shows none (the
+        // subject against something of its own colour), the more so where the
+        // colours could not tell the two apart.
+        costs.ease.assign(n, 1.0f);
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (local.weight[i] <= 0.0f) continue;
+            const float d = moved[i] != 0 ? toOutside[i] : toInside[i];
+            if (d > 1.5f) continue;
+            const float trust = juce::jlimit(0.0f, 1.0f, (local.confidence[i] - 0.5f) / 0.3f);
+            costs.ease[i] = 0.3f - 0.15f * (1.0f - trust);
+        }
+        if (strokes != nullptr)
+        {
+            size_t j = 0;
+            for (int y = costs.area.getY(); y < costs.area.getBottom(); ++y)
+                for (int x = costs.area.getX(); x < costs.area.getRight(); ++x, ++j)
+                {
+                    const size_t i = (size_t)y * (size_t)width + (size_t)x;
+                    if (remove[i] == 1) costs.subject[j] += rimLean;
+                    if (keep[i] == 1) costs.other[j] += rimLean;
+                }
+        }
+    }
     auto matte = graphCut(next, costs);
     tidy(matte, width, height, moved, strokes != nullptr ? &remove : nullptr);
     return matte;

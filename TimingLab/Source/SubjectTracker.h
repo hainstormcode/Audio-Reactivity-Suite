@@ -9,24 +9,35 @@
 #include <mutex>
 #include <vector>
 
-// Masking's rotoscoping, as After Effects' Roto Brush works: strokes
-// painted roughly inside a subject on a frame (and, with Option, over what
-// is not it) say what the subject is; the frame is cut along the subject's
-// edge from that, and the cut is carried through every frame of the clip.
+// Masking's rotoscoping (the masking brush), as video editors' rotoscoping
+// brushes work: strokes painted roughly inside a subject on a frame (and,
+// with Option, over what is not it) say what the subject is; the frame is cut
+// along the subject's edge from that, and the cut is carried through every
+// frame of the clip. It works on the video file's own frames: a clip's
+// effects (and the preview while painting) never change what it finds.
 //
 // - A frame is cut by graph cut: each pixel's colour against models of the
 //   subject's colours and the background's (Gaussian mixtures, refined over
 //   a few passes as GrabCut does), the edge drawn where neighbouring pixels
-//   differ, the strokes held as they are.
+//   differ, the strokes held as they are. Then the edge is cut again with
+//   local colours (below): a stretch of the edge is decided by what is on
+//   either side of it just there.
 // - The cut moves to the next frame along the picture's motion (optical
-//   flow, pyramidal Lucas-Kanade, measured around the subject), and is cut
-//   again there: the moved shape near where it was, the colours deciding the
-//   exact edge (as Adobe's Video SnapCut, the first Roto Brush, did).
+//   flow, pyramidal Lucas-Kanade, measured around the subject, checked
+//   against the subject's motion as a whole where the two disagree), and is
+//   cut again there as Video SnapCut (Bai et al. 2009) does: overlapping
+//   windows along the moved edge, each with colour models of its own learnt
+//   from the previous frame, decide the edge where they told the subject
+//   from its surroundings there, and the moved shape decides where they could
+//   not (where the picture shows no edge, the cut may follow the moved one).
+// - A rim just outside the subject in colours unlike the background beside
+//   it (an ink outline, a dark edge) goes with the subject, so drawn
+//   animation keeps its outlines frame after frame.
 // - The first frame painted is the base: tracking runs from it to both ends
 //   of the clip. Strokes on another frame correct the cut there (added to
 //   the shape that arrived), and the frames on from it, away from the base.
 //
-// Frames are cut small (about 400 pixels across), each a matte of 0..255,
+// Frames are cut small (at most 640 pixels across), each a matte of 0..255,
 // kept compressed in a cache file per stretch of tracking (named for what it
 // depends on, so nothing is cut twice and a correction cuts only the frames
 // after it). The render scales a matte up to the frame, its edge snapped to

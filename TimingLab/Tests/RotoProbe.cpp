@@ -1,10 +1,10 @@
-// Roto Brush on a video file, for tuning it: strokes on one frame, tracked on
+// The masking brush on a video file, for tuning it: strokes on one frame, tracked on
 // for a number of frames; a sheet of the frames cut (the subject bright, the
 // rest dimmed, its edge in magenta) and how long each took.
 //   TimingLabRotoProbe video.mp4 startSeconds frames "x,y x,y ..." radius out.png [step]
 #include <juce_events/juce_events.h>
 #include <juce_graphics/juce_graphics.h>
-#include "../Source/RotoBrush.h"
+#include "../Source/SubjectTracker.h"
 #include "../Source/VideoReader.h"
 #include <iostream>
 

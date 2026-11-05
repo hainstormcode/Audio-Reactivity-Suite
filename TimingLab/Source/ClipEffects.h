@@ -3,6 +3,7 @@
 #include <juce_graphics/juce_graphics.h>
 #include "LookParams.h"
 #include <memory>
+#include <vector>
 
 struct AudioVisualFrame;
 
@@ -28,5 +29,14 @@ struct Frame
 bool changesPicture(const LookParams& look, bool withAudio);
 
 // The picture (premultiplied ARGB, the frame's size) through the look.
-juce::Image apply(const juce::Image& picture, const LookParams& look, const Frame& frame);
+// `matte` (a cut-out: its subject's cover, 0..1 a pixel of the frame, row by
+// row): the picture is the whole clip, unmasked, and the matte is applied
+// with the effects rather than before them. Inside the subject every pixel
+// is then exactly the clip's own with the same effects (the clip under a
+// cut-out shows no seam where they meet: an RGB split there samples the real
+// picture across the edge, not the nothing outside the subject), and what
+// spreads (the split's colour fringes, echo, glow) reaches out from the
+// subject only. Glow and bloom are of the subject's own highlights.
+juce::Image apply(const juce::Image& picture, const LookParams& look, const Frame& frame,
+                  const std::vector<float>* matte = nullptr);
 }

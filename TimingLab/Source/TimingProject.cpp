@@ -1093,7 +1093,7 @@ void TimingProject::addRotoStroke(const juce::String& clipId, double keyTime, co
         edge.setProperty(feather, 0.0015f, nullptr);
         clip.appendChild(edge, &undo);
     }
-    // Painting replaces an outline drawn point by point (before Roto Brush).
+    // Painting replaces an outline drawn point by point (before the masking brush).
     if (auto edge = clip.getChildWithName(TimingIds::Mask); edge.getNumChildren() > 0) edge.removeAllChildren(&undo);
     juce::ValueTree keyNode;
     for (auto child : node)
@@ -1550,7 +1550,7 @@ int TimingProject::relinkMissingMedia(const juce::File& projectFile)
 
 void TimingProject::migrateSubjects(juce::ValueTree& loaded)
 {
-    // Subject layers (Masking before Roto Brush: a subject followed the clip
+    // Subject layers (Masking before the masking brush: a subject followed the clip
     // it was lifted from) become video tracks of cut-out clips: each its
     // source clip's media, placement and timing, with its own look and outline.
     auto layers = loaded.getChildWithName(Layers);

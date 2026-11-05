@@ -25,10 +25,31 @@ float smoothstep(float edge0, float edge1, float x)
 }
 }
 
-juce::Image apply(const juce::Image& picture, const LookParams& look, const Frame& frame)
+juce::Image apply(const juce::Image& picture, const LookParams& look, const Frame& frame, const std::vector<float>* matte)
 {
-    if (!picture.isValid() || !changesPicture(look, frame.audio != nullptr)) return picture;
+    if (!picture.isValid()) return picture;
     const int width = picture.getWidth(), height = picture.getHeight();
+    if (matte != nullptr && matte->size() != (size_t)width * (size_t)height) matte = nullptr;
+    if (!changesPicture(look, frame.audio != nullptr))
+    {
+        if (matte == nullptr) return picture;
+        // Nothing to do but the cut-out's matte.
+        auto masked = picture.createCopy();
+        juce::Image::BitmapData pixels(masked, juce::Image::BitmapData::readWrite);
+        runRowsParallel([&](int y)
+        {
+            auto* row = reinterpret_cast<juce::PixelARGB*>(pixels.getLinePointer(y));
+            const float* keepRow = matte->data() + (size_t)y * (size_t)width;
+            for (int x = 0; x < width; ++x)
+            {
+                const float keep = keepRow[x];
+                if (keep >= 0.999f) continue;
+                const auto scaled = [keep](juce::uint8 value) { return (juce::uint8)juce::roundToInt((float)value * keep); };
+                row[x].setARGB(scaled(row[x].getAlpha()), scaled(row[x].getRed()), scaled(row[x].getGreen()), scaled(row[x].getBlue()));
+            }
+        }, height, renderThreadCount(frame.threads));
+        return masked;
+    }
     const int threads = renderThreadCount(frame.threads);
     const float quality = juce::jlimit(0.05f, 1.0f, frame.quality);
     const auto& e = look.effects;
@@ -60,6 +81,20 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
             }
         }, height, threads);
     }
+    // A cut-out's matte, sampled where the effects look.
+    FloatRgb keep;
+    if (matte != nullptr)
+    {
+        keep.resize(width, height);
+        std::copy(matte->begin(), matte->end(), keep.r.begin());
+    }
+    const auto keepAt = [&](float u, float v)
+    {
+        if (matte == nullptr) return 1.0f;
+        float k;
+        keep.sampleBilinearR(u, v, k);
+        return k;
+    };
 
     // Light: the picture's highlights, blurred into a glow and a bloom.
     const bool needGlow = look.glow > 0.01f, needBloom = look.bloom > 0.01f;
@@ -73,7 +108,8 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
         for (size_t i = 0; i < highlights.r.size(); ++i)
         {
             const float luma = 0.2126f * colour.r[i] + 0.7152f * colour.g[i] + 0.0722f * colour.b[i];
-            const float keep = smoothstep(0.45f, 1.0f, luma);
+            // (A cut-out: its subject's highlights alone.)
+            const float keep = smoothstep(0.45f, 1.0f, luma) * (matte != nullptr ? (*matte)[i] : 1.0f);
             highlights.r[i] = colour.r[i] * keep;
             highlights.g[i] = colour.g[i] * keep;
             highlights.b[i] = colour.b[i] * keep;
@@ -135,14 +171,32 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
             }
             float r, g, b, a;
             cover.sampleBilinearR(wu, wv, a);
+            // A cut-out: how much of the subject is here.
+            const float here = keepAt(wu, wv);
             if (needSplit)
             {
-                colour.sampleBilinearR(wu + chromaticOffset + prismX, wv + prismY, r);
+                const float ru = wu + chromaticOffset + prismX, rv = wv + prismY;
+                const float bu = wu - chromaticOffset - prismX, bv = wv - prismY;
+                colour.sampleBilinearR(ru, rv, r);
                 colour.sampleBilinearG(wu, wv, g);
-                colour.sampleBilinearB(wu - chromaticOffset - prismX, wv - prismY, b);
+                colour.sampleBilinearB(bu, bv, b);
+                if (matte != nullptr)
+                {
+                    // Each channel is there where the subject is, here or where
+                    // the channel was moved from: inside the subject the clip's
+                    // own split picture, outside it the subject's fringes.
+                    const float keepR = juce::jmax(here, keepAt(ru, rv)), keepB = juce::jmax(here, keepAt(bu, bv));
+                    r *= keepR;
+                    g *= here;
+                    b *= keepB;
+                    a *= juce::jmax(here, keepR, keepB);
+                }
             }
             else
+            {
                 colour.sampleBilinear(wu, wv, r, g, b);
+                r *= here; g *= here; b *= here; a *= here;
+            }
 
             // Echo: two ghosts of the picture, off to either side.
             if (echoAmount > 0.0f)
@@ -150,8 +204,11 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
                 float r1, g1, b1, r2, g2, b2;
                 colour.sampleBilinear(wu - echoOffset, wv - echoOffset * 0.22f, r1, g1, b1);
                 colour.sampleBilinear(wu + echoOffset * 0.72f, wv + echoOffset * 0.16f, r2, g2, b2);
-                const float first = 0.2126f * r1 + 0.7152f * g1 + 0.0722f * b1;
-                const float second = 0.2126f * r2 + 0.7152f * g2 + 0.0722f * b2;
+                // (A cut-out: ghosts of the subject, and inside it the clip's own.)
+                const float keep1 = matte != nullptr ? juce::jmax(here, keepAt(wu - echoOffset, wv - echoOffset * 0.22f)) : 1.0f;
+                const float keep2 = matte != nullptr ? juce::jmax(here, keepAt(wu + echoOffset * 0.72f, wv + echoOffset * 0.16f)) : 1.0f;
+                const float first = (0.2126f * r1 + 0.7152f * g1 + 0.0722f * b1) * keep1;
+                const float second = (0.2126f * r2 + 0.7152f * g2 + 0.0722f * b2) * keep2;
                 r += (first * 0.30f + second * 0.85f) * echoAmount;
                 g += (first * 0.65f + second * 0.25f) * echoAmount;
                 b += (first * 0.95f + second * 0.70f) * echoAmount;

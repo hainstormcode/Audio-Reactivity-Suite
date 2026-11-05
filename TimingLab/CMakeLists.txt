@@ -99,7 +99,7 @@ if(LYRICVST_BUILD_TESTS)
     add_executable(TimingLabChecks Tests/TimingLabChecks.cpp)
     # Tempo detection on audio files, for tuning it (not a test).
     add_executable(TimingLabTempoProbe Tests/TempoProbe.cpp)
-    # Roto Brush tracking on a video file, for tuning it (not a test).
+    # Masking brush tracking on a video file, for tuning it (not a test).
     add_executable(TimingLabRotoProbe Tests/RotoProbe.cpp)
     # Export speed on a real project, for tuning the renderer (not a test).
     add_executable(TimingLabExportProbe Tests/ExportProbe.cpp)

@@ -3,7 +3,7 @@
 #include "LookControls.h"
 #include "LookParams.h"
 #include "LyricManager.h"
-#include "RotoBrush.h"
+#include "SubjectTracker.h"
 #include "TimingMask.h"
 #include "VideoReader.h"
 #include <algorithm>
@@ -189,9 +189,9 @@ struct ClipView
     // Lyric chunks.
     juce::String text, section, marks;
 
-    // Cut-outs (Masking): only the subject shows, as Roto Brush tracked it
+    // Cut-outs (Masking): only the subject shows, as the masking brush tracked it
     // (`roto`: how, null before anything is painted), or as an outline drawn
-    // point by point (projects from before Roto Brush); `mask`: its edge.
+    // point by point (projects from before the masking brush); `mask`: its edge.
     bool cutout = false;
     Mask mask;
     std::shared_ptr<const Roto::Plan> roto;

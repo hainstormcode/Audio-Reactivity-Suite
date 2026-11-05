@@ -27,7 +27,7 @@ public:
         int serial = 0;
     };
 
-    explicit LiveCut(MaskEditor& editor) : juce::Thread("Roto Brush live cut"), owner(&editor) { startThread(); }
+    explicit LiveCut(MaskEditor& editor) : juce::Thread("Masking brush live cut"), owner(&editor) { startThread(); }
     ~LiveCut() override
     {
         signalThreadShouldExit();
@@ -108,7 +108,7 @@ private:
 MaskEditor::MaskEditor(TimingContext& c) : context(c)
 {
     live = std::make_unique<LiveCut>(*this);
-    setTitle("Roto Brush");
+    setTitle("Masking brush");
     setWantsKeyboardFocus(true);
     setMouseClickGrabsKeyboardFocus(true);
     context.project.addChangeListener(this);

@@ -26,7 +26,7 @@
 //                       partner: the video clip it came from, linked: they move together)
 //           Look  (control id = value, where different from the kind's default)
 //           Mask  feather expand invert smooth   (a cut-out's edge)
-//             Key time points                  (an outline drawn point by point, before Roto Brush)
+//             Key time points                  (an outline drawn point by point, before the masking brush)
 //           Keys                               (keyframes: each a setting's values over the clip)
 //             Track param
 //               Key time value                 (time: seconds from the clip's start)
@@ -236,15 +236,15 @@ public:
 
     // --- Cut-outs (Masking) -------------------------------------------------------------------
     // A cut-out is a video clip of its own, showing only its subject
-    // (transparent elsewhere): painted with Roto Brush strokes, tracked
-    // through its frames (RotoBrush.h). Made from a video clip: a copy of it
+    // (transparent elsewhere): painted with the masking brush's strokes, tracked
+    // through its frames (SubjectTracker.h). Made from a video clip: a copy of it
     // (its media, placement, look and timing, `shownEnd` from the snapshot),
     // on a video track right above the clip's (one made for it, unless the
     // track above holds the clip's cut-outs and is free then). Returns its id.
     juce::String cutOutClip(const juce::String& videoClipId, double shownEnd);
     static bool isCutout(const juce::ValueTree& clip);
     // Its edge (feather, expand, invert; and an outline drawn point by point
-    // in projects from before Roto Brush).
+    // in projects from before the masking brush).
     static Mask clipMask(const juce::ValueTree& clip);
     void setClipMask(const juce::String& id, const Mask& mask);
     // Its strokes.

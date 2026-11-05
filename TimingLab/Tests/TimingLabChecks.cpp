@@ -1,3 +1,4 @@
+#include <functional>
 // Timing Lab's checks: the app's identity and projects, and (as Timing Lab
 // grows) its media, layers, rendering and window. Throws on the first
 // failure; prints one line per part that passed.
@@ -12,6 +13,7 @@
 #include "../Source/TimingProject.h"
 #include "../Source/TimingRender.h"
 #include "../Source/TimingTransitions.h"
+#include "../Source/ClipEffects.h"
 #include "../Source/SubjectStages.h"
 #include "../Source/SubjectEntrances.h"
 #include "../Source/TempoDetection.h"
@@ -1036,8 +1038,8 @@ void checkRendering(const juce::File& video)
         project.removeTransition(project.getTransitions().getChild(i)[TimingIds::id].toString());
     std::cout << "Passed: frames of clips, words over video, and every transition (exact at its ends)\n";
 
-    // A cut-out with an outline drawn point by point (a project from before
-    // Roto Brush): only the left half, on its track above; with the video
+    // A cut-out with an outline drawn point by point (a project from before the
+    // masking brush): only the left half, on its track above; with the video
     // layer hidden, the right half is the background.
     const auto subject = project.cutOutClip(first, project.getSnapshot(0.0)->layers[0].clips[0].end);
     Mask left;
@@ -1484,10 +1486,212 @@ void checkTempo()
 // Audio tracks: a video clip's sound ("Use its audio") on a track of its
 // own, extracted once, played with the timeline (past a song, or without
 // one), muted with its track, and into the export's blocks.
-// Roto Brush: strokes inside a subject on one frame, the subject cut and
+// The masking brush: strokes inside a subject on one frame, the subject cut and
 // tracked through the frames (against where it really is).
+// Harder subjects for the masking brush: a flat-colour cartoon figure (an ink
+// outline, a thin arm that swings, encoding noise), and a striped subject
+// crossing a background that has both its colours. `worstCartoon` and
+// `worstStripes`: the least overlap with the truth over the frames tracked;
+// `edgeCartoon`: the share of the cartoon's edge pixels cut right.
+struct HardScenes { double firstCartoon = 0, worstCartoon = 0, edgeCartoon = 0, firstStripes = 0, worstStripes = 0; };
+
+HardScenes measureHardScenes()
+{
+    constexpr int w = 320, h = 180;
+    HardScenes result;
+    const auto make = [&](auto&& colourAt)
+    {
+        Roto::Picture p;
+        p.width = w;
+        p.height = h;
+        p.rgb.resize((size_t)w * h * 3);
+        p.grey.resize((size_t)w * h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                float c[3];
+                colourAt(x, y, c);
+                const size_t i = (size_t)y * w + x;
+                for (int k = 0; k < 3; ++k) p.rgb[i * 3 + (size_t)k] = juce::jlimit(0.0f, 255.0f, c[k]);
+                p.grey[i] = 0.299f * p.rgb[i * 3] + 0.587f * p.rgb[i * 3 + 1] + 0.114f * p.rgb[i * 3 + 2];
+            }
+        return p;
+    };
+    const auto score = [&](const Roto::Matte& matte, const std::function<bool(int, int)>& truth, double* edgeShare)
+    {
+        int both = 0, either = 0, edgeRight = 0, edges = 0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const bool t = truth(x, y), cut = matte[(size_t)y * w + x] > 127;
+                both += t && cut ? 1 : 0;
+                either += t || cut ? 1 : 0;
+                if (edgeShare != nullptr && x > 0 && y > 0 && x < w - 1 && y < h - 1
+                    && (truth(x - 1, y) != t || truth(x + 1, y) != t || truth(x, y - 1) != t || truth(x, y + 1) != t))
+                {
+                    ++edges;
+                    edgeRight += t == cut ? 1 : 0;
+                }
+            }
+        if (edgeShare != nullptr) *edgeShare = edges > 0 ? (double)edgeRight / edges : 0.0;
+        return either > 0 ? (double)both / either : 0.0;
+    };
+    const auto track = [&](auto&& pictureAt, auto&& truthAt, const std::vector<Roto::Stroke>& strokes, int frames, double& first,
+                           double& worst, double* edge)
+    {
+        auto current = pictureAt(0);
+        auto matte = Roto::cutFromStrokes(current, strokes);
+        first = score(matte, truthAt(0), nullptr);
+        const auto reference = Roto::subjectColours(current, matte);
+        worst = first;
+        double edgeSum = 0.0;
+        for (int t = 1; t <= frames; ++t)
+        {
+            auto next = pictureAt(t);
+            matte = Roto::cutFromPrevious(current, matte, next, nullptr, &reference);
+            current = std::move(next);
+            double e = 0.0;
+            worst = juce::jmin(worst, score(matte, truthAt(t), edge != nullptr ? &e : nullptr));
+            edgeSum += e;
+        }
+        if (edge != nullptr) *edge = edgeSum / frames;
+        if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
+        {
+            juce::Image sheet(juce::Image::RGB, w * 2, h, true);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                {
+                    const size_t i = (size_t)y * w + x;
+                    const auto colour = juce::Colour::fromRGB((juce::uint8)current.rgb[i * 3], (juce::uint8)current.rgb[i * 3 + 1], (juce::uint8)current.rgb[i * 3 + 2]);
+                    sheet.setPixelAt(x, y, colour);
+                    const bool t = truthAt(frames)(x, y), cut = matte[i] > 127;
+                    sheet.setPixelAt(w + x, y, t && !cut ? juce::Colours::lime : cut && !t ? juce::Colours::red
+                                                 : cut ? colour : colour.darker(2.0f).withMultipliedSaturation(0.2f));
+                }
+            juce::FileOutputStream out(juce::File(folder).getChildFile("hard-" + juce::String((int)(first * 1000)) + ".png"));
+            out.setPosition(0);
+            out.truncate();
+            juce::PNGImageFormat().writeImageToStream(sheet, out);
+        }
+    };
+
+    // The cartoon: a yellow body (a rounded box), a pink head, a thin arm
+    // swinging from its shoulder, a 2-pixel ink outline round all of it; on
+    // a flat sky over flat grass, with a yellow sun in the sky. Animated on
+    // twos (each pose held two frames), with a little encoding noise.
+    struct Figure
+    {
+        float x, y, armAngle;
+    };
+    const auto figureAt = [](int t)
+    {
+        const int pose = t / 2;
+        return Figure { 90.0f + 3.0f * (float)pose, 92.0f + 2.0f * std::sin((float)pose * 0.6f), -0.9f + 0.35f * (float)(pose % 6) };
+    };
+    // 0 outside, 1 the outline, 2 the body, 3 the head, 4 the arm.
+    const auto partAt = [](const Figure& f, float x, float y)
+    {
+        const auto inBody = [&](float grow)
+        {
+            const float dx = std::abs(x - f.x) - (16.0f + grow), dy = std::abs(y - (f.y + 14.0f)) - (24.0f + grow);
+            return std::hypot(juce::jmax(0.0f, dx), juce::jmax(0.0f, dy)) + juce::jmin(0.0f, juce::jmax(dx, dy)) < 6.0f;
+        };
+        const auto inHead = [&](float grow) { return std::hypot(x - f.x, y - (f.y - 22.0f)) < 13.0f + grow; };
+        const auto inArm = [&](float grow)
+        {
+            const float sx = f.x + 18.0f, sy = f.y - 2.0f;
+            const float ax = std::cos(f.armAngle), ay = std::sin(f.armAngle);
+            const float along = (x - sx) * ax + (y - sy) * ay, across = -(x - sx) * ay + (y - sy) * ax;
+            return along > -2.0f && along < 34.0f && std::abs(across) < 2.0f + grow;
+        };
+        if (inHead(0.0f)) return 3;
+        if (inBody(0.0f)) return 2;
+        if (inArm(0.0f)) return 4;
+        if (inHead(2.0f) || inBody(2.0f) || inArm(2.0f)) return 1;
+        return 0;
+    };
+    const auto cartoon = [&](int t)
+    {
+        const auto f = figureAt(t);
+        juce::Random noise(100 + t);
+        return make([&](int x, int y, float* c)
+        {
+            const int part = partAt(f, (float)x, (float)y);
+            float r, g, b;
+            if (part == 1) { r = g = b = 20.0f; }
+            else if (part == 2) { r = 250.0f; g = 210.0f; b = 40.0f; }
+            else if (part == 3) { r = 240.0f; g = 170.0f; b = 160.0f; }
+            else if (part == 4) { r = 240.0f; g = 170.0f; b = 160.0f; }
+            else if (std::hypot((float)x - 270.0f, (float)y - 35.0f) < 18.0f) { r = 250.0f; g = 215.0f; b = 45.0f; }
+            else if (y > 130) { r = 80.0f; g = 170.0f; b = 70.0f; }
+            else { r = 120.0f; g = 180.0f; b = 235.0f; }
+            const float n = (noise.nextFloat() - 0.5f) * 6.0f;
+            c[0] = r + n; c[1] = g + n; c[2] = b + n;
+        });
+    };
+    const auto cartoonTruth = [&](int t) { const auto f = figureAt(t); return std::function<bool(int, int)>([&, f](int x, int y) { return partAt(f, (float)x, (float)y) != 0; }); };
+    {
+        // Painted roughly: down the body and across the head, not the arm.
+        Roto::Stroke body, head;
+        body.points = { { 90.0f / w, 82.0f / h }, { 91.0f / w, 120.0f / h } };
+        body.radius = 7.0f / h;
+        head.points = { { 84.0f / w, 70.0f / h }, { 96.0f / w, 70.0f / h } };
+        head.radius = 5.0f / h;
+        track(cartoon, cartoonTruth, { body, head }, 40, result.firstCartoon, result.worstCartoon, &result.edgeCartoon);
+    }
+
+    // The stripes: a disc of red and green stripes crossing a background whose
+    // left half is a reddish texture and right half a greenish one.
+    const auto stripesCentre = [](int t) { return juce::Point<float>(70.0f + 5.0f * (float)t, 90.0f); };
+    const auto stripes = [&](int t)
+    {
+        const auto c = stripesCentre(t);
+        juce::Random noise(300 + t);
+        return make([&](int x, int y, float* out)
+        {
+            const float d = juce::Point<float>((float)x, (float)y).getDistanceFrom(c);
+            const float n = (noise.nextFloat() - 0.5f) * 16.0f;
+            if (d < 32.0f)
+            {
+                const bool red = ((int)(((float)x - c.x + 64.0f) / 8.0f) % 2) == 0;
+                out[0] = (red ? 200.0f : 50.0f) + n; out[1] = (red ? 50.0f : 190.0f) + n; out[2] = 60.0f + n;
+                return;
+            }
+            const float texture = 25.0f * std::sin((float)x * 0.21f + (float)y * 0.13f) * std::cos((float)y * 0.17f);
+            // (The stripes' very colours: a red wall on the left, a green
+            // hedge on the right, a grey-blue street between.)
+            if (x < 100) { out[0] = 200.0f + texture * 0.4f + n; out[1] = 50.0f + n; out[2] = 60.0f + n; }
+            else if (x > 230) { out[0] = 50.0f + n; out[1] = 190.0f + texture * 0.4f + n; out[2] = 60.0f + n; }
+            else { out[0] = 110.0f + texture + n; out[1] = 120.0f + texture + n; out[2] = 140.0f + texture + n; }
+        });
+    };
+    const auto stripesTruth = [&](int t) { const auto c = stripesCentre(t); return std::function<bool(int, int)>([c](int x, int y) { return juce::Point<float>((float)x, (float)y).getDistanceFrom(c) < 32.0f; }); };
+    {
+        Roto::Stroke across, down;
+        across.points = { { 50.0f / w, 90.0f / h }, { 92.0f / w, 92.0f / h } };
+        across.radius = 6.0f / h;
+        down.points = { { 70.0f / w, 68.0f / h }, { 72.0f / w, 112.0f / h } };
+        down.radius = 6.0f / h;
+        track(stripes, stripesTruth, { across, down }, 36, result.firstStripes, result.worstStripes, nullptr);
+    }
+    return result;
+}
+
 void checkRoto()
 {
+    {
+        // (Before the local colours: the cartoon's outline was left out, 0.84
+        // of it and half its edge right, frame after frame.)
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+        const auto hard = measureHardScenes();
+        std::cout << "  masking brush, harder subjects (" << juce::roundToInt((juce::Time::getMillisecondCounterHiRes() - started) / 78.0)
+                  << " ms a frame at 320 x 180): cartoon first " << hard.firstCartoon << ", worst " << hard.worstCartoon << ", edge "
+                  << hard.edgeCartoon << "; stripes first " << hard.firstStripes << ", worst " << hard.worstStripes << "\n";
+        require(hard.firstCartoon > 0.97 && hard.worstCartoon > 0.97 && hard.edgeCartoon > 0.97,
+                "the masking brush hugs a flat-colour cartoon's edge, its ink outline in, painted on one frame and tracked through 40");
+        require(hard.firstStripes > 0.85 && hard.worstStripes > 0.8,
+                "and keeps a subject whose colours are in the background too, as it crosses them");
+    }
     constexpr int w = 320, h = 180;
     // A disc with a dark outline moving over a textured background, and a
     // still block of another colour beside it.
@@ -1540,7 +1744,7 @@ void checkRoto()
     auto current = picture(0);
     auto matte = Roto::cutFromStrokes(current, { across, down });
     const double first = overlap(matte, centreAt(0));
-    require(first > 0.9, "Roto Brush cuts the subject painted roughly inside it (" + juce::String(first, 3) + " of it)");
+    require(first > 0.9, "The masking brush cuts the subject painted roughly inside it (" + juce::String(first, 3) + " of it)");
     const auto reference = Roto::subjectColours(current, matte);
     double worst = 1.0;
     for (int t = 1; t <= 40; ++t)
@@ -1589,7 +1793,7 @@ void checkRoto()
     const auto ffmpeg = findFfmpeg();
     if (ffmpeg == juce::File())
     {
-        std::cout << "Passed: Roto Brush cuts and tracks a subject (skipped the video file: no ffmpeg)\n";
+        std::cout << "Passed: the masking brush cuts and tracks a subject (skipped the video file: no ffmpeg)\n";
         return;
     }
     const auto video = scratchFolder().getChildFile("disc.mp4");
@@ -1630,7 +1834,7 @@ void checkRoto()
     tracker->track(plan, "copy of the disc");
     require(!tracker->isTracking("copy of the disc") && Roto::Tracker::cacheFolder().getNumberOfChildFiles(juce::File::findFiles) >= 2,
             "the frames cut are kept, and nothing is cut twice");
-    std::cout << "Passed: Roto Brush cuts a subject painted roughly, tracks it both ways through a clip and keeps the cut\n";
+    std::cout << "Passed: the masking brush cuts a subject painted roughly, tracks it both ways through a clip and keeps the cut\n";
 }
 
 // A tone as a WAV (48 kHz stereo float).
@@ -2864,6 +3068,52 @@ void checkChannelBounds()
     std::cout << "Passed: CRT channel stays on the clip it is on\n";
 }
 
+// A cut-out's effects (an RGB split here) are the clip's own inside its
+// subject: no seam where it sits over the clip it came from; the split's
+// fringes reach a little past the subject, and nothing far from it.
+void checkCutoutEffects()
+{
+    constexpr int w = 320, h = 180;
+    juce::Image picture(juce::Image::ARGB, w, h, true);
+    {
+        juce::Graphics g(picture);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff2060d0), 0.0f, 0.0f, juce::Colour(0xfff0c030), (float)w, (float)h, false));
+        g.fillAll();
+        g.setColour(juce::Colours::white);
+        for (int x = 0; x < w; x += 12) g.fillRect(x, 0, 3, h);
+    }
+    std::vector<float> matte((size_t)w * h, 0.0f);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            matte[(size_t)y * w + x] = std::hypot((float)x - 160.0f, (float)y - 90.0f) < 50.0f ? 1.0f : 0.0f;
+    LookParams look = TimingLooks::defaultVideoLook();
+    look.chromatic = 1.0f;
+    ClipEffects::Frame frame;
+    require(ClipEffects::changesPicture(look, false), "an RGB split changes a picture");
+    const auto whole = ClipEffects::apply(picture, look, frame);
+    const auto cutout = ClipEffects::apply(picture, look, frame, &matte);
+    int seams = 0, inside = 0, fringe = 0, far = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const float d = std::hypot((float)x - 160.0f, (float)y - 90.0f);
+            const auto a = whole.getPixelAt(x, y), b = cutout.getPixelAt(x, y);
+            if (d < 48.0f)
+            {
+                ++inside;
+                if (std::abs(a.getRed() - b.getRed()) > 2 || std::abs(a.getGreen() - b.getGreen()) > 2 || std::abs(a.getBlue() - b.getBlue()) > 2
+                    || b.getAlpha() < 250)
+                    ++seams;
+            }
+            else if (d > 51.0f && d < 54.0f) fringe += b.getAlpha() > 0 ? 1 : 0;
+            else if (d > 70.0f) far += b.getAlpha() > 0 ? 1 : 0;
+        }
+    require(seams == 0, "a cut-out's RGB split is the clip's own inside its subject (" + juce::String(seams) + " of " + juce::String(inside)
+                            + " pixels differ)");
+    require(fringe > 0 && far == 0, "its fringes reach just past the subject, and nothing far from it");
+    std::cout << "Passed: a cut-out's effects match the clip under it (no seam at its edge)\n";
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -2880,6 +3130,7 @@ int main()
         checkProjectModel();
         checkSplit();
         checkChannelBounds();
+        checkCutoutEffects();
         checkRoto();
         checkVideoFiles();
         checkEditor(scratchFolder().getChildFile("shots.mp4"));

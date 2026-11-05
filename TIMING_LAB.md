@@ -6,7 +6,7 @@ video projects. It began as a copy of Lyric Video Maker and keeps its
 engine, its lyrics and its timing (tap Down Arrow while the song plays), and
 adds video: a media script whose clips are timed the same way,
 layers of video and text, effects per clip, transitions placed on the
-timeline, and Roto Brush cut-outs: a clip's subject cut out and tracked
+timeline, and masking brush cut-outs: a clip's subject cut out and tracked
 through its frames, as a clip of its own.
 
 ## Where the code is
@@ -235,8 +235,8 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   about three quarters of the way the halo and wash draw back into the
   subject, which is exactly itself on the last frame. On whole clips it
   stays the frame-wide wash.
-- **Masking (Roto Brush)**, as After Effects' Roto Brush works
-  (`RotoBrush.cpp`, `MaskEditor.cpp`). Cut out its subject (a video clip's
+- **Masking (the masking brush)**, as video editors' rotoscoping brushes work
+  (`SubjectTracker.cpp`, `MaskEditor.cpp`). Cut out its subject (a video clip's
   right-click menu, its media script menu, or the Masking tab) makes a
   **cut-out**: a copy of the clip (its media, placement, look and timing)
   on a video track right above its own (the one made for that track's
@@ -245,8 +245,17 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   it is **linked** to the clip it came from (they select, move and trim
   together; right-click > Unlink to move it on its own). Effects, looks and
   Delete go only to the clips you chose, not the linked ones that came along.
+  - **A cut-out's effects** are applied with its matte, not after it: the
+    clip's whole picture goes through them and the matte is applied channel
+    by channel as they sample it (`ClipEffects::apply`). Inside the subject
+    each pixel is exactly the clip's own with those effects, so over the
+    clip it came from there is no seam (an RGB split no longer samples the
+    nothing outside the subject and draws a coloured line inside its edge);
+    the split's fringes, echo and glow reach out from the subject only.
   - **Paint** by dragging roughly inside the subject on the preview (the
-    clip shows whole under the brush); Option (Alt) drags over what is not
+    clip shows whole under the brush, as placed but without its Clip
+    Effects: the subject is found in the video file's own frames, so it is
+    painted on those); Option (Alt) drags over what is not
     it. The selection grows as you drag: the frame is cut again from the
     strokes so far a few times a second, in the background, and shown (the
     rest dimmed, the edge magenta); the strokes themselves show as thin
@@ -261,16 +270,31 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     (Gaussian mixtures, refined over three passes as GrabCut does), the
     edge drawn where neighbours differ. A stroke's middle is held as
     painted; its rim leans that way but the colours decide there (strokes
-    go over the edge). Frames are cut at most 640 pixels across (thin
-    outlines of drawn animation and hair survive), some 30-60 ms each.
+    go over the edge). The edge's cost has a floor (about 9 levels a
+    channel): on flat colours the picture's own contrast is near nothing,
+    and specks of encoding noise would otherwise be edges. Then the edge is
+    cut again twice with **local colours** (as below), which take in a rim
+    just outside the subject in colours unlike the background beside it (an
+    ink outline, a dark edge). Frames are cut at most 640 pixels across (thin
+    outlines of drawn animation and hair survive), some 40-70 ms each.
   - **Tracking** runs in the background from the first frame painted (the
     base) to both ends of the clip: each frame's cut is moved along the
     picture's motion (pyramidal Lucas-Kanade on points around the subject,
     smoothed on each side of its edge apart, so a leg moves apart from the
-    scenery) and cut again there: the moved shape near where it was, the
-    colours (held to the base's, so it does not grow into what drifts in)
-    deciding the exact edge. What comes into the frame from its edge is
-    left to the colours. Tracking stops at a hard cut (another shot): paint
+    scenery; where a point's motion disagrees with the subject's as a whole,
+    an affine fit to its own points, whichever explains the picture better
+    there is kept) and cut again there as Video SnapCut does: windows
+    overlapping along the moved edge (5% of the frame across, a third of one
+    apart), each with colour models of its own from the previous frame,
+    the subject's inside the edge and the background's beyond the rim.
+    Each window knows how well its colours told the two apart on that
+    frame; where they did, they decide the edge (as far as the window
+    reaches); where they did not, the moved shape decides, soft at its
+    edge, and the cut may follow the moved edge where the picture shows
+    none (a green sleeve over a green hedge). Away from the windows the
+    whole subject's colours (held to the base's, so it does not grow into
+    what drifts in) and the moved shape decide. What comes into the frame
+    from its edge is left to the colours. Tracking stops at a hard cut (another shot): paint
     that shot too, or Subdivide the clip first.
   - **Corrections:** strokes on another frame correct the cut there (added
     to the shape that arrived) and on from it, away from the base; only
@@ -285,7 +309,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     so nothing is tracked twice (copies of a cut-out share it) and a
     project opened elsewhere tracks again by itself. The export waits for
     a frame still being tracked.
-  - Projects from before Roto Brush keep their outlines drawn point by
+  - Projects from before the masking brush keep their outlines drawn point by
     point (keyed, moving in straight lines between keys) until a stroke is
     painted.
 - **The song's tempo** is found when a song is imported (in the
@@ -436,11 +460,16 @@ the soundtrack.
   of `TimingLab/Tests/EditorSnapshot.cpp`; its `masking` scenario paints
   strokes, tracks them and shows the cut-out). `TimingLabRotoProbe video
   start frames "x,y x,y|..." radius out.png` tracks strokes on a video file
-  and writes a sheet of the frames cut (Roto Brush was tuned with it on
+  and writes a sheet of the frames cut (the masking brush was tuned with it on
   drawn animation and on drone footage).
-- The checks' Roto Brush: a disc painted roughly and tracked as it moves
+- The checks' masking brush: a disc painted roughly and tracked as it moves
   (against where it really is), a hard cut, strokes taking parts away, the
   tracker on a video both ways from a base in its middle, and the cache.
+  Two harder subjects: a flat-colour cartoon figure (an ink outline, a thin
+  arm swinging, animated on twos) painted roughly on one frame and tracked
+  through 40 (before the local colours its outline was left out on every
+  frame, half its edge wrong; now all of it, its edge right), and a striped
+  disc crossing a background in its own colours.
 
 ## Status
 
@@ -452,7 +481,7 @@ Built in phases (see the git log):
 3. The project: layers, clips, transitions, masks and Project Design,
    saved in `.timinglab`, with undo.
 4. Rendering: video clips and their effects, layers, the project pass,
-   transitions (with Watercolor and Cut paper), masks.
+   transitions (with Watercolor), masks.
 5. The window: the two scripts and timing, Subdivide Clips,
    the layered timeline, the right column (Clip Effects, Transitions,
    Project Design, Masking), the stage, the Looks library, the export page.

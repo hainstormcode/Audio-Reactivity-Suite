@@ -11,9 +11,9 @@
 //   transparent background), Scene & frame (backdrop, camera, frame, grade
 //   and LUT) and Movement (audio response, beat choreography, repetition).
 // - Masking: cuts a video clip's subject (a person, a thing) out, as After
-//   Effects' Roto Brush does: a copy of the clip on a video track above its
+//   Effects' rotoscoping brush does: a copy of the clip on a video track above its
 //   own, showing only the subject, painted roughly on the preview and
-//   tracked through every frame (MaskEditor, RotoBrush.h), with its
+//   tracked through every frame (MaskEditor, SubjectTracker.h), with its
 //   feather, expand and invert. The cut-out is a clip of its own: effects
 //   and transitions (Cut paper and Watercolor suit it) go on it as on any clip.
 class ProjectWindow final : public juce::Component, private juce::ChangeListener
@@ -59,7 +59,7 @@ private:
     TimingContext& context;
     TimingUI::TabStrip tabs { { "Project Design", "Masking" },
                               { "What the whole video shares: its frame, background, scene and movement",
-                                "Cut a video clip's subject out (Roto Brush): paint it, and it is tracked through the clip" } };
+                                "Cut a video clip's subject out (the masking brush): paint it, and it is tracked through the clip" } };
     MaskEditor maskEditor;
     std::unique_ptr<DesignPage> design;
     std::unique_ptr<MaskingPage> masking;

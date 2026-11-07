@@ -1956,6 +1956,69 @@ void checkRoto()
     require(!tracker->isTracking("copy of the disc") && Roto::Tracker::cacheFolder().getNumberOfChildFiles(juce::File::findFiles) >= 2,
             "the frames cut are kept, and nothing is cut twice");
 
+    // With the model: a small piece floating apart from the subject (a grey
+    // speck on a dark ground), painted with a thin stroke, is cut while
+    // painting and stays cut once tracked (the painted frame, and the frames on).
+    if (Roto::Model::available())
+    {
+        const auto specks = scratchFolder().getChildFile("specks.mp4");
+        // (The speck under a four-hundredth of the subject: once taken for a stray speck of the cut.)
+        const juce::String body = "gt(X\\,140)*lt(Y\\,150)", speck = "lt(hypot((X-40)/3\\,(Y-115)/4)\\,1)";
+        const juce::String look = "format=rgb24,geq=r='if(" + body + "\\,190\\,if(" + speck + "\\,70\\,14))':g='if(" + body + "\\,170\\,if("
+                                + speck + "\\,70\\,14))':b='if(" + body + "\\,230\\,if(" + speck + "\\,80\\,18))',gblur=sigma=1.2";
+        juce::StringArray making { "-y", "-filter_complex", "color=c=black:s=320x180:r=24:d=0.5," + look };
+        making.addArray(h264Arguments(ffmpeg, 18));
+        making.add(specks.getFullPathName());
+        require(runFfmpeg(ffmpeg, making), "ffmpeg makes a subject with a speck apart from it");
+        auto specksReader = VideoReader::open(specks, error);
+        require(specksReader != nullptr, "it opens: " + error);
+        Roto::Brush painted;
+        Roto::Key on;
+        on.time = 0.25 + 0.5 / 24.0;
+        Roto::Stroke onBody, onSpeck;
+        onBody.points = { { 230.0f / 320.0f, 0.3f }, { 250.0f / 320.0f, 0.6f } };
+        onBody.radius = 0.04f;
+        onSpeck.points = { { 39.0f / 320.0f, 114.0f / 180.0f }, { 41.0f / 320.0f, 116.0f / 180.0f } };
+        onSpeck.radius = 1.5f / 180.0f; // (A thin stroke.)
+        on.strokes = { onBody, onSpeck };
+        painted.keys = { on };
+        painted.baseTime = on.time;
+        const auto specksPlan = Roto::makePlan(specks, specksReader->getInfo(), painted, 0.0, 0.5);
+        require(specksPlan != nullptr && specksPlan->model, "a plan for it, with the model");
+        const auto& g = specksPlan->grid;
+        const auto speckCut = [&](const Roto::Matte& m)
+        {
+            // The share of the speck cut (on the grid), and whether the ground beside it is left.
+            int in = 0, all = 0;
+            for (int y = 0; y < g.height; ++y)
+                for (int x = 0; x < g.width; ++x)
+                {
+                    const float sx = (float)(x + 0.5f) * 320.0f / (float)g.width, sy = (float)(y + 0.5f) * 180.0f / (float)g.height;
+                    if (std::hypot((sx - 40.0f) / 2.5f, (sy - 115.0f) / 3.5f) >= 1.0f) continue;
+                    ++all;
+                    in += m[(size_t)y * (size_t)g.width + (size_t)x] > 127 ? 1 : 0;
+                }
+            const int gx = (int)(70.0f * (float)g.width / 320.0f), gy = (int)(115.0f * (float)g.height / 180.0f);
+            const bool groundLeft = m[(size_t)gy * (size_t)g.width + (size_t)gx] <= 127;
+            return groundLeft ? (double)in / juce::jmax(1, all) : 0.0;
+        };
+        const auto keyFrame = specksPlan->keyFrames[0];
+        specksReader->setMaximumSize(Roto::readSizeFor(g, true).x, Roto::readSizeFor(g, true).y);
+        juce::Image image;
+        specksReader->readFrame(Roto::readTime(keyFrame, g.fps), image);
+        const auto encoded = Roto::encodeForModel(image);
+        require(encoded != nullptr, "the model encodes it");
+        const auto live = Roto::modelCut(*encoded, Roto::Picture::fromImage(image, g.width, g.height), on.strokes, nullptr, 0.5f);
+        require(speckCut(live) > 0.8, "while painting, a thin stroke on a speck apart from the subject cuts the speck (" + juce::String(speckCut(live), 3) + ")");
+        tracker->track(specksPlan, "specks");
+        tracker->waitUntilIdle();
+        const auto atKey = tracker->matte(*specksPlan, keyFrame), after = tracker->matte(*specksPlan, keyFrame + 3);
+        require(atKey != nullptr && speckCut(*atKey) > 0.8, "tracked, the painted frame keeps the speck ("
+                + juce::String(atKey != nullptr ? speckCut(*atKey) : 0.0, 3) + ")");
+        require(after != nullptr && speckCut(*after) > 0.6, "and the frames on from it keep it too ("
+                + juce::String(after != nullptr ? speckCut(*after) : 0.0, 3) + ")");
+    }
+
     // Drawn animation: drawings held for uneven times (a variable frame
     // rate). Each frame the reader shows has its own cut, on its own drawing:
     // never the drawing before's (as when frames were numbered by the file's

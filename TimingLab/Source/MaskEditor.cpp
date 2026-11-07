@@ -273,6 +273,7 @@ MaskEditor::State MaskEditor::getState() const
     state.keyHere = keyAt(brush, map) != nullptr;
     state.baseHere = state.keyHere && brush.baseTime >= 0.0 && Roto::frameAt(brush.baseTime, map.fps) == map.frame;
     state.oldOutline = !state.painted && !map.clip.mask.empty();
+    state.smart = map.clip.roto != nullptr ? map.clip.roto->model : Roto::Model::installed();
     if (map.clip.roto != nullptr)
     {
         state.progress = tracker->progress(*map.clip.roto);
@@ -571,14 +572,15 @@ void MaskEditor::paint(juce::Graphics& g)
         g.setColour(juce::Colours::white);
         g.drawEllipse(circle, 1.5f);
     }
-    // What to do now.
+    // What to do now (and how it is cut: by the model, or by colours alone).
     const auto state = getState();
+    const juce::String how = state.smart ? "  |  Smart masking (SAM 2)" : "  |  Basic masking (the smart model isn't installed)";
     if (!painting.empty())
         chip(paintingKeep ? "Drag over the subject: the selection grows as you go" : "Drag over what is not the subject: the selection shrinks",
              LyricTheme::text);
     else if (!state.painted)
         chip(state.oldOutline ? "Painting replaces the outline drawn point by point: paint inside the subject"
-                              : "Drag inside the subject: the selection grows as you go (Option: over what is not it). Command-drag or [ ] sizes the brush",
+                              : "Drag inside the subject: the selection grows as you go (Option: over what is not it). Command-drag or [ ] sizes the brush" + how,
              LyricTheme::text);
     else if (!shownCut)
         chip(state.tracking ? "Tracking... " + juce::String(juce::roundToInt(state.progress * 100.0f)) + "%" : "Not tracked here yet",
@@ -586,8 +588,8 @@ void MaskEditor::paint(juce::Graphics& g)
     else if (state.tracking)
         chip("Tracking through the clip: " + juce::String(juce::roundToInt(state.progress * 100.0f)) + "%", LyricTheme::muted);
     else
-        chip(state.keyHere ? (state.baseHere ? "Strokes here (tracking starts here)" : "Strokes here: they correct the cut on from this frame")
-                           : "Tracked. Paint here to correct the cut (Option: take away)",
+        chip((state.keyHere ? (state.baseHere ? "Strokes here (tracking starts here)" : "Strokes here: they correct the cut on from this frame")
+                            : "Tracked. Paint here to correct the cut (Option: take away)") + how,
              LyricTheme::text);
 }
 

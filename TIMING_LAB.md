@@ -351,7 +351,11 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     the 640-pixel grid: more than a band (2.5% of the frame) inside or
     outside it, the model's word stands; along it, where the model is
     unsure, the local colours either side and the picture's edges decide,
-    by graph cut (as below). A painted frame's strokes are held.
+    by graph cut (as below). A painted frame's strokes are held, and a piece
+    of the cut that holds a stroke's middle, or where the model is sure, is
+    kept however small (the tidying that drops stray specks of the cut no
+    longer drops a small floating thing painted on). The brush's hint says
+    whether masking is smart (SAM 2) or basic (the model not installed).
     **Tracking with it** is SAM 2's: the first frame painted (the base) is
     cut from its strokes alone; each frame after is found by memory
     attention over what is remembered (the painted frames nearest, at most

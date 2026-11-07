@@ -610,8 +610,11 @@ Matte graphCut(const Picture& picture, const Costs& costs)
 }
 
 // Pieces of the subject touching none of `anchor` go (stray specks), as do
-// tiny ones; small holes in it fill (unless `keepOpen` marks them).
-void tidy(Matte& matte, int width, int height, const std::vector<juce::uint8>& anchor, const std::vector<juce::uint8>* keepOpen)
+// tiny ones, unless they touch `held` (what was painted, or what the model is
+// sure of: a small thing apart from the subject, painted on, is the subject
+// however small); small holes in it fill (unless `keepOpen` marks them).
+void tidy(Matte& matte, int width, int height, const std::vector<juce::uint8>& anchor, const std::vector<juce::uint8>* keepOpen,
+          const std::vector<juce::uint8>* held = nullptr)
 {
     const size_t n = matte.size();
     std::vector<int> label(n, -1);
@@ -629,7 +632,7 @@ void tidy(Matte& matte, int width, int height, const std::vector<juce::uint8>& a
         {
             if (label[seed] >= 0 || (matte[seed] > 127) != pieces) continue;
             std::vector<size_t> members;
-            bool anchored = false, border = false, open = false;
+            bool anchored = false, border = false, open = false, kept = false;
             stack.assign(1, (int)seed);
             label[seed] = 1;
             while (!stack.empty())
@@ -639,6 +642,7 @@ void tidy(Matte& matte, int width, int height, const std::vector<juce::uint8>& a
                 members.push_back(i);
                 anchored = anchored || anchor[i] != 0;
                 open = open || (keepOpen != nullptr && (*keepOpen)[i] != 0);
+                kept = kept || (held != nullptr && (*held)[i] != 0);
                 const int x = (int)(i % (size_t)width), y = (int)(i / (size_t)width);
                 if (x == 0 || y == 0 || x == width - 1 || y == height - 1) border = true;
                 const int nx[4] { x - 1, x + 1, x, x };
@@ -652,7 +656,7 @@ void tidy(Matte& matte, int width, int height, const std::vector<juce::uint8>& a
                     stack.push_back((int)j);
                 }
             }
-            if (pieces && (!anchored || members.size() < tinyPiece))
+            if (pieces && (!anchored || (members.size() < tinyPiece && !kept)))
                 for (const auto i : members) matte[i] = 0;
             if (!pieces && !border && !open && members.size() < smallHole)
                 for (const auto i : members) matte[i] = 255;
@@ -1556,12 +1560,17 @@ Matte settle(const Picture& picture, const std::vector<float>& logits, float thr
             costs.other[k] = -std::log(1.0f - p) * strength;
         }
     auto matte = graphCut(picture, costs);
-    // (Pieces kept: those on the model's mask or on what was painted.)
+    // (Pieces kept: those on the model's mask or on what was painted; however
+    // small, those on what was painted or where the model is sure.)
     auto anchor = shape;
-    if (keep != nullptr)
-        for (size_t i = 0; i < n; ++i)
-            if ((*keep)[i] == 2) anchor[i] = 1;
-    tidy(matte, width, height, anchor, remove);
+    std::vector<juce::uint8> held(n, 0);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const bool painted = keep != nullptr && (*keep)[i] == 2;
+        if (painted) anchor[i] = 1;
+        held[i] = painted || logits[i] > threshold + 4.0f ? 1 : 0;
+    }
+    tidy(matte, width, height, anchor, remove, &held);
     return matte;
 }
 
@@ -2063,6 +2072,8 @@ Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes,
     costs.area = { 0, 0, width, height };
     costs.hold.assign(n, 0);
     for (size_t i = 0; i < n; ++i) costs.hold[i] = keep[i] == 2 ? 1 : remove[i] == 2 ? 2 : 0;
+    std::vector<juce::uint8> cores(n);
+    for (size_t i = 0; i < n; ++i) cores[i] = keep[i] == 2 ? 1 : 0;
     // First guess: the strokes, and the far parts as not.
     Matte labels(n, 0);
     std::vector<juce::uint8> unsure(n, 0);
@@ -2093,7 +2104,7 @@ Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes,
             costs.other[i] = -other.logLikelihood(c) + (keep[i] == 1 ? rimLean : 0.0f);
         }
         matte = graphCut(picture, costs);
-        tidy(matte, width, height, keep, &remove);
+        tidy(matte, width, height, keep, &remove, &cores);
         labels = matte;
     }
     // Then along its edge with local colours: each stretch of the edge told
@@ -2117,7 +2128,7 @@ Matte cutFromStrokes(const Picture& picture, const std::vector<Stroke>& strokes,
         Costs refined = costs;
         addLocalCosts(refined, width, local, shape, toOutside, toInside, window);
         matte = graphCut(picture, refined);
-        tidy(matte, width, height, keep, &remove);
+        tidy(matte, width, height, keep, &remove, &cores);
     }
     return matte;
 }
@@ -2316,7 +2327,7 @@ Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const
         }
     }
     auto matte = graphCut(next, costs);
-    tidy(matte, width, height, moved, strokes != nullptr ? &remove : nullptr);
+    tidy(matte, width, height, moved, strokes != nullptr ? &remove : nullptr, &moved);
     // A frame's cut far from where the subject was carried to (half of it or
     // less in common), without strokes to say so, is a mistake of this frame
     // (a flash, a blur, the colours giving way), not the subject changing: the

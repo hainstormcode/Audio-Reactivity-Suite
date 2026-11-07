@@ -38,6 +38,12 @@ constexpr int channels = 256, memoryChannels = 64;
 constexpr int maskCount = 4;
 constexpr int memoryFrames = 7;              // A frame recalls the frames painted and the last six (num_maskmem).
 constexpr int pointerFrames = 16;            // ... and pointers of the last fifteen (max_obj_ptrs_in_encoder).
+// On the Mac the encoder and memory_attention also run in Core ML (on the
+// graphics processor: some four times quicker, and the processor left free),
+// once Core ML has prepared them (half a minute the first time, kept in the
+// cache folder after). Core ML needs fixed shapes: memory_attention_fixed
+// takes up to this many memories and pointers (those not given are masked out).
+constexpr int fixedMemories = 10, fixedPointers = 20;
 
 // Whether the model is installed with the app (its files are there; quick,
 // and does not load it): masking plans to use it then.
@@ -53,6 +59,8 @@ juce::String problem();
 // Masking uses it when it can (the checks turn it off to test the tracking without it).
 void setEnabled(bool enabled);
 bool enabled();
+// Whether Core ML runs it now (the Mac, once prepared). TIMINGLAB_MODEL_CPU=1 keeps it off.
+bool accelerated();
 
 // A frame's features.
 struct Features

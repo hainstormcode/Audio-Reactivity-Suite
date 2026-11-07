@@ -2601,13 +2601,15 @@ struct Recall
     float score = 0.0f;
 };
 
-// A frame's record in the cache: its object score, whether it is the slot
-// before's frame held (1) or its own (0), then its object pointer.
+// A frame's record in the cache: its object score, how it was cut (0: by
+// the model; 1: the slot before's frame held; 2: between the model's
+// frames, by motion and colours), then its object pointer.
 constexpr size_t recordSize = 2 + (size_t)Model::channels;
+constexpr float heldFrame = 1.0f, betweenFrame = 2.0f;
 
-std::vector<float> makeRecord(float score, bool held, const std::vector<float>& pointer)
+std::vector<float> makeRecord(float score, float how, const std::vector<float>& pointer)
 {
-    std::vector<float> record { score, held ? 1.0f : 0.0f };
+    std::vector<float> record { score, how };
     record.insert(record.end(), pointer.begin(), pointer.end());
     record.resize(recordSize, 0.0f);
     return record;
@@ -2622,6 +2624,10 @@ std::vector<float> makeRecord(float score, bool held, const std::vector<float>& 
 // remembered as painted. Frames held (the slot before's frame again) share
 // its cut and are not remembered twice. Each way from the base is a chain of
 // its own (the backward one remembers the base, not the frames after it).
+// The model runs on some fifteen of the file's frames a second (SAM 2 learnt
+// from videos annotated six times a second): the frames between are carried
+// on from the one before by motion and colours (cutFromPrevious), as the
+// tracking without the model does, at a fraction of the cost.
 void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReader& reader)
 {
     const auto& plan = *job->plan;
@@ -2637,6 +2643,8 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
     const double perSlot = plan.fileFps / grid.fps;
     const float farthest = (float)juce::jmax(1, juce::jmin(Model::pointerFrames, (int)std::ceil((double)plan.frameCount() * perSlot)) - 1);
     const auto isKey = [&](juce::int64 frame) { return std::find(plan.keyFrames.begin(), plan.keyFrames.end(), frame) != plan.keyFrames.end(); };
+    // The model on every this many of the file's frames.
+    const int modelEvery = juce::jmax(1, juce::roundToInt(plan.fileFps / 15.0));
 
     struct Frame
     {
@@ -2718,7 +2726,7 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
         memory.pointer = decoded.pointers[k];
         memory.score = decoded.objectScore;
         if (!Model::remember(features, logits, false, decoded.objectScore, memory.memory)) return false;
-        record = makeRecord(decoded.objectScore, false, memory.pointer);
+        record = makeRecord(decoded.objectScore, 0.0f, memory.pointer);
         remembered(std::move(memory));
         matte = there ? settle(f.picture, logitsOnGrid(logits, width, height), threshold, nullptr, nullptr) : Matte(n, 0);
         reached = frame;
@@ -2757,7 +2765,7 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
         memory.score = answer.objectScore;
         // (Painted: the subject is there, whatever the model thought.)
         if (!Model::remember(features, answer.logits, true, juce::jmax(0.5f, answer.objectScore), memory.memory)) return false;
-        record = makeRecord(answer.objectScore, false, memory.pointer);
+        record = makeRecord(answer.objectScore, 0.0f, memory.pointer);
         painted.push_back(std::move(memory));
         std::vector<juce::uint8> keep, remove;
         rasterise(strokes, width, height, keep, remove);
@@ -2840,7 +2848,11 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
         const bool fresh = have == 0 && span.fromBase;
         Matte previousMatte;
         std::vector<float> previousRecord;
+        Picture previousPicture;
         double previousTime = -1.0;
+        // Frames since the model's last (and that frame and its cut, the colours the frames between keep to).
+        int sinceModel = 0;
+        std::vector<float> modelColours;
         if (fresh)
             forget();
         else
@@ -2848,7 +2860,15 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
             if (reached != resumeAt && !rebuild(resumeAt)) return false;
             if (const auto m = this->matte(plan, resumeAt)) previousMatte = *m;
             previousRecord = record(plan, resumeAt);
-            previousTime = read(resumeAt, span.direction).picture.time;
+            previousPicture = read(resumeAt, span.direction).picture;
+            previousTime = previousPicture.time;
+            for (auto f = resumeAt; sinceModel < modelEvery; f -= span.direction)
+            {
+                const auto kept = record(plan, f);
+                if (kept.size() != recordSize || kept[1] == 0.0f) break;
+                sinceModel += kept[1] == betweenFrame ? 1 : 0;
+            }
+            if (previousMatte.size() == n) modelColours = subjectColours(previousPicture, previousMatte);
         }
         for (juce::int64 i = have; i < span.length; ++i)
         {
@@ -2867,16 +2887,37 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
                 // The same frame of the file as the slot before: the same cut.
                 matte = previousMatte;
                 kept = previousRecord;
-                kept[1] = 1.0f;
+                if (kept[1] == 0.0f) kept[1] = heldFrame;
                 reached = frame;
             }
-            else if (!follow(f, frame, matte, kept))
-                return false;
+            else if (sinceModel + 1 < modelEvery && previousMatte.size() == n && previousRecord.size() == recordSize)
+            {
+                // Between the model's frames: carried on from the frame before.
+                matte = previousRecord[0] > 0.0f ? cutFromPrevious(previousPicture, previousMatte, f.picture, nullptr,
+                                                                  modelColours.empty() ? nullptr : &modelColours, plan.spread)
+                                                 : Matte(n, 0);
+                kept = previousRecord;
+                kept[1] = betweenFrame;
+                ++sinceModel;
+                reached = frame;
+            }
+            else
+            {
+                if (!follow(f, frame, matte, kept)) return false;
+                sinceModel = 0;
+                modelColours = subjectColours(f.picture, matte);
+            }
+            if (i == 0 && span.key >= 0)
+            {
+                sinceModel = 0;
+                modelColours = subjectColours(f.picture, matte);
+            }
             data->append(matte, kept);
             ++version;
             sendChangeMessage();
             previousMatte = std::move(matte);
             previousRecord = std::move(kept);
+            previousPicture = f.picture;
             previousTime = f.picture.time;
             if (span.fromBase && i == 0) queueBack();
         }

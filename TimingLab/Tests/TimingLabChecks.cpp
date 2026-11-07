@@ -1752,6 +1752,15 @@ void checkRoto()
         if (Roto::Model::installed())
         {
             require(Roto::Model::available(), "the masking model, installed, loads (" + Roto::Model::problem() + ")");
+#if JUCE_MAC
+            // Core ML, prepared in the background, takes over (the tracking below uses it).
+            if (juce::SystemStats::getEnvironmentVariable("TIMINGLAB_MODEL_CPU", {}).isEmpty())
+            {
+                const auto waiting = juce::Time::getMillisecondCounterHiRes();
+                while (!Roto::Model::accelerated() && juce::Time::getMillisecondCounterHiRes() - waiting < 180000.0) juce::Thread::sleep(100);
+                require(Roto::Model::accelerated(), "on the Mac, Core ML runs the masking model once prepared");
+            }
+#endif
             std::cout << "  masking model (SAM 2), first frame from the same strokes: cartoon " << hard.modelCartoon << ", edge "
                       << hard.modelEdgeCartoon << "; stripes " << hard.modelStripes << "\n";
             // (The cartoon's thin arm, not painted, is left out by the model:

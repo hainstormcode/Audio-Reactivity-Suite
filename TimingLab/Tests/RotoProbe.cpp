@@ -52,6 +52,17 @@ int main(int argc, char** argv)
     std::cout << (plan->model ? "with the model (SAM 2)" : "without the model (" + Roto::Model::problem() + ")") << ", grid "
               << plan->grid.width << " x " << plan->grid.height << ", " << plan->frameCount() << " slots\n";
     juce::SharedResourcePointer<Roto::Tracker> tracker;
+#if JUCE_MAC
+    // (Core ML prepares in the background: waited for, so its speed is what is measured.)
+    if (plan->model && std::getenv("TIMINGLAB_MODEL_CPU") == nullptr)
+    {
+        const auto waiting = juce::Time::getMillisecondCounterHiRes();
+        Roto::Model::available();
+        while (!Roto::Model::accelerated() && juce::Time::getMillisecondCounterHiRes() - waiting < 120000.0) juce::Thread::sleep(100);
+        std::cout << (Roto::Model::accelerated() ? "Core ML ready after " : "no Core ML after ")
+                  << juce::String((juce::Time::getMillisecondCounterHiRes() - waiting) / 1000.0, 1) << " s\n";
+    }
+#endif
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     tracker->track(plan, "probe");
     tracker->waitUntilIdle(3600000);

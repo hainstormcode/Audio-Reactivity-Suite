@@ -350,12 +350,25 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     shot), the frame is empty, and the subject is found again when it comes
     back. A later painted frame is found so, then its strokes correct it,
     and it is remembered as painted. Each way from the base is a chain of
-    its own. It runs on frames squeezed to 512 x 512 (read at twice the
-    grid, so the shorter side is not blurred): SAM 2 is trained at 1024,
-    but at 512 it is seven times quicker on the computer's processor, some
-    a third of a second a frame (a frame held over slots, or by drawn
-    animation, is cut once), and its masks agree with 1024's to an IoU of
-    about 0.9. Two trackings (on and back) share the processor's cores. The
+    its own. Only the frames the clip shows are tracked (from its in point
+    for as long as it is on the timeline; a clip without an out point was
+    once tracked to the end of its file). The model runs on some fifteen of
+    the file's frames a second (every second frame of a 24 or 30 fps file,
+    every fourth of a 60 fps one; SAM 2 learnt from videos annotated six
+    times a second); the frames between are carried on from the one before
+    by motion and colours (as without the model), and the next model frame
+    puts any drift right. It runs on frames squeezed to 512 x 512 (read at
+    twice the grid, so the shorter side is not blurred): SAM 2 is trained
+    at 1024, but at 512 it is seven times quicker, and its masks agree with
+    1024's to an IoU of about 0.9. On the Mac its encoder and memory
+    attention run in **Core ML**, on the graphics processor (45 and 58 ms a
+    frame against 180 and 115 on the processor), leaving the processor
+    free; Core ML prepares them in the background (some 40 s the first
+    time, 10 s after, from its cache), and masking uses the processor until
+    then (`TIMINGLAB_MODEL_CPU=1` keeps Core ML off). Tracking a 60 fps clip
+    costs about 0.1 s a frame on an M3 Pro (it was 0.34 s with the model on
+    every frame on the processor). A frame held over slots, or by drawn
+    animation, is cut once. Two trackings (on and back) run at once. The
     live cut while painting encodes its frame once and cuts it again as
     strokes come (a correction refines the cut tracked to it). On a real
     clip (two children jumping on a bed, one passing behind the other) the

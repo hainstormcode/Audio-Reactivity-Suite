@@ -50,9 +50,13 @@ class LayerNorm2d(nn.Module):
         return self.weight[:, None, None] * x + self.bias[:, None, None]
 
 
-def sdpa(q, k, v):
+def sdpa(q, k, v, bias=None):
+    # bias: added to the logits (a large negative number masks a key out), or None.
     scale = 1.0 / math.sqrt(q.shape[-1])
-    return torch.matmul(torch.softmax(torch.matmul(q, k.transpose(-2, -1)) * scale, dim=-1), v)
+    logits = torch.matmul(q, k.transpose(-2, -1)) * scale
+    if bias is not None:
+        logits = logits + bias
+    return torch.matmul(torch.softmax(logits, dim=-1), v)
 
 
 # --- Image encoder: Hiera trunk + FPN neck --------------------------------------------------------------
@@ -295,7 +299,7 @@ class RoPEAttention(Attention):
     def __init__(self, kv_in=None):
         super().__init__(C, 1, 1, kv_in)
 
-    def forward(self, cos, sin, q, k_spatial, v_spatial, k_ptr=None, v_ptr=None):
+    def forward(self, cos, sin, q, k_spatial, v_spatial, k_ptr=None, v_ptr=None, bias=None):
         # One head. Keys: spatial memory (frames of 4096 tokens, turned), then pointers (not turned).
         # cos, sin: rope_tables(C), shared by every layer.
         q = rotate(self.q_proj(q), cos, sin)
@@ -305,7 +309,7 @@ class RoPEAttention(Attention):
         if k_ptr is not None:
             ks = torch.cat([ks, self.k_proj(k_ptr)], dim=1)
             vs = torch.cat([vs, self.v_proj(v_ptr)], dim=1)
-        return self.out_proj(sdpa(q, ks, vs))
+        return self.out_proj(sdpa(q, ks, vs, bias))
 
 
 class MemoryAttentionLayer(nn.Module):
@@ -319,11 +323,11 @@ class MemoryAttentionLayer(nn.Module):
         self.norm2 = nn.LayerNorm(C)
         self.norm3 = nn.LayerNorm(C)
 
-    def forward(self, cos, sin, x, mem, mem_pos, ptrs, ptr_pos):
+    def forward(self, cos, sin, x, mem, mem_pos, ptrs, ptr_pos, bias=None):
         t = self.norm1(x)
         x = x + self.self_attn(cos, sin, t, t, t)
         t = self.norm2(x)
-        x = x + self.cross_attn_image(cos, sin, t, mem + mem_pos, mem, ptrs + ptr_pos, ptrs)
+        x = x + self.cross_attn_image(cos, sin, t, mem + mem_pos, mem, ptrs + ptr_pos, ptrs, bias)
         t = self.norm3(x)
         return x + self.linear2(F.relu(self.linear1(t)))
 

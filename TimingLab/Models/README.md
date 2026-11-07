@@ -10,6 +10,7 @@ them: TIMING_LAB.md, "The model").
 | `encoder.onnx` | 55 MB | a frame (512 x 512, RGB 0..1) -> its features, and the decoder's finer ones |
 | `decoder.onnx` | 10 MB | features + clicks (+ a mask to refine) -> four masks, their predicted IoU, an object pointer each, and whether the object is there |
 | `memory_attention.onnx` | 13 MB | a frame's features + the memories and object pointers of frames cut before -> the features with the object found |
+| `memory_attention_fixed.onnx` | 13 MB | the same with room for 10 memories and 20 pointers, those not given masked out (Core ML needs fixed shapes; the Mac runs it there) |
 | `memory_encoder.onnx` | 3 MB | a frame's features + its mask -> its memory |
 
 ## Licence
@@ -54,8 +55,10 @@ python -I tools/export_sam2.py sam2.1_hiera_tiny.pt onnx512        # with SAM_SI
 python -I tools/half_weights.py onnx512/encoder.onnx SubjectModel/encoder.onnx   # and the other three
 ```
 
-On an M3 Pro (ONNX Runtime 1.31, processor only) at 512: encoder 154 ms,
-memory attention 106 ms (seven memories, sixteen pointers), decoder 7 ms,
-memory encoder 14 ms. Core ML would make the encoder some four times quicker,
-but it takes half a minute to prepare the model the first time and fails on
-the other three, so the app uses the processor on both platforms.
+On an M3 Pro at 512, on the processor: encoder 154-180 ms, memory attention
+106-115 ms (seven memories, sixteen pointers), decoder 7 ms, memory encoder
+14 ms. In Core ML (graphics processor): encoder 45 ms, the fixed memory
+attention 58 ms; the Mac app uses Core ML for those two once it has
+prepared them (40 s the first time, 10 s after, cached), the processor for
+the rest and on Windows. Core ML cannot take the dynamic memory attention or
+the decoder (it fails on their shapes), hence the fixed export.

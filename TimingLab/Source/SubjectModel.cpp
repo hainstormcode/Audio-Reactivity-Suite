@@ -1,4 +1,5 @@
 #include "SubjectModel.h"
+#include "Edition.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -134,6 +135,9 @@ struct Runtime
     std::unique_ptr<Ort::MemoryInfo> cpu;
     std::unique_ptr<Ort::Session> encoder, decoder, attention, memoryEncoder;
     bool ready = false;
+    // Core ML's (the Mac), set once prepared; until then, and if they fail, the processor's.
+    std::unique_ptr<Ort::Session> fastEncoder, fastAttention;
+    std::atomic<bool> fast { false };
 };
 
 juce::File executableFolder() { return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory(); }
@@ -231,6 +235,36 @@ Runtime* load()
     {
         runtime->problem = juce::String("the masking model did not load: ") + e.what();
     }
+#if JUCE_MAC
+    // Core ML, prepared in the background (masking meanwhile on the processor).
+    if (runtime->ready && models.getChildFile("memory_attention_fixed.onnx").existsAsFile()
+        && juce::SystemStats::getEnvironmentVariable("TIMINGLAB_MODEL_CPU", {}).isEmpty())
+        std::thread([runtime, models]
+        {
+            try
+            {
+                const auto cache = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                                       .getChildFile("Caches/Hainstorm").getChildFile(Edition::productName).getChildFile("CoreML");
+                cache.createDirectory();
+                Ort::SessionOptions options;
+                options.SetIntraOpNumThreads(2);
+                options.SetInterOpNumThreads(1);
+                options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+                options.AddConfigEntry("session.intra_op.allow_spinning", "0");
+                options.AppendExecutionProvider("CoreML", { { "ModelFormat", "MLProgram" }, { "MLComputeUnits", "CPUAndGPU" },
+                                                            { "ModelCacheDirectory", cache.getFullPathName().toStdString() } });
+                auto encoder = std::make_unique<Ort::Session>(*runtime->env, models.getChildFile("encoder.onnx").getFullPathName().toRawUTF8(), options);
+                auto attention = std::make_unique<Ort::Session>(*runtime->env, models.getChildFile("memory_attention_fixed.onnx").getFullPathName().toRawUTF8(), options);
+                runtime->fastEncoder = std::move(encoder);
+                runtime->fastAttention = std::move(attention);
+                runtime->fast = true;
+            }
+            catch (const std::exception& e)
+            {
+                DBG("Masking model: Core ML not used: " << e.what());
+            }
+        }).detach();
+#endif
     return runtime;
 }
 
@@ -317,6 +351,15 @@ juce::String problem()
 void setEnabled(bool enabled) { wanted = enabled; }
 bool enabled() { return wanted.load(); }
 
+bool accelerated()
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    return available() && runtime().fast.load();
+#else
+    return false;
+#endif
+}
+
 float stability(const Logits& mask)
 {
     size_t inside = 0, around = 0;
@@ -336,7 +379,14 @@ bool encode(const juce::Image& frame, Features& out)
     std::vector<Ort::Value> inputs;
     inputs.push_back(tensor(image, { 1, 3, side, side }));
     std::vector<Ort::Value> outputs;
-    if (!run(*runtime().encoder, { "image" }, inputs, { "features", "high0", "high1" }, outputs)) return false;
+    auto& rt = runtime();
+    bool done = false;
+    if (rt.fast.load())
+    {
+        done = run(*rt.fastEncoder, { "image" }, inputs, { "features", "high0", "high1" }, outputs);
+        if (!done) rt.fast = false; // (Core ML failed: the processor from now on.)
+    }
+    if (!done && !run(*rt.encoder, { "image" }, inputs, { "features", "high0", "high1" }, outputs)) return false;
     copyOut(outputs[0], out.top);
     copyOut(outputs[1], out.high0);
     copyOut(outputs[2], out.high1);
@@ -445,15 +495,46 @@ bool condition(const Features& frame, const std::vector<Recalled>& memories, con
         pointerData.insert(pointerData.end(), pointer.pointer->begin(), pointer.pointer->end());
         offsets.push_back(pointer.offset);
     }
-    std::vector<Ort::Value> inputs;
-    inputs.push_back(tensor(frame.top, { 1, channels, featureSide, featureSide }));
-    inputs.push_back(tensor(memory, { (int64_t)memories.size(), memoryChannels, featureSide, featureSide }));
-    inputs.push_back(tensor(slots, { (int64_t)slots.size() }));
-    inputs.push_back(tensor(pointerData, { (int64_t)pointers.size(), channels }));
-    inputs.push_back(tensor(offsets, { (int64_t)offsets.size() }));
     std::vector<Ort::Value> outputs;
-    if (!run(*runtime().attention, { "features", "memory", "memory_slot", "pointers", "pointer_offsets" }, inputs, { "conditioned" }, outputs))
-        return false;
+    auto& rt = runtime();
+    bool done = false;
+    if (rt.fast.load() && memories.size() <= (size_t)fixedMemories && pointers.size() <= (size_t)fixedPointers)
+    {
+        // Core ML's fixed shapes: padded, the padding masked out.
+        std::vector<float> memoryValid((size_t)fixedMemories, 0.0f), pointerValid((size_t)fixedPointers, 0.0f);
+        std::fill(memoryValid.begin(), memoryValid.begin() + (std::ptrdiff_t)memories.size(), 1.0f);
+        std::fill(pointerValid.begin(), pointerValid.begin() + (std::ptrdiff_t)pointers.size(), 1.0f);
+        auto paddedMemory = memory;
+        paddedMemory.resize(memorySize * (size_t)fixedMemories, 0.0f);
+        auto paddedSlots = slots;
+        paddedSlots.resize((size_t)fixedMemories, 0);
+        auto paddedPointers = pointerData;
+        paddedPointers.resize((size_t)channels * (size_t)fixedPointers, 0.0f);
+        auto paddedOffsets = offsets;
+        paddedOffsets.resize((size_t)fixedPointers, 0.0f);
+        std::vector<Ort::Value> inputs;
+        inputs.push_back(tensor(frame.top, { 1, channels, featureSide, featureSide }));
+        inputs.push_back(tensor(paddedMemory, { fixedMemories, memoryChannels, featureSide, featureSide }));
+        inputs.push_back(tensor(paddedSlots, { fixedMemories }));
+        inputs.push_back(tensor(memoryValid, { fixedMemories }));
+        inputs.push_back(tensor(paddedPointers, { fixedPointers, channels }));
+        inputs.push_back(tensor(paddedOffsets, { fixedPointers }));
+        inputs.push_back(tensor(pointerValid, { fixedPointers }));
+        done = run(*rt.fastAttention, { "features", "memory", "memory_slot", "memory_valid", "pointers", "pointer_offsets", "pointer_valid" },
+                   inputs, { "conditioned" }, outputs);
+        if (!done) rt.fast = false;
+    }
+    if (!done)
+    {
+        std::vector<Ort::Value> inputs;
+        inputs.push_back(tensor(frame.top, { 1, channels, featureSide, featureSide }));
+        inputs.push_back(tensor(memory, { (int64_t)memories.size(), memoryChannels, featureSide, featureSide }));
+        inputs.push_back(tensor(slots, { (int64_t)slots.size() }));
+        inputs.push_back(tensor(pointerData, { (int64_t)pointers.size(), channels }));
+        inputs.push_back(tensor(offsets, { (int64_t)offsets.size() }));
+        if (!run(*rt.attention, { "features", "memory", "memory_slot", "pointers", "pointer_offsets" }, inputs, { "conditioned" }, outputs))
+            return false;
+    }
     copyOut(outputs[0], out);
     return out.size() == (size_t)channels * featureSide * featureSide;
 #else

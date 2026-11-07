@@ -114,6 +114,32 @@ class MemoryAttention(nn.Module):
         return x.permute(0, 2, 1).reshape(1, C, FEAT, FEAT)
 
 
+class MemoryAttentionFixed(MemoryAttention):
+    # The same with a fixed number of memories and pointers (for Core ML, which
+    # needs fixed shapes): those not given are marked 0 in memory_valid /
+    # pointer_valid and masked out of the attention.
+    def forward(self, features, memory, memory_slot, memory_valid, pointers, pointer_offsets, pointer_valid):
+        m = self.m
+        curr = features.flatten(2).permute(0, 2, 1)
+        mem = memory.flatten(2).permute(0, 2, 1)
+        tpos = m.maskmem_tpos_enc.reshape(-1, MEM)[memory_slot]
+        mem_pos = (self.memory_pos + tpos.unsqueeze(1)).reshape(1, -1, MEM)
+        mem = mem.reshape(1, -1, MEM)
+        ptr_pos = m.obj_ptr_tpos_proj(S.sine_pe_1d(pointer_offsets, C))
+        ptrs = pointers.reshape(-1, C // MEM, MEM).reshape(1, -1, MEM)
+        ptr_pos = ptr_pos.repeat_interleave(C // MEM, dim=0).unsqueeze(0)
+        bias = torch.cat([(memory_valid - 1.0).repeat_interleave(FEAT * FEAT), (pointer_valid - 1.0).repeat_interleave(C // MEM)]) * 1.0e4
+        bias = bias.reshape(1, 1, -1)
+        x = curr + 0.1 * self.vision_pos
+        for layer in m.memory_attention.layers:
+            x = layer(self.cos, self.sin, x, mem, mem_pos, ptrs, ptr_pos, bias)
+        x = m.memory_attention.norm(x)
+        return x.permute(0, 2, 1).reshape(1, C, FEAT, FEAT)
+
+
+FIXED_MEMORIES, FIXED_POINTERS = 10, 20
+
+
 def main():
     os.makedirs(out_dir, exist_ok=True)
     torch.manual_seed(0)
@@ -148,6 +174,20 @@ def main():
                           dynamic_axes={"memory": {0: "frames"}, "memory_slot": {0: "frames"},
                                         "pointers": {0: "pointers"}, "pointer_offsets": {0: "pointers"}},
                           opset_version=17, dynamo=False)
+        fixed = MemoryAttentionFixed().eval()
+        fm = torch.randn(FIXED_MEMORIES, MEM, FEAT, FEAT)
+        fslots = torch.tensor([6, 0, 1, 2, 3, 4, 5, 6, 6, 6], dtype=torch.int64)
+        fvalid = torch.tensor([1, 1, 1, 0, 0, 0, 0, 0, 0, 0], dtype=torch.float32)
+        fp = torch.randn(FIXED_POINTERS, C)
+        foff = torch.arange(FIXED_POINTERS, dtype=torch.float32) / 15.0
+        fpvalid = (torch.arange(FIXED_POINTERS) < 5).float()
+        # (Masked out, the padding changes nothing: the same as the three memories and five pointers alone.)
+        a = fixed(vision, fm, fslots, fvalid, fp, foff, fpvalid)
+        b = matt(vision, fm[:3], fslots[:3], fp[:5], foff[:5])
+        print("fixed vs dynamic max difference:", float((a - b).abs().max()))
+        torch.onnx.export(fixed, (vision, fm, fslots, fvalid, fp, foff, fpvalid), f"{out_dir}/memory_attention_fixed.onnx",
+                          input_names=["features", "memory", "memory_slot", "memory_valid", "pointers", "pointer_offsets", "pointer_valid"],
+                          output_names=["conditioned"], opset_version=17, dynamo=False)
         print("exported")
 
 

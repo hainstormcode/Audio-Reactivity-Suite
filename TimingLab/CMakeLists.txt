@@ -91,7 +91,7 @@ if(TIMINGLAB_SUBJECT_MODEL)
         endif()
     endif()
 endif()
-set(TIMINGLAB_MODEL_FILES encoder.onnx decoder.onnx memory_attention.onnx memory_encoder.onnx)
+set(TIMINGLAB_MODEL_FILES encoder.onnx decoder.onnx memory_attention.onnx memory_attention_fixed.onnx memory_encoder.onnx)
 
 # Timing Lab's own third-party notices (the model and its runtime), shown
 # after the suite's in its About box (Source/AboutNotices.h): its notices

@@ -1404,12 +1404,6 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 {
                     c.cutout = true;
                     c.mask = clipMask(clip);
-                    if (c.media >= 0)
-                    {
-                        const auto& mediaView = result->media[(size_t)c.media];
-                        const double last = c.out >= 0.0 ? juce::jmin(c.out, mediaView.info.duration) : mediaView.info.duration;
-                        c.roto = Roto::makePlan(mediaView.file, mediaView.info, clipBrush(clip), c.in, last);
-                    }
                 }
             }
             if (c.start >= 0.0) timed.push_back(std::move(c));
@@ -1431,6 +1425,16 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
             c.end = c.endSet ? juce::jmin(c.end, next) : juce::jmin(next, c.start + natural);
             if (std::isfinite(c.end)) lastEnd = juce::jmax(lastEnd, c.end);
             lastEnd = juce::jmax(lastEnd, c.start + 1.0);
+            // A cut-out's tracking: only the frames the clip shows (from its in
+            // point for as long as it is on the timeline; not to the end of
+            // its file, which a clip without an out point would otherwise be).
+            if (c.cutout && c.media >= 0)
+            {
+                const auto& mediaView = result->media[(size_t)c.media];
+                double last = c.out >= 0.0 ? juce::jmin(c.out, mediaView.info.duration) : mediaView.info.duration;
+                if (!c.loop && std::isfinite(c.end) && c.end > c.start) last = juce::jmin(last, c.in + (c.end - c.start) * c.speed + 0.05);
+                c.roto = Roto::makePlan(mediaView.file, mediaView.info, clipBrush(layer.getChildWithProperty(id, c.id)), c.in, last);
+            }
         }
         view.clips = std::move(timed);
     }

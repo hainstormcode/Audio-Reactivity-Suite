@@ -1388,7 +1388,9 @@ int ownChoice(const Model::Decoded& decoded, bool three)
 // was painted out), or more of it and no more besides (an answer that
 // covers the strokes better while smaller is the subject more nearly; one
 // that covers them a little better only by taking in more of the frame is
-// a stroke gone over the subject's edge, and does not win).
+// a stroke gone over the subject's edge, and does not win; nor does one
+// many times larger that the model itself thinks much less of: the
+// background around the subject, taking in a sliver of stroke more).
 int keptToStrokes(const Model::Decoded& decoded, bool three, const std::array<Fit, Model::maskCount>& fits)
 {
     int chosen = ownChoice(decoded, three);
@@ -1396,7 +1398,9 @@ int keptToStrokes(const Model::Decoded& decoded, bool three, const std::array<Fi
     {
         const auto& a = fits[(size_t)k];
         const auto& b = fits[(size_t)chosen];
-        if (a.score() > b.score() + 0.05f || (a.score() > b.score() + 0.01f && a.area <= b.area && a.area > 0)) chosen = k;
+        const bool farLarger = (double)a.area > 3.0 * (double)juce::jmax<size_t>(1, b.area)
+                            && decoded.iou[(size_t)k] < decoded.iou[(size_t)chosen] - 0.2f && b.covered >= 0.5f;
+        if ((a.score() > b.score() + 0.05f && !farLarger) || (a.score() > b.score() + 0.01f && a.area <= b.area && a.area > 0)) chosen = k;
     }
     return chosen;
 }

@@ -1,4 +1,4 @@
-# Exports SAM 2.1 tiny (sam2_tiny.py, the checkpoint's weights loaded as data) as
+# Exports SAM 2.1 (sam2_tiny.py, any released size, the checkpoint's weights loaded as data) as
 # four ONNX models for Timing Lab's masking:
 #   encoder           image -> features (+ the decoder's high-resolution features)
 #   decoder           features + points + mask -> 4 masks, IoUs, object pointers, object score

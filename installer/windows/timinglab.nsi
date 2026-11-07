@@ -109,7 +109,7 @@ Section "${PRODUCT} app" SecApp
     File "${__FILEDIR__}\..\..\THIRD_PARTY_NOTICES.md"
     File "/oname=TIMING_LAB_NOTICES.md" "${__FILEDIR__}\..\..\TimingLab\THIRD_PARTY_NOTICES.md" ; SAM 2 and ONNX Runtime.
     File "${__FILEDIR__}\..\..\licenses\FFmpeg_LGPL.txt" ; The licence of the ffmpeg.exe beside the app.
-    SetOutPath "$INSTDIR\SubjectModel" ; The masking model (SAM 2.1 tiny, Apache-2.0).
+    SetOutPath "$INSTDIR\SubjectModel" ; The masking model (SAM 2.1 base plus, Apache-2.0).
     File "${DIST}\${PRODUCT}\SubjectModel\*.onnx"
     File "/oname=LICENSE.txt" "${__FILEDIR__}\..\..\TimingLab\Models\SubjectModel\LICENSE"
     SetOutPath "$INSTDIR"

@@ -320,7 +320,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   - **Hide the cut-out's track** (its eye) to see the clip under it while
     masking: the brush and its overlay stand aside until it is shown again.
   - **The model (SAM 2.1):** masking knows what a subject is with Meta's
-    Segment Anything 2.1 (its tiny size, Apache-2.0; `SubjectModel.cpp`,
+    Segment Anything 2.1 (its base plus size, Apache-2.0; `SubjectModel.cpp`,
     the model files in `TimingLab/Models`, how they were made in
     `TimingLab/Models/README.md`), run by ONNX Runtime (Microsoft, MIT),
     both installed with the app (Mac: the runtime in `Contents/Frameworks`,
@@ -375,14 +375,19 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     puts any drift right. It runs on frames squeezed to 512 x 512 (read at
     twice the grid, so the shorter side is not blurred): SAM 2 is trained
     at 1024, but at 512 it is seven times quicker, and its masks agree with
-    1024's to an IoU of about 0.9. On the Mac its encoder and memory
-    attention run in **Core ML**, on the graphics processor (45 and 58 ms a
-    frame against 180 and 115 on the processor), leaving the processor
-    free; Core ML prepares them in the background (some 40 s the first
-    time, 10 s after, from its cache), and masking uses the processor until
-    then (`TIMINGLAB_MODEL_CPU=1` keeps Core ML off). Tracking a 60 fps clip
-    costs about 0.1 s a frame on an M3 Pro (it was 0.34 s with the model on
-    every frame on the processor). A frame held over slots, or by drawn
+    1024's to an IoU of about 0.9. It is SAM 2.1's base plus size (its
+    encoder 81 million parameters against tiny's 28; the rest the same):
+    on the frames between painted ones it holds a subject together where
+    tiny broke it into pieces and holes, for twice tiny's encoding time. On
+    the Mac its encoder and memory attention run in **Core ML**, on the
+    graphics processor (encoding 120 ms a frame against 365 on the
+    processor; tiny: 60 and 160), leaving the processor free; Core ML
+    prepares them in the background (some 80 s the first time, 20 s after,
+    from its cache: a folder for each model installed, marked when
+    prepared all through, so one left half written by quitting is
+    prepared again), and masking uses the processor until then
+    (`TIMINGLAB_MODEL_CPU=1` keeps Core ML off). Tracking costs about
+    0.12-0.19 s a slot on an M3 Pro (tiny: about 0.1). A frame held over slots, or by drawn
     animation, is cut once. Two trackings (on and back) run at once. The
     live cut while painting encodes its frame once and cuts it again as
     strokes come (a correction refines the cut tracked to it). On a real

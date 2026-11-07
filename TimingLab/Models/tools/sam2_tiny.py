@@ -1,4 +1,4 @@
-# SAM 2.1 tiny (Hiera-T), written out for export: the same network as Meta's
+# SAM 2.1 (Hiera-T, and the larger sizes: SIZES), written out for export: the same network as Meta's
 # SAM 2 (github.com/facebookresearch/sam2; Copyright (c) Meta Platforms, Inc.
 # and affiliates; Apache License 2.0, ../SubjectModel/LICENSE), its parameter
 # names matching the released checkpoint, so the trained weights load into it
@@ -6,6 +6,7 @@
 # export, rotary attention with cosines and sines, memories and pointers in
 # separately, any working size (set_image_size).
 import math
+import os
 
 import torch
 import torch.nn as nn
@@ -19,6 +20,29 @@ FEAT = 64  # The top-level features' side: the image's / 16 (SAM 2 is trained at
 def set_image_size(side):
     global FEAT
     FEAT = side // 16
+
+
+# The image encoder of each released size (SAM 2.1's configs: sam2.1_hiera_*.yaml);
+# the rest of the network is the same in all of them.
+SIZES = {
+    "tiny": dict(trunk=dict(embed_dim=96, heads=1, stages=(1, 2, 7, 2), global_att_blocks=(5, 7, 9), bkg=(7, 7),
+                            window_spec=(8, 4, 14, 7)), neck=(768, 384, 192, 96)),
+    "small": dict(trunk=dict(embed_dim=96, heads=1, stages=(1, 2, 11, 2), global_att_blocks=(7, 10, 13), bkg=(7, 7),
+                             window_spec=(8, 4, 14, 7)), neck=(768, 384, 192, 96)),
+    "base_plus": dict(trunk=dict(embed_dim=112, heads=2, stages=(2, 3, 16, 3), global_att_blocks=(12, 16, 20), bkg=(14, 14),
+                                 window_spec=(8, 4, 14, 7)), neck=(896, 448, 224, 112)),
+    "large": dict(trunk=dict(embed_dim=144, heads=2, stages=(2, 6, 36, 4), global_att_blocks=(23, 33, 43), bkg=(7, 7),
+                             window_spec=(8, 4, 16, 8)), neck=(1152, 576, 288, 144)),
+}
+SIZE_NAME = "tiny"
+
+
+def size_of_checkpoint(path):
+    name = os.path.basename(path)
+    for key in ("base_plus", "small", "large", "tiny"):
+        if key in name:
+            return key
+    raise ValueError("which size is " + name + "? (sam2.1_hiera_{tiny,small,base_plus,large}.pt)")
 
 
 class MLP(nn.Module):
@@ -223,8 +247,8 @@ class FpnNeck(nn.Module):
 class ImageEncoder(nn.Module):
     def __init__(self):
         super().__init__()
-        self.trunk = Hiera()
-        self.neck = FpnNeck()
+        self.trunk = Hiera(**SIZES[SIZE_NAME]["trunk"])
+        self.neck = FpnNeck(SIZES[SIZE_NAME]["neck"])
 
     def forward(self, x):
         return self.neck(self.trunk(x))[:-1]  # scalp 1: stride 4, 8, 16
@@ -521,6 +545,8 @@ class SAM2Tiny(nn.Module):
 
 
 def load(checkpoint):
+    global SIZE_NAME
+    SIZE_NAME = size_of_checkpoint(checkpoint)
     model = SAM2Tiny()
     state = torch.load(checkpoint, map_location="cpu", weights_only=True)["model"]
     missing, unexpected = model.load_state_dict(state, strict=False)

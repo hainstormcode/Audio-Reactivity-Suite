@@ -1,13 +1,13 @@
 # Timing Lab's masking model
 
 `SubjectModel/` holds the masking brush's model: **SAM 2.1** (Segment Anything
-Model 2.1, its tiny size, "Hiera-T") by Meta, converted to four ONNX models that
+Model 2.1, its base plus size, "Hiera-B+") by Meta, converted to four ONNX models that
 Timing Lab runs with ONNX Runtime (`Source/SubjectModel.cpp`; how masking uses
 them: TIMING_LAB.md, "The model").
 
 | File | Size | What it does |
 |---|---|---|
-| `encoder.onnx` | 55 MB | a frame (512 x 512, RGB 0..1) -> its features, and the decoder's finer ones |
+| `encoder.onnx.partaa`, `.partab` | 139 MB | a frame (512 x 512, RGB 0..1) -> its features, and the decoder's finer ones. Kept in two parts (GitHub takes no file over 100 MB); the build joins them into `encoder.onnx` (`CMakeLists.txt`), which ships whole |
 | `decoder.onnx` | 10 MB | features + clicks (+ a mask to refine) -> four masks, their predicted IoU, an object pointer each, and whether the object is there |
 | `memory_attention.onnx` | 13 MB | a frame's features + the memories and object pointers of frames cut before -> the features with the object found |
 | `memory_attention_fixed.onnx` | 13 MB | the same with room for 10 memories and 20 pointers, those not given masked out (Core ML needs fixed shapes; the Mac runs it there) |
@@ -27,13 +27,15 @@ licenses as above.
 
 ## How the files were made
 
-From the released checkpoint `sam2.1_hiera_tiny.pt`
-(https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt,
-SHA-256 `7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69`; read with
+From the released checkpoint `sam2.1_hiera_base_plus.pt`
+(https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt,
+SHA-256 `a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5`; read with
 `torch.load(..., weights_only=True)`, as data only), with the scripts in
 `tools/` (Python 3, `torch`, `onnx`, `onnxruntime`, `numpy`, `pillow`):
 
-- `sam2_tiny.py`: the SAM 2.1 tiny network written out again (from Meta's
+- `sam2_tiny.py`: the SAM 2.1 network written out again, any of its four
+  sizes (`SIZES`: the image encoder is all that differs; the size is read
+  from the checkpoint's name) (from Meta's
   `sam2` code, Apache-2.0), its parameter names matching the checkpoint's so
   the weights load into it as plain data (every weight loads; only
   `mask_downsample`, for masks given as input in place of clicks, is unused).
@@ -51,14 +53,22 @@ SHA-256 `7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69`; read
 - `bench_sam2.py`: each model's time.
 
 ```
-python -I tools/export_sam2.py sam2.1_hiera_tiny.pt onnx512        # with SAM_SIZE=512 set
-python -I tools/half_weights.py onnx512/encoder.onnx SubjectModel/encoder.onnx   # and the other three
+python -I tools/export_sam2.py sam2.1_hiera_base_plus.pt onnx512   # with SAM_SIZE=512 set
+python -I tools/half_weights.py onnx512/encoder.onnx encoder.onnx   # and the other four, into SubjectModel/
+split -b 90m encoder.onnx SubjectModel/encoder.onnx.part
 ```
 
-On an M3 Pro at 512, on the processor: encoder 154-180 ms, memory attention
-106-115 ms (seven memories, sixteen pointers), decoder 7 ms, memory encoder
-14 ms. In Core ML (graphics processor): encoder 45 ms, the fixed memory
-attention 58 ms; the Mac app uses Core ML for those two once it has
-prepared them (40 s the first time, 10 s after, cached), the processor for
+The tiny size (`sam2.1_hiera_tiny.pt`, SHA-256
+`7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69`; a 55 MB
+encoder, one file) shipped before base plus and is made the same way.
+Base plus holds a subject together far better on the frames between painted
+ones, for twice the encoding time.
+
+On an M3 Pro at 512, on the processor: encoder 365 ms (tiny: 155-180),
+memory attention 106-115 ms (seven memories, sixteen pointers), decoder
+7 ms, memory encoder 14 ms. In Core ML (graphics processor): encoder 120 ms
+(tiny: 45-60), the fixed memory attention 58 ms; the Mac app uses Core ML for
+those two once it has prepared them (80 s the first time, 20 s after,
+cached), the processor for
 the rest and on Windows. Core ML cannot take the dynamic memory attention or
 the decoder (it fails on their shapes), hence the fixed export.

@@ -74,10 +74,36 @@ int replayClip(const juce::File& stateFile, const juce::String& clipId, const ju
     std::cout << (plan->model ? "with the model" : "without the model (" + Roto::Model::problem() + ")") << ", grid " << plan->grid.width << " x "
               << plan->grid.height << ", " << plan->keys.size() << " painted frames, spread " << plan->spread << "\n";
     juce::SharedResourcePointer<Roto::Tracker> tracker;
+#if JUCE_MAC
+    // (Core ML prepares in the background: waited for, so its speed is what is measured.)
+    if (plan->model && std::getenv("TIMINGLAB_MODEL_CPU") == nullptr)
+    {
+        Roto::Model::available();
+        const auto waiting = juce::Time::getMillisecondCounterHiRes();
+        while (!Roto::Model::accelerated() && juce::Time::getMillisecondCounterHiRes() - waiting < 300000.0) juce::Thread::sleep(100);
+        std::cout << (Roto::Model::accelerated() ? "Core ML ready after " : "no Core ML after ")
+                  << juce::String((juce::Time::getMillisecondCounterHiRes() - waiting) / 1000.0, 1) << " s\n";
+    }
+#endif
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     tracker->track(plan, "probe");
     tracker->waitUntilIdle(3600000);
-    std::cout << "tracked in " << juce::String((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1) << " s\n";
+    const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+    std::cout << "tracked in " << juce::String(took, 1) << " s (" << juce::String(took * 1000.0 / juce::jmax<double>(1, (double)plan->frameCount()), 0)
+              << " ms a frame)\n";
+    {
+        // The live cut's speed: a frame encoded, then a stroke answered.
+        juce::Image image;
+        reader->setMaximumSize(Roto::readSizeFor(plan->grid, true).x, Roto::readSizeFor(plan->grid, true).y);
+        reader->readFrame(Roto::readTime(plan->keyFrames[0], plan->grid.fps), image);
+        const auto e0 = juce::Time::getMillisecondCounterHiRes();
+        const auto encoded = Roto::encodeForModel(image);
+        const auto e1 = juce::Time::getMillisecondCounterHiRes();
+        if (encoded != nullptr)
+            Roto::modelCut(*encoded, Roto::Picture::fromImage(image, plan->grid.width, plan->grid.height), plan->keys[0].strokes, nullptr, plan->spread);
+        const auto e2 = juce::Time::getMillisecondCounterHiRes();
+        std::cout << "while painting: a frame encoded in " << juce::String(e1 - e0, 0) << " ms, its strokes cut in " << juce::String(e2 - e1, 0) << " ms\n";
+    }
     const auto& grid = plan->grid;
     outFolder.createDirectory();
     const auto size = Roto::readSizeFor(grid, plan->model);

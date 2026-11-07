@@ -47,7 +47,7 @@ list(APPEND TIMINGLAB_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/FactoryLooksData.cpp"
 
 target_sources(TimingLab PRIVATE ${TIMINGLAB_SOURCES})
 
-# The masking brush's model: SAM 2.1 tiny (Meta, Apache-2.0), exported to
+# The masking brush's model: SAM 2.1 base plus (Meta, Apache-2.0), exported to
 # ONNX in Models/SubjectModel (Models/README.md), run by ONNX Runtime
 # (Microsoft, MIT). The runtime is fetched as Microsoft releases it (its
 # headers to build with; its library ships with the app and is loaded when
@@ -55,6 +55,31 @@ target_sources(TimingLab PRIVATE ${TIMINGLAB_SOURCES})
 # 1.23.2: the last release with a universal (Apple silicon and Intel) Mac library.
 option(TIMINGLAB_SUBJECT_MODEL "Timing Lab: masking with SAM 2 (fetches ONNX Runtime)" ON)
 set(TIMINGLAB_MODEL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Models/SubjectModel")
+# The encoder (139 MB) is kept in parts (GitHub takes no file over 100 MB):
+# joined again here, into the build, and shipped whole from there.
+set(TIMINGLAB_ENCODER "${CMAKE_CURRENT_BINARY_DIR}/SubjectModel/encoder.onnx")
+file(GLOB timinglab_encoder_parts "${TIMINGLAB_MODEL_DIR}/encoder.onnx.part*")
+list(SORT timinglab_encoder_parts)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${timinglab_encoder_parts})
+if(timinglab_encoder_parts)
+    set(timinglab_encoder_stale TRUE)
+    if(EXISTS "${TIMINGLAB_ENCODER}")
+        set(timinglab_encoder_stale FALSE)
+        foreach(part ${timinglab_encoder_parts})
+            if("${part}" IS_NEWER_THAN "${TIMINGLAB_ENCODER}")
+                set(timinglab_encoder_stale TRUE)
+            endif()
+        endforeach()
+    endif()
+    if(timinglab_encoder_stale)
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/SubjectModel")
+        execute_process(COMMAND ${CMAKE_COMMAND} -E cat ${timinglab_encoder_parts}
+                        OUTPUT_FILE "${TIMINGLAB_ENCODER}" RESULT_VARIABLE joined)
+        if(NOT joined EQUAL 0)
+            file(REMOVE "${TIMINGLAB_ENCODER}")
+        endif()
+    endif()
+endif()
 set(TIMINGLAB_ORT_LIBRARY "")
 if(TIMINGLAB_SUBJECT_MODEL)
     set(ort_version 1.23.2)
@@ -84,14 +109,14 @@ if(TIMINGLAB_SUBJECT_MODEL)
                 message(WARNING "Timing Lab: ONNX Runtime could not be fetched (${ort_status}): masking is built without its model")
             endif()
         endif()
-        if(EXISTS "${ort_root}/${ort_library}" AND EXISTS "${TIMINGLAB_MODEL_DIR}/encoder.onnx")
+        if(EXISTS "${ort_root}/${ort_library}" AND EXISTS "${TIMINGLAB_ENCODER}")
             target_include_directories(TimingLab PRIVATE "${ort_root}/include")
             target_compile_definitions(TimingLab PRIVATE TIMINGLAB_HAS_ONNXRUNTIME=1)
             set(TIMINGLAB_ORT_LIBRARY "${ort_root}/${ort_library}")
         endif()
     endif()
 endif()
-set(TIMINGLAB_MODEL_FILES encoder.onnx decoder.onnx memory_attention.onnx memory_attention_fixed.onnx memory_encoder.onnx)
+set(TIMINGLAB_MODEL_FILES decoder.onnx memory_attention.onnx memory_attention_fixed.onnx memory_encoder.onnx)
 
 # Timing Lab's own third-party notices (the model and its runtime), shown
 # after the suite's in its About box (Source/AboutNotices.h): its notices
@@ -128,7 +153,7 @@ function(timinglab_ship_model target)
         set(library_folder "$<TARGET_FILE_DIR:${target}>")
         set(model_folder "$<TARGET_FILE_DIR:${target}>/SubjectModel")
     endif()
-    set(copies)
+    set(copies COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TIMINGLAB_ENCODER}" "${model_folder}/encoder.onnx")
     foreach(model ${TIMINGLAB_MODEL_FILES})
         list(APPEND copies COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TIMINGLAB_MODEL_DIR}/${model}" "${model_folder}/${model}")
     endforeach()

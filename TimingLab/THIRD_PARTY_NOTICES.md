@@ -10,10 +10,10 @@ them (shown in Help > Third-Party Notices, and installed beside the app).
 
 ---
 
-## SAM 2.1 (Segment Anything Model 2), tiny
+## SAM 2.1 (Segment Anything Model 2), base plus
 
 - **What:** the masking brush's model of what a subject is: the trained
-  weights of the released "SAM 2.1 Hiera tiny" checkpoint, converted to ONNX
+  weights of the released "SAM 2.1 Hiera base plus" checkpoint, converted to ONNX
   models (`SubjectModel/` in the app). They were changed in the conversion:
   exported at a working size of 512 x 512 (SAM 2 is trained at 1024), and
   stored at half precision. How, and with what: `TimingLab/Models/README.md`.

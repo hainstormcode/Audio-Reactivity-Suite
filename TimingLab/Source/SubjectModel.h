@@ -5,16 +5,15 @@
 #include <vector>
 
 // The masking brush's model of what a subject is: SAM 2.1 (Segment Anything
-// 2.1, its tiny size; Meta, Apache-2.0), run by ONNX Runtime (Microsoft, MIT).
+// 2.1, its base plus size; Meta, Apache-2.0), run by ONNX Runtime (Microsoft, MIT).
 // Given clicks on a frame it outlines the thing clicked (a person, an animal,
 // a car, a drawn character: anything), and it follows that thing from frame
 // to frame by what it remembers of it (the frames painted, and the last few
 // cut), so it knows the subject as a thing, not as a patch of colours.
 //
 // It runs on frames squeezed to 512 x 512 (SAM 2 is trained at 1024: at 512
-// it is seven times quicker on a computer's processor, about a third of a
-// second a frame, and its masks agree with 1024's to within an IoU of about
-// 0.9; the brush settles their edges on the picture's itself). Four models,
+// it is seven times quicker, and its masks agree with 1024's to within an
+// IoU of about 0.9; the brush settles their edges on the picture's itself). Four models,
 // exported from the released checkpoint by TimingLab/Models/tools:
 // - encoder: a frame -> its features (and the decoder's finer ones);
 // - decoder: features + points (+ a mask to refine) -> four masks (one

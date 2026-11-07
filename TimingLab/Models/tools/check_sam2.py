@@ -1,4 +1,4 @@
-# Checks the exported SAM 2.1 tiny models: a photo prompted with a point, a
+# Checks the exported SAM 2.1 models: a photo prompted with a point, a
 # video tracked with memory (as Timing Lab's tracker does it), and the time
 # each model takes. SAM_SIZE: the size they were exported at (1024).
 # Usage: python -I check_sam2.py <unused> <onnx dir> <images dir> <video frames dir> <out dir> [provider]

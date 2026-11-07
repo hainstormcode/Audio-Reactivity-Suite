@@ -241,27 +241,46 @@ Runtime* load()
         && juce::SystemStats::getEnvironmentVariable("TIMINGLAB_MODEL_CPU", {}).isEmpty())
         std::thread([runtime, models]
         {
-            try
+            // (Core ML keeps what it prepared by the model's path: a folder of
+            // its own for each model installed, so another one there is not
+            // run as the one prepared before. Prepared all through, it is
+            // marked so: a folder left half written (the app quit while it
+            // prepared) is cleared and prepared again, as is one that fails.)
+            juce::String which;
+            for (const auto* name : { "encoder.onnx", "memory_attention_fixed.onnx" })
+                which << juce::String::toHexString(models.getChildFile(name).getSize()) << "-";
+            const auto cache = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                                   .getChildFile("Caches/Hainstorm").getChildFile(Edition::productName).getChildFile("CoreML")
+                                   .getChildFile(which.dropLastCharacters(1));
+            const auto prepared = cache.getChildFile("prepared");
+            // (What was prepared for models no longer installed goes.)
+            for (const auto& old : cache.getParentDirectory().findChildFiles(juce::File::findFilesAndDirectories, false))
+                if (old != cache) old.deleteRecursively();
+            for (int attempt = 0; attempt < 2; ++attempt)
             {
-                const auto cache = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                                       .getChildFile("Caches/Hainstorm").getChildFile(Edition::productName).getChildFile("CoreML");
+                if (attempt > 0 || !prepared.existsAsFile()) cache.deleteRecursively();
                 cache.createDirectory();
-                Ort::SessionOptions options;
-                options.SetIntraOpNumThreads(2);
-                options.SetInterOpNumThreads(1);
-                options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-                options.AddConfigEntry("session.intra_op.allow_spinning", "0");
-                options.AppendExecutionProvider("CoreML", { { "ModelFormat", "MLProgram" }, { "MLComputeUnits", "CPUAndGPU" },
-                                                            { "ModelCacheDirectory", cache.getFullPathName().toStdString() } });
-                auto encoder = std::make_unique<Ort::Session>(*runtime->env, models.getChildFile("encoder.onnx").getFullPathName().toRawUTF8(), options);
-                auto attention = std::make_unique<Ort::Session>(*runtime->env, models.getChildFile("memory_attention_fixed.onnx").getFullPathName().toRawUTF8(), options);
-                runtime->fastEncoder = std::move(encoder);
-                runtime->fastAttention = std::move(attention);
-                runtime->fast = true;
-            }
-            catch (const std::exception& e)
-            {
-                DBG("Masking model: Core ML not used: " << e.what());
+                try
+                {
+                    Ort::SessionOptions options;
+                    options.SetIntraOpNumThreads(2);
+                    options.SetInterOpNumThreads(1);
+                    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+                    options.AddConfigEntry("session.intra_op.allow_spinning", "0");
+                    options.AppendExecutionProvider("CoreML", { { "ModelFormat", "MLProgram" }, { "MLComputeUnits", "CPUAndGPU" },
+                                                                { "ModelCacheDirectory", cache.getFullPathName().toStdString() } });
+                    auto encoder = std::make_unique<Ort::Session>(*runtime->env, models.getChildFile("encoder.onnx").getFullPathName().toRawUTF8(), options);
+                    auto attention = std::make_unique<Ort::Session>(*runtime->env, models.getChildFile("memory_attention_fixed.onnx").getFullPathName().toRawUTF8(), options);
+                    prepared.replaceWithText("ok");
+                    runtime->fastEncoder = std::move(encoder);
+                    runtime->fastAttention = std::move(attention);
+                    runtime->fast = true;
+                    return;
+                }
+                catch (const std::exception& e)
+                {
+                    DBG("Masking model: Core ML not used: " << e.what());
+                }
             }
         }).detach();
 #endif

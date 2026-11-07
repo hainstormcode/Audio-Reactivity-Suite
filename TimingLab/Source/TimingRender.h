@@ -5,6 +5,7 @@
 #include "TimingSnapshot.h"
 #include "VideoReader.h"
 #include <list>
+#include <map>
 #include <memory>
 
 struct AudioVisualFrame;
@@ -62,6 +63,8 @@ public:
 
     // Lets go of the video files (a project was closed, a file changed).
     void closeReaders();
+    // The frame of its file each cut-out showed last (Masking paints on the frame on show).
+    const std::map<juce::String, juce::int64>& getShownFrames() const { return shownFrames; }
 
 private:
     struct OpenReader
@@ -73,6 +76,7 @@ private:
         std::unique_ptr<VideoReader> reader;
     };
     std::list<OpenReader> readers; // Most recently used first.
+    std::map<juce::String, juce::int64> shownFrames;
     juce::SharedResourcePointer<Roto::Tracker> tracker; // Cut-outs' tracked mattes.
     static constexpr size_t maximumReaders = 10;
     // The frame being rendered (a render, renderLayer or renderClip from outside).
@@ -80,7 +84,14 @@ private:
     int depth = 0;
     struct Frame
     {
-        explicit Frame(Renderer& r) : renderer(r) { if (renderer.depth++ == 0) ++renderer.frameNumber; }
+        explicit Frame(Renderer& r) : renderer(r)
+        {
+            if (renderer.depth++ == 0)
+            {
+                ++renderer.frameNumber;
+                renderer.shownFrames.clear(); // (Only what this frame shows.)
+            }
+        }
         ~Frame() { --renderer.depth; }
         Renderer& renderer;
     };

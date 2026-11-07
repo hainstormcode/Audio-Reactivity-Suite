@@ -12,7 +12,7 @@ namespace Roto
 namespace
 {
 // Bumped when the cut changes: older cache files are not used.
-constexpr int algorithmVersion = 2;
+constexpr int algorithmVersion = 3;
 // The cut is made at most this many pixels across: thin outlines (drawn
 // animation, hair) survive it, and a frame takes some 30-60 ms.
 constexpr int gridSide = 640;
@@ -1564,7 +1564,9 @@ bool isHardCut(const Picture& previous, const Picture& next)
     for (size_t k = 0; k < a.size(); ++k) overlap += juce::jmin(a[k], b[k]);
     overlap /= (double)count;
     difference /= (double)count;
-    return overlap < 0.55 || (overlap < 0.85 && difference > 18.0);
+    // (Strict: a flash or a quick turn of the camera is not another shot; a
+    // false cut would lose the subject for the rest of the clip.)
+    return overlap < 0.5 || (overlap < 0.8 && difference > 24.0);
 }
 
 std::vector<float> subjectColours(const Picture& picture, const Matte& matte)
@@ -1734,6 +1736,25 @@ Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const
     }
     auto matte = graphCut(next, costs);
     tidy(matte, width, height, moved, strokes != nullptr ? &remove : nullptr);
+    // A frame's cut far from where the subject was carried to (half of it or
+    // less in common), without strokes to say so, is a mistake of this frame
+    // (a flash, a blur, the colours giving way), not the subject changing: the
+    // moved shape stands, rather than a flicker of something else for a frame
+    // that the next ones would follow. (What came in from the frame's edge is the cut's.)
+    if (strokes == nullptr)
+    {
+        size_t both = 0, either = 0;
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (entering[i] != 0) continue;
+            const bool a = matte[i] > 127, b = moved[i] != 0;
+            both += a && b ? 1 : 0;
+            either += a || b ? 1 : 0;
+        }
+        if (either > 0 && (double)both / (double)either < 0.5)
+            for (size_t i = 0; i < n; ++i)
+                if (entering[i] == 0) matte[i] = moved[i] != 0 ? 255 : 0;
+    }
     return matte;
 }
 
@@ -1979,14 +2000,14 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
         if (direction > 0)
         {
             cached.clear();
-            reader->readFrame(((double)frame + 0.25) / grid.fps, image);
+            reader->readFrame(readTime(frame, grid.fps), image);
             return Picture::fromImage(image, grid.width, grid.height);
         }
         cached.clear();
         const auto from = juce::jmax(plan.firstFrame, frame - 15);
         for (auto f = from; f <= frame; ++f)
         {
-            reader->readFrame(((double)f + 0.25) / grid.fps, image);
+            reader->readFrame(readTime(f, grid.fps), image);
             cached[f] = Picture::fromImage(image, grid.width, grid.height);
         }
         return cached[frame];

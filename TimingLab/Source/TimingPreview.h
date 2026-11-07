@@ -53,6 +53,10 @@ public:
     juce::Rectangle<int> getFrameArea() const;
     void setOverlay(juce::Component* overlay, bool wholePreview = false);
 
+    // The frame of its file a cut-out shows in the frame on show, when that
+    // frame is of the timeline's moment `time` (Masking paints on it).
+    bool shownFrameOf(const juce::String& clipId, double time, juce::int64& frame) const;
+
     // For the load meter: the render thread's busy time so far, and a frame's average.
     double getBusyMs() const { return busyMs.load(); }
     float getAverageRenderMs() const { return averageRenderMs.load(); }
@@ -77,8 +81,10 @@ private:
     std::condition_variable wake;
     bool wanted = false, quitting = false; // Guarded by inputLock.
     juce::Image shown;                     // Guarded by shownLock.
+    std::map<juce::String, juce::int64> shownFrames; // Guarded by shownLock: the cut-outs' frames in it.
+    double shownTime = -1.0;               // Guarded by shownLock: its moment.
     bool shownTransparent = false;
-    std::mutex shownLock;
+    mutable std::mutex shownLock;
     std::atomic<double> busyMs { 0.0 };
     std::atomic<float> averageRenderMs { 0.0f };
     // What the frame on show was drawn from, to tell when another is needed.

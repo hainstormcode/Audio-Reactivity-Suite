@@ -112,6 +112,8 @@ private:
         bool endSet = false, follower = false;
         bool media = false;              // A video or audio clip (it has a file under it).
         double in = 0.0, speed = 1.0;    // Where in its file it starts, and how fast.
+        double out = -1.0;               // Where in its file it ends (-1: the file's end).
+        bool loops = false;
     };
     static Moving movingFrom(const ClipView& view, bool media, bool follower);
     // Command held on an edge: the clip is stretched (its speed changes, its

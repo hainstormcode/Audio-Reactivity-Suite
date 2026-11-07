@@ -382,6 +382,9 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     const double sourceTime = clip.sourceTimeAt(request.time, info.duration);
     juce::Image frame;
     if (!reader->readFrame(sourceTime, frame) || !frame.isValid()) return {};
+    // A cut-out's frame, by when the frame read starts (as the tracker numbers them).
+    const auto frameIndex = Roto::frameStarting(reader->getFrameTime(), clip.roto != nullptr ? clip.roto->grid.fps : Roto::gridFor(info).fps);
+    if (clip.cutout) shownFrames[clip.id] = frameIndex;
 
     auto picture = blank(width, height);
     const auto toOutput = placement(clip, frame.getWidth(), frame.getHeight(), width, height);
@@ -407,7 +410,6 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
         // (Applied with its effects, not before them: ClipEffects::apply.)
         if (clip.roto != nullptr)
         {
-            const auto frameIndex = Roto::frameAt(sourceTime, clip.roto->grid.fps);
             auto matte = tracker->matte(*clip.roto, frameIndex);
             // The export waits for a frame still being tracked (two minutes at most).
             for (int waited = 0; matte == nullptr && request.waitForTracking && tracker->isBusy() && waited < 6000; ++waited)

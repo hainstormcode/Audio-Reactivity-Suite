@@ -2250,6 +2250,41 @@ void checkAudioTracks()
         require(project.isLayerLocked(pictureTrack), "a picture track's lock locks it");
         drag(lock, lock);
         require(!project.isLayerLocked(pictureTrack) && !(bool)project.findLayer(trackId)[TimingIds::solo], "clicked again, unlocked (and nothing else)");
+    }
+
+    // A clip's end dragged later plays on into its file (its out point goes
+    // on with it), rather than holding its last frame.
+    {
+        project.beginTransaction("For the check");
+        project.setClipTiming(videoClip, 1.0, 1.8);
+        project.setClipProperty(videoClip, TimingIds::out, 0.8);
+        dispatch();
+        const auto edge = timeline.pointFor(videoLayer, 1.8).translated(-2, 0);
+        drag(edge, timeline.pointFor(videoLayer, 2.4));
+        const auto view = [&] { for (const auto& c : processor->getSnapshot()->layers[(size_t)processor->getSnapshot()->layerIndex(videoLayer)].clips)
+                                    if (c.id == videoClip) return c;
+                                return ClipView(); }();
+        require(view.end > 2.2 && (double)project.findClip(videoClip)[TimingIds::out] > 1.3
+                    && view.sourceTimeAt(2.3, 2.0) > view.sourceTimeAt(1.7, 2.0) + 0.5,
+                "a clip's end dragged later plays on into its file (out " + juce::String((double)project.findClip(videoClip)[TimingIds::out], 2)
+                    + ", ends " + juce::String(view.end, 2) + ")");
+        project.getUndoManager().undo();
+        project.getUndoManager().undo();
+        dispatch();
+    }
+
+    // Delete on the timeline: a script's clip leaves the timeline, not its
+    // script (it can be timed again, or dragged back on).
+    {
+        context.selectClips({ videoClip });
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        dispatch();
+        require(project.findClip(videoClip).isValid() && (double)project.findClip(videoClip)[TimingIds::start] < 0.0
+                    && project.findClip(audioClip).isValid(),
+                "Delete takes a media script's clip off the timeline; it stays in its script");
+        project.getUndoManager().undo();
+        dispatch();
+        require((double)project.findClip(videoClip)[TimingIds::start] >= 0.0, "Undo times it again");
         // Its height: dragged by its name's top edge (up: taller); not by its bottom edge.
         const auto top = timeline.laneTopPoint(trackId);
         const int bottomBefore = timeline.laneBottomPoint(trackId).y;
@@ -2715,6 +2750,20 @@ void checkEditor(const juce::File& video)
         }
         juce::SharedResourcePointer<Roto::Tracker> tracker;
         tracker->waitUntilIdle();
+        {
+            // Undone, the stroke's cut goes with it (not left showing until
+            // something else is tracked); redone, it is back.
+            dispatch(200);
+            require(brush.showsCutNow(), "the stroke's cut shows");
+            project.getUndoManager().undo();
+            dispatch(100);
+            require(!brush.getState().painted && !brush.showsCutNow(), "the stroke undone, its cut goes too");
+            project.getUndoManager().redo();
+            dispatch(100);
+            tracker->waitUntilIdle();
+            dispatch(100);
+            require(brush.getState().painted && brush.showsCutNow(), "redone, the cut is back");
+        }
         dispatch(100);
         const auto tracked = brush.getState();
         require(!tracked.tracking && tracked.progress > 0.999f, "and the cut-out is tracked through the clip");

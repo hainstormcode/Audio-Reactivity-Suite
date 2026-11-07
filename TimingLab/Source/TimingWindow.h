@@ -85,6 +85,9 @@ public:
     // Shows a tab of the Clip window (0 Clip Effects, 1 Transitions) or the
     // Project window (0 Project Design, 1 Masking).
     std::function<void(int)> showClipTab, showProjectTab;
+    // The frame of its file a cut-out shows on the preview now (at the
+    // timeline's moment `time`), when the preview has drawn that moment.
+    std::function<bool(const juce::String& clipId, double time, juce::int64& frame)> shownFrameOf;
     // Masking: cuts a video clip's subject out (a cut-out: paints it) and opens Masking on it.
     std::function<void(const juce::String& clipId)> maskClip;
     // The Looks library (applies to the selected clips; `save`: names and keeps the primary one's look).

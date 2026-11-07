@@ -2274,6 +2274,8 @@ LayerTimeline::Moving LayerTimeline::movingFrom(const ClipView& view, bool media
     m.media = media;
     m.in = view.in;
     m.speed = view.speed;
+    m.out = view.out;
+    m.loops = view.loop;
     return m;
 }
 
@@ -2341,7 +2343,20 @@ void LayerTimeline::dragTrim(double mouseTime, bool snapping)
         double delta = edge - primary->end;
         for (const auto& m : moving) delta = juce::jmax(delta, m.start + 0.05 - m.end);
         for (const auto& m : moving)
+        {
             context.project.setClipTiming(m.clipId, m.start, m.end + delta);
+            // Longer than its stretch of the file: it plays on into the file
+            // (its out point moves on, as far as the file goes), rather than
+            // holding its last frame. Shorter, its out point stays.
+            if (m.media && !m.loops && m.out >= 0.0)
+            {
+                const double duration = TimingProject::mediaInfo(context.mediaOf(context.project.findClip(m.clipId))).duration;
+                const double wanted = m.in + (m.end + delta - m.start) * m.speed;
+                const double out = juce::jmax(m.out, duration > 0.0 ? juce::jmin(duration, wanted) : wanted);
+                if (std::abs(out - (double)context.project.findClip(m.clipId).getProperty(TimingIds::out, -1.0)) > 1.0e-6)
+                    context.project.setClipProperty(m.clipId, TimingIds::out, duration > 0.0 && out >= duration - 1.0e-3 ? -1.0 : out);
+            }
+        }
     }
     repaint();
 }
@@ -2706,10 +2721,35 @@ void LayerTimeline::removeSelected()
     const auto selected = context.getChosenClips();
     if (selected.isEmpty()) return;
     context.project.beginTransaction(selected.size() == 1 ? "Remove a clip" : "Remove clips");
-    for (const auto& clipId : selected) context.project.removeClip(clipId);
+    // A script's clips (a media script's videos, a lyric script's lines) only
+    // leave the timeline: they stay in their script, untimed, to be timed
+    // again or dragged back onto the timeline. Cut-outs and audio clips,
+    // which are in no script, go.
+    int untimed = 0, removed = 0;
+    for (const auto& clipId : selected)
+    {
+        const auto clip = context.project.findClip(clipId);
+        if (!clip.isValid()) continue;
+        const auto kind = TimingProject::kindOf(clip.getParent());
+        if (kind == LayerKind::text || (kind == LayerKind::video && !TimingProject::isCutout(clip)))
+        {
+            context.project.setClipTiming(clipId, -1.0);
+            ++untimed;
+        }
+        else
+        {
+            context.project.removeClip(clipId);
+            ++removed;
+        }
+    }
     context.pruneSelection();
-    context.notice(selected.size() == 1 ? juce::String("Removed the clip (Undo brings it back)")
-                                        : "Removed " + juce::String(selected.size()) + " clips (Undo brings them back)");
+    if (removed == 0)
+        context.notice(untimed == 1 ? juce::String("Taken off the timeline: it is still in its script (drag it back, or time it again)")
+                                    : "Took " + juce::String(untimed) + " clips off the timeline: they are still in their scripts");
+    else
+        context.notice(untimed > 0 ? "Took " + juce::String(untimed) + " off the timeline (still in their scripts), removed " + juce::String(removed)
+                                   : removed == 1 ? juce::String("Removed the clip (Undo brings it back)")
+                                                  : "Removed " + juce::String(removed) + " clips (Undo brings them back)");
 }
 
 void LayerTimeline::clearSelectedTiming()
@@ -2767,7 +2807,7 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     if (kind == LayerKind::video || kind == LayerKind::audio)
         menu.addItem(15, "Split at the playhead\tCmd-E");
     menu.addSeparator();
-    menu.addItem(7, count > 1 ? "Remove " + juce::String(count) + " clips" : juce::String("Remove"));
+    menu.addItem(7, count > 1 ? "Remove " + juce::String(count) + " clips from the timeline" : juce::String("Remove from the timeline"));
     juce::Component::SafePointer<LayerTimeline> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, clipId, kind](int choice)
     {

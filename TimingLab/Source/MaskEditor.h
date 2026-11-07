@@ -54,6 +54,10 @@ public:
     void goToKey(int direction); // -1 previous, 1 next.
     void goToClip();
 
+    // Whether a cut shows on the frame on show now, for the strokes as they
+    // are (the checks: an undone stroke's cut goes).
+    bool showsCutNow();
+
     // A stroke as the brush would paint it, from points on the overlay (the checks).
     void paintStroke(const std::vector<juce::Point<float>>& viewPoints, bool keep);
 
@@ -106,12 +110,20 @@ private:
     juce::uint64 livePlan = 0;   // The plan when it was asked for (tracking's own replaces it once it differs).
     int liveSerial = 0;
     Roto::Grid liveGrid;
+    std::vector<Roto::Stroke> liveStrokes; // What it was cut from (this frame's strokes then, and the one painted).
+    juce::uint64 askedPlan = 0;            // A cut asked for the strokes as they are (after an undo, say).
+    juce::int64 askedFrame = -1;
 
     Mapping mapping() const;
     juce::ValueTree subjectClip() const;
     void updateCut(const Mapping& map);
     void showMatte(const Roto::Matte& matte, const Roto::Grid& grid);
     void askLiveCut(const Mapping& map);
+    // This frame's strokes cut again now (they changed, and tracking has not
+    // reached it yet: an undo, a stroke on another frame).
+    void askCutHere(const Mapping& map);
+    // The strokes painted on the frame on show (by its number, not its time).
+    static const Roto::Key* keyAt(const Roto::Brush& brush, const Mapping& map);
     void commitStroke(const Mapping& map, std::vector<juce::Point<float>> points, bool keep);
     void stateChanged();
 

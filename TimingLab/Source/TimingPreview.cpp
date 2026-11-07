@@ -177,6 +177,8 @@ void TimingPreview::run()
             const std::lock_guard<std::mutex> lock(shownLock);
             shown = frame;
             shownTransparent = transparent;
+            shownFrames = renderer.getShownFrames();
+            shownTime = in.time;
         }
         drawn.snapshot = in.snapshot.get();
         drawn.version = in.snapshot->version;
@@ -192,6 +194,16 @@ void TimingPreview::run()
         drawn.treble = in.treble;
         triggerAsyncUpdate();
     }
+}
+
+bool TimingPreview::shownFrameOf(const juce::String& clipId, double time, juce::int64& frame) const
+{
+    const std::lock_guard<std::mutex> lock(shownLock);
+    if (std::abs(shownTime - time) > 1.0e-9) return false;
+    const auto found = shownFrames.find(clipId);
+    if (found == shownFrames.end()) return false;
+    frame = found->second;
+    return true;
 }
 
 void TimingPreview::paint(juce::Graphics& g)

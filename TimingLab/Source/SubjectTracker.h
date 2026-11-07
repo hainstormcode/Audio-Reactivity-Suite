@@ -87,8 +87,16 @@ struct Grid
     double fps = 30.0;
 };
 Grid gridFor(const VideoInfo& info);
-// The frame on show at a moment of the file (as VideoReader reads it).
+// The frame a moment of the file falls in (a key's time is the middle of its frame).
 inline juce::int64 frameAt(double seconds, double fps) { return (juce::int64)std::floor(seconds * fps + 1.0e-4); }
+// Frames are numbered by when the reader says they start (getFrameTime),
+// and the tracker reads frame k at the middle of its slot (readTime): so the
+// tracker, the render and the brush agree on which picture frame k is,
+// whatever time the file's first frame starts at (a file whose frames start
+// a little after the slots they fall in had its mattes a frame out: one
+// frame's cut shown over the next).
+inline juce::int64 frameStarting(double frameStart, double fps) { return (juce::int64)std::floor(frameStart * fps + 0.5); }
+inline double readTime(juce::int64 frame, double fps) { return ((double)frame + 0.5) / fps; }
 
 // A stretch of frames tracked one way from where it starts.
 struct Span

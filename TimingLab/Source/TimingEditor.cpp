@@ -289,6 +289,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     context.showClipTab = [this](int tab) { showInspector(tab); };
     context.showProjectTab = [this](int tab) { showInspector(ClipWindow::tabCount + tab); };
     context.maskClip = [this](const juce::String& clipId) { startMasking(clipId); };
+    context.shownFrameOf = [this](const juce::String& clipId, double time, juce::int64& frame) { return preview.shownFrameOf(clipId, time, frame); };
     context.openLooks = [this](bool save) { openLooks(save); };
     context.showScript = [this](int tab) { scripts.showTab(tab); };
     context.openSubdivide = [this]
@@ -324,6 +325,7 @@ TimingEditor::~TimingEditor()
     context.chooseVideos = nullptr;
     context.showClipTab = context.showProjectTab = nullptr;
     context.maskClip = nullptr;
+    context.shownFrameOf = nullptr;
     context.openLooks = nullptr;
     context.showScript = nullptr;
     context.openSubdivide = nullptr;

@@ -219,6 +219,8 @@ public:
     juce::Point<int> laneTopPoint(const juce::String& layerId) const;
     juce::Point<int> soloPoint(const juce::String& layerId) const;
     juce::Point<int> lockPoint(const juce::String& layerId) const;
+    // A point on the ruler at a moment (the checks move the playhead there).
+    juce::Point<int> rulerPoint(double seconds) const { return { juce::roundToInt(timeToX(seconds)), rulerArea().getCentreY() }; }
 private:
     // A selection rectangle being dragged over the lanes: its corners, as
     // times and heights in the lanes' own space (so it holds while scrolling),
@@ -261,7 +263,8 @@ private:
     // (Alt held): where it is.
     double snap(double time, const juce::StringArray& ignoring, bool allowed);
     // The playhead, clicked or dragged on the ruler: near a clip's start or
-    // end (within a few pixels) it goes there. Never to the beats. `allowed`
+    // end (within a few pixels) it goes there, while its magnet is on (the
+    // project's "playheadSnap", on by default). Never to the beats. `allowed`
     // false (Alt held): where it is.
     double snapPlayhead(double time, bool allowed);
     // The song's beats (with a tempo): bar 1's downbeat and a beat's length.

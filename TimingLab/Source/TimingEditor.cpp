@@ -108,13 +108,24 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     autoQualityButton.setClickingTogglesState(true);
     autoQualityButton.setToggleState(true, juce::dontSendNotification);
     autoQualityButton.setTooltip("Auto: a quicker preview while you drag or edit, full again when you stop");
+    // Two magnets: the playhead's (to clips' starts and ends), and the beat's
+    // (moved clips, their edges and transitions to the song's beats).
     LyricTheme::setStyle(magnetButton, LyricTheme::ButtonStyle::toggle, "magnet");
     magnetButton.setClickingTogglesState(true);
-    magnetButton.setToggleState((bool)processor.getProject().getSetting("beatSnap", true), juce::dontSendNotification);
-    magnetButton.setTooltip("Snap to the beat: clips, their edges and transitions land on the song's beats when moved "
-                            "(hold Alt to place one freely). The tempo is found when a song is imported.");
-    magnetButton.onClick = [this] { setBeatSnap(magnetButton.getToggleState()); };
-    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &magnetButton, &exportButton,
+    magnetButton.setTitle("Playhead magnet");
+    magnetButton.setToggleState((bool)processor.getProject().getSetting("playheadSnap", true), juce::dontSendNotification);
+    magnetButton.setTooltip("Snap the playhead to clips: clicked or dragged on the ruler, it goes to a clip's start or end "
+                            "when near one (hold Alt to put it anywhere)");
+    magnetButton.onClick = [this] { setPlayheadSnap(magnetButton.getToggleState()); };
+    LyricTheme::setStyle(beatMagnetButton, LyricTheme::ButtonStyle::toggle, "magnet");
+    beatMagnetButton.setButtonText("BPM");
+    beatMagnetButton.setClickingTogglesState(true);
+    beatMagnetButton.setTitle("Beat magnet");
+    beatMagnetButton.setToggleState((bool)processor.getProject().getSetting("beatSnap", true), juce::dontSendNotification);
+    beatMagnetButton.setTooltip("Snap to the beat: clips, their edges and transitions land on the song's beats when moved "
+                                "(hold Alt to place one freely). The tempo is found when a song is imported.");
+    beatMagnetButton.onClick = [this] { setBeatSnap(beatMagnetButton.getToggleState()); };
+    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &magnetButton, &beatMagnetButton, &exportButton,
                                                                        &qualityLabel, &qualitySlider, &autoQualityButton })
         addAndMakeVisible(component);
     LyricTheme::setStyle(moveButton, LyricTheme::ButtonStyle::toggle, "move", true);
@@ -342,7 +353,8 @@ void TimingEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
     {
         lastInteractionMs = juce::Time::getMillisecondCounterHiRes();
         context.pruneSelection();
-        magnetButton.setToggleState((bool)processor.getProject().getSetting("beatSnap", true), juce::dontSendNotification);
+        magnetButton.setToggleState((bool)processor.getProject().getSetting("playheadSnap", true), juce::dontSendNotification);
+        beatMagnetButton.setToggleState((bool)processor.getProject().getSetting("beatSnap", true), juce::dontSendNotification);
     }
     updateTiming();
 }
@@ -506,7 +518,7 @@ void TimingEditor::resized()
                                                                        &hoverHelp, &meters, &loadLabel, &aboutButton })
         component->setVisible(main);
     if (monitorVolume != nullptr) monitorVolume->setVisible(main);
-    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &magnetButton, &exportButton,
+    for (auto* component : std::initializer_list<juce::Component*> { &projectButton, &importButton, &looksButton, &magnetButton, &beatMagnetButton, &exportButton,
                                                                        &qualityLabel, &qualitySlider, &autoQualityButton })
         component->setVisible(main);
     for (auto* edge : { &timelineDivider, &leftDivider, &rightDivider }) edge->setVisible(main && !focusMode);
@@ -555,6 +567,8 @@ void TimingEditor::layOutAppBar(juce::Rectangle<int> bar)
     looksButton.setBounds(area.removeFromLeft(88));
     area.removeFromLeft(14);
     magnetButton.setBounds(area.removeFromLeft(40));
+    area.removeFromLeft(4);
+    beatMagnetButton.setBounds(area.removeFromLeft(74));
     exportButton.setBounds(area.removeFromRight(140));
     area.removeFromRight(16);
     autoQualityButton.setBounds(area.removeFromRight(58));
@@ -1277,9 +1291,17 @@ void TimingEditor::clearAllTiming()
         }));
 }
 
-void TimingEditor::setBeatSnap(bool on)
+void TimingEditor::setPlayheadSnap(bool on)
 {
     magnetButton.setToggleState(on, juce::dontSendNotification);
+    processor.getProject().setSetting("playheadSnap", on, false);
+    context.notice(on ? "The playhead snaps to clips' starts and ends (hold Alt to put it anywhere)"
+                      : "The playhead goes where it is put (it no longer snaps to clips)");
+}
+
+void TimingEditor::setBeatSnap(bool on)
+{
+    beatMagnetButton.setToggleState(on, juce::dontSendNotification);
     processor.getProject().setSetting("beatSnap", on, false);
     context.notice(on ? "Snapping to the beat: clips land on the song's beats (hold Alt to place one freely)"
                       : "Not snapping to the beat");
@@ -1304,7 +1326,7 @@ void TimingEditor::updateTempo()
     seenDetections = detections;
     if (app->lastTempoDetectionFound())
         context.notice("Found the song's tempo: " + juce::String(tempo, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + " BPM, bar 1 at " + TimingUI::clock(app->getBeatOffset(), true)
-                       + (magnetButton.getToggleState() ? ". Clips snap to its beats (the magnet, top)" : ""));
+                       + (beatMagnetButton.getToggleState() ? ". Clips snap to its beats (the BPM magnet, top)" : ""));
     else
         context.notice("Could not find a steady beat in the song: type its BPM under the preview");
 }

@@ -346,8 +346,23 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     none (a green sleeve over a green hedge). Away from the windows the
     whole subject's colours (held to the base's, so it does not grow into
     what drifts in) and the moved shape decide. What comes into the frame
-    from its edge is left to the colours. Tracking stops at a hard cut (another shot): paint
-    that shot too, or Subdivide the clip first.
+    from its edge is left to the colours. A frame's cut that suddenly
+    leaves the shape carried to it (half or less in common, no strokes
+    there) is taken for a mistake of that frame, and the moved shape stands.
+    Tracking stops at a hard cut (another shot, told strictly: a flash or a
+    quick turn of the camera is not one): paint that shot too, or Subdivide
+    the clip first.
+  - **Frames:** the tracker numbers a file's frames on slots of at least
+    60 a second, each frame by when the reader says it starts, and reads
+    each slot at its middle; slots on the same frame share its cut (it is
+    cut once). Drawn animation and variable frame rates keep their own
+    cuts: numbered by the file's frame rate, two drawings could share a
+    number, one shown with the other's cut. The render looks a cut-out's
+    matte up by the frame it decoded, and the brush keys a stroke to the
+    frame the preview shows (as the render numbered it), so a stroke is on
+    the picture it was painted on. A stroke undone takes its cut with it
+    (the live cut is kept only for the strokes it was cut from; the frame
+    is cut again from what is there).
   - **Corrections:** strokes on another frame correct the cut there (added
     to the shape that arrived) and on from it, away from the base; only
     those frames are tracked again. The Masking tab steps between the
@@ -415,14 +430,23 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   its video readers by file, as editors pool decoders: clips of one file
   taking turns share a reader, and a second opens only when two show in
   one frame (a transition between them).
-- **The magnet** (∪ in the app bar, on by default, saved with the project):
-  moved clips, their edges, transitions' edges and drops snap to the beats
+- **The BPM magnet** (the magnet with "BPM" in the app bar, on by default,
+  saved with the project): moved clips, their edges, transitions' edges and drops snap to the beats
   (to whole bars when zoomed far out). The playhead, other clips' edges and
   drops nearby still take priority. Hold Alt (Option) to place one freely.
-- **The playhead snaps to clips:** clicked or dragged on the ruler, it
-  goes to a clip's start or end when within a few pixels of one (on any
-  track), never to the beats, whatever the magnet. Hold Alt (Option) to put
-  it anywhere.
+- **The playhead magnet** (the magnet alone in the app bar, left of the
+  BPM one, on by default, saved with the project): clicked or dragged on
+  the ruler, the playhead goes to a clip's start or end when within a few
+  pixels of one (on any track), never to the beats. Turn it off for the
+  playhead to go where it is put; hold Alt (Option) for that once.
+- **Delete on the timeline** takes a script's clip (a media script's
+  video, a lyric line) off the timeline only: it stays in its script,
+  untimed, to time again or drag back onto the timeline from the script.
+  Cut-outs and audio clips, in no script, are removed.
+- **Extending a clip** (its end dragged later) plays on into its file: its
+  out point moves on with the end, as far as the file goes, instead of the
+  clip holding its last frame. (Its start dragged earlier shows what comes
+  before it in the file, as before.)
 - **The song's lane** has a volume line like an audio clip's (drag it;
   double-click: 100%) and its end can be dragged left to cut the song off
   sooner (playback and the export stop it there, and the video rendered

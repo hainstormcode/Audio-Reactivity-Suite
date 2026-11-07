@@ -86,8 +86,10 @@ public:
     ScriptPanel& getScripts() { return scripts; }
     LayerTimeline& getTimeline() { return timeline; }
     juce::String getTempoText() const { return tempoEditor.getText(); }
-    // The magnet (snap to the beat), as its button sets it.
+    // The BPM magnet (moved clips snap to the beat), and the playhead's
+    // magnet (it snaps to clips' starts and ends), as their buttons set them.
     void setBeatSnap(bool on);
+    void setPlayheadSnap(bool on);
 
     // Edit > Cut, Copy, Paste, Duplicate (the selected clips; the clipboard
     // is the app's, so clips paste into another project too) and Quantize
@@ -136,7 +138,7 @@ private:
     // The app bar.
     juce::TextButton projectButton { "Project" }, importButton { "Import" }, looksButton { "Looks" };
     // The magnet: clips, their edges and transitions snap to the song's beats.
-    juce::TextButton magnetButton;
+    juce::TextButton magnetButton, beatMagnetButton;
     juce::Slider qualitySlider;
     juce::Label qualityLabel;
     juce::TextButton autoQualityButton { "Auto" };

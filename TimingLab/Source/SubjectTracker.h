@@ -146,6 +146,7 @@ struct Picture
 {
     int width = 0, height = 0;
     std::vector<float> rgb, grey;
+    double time = -1.0; // When the file's frame it is starts (-1: not from a file).
     static Picture fromImage(const juce::Image& image, int width, int height);
 };
 

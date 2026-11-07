@@ -1826,7 +1826,12 @@ void checkRoto()
     tracker->waitUntilIdle();
     require(tracker->progress(*plan) > 0.999f, "the tracker cuts every frame of the clip");
     const auto atStart = tracker->matte(*plan, plan->firstFrame), atEnd = tracker->matte(*plan, plan->lastFrame);
-    const auto truthAt = [&](juce::int64 frame) { return juce::Point<float>(80.0f + 80.0f * (float)((double)frame / 24.0), 90.0f); };
+    // (A slot shows the file's frame on at its middle.)
+    const auto truthAt = [&](juce::int64 frame)
+    {
+        const double shown = std::floor(Roto::readTime(frame, plan->grid.fps) * 24.0 + 1.0e-6) / 24.0;
+        return juce::Point<float>(80.0f + 80.0f * (float)shown, 90.0f);
+    };
     require(atStart != nullptr && atEnd != nullptr && overlap(*atStart, truthAt(plan->firstFrame)) > 0.85
                 && overlap(*atEnd, truthAt(plan->lastFrame)) > 0.85,
             "back to the clip's first frame and on to its last, the disc where it is ("
@@ -1836,7 +1841,70 @@ void checkRoto()
     tracker->track(plan, "copy of the disc");
     require(!tracker->isTracking("copy of the disc") && Roto::Tracker::cacheFolder().getNumberOfChildFiles(juce::File::findFiles) >= 2,
             "the frames cut are kept, and nothing is cut twice");
-    std::cout << "Passed: the masking brush cuts a subject painted roughly, tracks it both ways through a clip and keeps the cut\n";
+
+    // Drawn animation: drawings held for uneven times (a variable frame
+    // rate). Each frame the reader shows has its own cut, on its own drawing:
+    // never the drawing before's (as when frames were numbered by the file's
+    // frame rate and two drawings shared a number).
+    {
+        const auto drawn = scratchFolder().getChildFile("drawn.mp4");
+        const juce::String disc = "lt(hypot(X-(50+14*N)\\,Y-90)\\,26)";
+        const juce::String look = "format=rgb24,geq=r='if(" + disc + "\\,220\\,60)':g='if(" + disc + "\\,60\\,150)':b='if(" + disc
+                                + "\\,50\\,90)',setpts='(N+0.45*floor(N/2))/24/TB'";
+        juce::StringArray making { "-y", "-filter_complex", "color=c=black:s=320x180:r=24:d=0.75," + look, "-fps_mode", "passthrough" };
+        making.addArray(h264Arguments(ffmpeg, 18));
+        making.add(drawn.getFullPathName());
+        require(runFfmpeg(ffmpeg, making), "ffmpeg makes a drawn animation at an uneven frame rate");
+        auto drawnReader = VideoReader::open(drawn, error);
+        require(drawnReader != nullptr, "it opens: " + error);
+        // Painted on drawing 10 (it starts at 12.25 / 24 s).
+        const double drawingTen = 12.25 / 24.0;
+        Roto::Brush painted;
+        Roto::Key on;
+        on.time = drawingTen + 0.01;
+        Roto::Stroke stroke;
+        stroke.points = { { (50.0f + 140.0f) / 320.0f, 0.42f }, { (50.0f + 140.0f) / 320.0f, 0.58f } };
+        stroke.radius = 0.05f;
+        on.strokes = { stroke };
+        painted.keys = { on };
+        painted.baseTime = on.time;
+        const auto drawnPlan = Roto::makePlan(drawn, drawnReader->getInfo(), painted, 0.0, 1.05);
+        require(drawnPlan != nullptr, "a plan for the animation");
+        tracker->track(drawnPlan, "drawn");
+        tracker->waitUntilIdle();
+        drawnReader->setMaximumSize(320, 180);
+        int compared = 0, wrong = 0;
+        juce::String worstAt;
+        for (double t = 0.01; t < 1.0; t += 0.0131)
+        {
+            juce::Image image;
+            if (!drawnReader->readFrame(t, image)) continue;
+            const auto index = Roto::frameStarting(drawnReader->getFrameTime(), drawnPlan->grid.fps);
+            const auto matte = tracker->matte(*drawnPlan, index);
+            if (matte == nullptr) continue;
+            // The drawing's disc, and the cut's.
+            double dx = 0, dn = 0, mx = 0, mn = 0;
+            for (int y = 0; y < 180; ++y)
+                for (int x = 0; x < 320; ++x)
+                {
+                    const auto c = image.getPixelAt(juce::jmin(image.getWidth() - 1, x * image.getWidth() / 320),
+                                                    juce::jmin(image.getHeight() - 1, y * image.getHeight() / 180));
+                    if (c.getRed() > 160 && c.getGreen() < 110) { dx += x; ++dn; }
+                    if ((*matte)[(size_t)y * (size_t)drawnPlan->grid.width + (size_t)x * (size_t)drawnPlan->grid.width / 320] > 127) { mx += x; ++mn; }
+                }
+            if (dn < 50 || mn < 50) continue;
+            ++compared;
+            if (std::abs(dx / dn - mx / mn) > 4.0)
+            {
+                ++wrong;
+                worstAt = juce::String(t, 3) + " s (drawing at " + juce::String(dx / dn, 1) + ", cut at " + juce::String(mx / mn, 1) + ")";
+            }
+        }
+        require(compared > 30 && wrong == 0, "every frame of a drawn animation has its own drawing's cut (" + juce::String(compared)
+                                                  + " frames, " + juce::String(wrong) + " wrong" + (worstAt.isNotEmpty() ? ": " + worstAt : juce::String()) + ")");
+    }
+    std::cout << "Passed: the masking brush cuts a subject painted roughly, tracks it both ways through a clip (a drawn animation's "
+                 "uneven frames too) and keeps the cut\n";
 }
 
 // A tone as a WAV (48 kHz stereo float).
@@ -2285,6 +2353,30 @@ void checkAudioTracks()
         project.getUndoManager().undo();
         dispatch();
         require((double)project.findClip(videoClip)[TimingIds::start] >= 0.0, "Undo times it again");
+    }
+
+    // The playhead's magnet: clicked on the ruler near a clip's start, it goes
+    // there; with the magnet off, where it was clicked.
+    {
+        const auto click = [&](juce::Point<int> at)
+        {
+            auto source = juce::Desktop::getInstance().getMainMouseSource();
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent event(source, at.toFloat(), juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                         &timeline, &timeline, now, at.toFloat(), now, 1, false);
+            timeline.mouseDown(event);
+            timeline.mouseUp(event);
+            dispatch();
+        };
+        const double clipStart = startOf(videoClip);
+        const auto near = timeline.rulerPoint(clipStart).translated(3, 0);
+        editor->setPlayheadSnap(true);
+        click(near);
+        require(std::abs(engine.getPlayPosition() - clipStart) < 1.0e-6, "the playhead snaps to a clip's start (" + juce::String(engine.getPlayPosition(), 4) + ")");
+        editor->setPlayheadSnap(false);
+        click(near);
+        require(engine.getPlayPosition() > clipStart + 1.0e-4, "its magnet off, it stays where it was put");
+        editor->setPlayheadSnap(true);
         // Its height: dragged by its name's top edge (up: taller); not by its bottom edge.
         const auto top = timeline.laneTopPoint(trackId);
         const int bottomBefore = timeline.laneBottomPoint(trackId).y;

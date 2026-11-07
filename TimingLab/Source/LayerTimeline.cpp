@@ -425,6 +425,8 @@ double LayerTimeline::snapPlayhead(double time, bool allowed)
 {
     snappedTo = -1.0;
     time = juce::jmax(0.0, time);
+    // (Its magnet off, at the top: where it is put.)
+    if (!(bool)context.project.getSetting("playheadSnap", true)) allowed = false;
     if (!allowed || snapshot == nullptr || pixelsPerSecond <= 0.0) return time;
     double best = time;
     float bestDistance = 8.0f;

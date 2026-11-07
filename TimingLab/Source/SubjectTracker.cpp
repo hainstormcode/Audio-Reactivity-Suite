@@ -12,7 +12,7 @@ namespace Roto
 namespace
 {
 // Bumped when the cut changes: older cache files are not used.
-constexpr int algorithmVersion = 3;
+constexpr int algorithmVersion = 4;
 // The cut is made at most this many pixels across: thin outlines (drawn
 // animation, hair) survive it, and a frame takes some 30-60 ms.
 constexpr int gridSide = 640;
@@ -1253,7 +1253,13 @@ Grid gridFor(const VideoInfo& info)
     const float shrink = juce::jmin(1.0f, (float)gridSide / (float)juce::jmax(w, h));
     grid.width = juce::jmax(16, juce::roundToInt((float)w * shrink));
     grid.height = juce::jmax(16, juce::roundToInt((float)h * shrink));
-    grid.fps = info.frameRate > 1.0 && info.frameRate < 241.0 ? info.frameRate : 30.0;
+    // Slots finer than any frame: 60 a second at least (more for a faster
+    // file). A file's frames need not keep to its frame rate (drawn animation
+    // holds drawings, variable frame rates): numbered by its nominal rate,
+    // two drawings could share a number, the second shown with the first's
+    // cut. Slots that fall on the same frame share its cut (it is cut once).
+    const double nominal = info.frameRate > 1.0 && info.frameRate < 241.0 ? info.frameRate : 30.0;
+    grid.fps = juce::jlimit(60.0, 240.0, std::ceil(nominal - 1.0e-3));
     return grid;
 }
 
@@ -2001,7 +2007,9 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
         {
             cached.clear();
             reader->readFrame(readTime(frame, grid.fps), image);
-            return Picture::fromImage(image, grid.width, grid.height);
+            auto picture = Picture::fromImage(image, grid.width, grid.height);
+            picture.time = reader->getFrameTime();
+            return picture;
         }
         cached.clear();
         const auto from = juce::jmax(plan.firstFrame, frame - 15);
@@ -2009,6 +2017,7 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
         {
             reader->readFrame(readTime(f, grid.fps), image);
             cached[f] = Picture::fromImage(image, grid.width, grid.height);
+            cached[f].time = reader->getFrameTime();
         }
         return cached[frame];
     };
@@ -2063,6 +2072,15 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
             if (job->cancelled) return false;
             const auto frame = span.start + i * span.direction;
             auto picture = read(frame, span.direction);
+            // The same frame of the file as the slot before (a held drawing,
+            // a slot within one frame): the same cut.
+            if (picture.time >= 0.0 && std::abs(picture.time - previous.time) < 1.0e-6)
+            {
+                data->append(previousMatte);
+                ++version;
+                sendChangeMessage();
+                continue;
+            }
             auto matte = cutFromPrevious(previous, previousMatte, picture, nullptr, &reference);
             data->append(matte);
             ++version;

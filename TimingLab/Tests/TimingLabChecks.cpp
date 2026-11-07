@@ -1990,15 +1990,21 @@ void checkRoto()
         Roto::Brush corrected = brush;
         Roto::Key later;
         later.time = 1.5 + 0.5 / 24.0;
+        // (A click, not a stroke: the whole subject is cut from it, tracked as
+        // when painted, not the click's dot alone.)
         Roto::Stroke onIt;
-        onIt.points = { { (80.0f + 80.0f * 1.5f) / 320.0f, 0.45f }, { (80.0f + 80.0f * 1.5f) / 320.0f, 0.55f } };
-        onIt.radius = 0.05f;
+        onIt.points = { { (80.0f + 80.0f * 1.5f) / 320.0f, 0.5f } };
+        onIt.radius = 0.02f;
         later.strokes = { onIt };
         corrected.keys.push_back(later);
         const auto withCorrection = Roto::makePlan(video, reader->getInfo(), corrected, 0.0, 2.0);
         require(withCorrection != nullptr && withCorrection->spans.size() == 3, "a plan with a correction");
         tracker->track(withCorrection, "disc");
         tracker->waitUntilIdle();
+        const auto keyFrame = withCorrection->keyFrames[1];
+        const auto atKey = tracker->matte(*withCorrection, keyFrame);
+        const double keyOverlap = atKey != nullptr ? overlap(*atKey, truthAt(keyFrame)) : 0.0;
+        require(keyOverlap > 0.85, "a frame corrected with a click is cut whole, tracked as painted (" + juce::String(keyOverlap, 3) + ")");
         const auto corrected0 = tracker->matte(*withCorrection, withCorrection->lastFrame);
         require(tracker->progress(*withCorrection) > 0.999f && corrected0 != nullptr
                     && overlap(*corrected0, truthAt(withCorrection->lastFrame)) > 0.85,

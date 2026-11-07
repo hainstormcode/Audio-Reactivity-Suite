@@ -1356,6 +1356,8 @@ struct Answer
     Model::Logits logits;
     std::vector<float> pointer;
     float objectScore = 0.0f;
+    float iou = 0.0f; // How good the model thinks it is.
+    Fit fit;          // How well it keeps to the strokes.
     bool ok = false;
 };
 
@@ -1449,6 +1451,7 @@ Answer answerStrokes(const Model::Features& frame, const std::vector<float>* con
     answer.logits = decoded.masks[(size_t)chosen];
     answer.pointer = decoded.pointers[(size_t)chosen];
     answer.objectScore = decoded.objectScore;
+    answer.iou = decoded.iou[(size_t)chosen];
     answer.ok = true;
     auto grid = grids[(size_t)chosen];
     auto fit = fits[(size_t)chosen];
@@ -1480,9 +1483,11 @@ Answer answerStrokes(const Model::Features& frame, const std::vector<float>* con
         answer.logits = again.masks[(size_t)k];
         answer.pointer = again.pointers[(size_t)k];
         answer.objectScore = again.objectScore;
+        answer.iou = again.iou[(size_t)k];
         grid = std::move(kGrid);
         fit = kFit;
     }
+    answer.fit = fit;
     return answer;
 }
 
@@ -2748,8 +2753,20 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
             if (!recall(features, frame, conditioned) || !Model::decode(conditioned, true, features, {}, {}, nullptr, tracked)) return false;
             const auto k = (size_t)ownChoice(tracked, true);
             auto arrived = tracked.masks[k];
-            if (tracked.objectScore <= 0.0f) std::fill(arrived.begin(), arrived.end(), -32.0f);
-            answer = answerStrokes(features, &conditioned, &arrived, strokes, width, height, plan.spread);
+            // What arrived is refined by the strokes, if anything did: a mask of
+            // nothing (the subject lost on the way here) given to the model to
+            // refine holds its answer to nearly nothing (the strokes' dots).
+            const bool somethingArrived = tracked.objectScore > 0.0f
+                                       && std::any_of(arrived.begin(), arrived.end(), [](float v) { return v > 0.0f; });
+            answer = answerStrokes(features, &conditioned, somethingArrived ? &arrived : nullptr, strokes, width, height, plan.spread);
+            // And the frame on its own, as the live cut while painting answers
+            // it: the better of the two (keeping to the strokes, then the
+            // model's own measure of its answer), so the frame tracked is never
+            // worse than the frame as painted.
+            const auto alone = answerStrokes(features, nullptr, somethingArrived ? &arrived : nullptr, strokes, width, height, plan.spread);
+            if (alone.ok && (!answer.ok || alone.fit.score() > answer.fit.score() + 0.03f
+                             || (alone.fit.score() >= answer.fit.score() - 0.03f && alone.iou > answer.iou + 0.05f)))
+                answer = alone;
             if (!answer.ok)
             {
                 answer.logits = arrived;

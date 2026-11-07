@@ -335,7 +335,18 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     own unless another keeps to the strokes clearly better (more of what was
     painted, less of what was painted out; or more of it while no larger);
     then, as a person using it would, another click goes in the middle of
-    the largest piece it misses, up to three times. Its outline (logits on a
+    the largest piece it misses, up to three times. Strokes more than an
+    eighth of the frame apart are things apart: each group is answered on
+    its own (answered together, the model takes in what lies between them),
+    and any stroke the cut still leaves out adds the thing it is on, so
+    floating pieces painted each come in. **A painted frame is edits on the
+    cut that arrived** (tracked to it, or the cut shown while painting it):
+    that cut stays as it is; a stroke it leaves out adds the thing it is on;
+    an Option stroke it takes in removes the thing under it (all of it, or,
+    when the model takes that for the whole cut, only near the stroke). So
+    a small correction to a frame tracked nearly right changes only what it
+    touches. Strokes keep a middle at least two pixels across, so a thin
+    stroke's line is always held as painted. Its outline (logits on a
     128 x 128 grid over the frame) is settled on the picture's own edge on
     the 640-pixel grid: more than a band (2.5% of the frame) inside or
     outside it, the model's word stands; along it, where the model is

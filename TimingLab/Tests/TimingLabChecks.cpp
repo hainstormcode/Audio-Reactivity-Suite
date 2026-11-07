@@ -1870,6 +1870,41 @@ void checkRoto()
         require(much > little, "a higher spread selects more from the same stroke (" + juce::String(little) + " / " + juce::String(much) + ")");
     }
 
+    // With the model: strokes on pieces apart from each other each take
+    // their piece; a small correction keeps the cut that arrived, changing
+    // only what the stroke is on.
+    if (Roto::Model::available())
+    {
+        const auto frame0 = picture(0);
+        const auto encoded = Roto::encodeForModel(imageOf(frame0));
+        require(encoded != nullptr, "the model encodes a frame");
+        const auto at = [&](const Roto::Matte& m, int x, int y) { return m[(size_t)y * w + (size_t)x] > 127; };
+        Roto::Stroke onBlock;
+        onBlock.points = { { 255.0f / w, 70.0f / h }, { 262.0f / w, 110.0f / h } };
+        onBlock.radius = 2.0f / h; // (A thin stroke.)
+        const auto both = Roto::modelCut(*encoded, frame0, { across, down, onBlock }, nullptr, 0.5f);
+        require(at(both, 80, 90) && at(both, 260, 90) && at(both, 240, 50) && !at(both, 160, 150),
+                "strokes on a subject and on a piece apart from it take both, the piece whole");
+        // A tiny dab on the disc: the cut that arrived (the disc and the block) stays.
+        Roto::Stroke dab;
+        dab.points = { { 80.0f / w, 112.0f / h } };
+        dab.radius = 3.0f / h;
+        const auto kept = Roto::modelCut(*encoded, frame0, { dab }, &both, 0.5f);
+        int same = 0, any = 0;
+        for (size_t i = 0; i < kept.size(); ++i)
+        {
+            same += (kept[i] > 127) && (both[i] > 127) ? 1 : 0;
+            any += (kept[i] > 127) || (both[i] > 127) ? 1 : 0;
+        }
+        require(any > 0 && (double)same / any > 0.9, "a small correction keeps the cut that arrived (" + juce::String((double)same / juce::jmax(1, any), 3) + ")");
+        // An Option stroke on the block takes the block out, the disc stays.
+        Roto::Stroke notBlock = onBlock;
+        notBlock.keep = false;
+        const auto without = Roto::modelCut(*encoded, frame0, { notBlock }, &both, 0.5f);
+        require(!at(without, 260, 90) && !at(without, 240, 50) && at(without, 80, 90) && overlap(without, centreAt(0)) > 0.85,
+                "an Option stroke on a piece takes that piece out, nothing else");
+    }
+
     // The tracker on a video file: from a base in the middle, both ways.
     const auto ffmpeg = findFfmpeg();
     if (ffmpeg == juce::File())

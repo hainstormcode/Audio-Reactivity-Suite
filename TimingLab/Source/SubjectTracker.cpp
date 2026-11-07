@@ -7,6 +7,8 @@
 #include <deque>
 #include <limits>
 #include <numeric>
+#include <functional>
+#include <map>
 
 namespace Roto
 {
@@ -1563,6 +1565,160 @@ Matte settle(const Picture& picture, const std::vector<float>& logits, float thr
     return matte;
 }
 
+// A painted frame's cut (logits on the grid), as edits: what arrived (the
+// cut tracked to it: kept as it is) or, with nothing, the model's answer to
+// all its strokes; then each stroke the cut leaves out adds the thing it is
+// on (a piece of its own, however far from the rest: a stroke on a floating
+// rock takes that rock), and each Option stroke the cut takes in removes
+// the thing under it near the stroke. So a small correction changes what is
+// around it only, never the good cut that arrived.
+struct PaintedCut
+{
+    std::vector<float> grid;
+    std::vector<float> pointer;
+    float objectScore = 0.0f;
+    bool ok = false;
+};
+
+PaintedCut paintedCut(const Model::Features& frame, const std::vector<float>* conditioned, const std::vector<float>* arrivedGrid,
+                      const std::vector<float>* arrivedPointer, float arrivedScore, const std::vector<Stroke>& strokes, int width, int height,
+                      float spread)
+{
+    PaintedCut cut;
+    const float threshold = thresholdFor(spread);
+    const size_t n = (size_t)width * (size_t)height;
+    if (arrivedGrid != nullptr && arrivedGrid->size() == n)
+    {
+        cut.grid = *arrivedGrid;
+        if (arrivedPointer != nullptr) cut.pointer = *arrivedPointer;
+        cut.objectScore = arrivedScore;
+        cut.ok = true;
+    }
+    else
+    {
+        // The strokes in groups (those within an eighth of the frame of each
+        // other: one subject painted in several strokes); groups apart are
+        // things apart, each answered on its own (answered together, the
+        // model takes what lies between them too).
+        std::vector<Stroke> keeps, removesOnly;
+        for (const auto& stroke : strokes)
+            if (!stroke.points.empty()) (stroke.keep ? keeps : removesOnly).push_back(stroke);
+        std::vector<int> group(keeps.size());
+        std::iota(group.begin(), group.end(), 0);
+        const std::function<int(int)> root = [&](int i) { return group[(size_t)i] == i ? i : group[(size_t)i] = root(group[(size_t)i]); };
+        {
+            const float reach = 0.125f * (float)juce::jmax(width, height);
+            std::vector<std::vector<juce::uint8>> painted(keeps.size());
+            std::vector<juce::uint8> unused;
+            for (size_t a = 0; a < keeps.size(); ++a)
+            {
+                rasterise({ keeps[a] }, width, height, painted[a], unused);
+                for (auto& v : painted[a]) v = v != 0 ? 1 : 0;
+            }
+            for (size_t a = 0; a < keeps.size(); ++a)
+            {
+                const auto near = distanceTo(painted[a], width, height);
+                for (size_t b = a + 1; b < keeps.size(); ++b)
+                    for (size_t i = 0; i < n; ++i)
+                        if (painted[b][i] != 0 && near[i] <= reach)
+                        {
+                            group[(size_t)root((int)b)] = root((int)a);
+                            break;
+                        }
+            }
+        }
+        std::map<int, std::vector<Stroke>> groups;
+        for (size_t a = 0; a < keeps.size(); ++a) groups[root((int)a)].push_back(keeps[a]);
+        if (groups.empty()) groups[0] = {};
+        size_t biggest = 0;
+        for (auto& [id, members] : groups)
+        {
+            members.insert(members.end(), removesOnly.begin(), removesOnly.end());
+            auto answer = answerStrokes(frame, conditioned, nullptr, members, width, height, spread);
+            if (conditioned != nullptr)
+            {
+                // Also the frame on its own (as the live cut while painting): the better.
+                const auto alone = answerStrokes(frame, nullptr, nullptr, members, width, height, spread);
+                if (alone.ok && (!answer.ok || alone.fit.score() > answer.fit.score() + 0.03f
+                                 || (alone.fit.score() >= answer.fit.score() - 0.03f && alone.iou > answer.iou + 0.05f)))
+                    answer = alone;
+            }
+            if (!answer.ok) continue;
+            const auto grid = logitsOnGrid(answer.logits, width, height);
+            if (!cut.ok)
+                cut.grid = grid;
+            else
+                for (size_t i = 0; i < n; ++i) cut.grid[i] = juce::jmax(cut.grid[i], grid[i]);
+            if (!cut.ok || answer.fit.area > biggest)
+            {
+                // (Remembered by the largest's pointer.)
+                biggest = answer.fit.area;
+                cut.pointer = answer.pointer;
+                cut.objectScore = answer.objectScore;
+            }
+            cut.ok = true;
+        }
+        if (!cut.ok) return cut;
+    }
+    std::vector<Stroke> removes;
+    for (const auto& stroke : strokes)
+        if (!stroke.keep && !stroke.points.empty()) removes.push_back(stroke);
+    std::vector<juce::uint8> keep, remove;
+    for (const auto& stroke : strokes)
+    {
+        if (stroke.points.empty()) continue;
+        rasterise({ stroke }, width, height, keep, remove);
+        const auto& mine = stroke.keep ? keep : remove;
+        size_t core = 0, inside = 0;
+        for (size_t i = 0; i < n; ++i)
+            if (mine[i] == 2)
+            {
+                ++core;
+                inside += cut.grid[i] > threshold ? 1 : 0;
+            }
+        if (core == 0) continue;
+        const float share = (float)inside / (float)core;
+        if (stroke.keep && share < 0.6f)
+        {
+            // Left out: the thing it is on, added.
+            auto ask = removes;
+            ask.insert(ask.begin(), stroke);
+            const auto piece = answerStrokes(frame, nullptr, nullptr, ask, width, height, spread);
+            if (!piece.ok) continue;
+            const auto grid = logitsOnGrid(piece.logits, width, height);
+            for (size_t i = 0; i < n; ++i) cut.grid[i] = juce::jmax(cut.grid[i], grid[i]);
+        }
+        else if (!stroke.keep && share > 0.2f)
+        {
+            // Taken in: the thing under it, taken out.
+            auto asKeep = stroke;
+            asKeep.keep = true;
+            const auto piece = answerStrokes(frame, nullptr, nullptr, { asKeep }, width, height, spread);
+            if (!piece.ok) continue;
+            const auto grid = logitsOnGrid(piece.logits, width, height);
+            std::vector<juce::uint8> painted(n);
+            for (size_t i = 0; i < n; ++i) painted[i] = remove[i] != 0 ? 1 : 0;
+            const auto away = distanceTo(painted, width, height);
+            // All of it, if as much as a quarter of the cut is left (a piece,
+            // a part); if it is nearly all the cut (the model took the whole
+            // subject for it), only near the stroke.
+            size_t cutArea = 0, left = 0;
+            for (size_t i = 0; i < n; ++i)
+                if (cut.grid[i] > threshold)
+                {
+                    ++cutArea;
+                    left += grid[i] > threshold ? 0 : 1;
+                }
+            const bool whole = cutArea > 0 && (double)left >= 0.25 * (double)cutArea;
+            const float reach = whole ? std::numeric_limits<float>::max()
+                                      : juce::jmax(4.0f * stroke.radius * (float)height, 0.06f * (float)juce::jmax(width, height));
+            for (size_t i = 0; i < n; ++i)
+                if (grid[i] > threshold && away[i] <= reach) cut.grid[i] = juce::jmin(cut.grid[i], threshold - 4.0f);
+        }
+    }
+    return cut;
+}
+
 // --- Cache files of tracked frames ------------------------------------------------------------------------
 
 // A matte as runs: (value, length as a varint)...
@@ -1865,7 +2021,7 @@ void rasterise(const std::vector<Stroke>& strokes, int width, int height, std::v
             g.setColour(juce::Colour::greyLevel(0.5f));
             g.fillPath(pathOf(r));
             g.setColour(juce::Colours::white);
-            g.fillPath(pathOf(juce::jmax(0.6f, r * 0.5f)));
+            g.fillPath(pathOf(juce::jmax(1.0f, r * 0.5f))); // (At least two pixels across: a thin stroke keeps a middle.)
         }
         const juce::Image::BitmapData pixels(shape, juce::Image::BitmapData::readOnly);
         for (int y = 0; y < height; ++y)
@@ -2208,10 +2364,14 @@ Matte modelCut(const ModelFrame& frame, const Picture& picture, const std::vecto
 {
     const int width = picture.width, height = picture.height;
     const size_t n = (size_t)width * (size_t)height;
-    Model::Logits arrivedLogits;
+    // What arrived, as logits on the grid (sure either side of its edge).
+    std::vector<float> arrivedGrid;
     if (arrived != nullptr && arrived->size() == n && std::any_of(arrived->begin(), arrived->end(), [](juce::uint8 v) { return v > 127; }))
-        arrivedLogits = logitsFromMatte(*arrived, width, height);
-    const auto answer = answerStrokes(frame.features, nullptr, arrivedLogits.empty() ? nullptr : &arrivedLogits, strokes, width, height, spread);
+    {
+        arrivedGrid.resize(n);
+        for (size_t i = 0; i < n; ++i) arrivedGrid[i] = ((float)(*arrived)[i] / 255.0f - 0.5f) * 16.0f + thresholdFor(spread);
+    }
+    const auto answer = paintedCut(frame.features, nullptr, arrivedGrid.empty() ? nullptr : &arrivedGrid, nullptr, 1.0f, strokes, width, height, spread);
     std::vector<juce::uint8> keep, remove;
     rasterise(strokes, width, height, keep, remove);
     if (!answer.ok)
@@ -2222,7 +2382,7 @@ Matte modelCut(const ModelFrame& frame, const Picture& picture, const std::vecto
             for (size_t i = 0; i < n; ++i) matte[i] = remove[i] != 0 ? 0 : (*arrived)[i];
         return matte;
     }
-    return settle(picture, logitsOnGrid(answer.logits, width, height), thresholdFor(spread), &keep, &remove);
+    return settle(picture, answer.grid, thresholdFor(spread), &keep, &remove);
 }
 
 // --- The tracker ---------------------------------------------------------------------------------------------
@@ -2742,51 +2902,44 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
     {
         Model::Features features;
         if (!Model::encode(f.image, features)) return false;
-        Answer answer;
+        PaintedCut cut;
         if (painted.empty())
-            answer = answerStrokes(features, nullptr, nullptr, strokes, width, height, plan.spread);
+            cut = paintedCut(features, nullptr, nullptr, nullptr, 0.0f, strokes, width, height, plan.spread);
         else
         {
-            // Found as any frame is, then corrected.
+            // Found as any frame is, then the strokes edit that (if anything
+            // arrived: the subject lost on the way here, they say what it is).
             std::vector<float> conditioned;
             Model::Decoded tracked;
             if (!recall(features, frame, conditioned) || !Model::decode(conditioned, true, features, {}, {}, nullptr, tracked)) return false;
             const auto k = (size_t)ownChoice(tracked, true);
-            auto arrived = tracked.masks[k];
-            // What arrived is refined by the strokes, if anything did: a mask of
-            // nothing (the subject lost on the way here) given to the model to
-            // refine holds its answer to nearly nothing (the strokes' dots).
+            const auto& arrived = tracked.masks[k];
             const bool somethingArrived = tracked.objectScore > 0.0f
                                        && std::any_of(arrived.begin(), arrived.end(), [](float v) { return v > 0.0f; });
-            answer = answerStrokes(features, &conditioned, somethingArrived ? &arrived : nullptr, strokes, width, height, plan.spread);
-            // And the frame on its own, as the live cut while painting answers
-            // it: the better of the two (keeping to the strokes, then the
-            // model's own measure of its answer), so the frame tracked is never
-            // worse than the frame as painted.
-            const auto alone = answerStrokes(features, nullptr, somethingArrived ? &arrived : nullptr, strokes, width, height, plan.spread);
-            if (alone.ok && (!answer.ok || alone.fit.score() > answer.fit.score() + 0.03f
-                             || (alone.fit.score() >= answer.fit.score() - 0.03f && alone.iou > answer.iou + 0.05f)))
-                answer = alone;
-            if (!answer.ok)
+            const auto arrivedGrid = logitsOnGrid(arrived, width, height);
+            cut = paintedCut(features, &conditioned, somethingArrived ? &arrivedGrid : nullptr, &tracked.pointers[k], tracked.objectScore,
+                             strokes, width, height, plan.spread);
+            if (!cut.ok)
             {
-                answer.logits = arrived;
-                answer.pointer = tracked.pointers[k];
-                answer.objectScore = tracked.objectScore;
-                answer.ok = true;
+                cut.grid = arrivedGrid;
+                cut.pointer = tracked.pointers[k];
+                cut.objectScore = tracked.objectScore;
+                cut.ok = true;
             }
         }
-        if (!answer.ok) return false;
-        Recall memory;
-        memory.frame = frame;
-        memory.pointer = answer.pointer;
-        memory.score = answer.objectScore;
-        // (Painted: the subject is there, whatever the model thought.)
-        if (!Model::remember(features, answer.logits, true, juce::jmax(0.5f, answer.objectScore), memory.memory)) return false;
-        record = makeRecord(answer.objectScore, 0.0f, memory.pointer);
-        painted.push_back(std::move(memory));
+        if (!cut.ok) return false;
         std::vector<juce::uint8> keep, remove;
         rasterise(strokes, width, height, keep, remove);
-        matte = settle(f.picture, logitsOnGrid(answer.logits, width, height), threshold, &keep, &remove);
+        matte = settle(f.picture, cut.grid, threshold, &keep, &remove);
+        Recall memory;
+        memory.frame = frame;
+        memory.pointer = cut.pointer;
+        memory.score = cut.objectScore;
+        // Remembered as cut (pieces and edits too); painted: the subject is there, whatever the model thought.
+        if (memory.pointer.size() != (size_t)Model::channels) memory.pointer.assign((size_t)Model::channels, 0.0f);
+        if (!Model::remember(features, logitsFromMatte(matte, width, height), true, juce::jmax(0.5f, cut.objectScore), memory.memory)) return false;
+        record = makeRecord(cut.objectScore, 0.0f, memory.pointer);
+        painted.push_back(std::move(memory));
         reached = frame;
         return true;
     };

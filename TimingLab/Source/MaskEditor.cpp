@@ -1,6 +1,7 @@
 #include "MaskEditor.h"
 #include "HoverHelp.h"
 #include "PluginProcessor.h"
+#include "SubjectModel.h"
 #include "TimingRender.h"
 #include <cmath>
 
@@ -25,6 +26,10 @@ public:
         std::shared_ptr<const Roto::Matte> beforeMatte; // A neighbour's cut (or this frame's own) to correct; else from the strokes alone.
         float spread = 0.5f;
         int serial = 0;
+        // Cut by the model (as the tracking is): the cut tracked to this frame
+        // (else a neighbour's) for it to refine, or none.
+        bool model = false;
+        std::shared_ptr<const Roto::Matte> arrived;
     };
 
     explicit LiveCut(MaskEditor& editor) : juce::Thread("Masking brush live cut"), owner(&editor) { startThread(); }
@@ -67,22 +72,57 @@ public:
                 reader = VideoReader::open(job.media, error);
                 file = job.media;
                 pictures.clear();
+                encoded = nullptr;
+                readSize = {};
             }
             if (reader == nullptr) continue;
-            reader->setMaximumSize(job.grid.width, job.grid.height);
-            const auto read = [&](juce::int64 frame) -> const Roto::Picture&
+            std::shared_ptr<const Roto::Matte> result;
+            if (job.model)
             {
-                if (const auto found = pictures.find(frame); found != pictures.end()) return found->second;
-                if (pictures.size() > 3) pictures.clear();
-                juce::Image image;
-                reader->readFrame(Roto::readTime(frame, job.grid.fps), image);
-                return pictures[frame] = Roto::Picture::fromImage(image, job.grid.width, job.grid.height);
-            };
-            const auto picture = read(job.frame);
-            auto matte = job.beforeMatte != nullptr
-                             ? Roto::cutFromPrevious(read(job.before), *job.beforeMatte, picture, &job.strokes, nullptr, job.spread)
-                             : Roto::cutFromStrokes(picture, job.strokes, 2, job.spread);
-            auto result = std::make_shared<const Roto::Matte>(std::move(matte));
+                // The frame encoded once (the slow part), cut again as strokes come.
+                const auto size = Roto::readSizeFor(job.grid, true);
+                if (size != readSize)
+                {
+                    reader->setMaximumSize(size.x, size.y);
+                    readSize = size;
+                    pictures.clear();
+                    encoded = nullptr;
+                }
+                if (encoded == nullptr || encodedFrame != job.frame || encodedGrid.width != job.grid.width || encodedGrid.height != job.grid.height)
+                {
+                    juce::Image image;
+                    reader->readFrame(Roto::readTime(job.frame, job.grid.fps), image);
+                    encoded = Roto::encodeForModel(image);
+                    encodedPicture = Roto::Picture::fromImage(image, job.grid.width, job.grid.height);
+                    encodedFrame = job.frame;
+                    encodedGrid = job.grid;
+                }
+                if (encoded != nullptr)
+                    result = std::make_shared<const Roto::Matte>(Roto::modelCut(*encoded, encodedPicture, job.strokes, job.arrived.get(), job.spread));
+            }
+            if (result == nullptr)
+            {
+                const juce::Point<int> size { job.grid.width, job.grid.height };
+                if (size != readSize)
+                {
+                    reader->setMaximumSize(size.x, size.y);
+                    readSize = size;
+                    pictures.clear();
+                }
+                const auto read = [&](juce::int64 frame) -> const Roto::Picture&
+                {
+                    if (const auto found = pictures.find(frame); found != pictures.end()) return found->second;
+                    if (pictures.size() > 3) pictures.clear();
+                    juce::Image image;
+                    reader->readFrame(Roto::readTime(frame, job.grid.fps), image);
+                    return pictures[frame] = Roto::Picture::fromImage(image, job.grid.width, job.grid.height);
+                };
+                const auto picture = read(job.frame);
+                auto matte = job.beforeMatte != nullptr
+                                 ? Roto::cutFromPrevious(read(job.before), *job.beforeMatte, picture, &job.strokes, nullptr, job.spread)
+                                 : Roto::cutFromStrokes(picture, job.strokes, 2, job.spread);
+                result = std::make_shared<const Roto::Matte>(std::move(matte));
+            }
             juce::MessageManager::callAsync([safe = owner, frame = job.frame, grid = job.grid, result, strokes = job.strokes]
             {
                 if (safe == nullptr) return;
@@ -103,7 +143,13 @@ private:
     bool waiting = false;
     juce::File file;
     std::unique_ptr<VideoReader> reader;
+    juce::Point<int> readSize;
     std::map<juce::int64, Roto::Picture> pictures;
+    // The frame the model has encoded.
+    std::shared_ptr<const Roto::ModelFrame> encoded;
+    Roto::Picture encodedPicture;
+    juce::int64 encodedFrame = -1;
+    Roto::Grid encodedGrid;
 };
 
 MaskEditor::MaskEditor(TimingContext& c) : context(c)
@@ -384,10 +430,19 @@ void MaskEditor::askLiveCut(const Mapping& map)
             job.beforeMatte = own;
         }
     }
+    // With the model (as the tracking is): a correction refines the cut
+    // tracked to this frame (else the one before it, towards the base).
+    job.model = map.clip.roto != nullptr ? map.clip.roto->model : Roto::Model::installed();
+    if (job.model && job.beforeMatte != nullptr)
+    {
+        job.arrived = tracker->matte(*map.clip.roto, map.frame);
+        if (job.arrived == nullptr) job.arrived = job.beforeMatte;
+    }
     job.serial = ++liveSerial;
     livePlan = map.clip.roto != nullptr ? map.clip.roto->id : 0;
     live->ask(std::move(job));
 }
+
 
 const Roto::Key* MaskEditor::keyAt(const Roto::Brush& brush, const Mapping& map)
 {
@@ -419,6 +474,14 @@ void MaskEditor::askCutHere(const Mapping& map)
             job.before = map.frame + toward;
             job.beforeMatte = before;
         }
+    }
+    // With the model (as the tracking is): a correction refines the cut
+    // tracked to this frame (else the one before it, towards the base).
+    job.model = map.clip.roto != nullptr ? map.clip.roto->model : Roto::Model::installed();
+    if (job.model && job.beforeMatte != nullptr)
+    {
+        job.arrived = tracker->matte(*map.clip.roto, map.frame);
+        if (job.arrived == nullptr) job.arrived = job.beforeMatte;
     }
     job.serial = ++liveSerial;
     livePlan = askedPlan;

@@ -4,6 +4,7 @@
 #include "Edition.h"
 #include "LyricLookAndFeel.h"
 #include "LegalNoticesData.h"
+#include "TimingLabNoticesData.h"
 
 // The About box: version and credits, with the third-party notices and the
 // licence agreement one click away. Both texts are compiled in from
@@ -20,7 +21,16 @@ inline juce::String textOf(Document document)
 {
     if (document == Document::licence)
         return juce::String::fromUTF8(LegalNotices::EULA_txt, LegalNotices::EULA_txtSize);
+    // The suite's notices, then Timing Lab's own (its masking model, SAM 2,
+    // and ONNX Runtime, which runs it: TimingLab/THIRD_PARTY_NOTICES.md) and
+    // their licences, then FFmpeg's.
+    using namespace TimingLabNotices;
     return juce::String::fromUTF8(LegalNotices::THIRD_PARTY_NOTICES_md, LegalNotices::THIRD_PARTY_NOTICES_mdSize)
+         + "\n\n---\n\n" + juce::String::fromUTF8(TimingLabNotices_md, TimingLabNotices_mdSize)
+         + "\n\n---\n\n# SAM 2's licence (Apache License 2.0)\n\n" + juce::String::fromUTF8(SAM2_LICENSE_txt, SAM2_LICENSE_txtSize)
+         + "\n\n---\n\n# ONNX Runtime's licence\n\n" + juce::String::fromUTF8(ONNXRuntime_LICENSE_txt, ONNXRuntime_LICENSE_txtSize)
+         + "\n\n---\n\n# ONNX Runtime's third-party notices\n\n"
+         + juce::String::fromUTF8(ONNXRuntime_ThirdPartyNotices_txt, ONNXRuntime_ThirdPartyNotices_txtSize)
          + "\n\n---\n\n# FFmpeg's licence\n\n"
          + juce::String::fromUTF8(LegalNotices::FFmpeg_LGPL_txt, LegalNotices::FFmpeg_LGPL_txtSize);
 }

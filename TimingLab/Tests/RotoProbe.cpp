@@ -1,9 +1,13 @@
-// The masking brush on a video file, for tuning it: strokes on one frame, tracked on
-// for a number of frames; a sheet of the frames cut (the subject bright, the
-// rest dimmed, its edge in magenta) and how long each took.
-//   TimingLabRotoProbe video.mp4 startSeconds frames "x,y x,y ..." radius out.png [step]
+// The masking brush on a video file, for tuning it: strokes on one frame,
+// tracked by the tracker the app uses (with its model, SAM 2, when it is
+// installed; CLASSIC=1: without) for a stretch of the file; a sheet of the
+// frames cut (the subject bright, the rest dimmed, its edge in magenta, the
+// strokes on the first) and how long it took. SPREAD=0..1 sets the spread.
+//   TimingLabRotoProbe video.mp4 startSeconds seconds "x,y x,y ..." radius out.png [shots]
+// Strokes are split by "|" ("-" first: what is not the subject).
 #include <juce_events/juce_events.h>
 #include <juce_graphics/juce_graphics.h>
+#include "../Source/SubjectModel.h"
 #include "../Source/SubjectTracker.h"
 #include "../Source/VideoReader.h"
 #include <iostream>
@@ -13,13 +17,12 @@ int main(int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc < 7)
     {
-        std::cout << "TimingLabRotoProbe video start frames \"x,y x,y\" radius out.png [step]\n";
+        std::cout << "TimingLabRotoProbe video start seconds \"x,y x,y\" radius out.png [shots]\n";
         return 1;
     }
     const juce::File file(argv[1]);
     const double start = juce::String(argv[2]).getDoubleValue();
-    const int frames = juce::String(argv[3]).getIntValue();
-    // Strokes split by "|" ("-" first: what is not the subject).
+    const double seconds = juce::String(argv[3]).getDoubleValue();
     std::vector<Roto::Stroke> strokes;
     for (auto part : juce::StringArray::fromTokens(argv[4], "|", ""))
     {
@@ -31,78 +34,77 @@ int main(int argc, char** argv)
         strokes.push_back(stroke);
     }
     const juce::File out(argv[6]);
-    const int step = argc > 7 ? juce::String(argv[7]).getIntValue() : juce::jmax(1, frames / 8);
+    const int shotsWanted = argc > 7 ? juce::String(argv[7]).getIntValue() : 9;
+    if (std::getenv("CLASSIC") != nullptr) Roto::Model::setEnabled(false);
+    Roto::Tracker::setCacheFolderForTesting(juce::File::createTempFile("roto-probe"));
     juce::String error;
     auto reader = VideoReader::open(file, error);
     if (reader == nullptr) { std::cout << error << "\n"; return 1; }
-    const auto grid = Roto::gridFor(reader->getInfo());
+    Roto::Brush brush;
+    Roto::Key key;
+    key.time = start;
+    key.strokes = strokes;
+    brush.keys = { key };
+    brush.baseTime = start;
+    brush.spread = std::getenv("SPREAD") != nullptr ? (float)std::atof(std::getenv("SPREAD")) : 0.5f;
+    const auto plan = Roto::makePlan(file, reader->getInfo(), brush, start, start + seconds);
+    if (plan == nullptr) { std::cout << "no plan (no strokes?)\n"; return 1; }
+    std::cout << (plan->model ? "with the model (SAM 2)" : "without the model (" + Roto::Model::problem() + ")") << ", grid "
+              << plan->grid.width << " x " << plan->grid.height << ", " << plan->frameCount() << " slots\n";
+    juce::SharedResourcePointer<Roto::Tracker> tracker;
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    tracker->track(plan, "probe");
+    tracker->waitUntilIdle(3600000);
+    const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+    std::cout << "tracked in " << juce::String(took, 1) << " s (" << juce::String(took / juce::jmax(1.0, seconds * plan->fileFps) * 1000.0, 0)
+              << " ms a frame of the file)\n";
+
+    const auto& grid = plan->grid;
     reader->setMaximumSize(grid.width, grid.height);
-    const auto first = Roto::frameAt(start, grid.fps);
-    const auto read = [&](juce::int64 f)
+    const auto shot = [&](juce::int64 frame)
     {
-        juce::Image image;
-        reader->readFrame(((double)f + 0.25) / grid.fps, image);
-        return Roto::Picture::fromImage(image, grid.width, grid.height);
-    };
-    std::vector<juce::Image> shots;
-    auto picture = read(first);
-    auto t0 = juce::Time::getMillisecondCounterHiRes();
-    const float spread = std::getenv("SPREAD") != nullptr ? (float)std::atof(std::getenv("SPREAD")) : 0.5f;
-    auto matte = Roto::cutFromStrokes(picture, strokes, 3, spread);
-    std::cout << "frame 0 cut from strokes: " << juce::roundToInt(juce::Time::getMillisecondCounterHiRes() - t0) << " ms\n";
-    const auto shot = [&](const Roto::Picture& p, const Roto::Matte& m)
-    {
+        juce::Image picture;
+        reader->readFrame(Roto::readTime(frame, grid.fps), picture);
+        const auto p = Roto::Picture::fromImage(picture, grid.width, grid.height);
+        const auto matte = tracker->matte(*plan, frame);
+        Roto::Matte m = matte != nullptr ? *matte : Roto::Matte((size_t)grid.width * grid.height, 0);
         juce::Image image(juce::Image::ARGB, p.width, p.height, true, juce::SoftwareImageType());
+        int area = 0;
         for (int y = 0; y < p.height; ++y)
             for (int x = 0; x < p.width; ++x)
             {
                 const size_t i = (size_t)y * (size_t)p.width + (size_t)x;
                 const bool in = m[i] > 127;
+                area += in ? 1 : 0;
                 bool edge = false;
                 if (x > 0 && (m[i - 1] > 127) != in) edge = true;
                 if (y > 0 && (m[i - (size_t)p.width] > 127) != in) edge = true;
-                float k = in ? 1.0f : 0.35f;
+                const float k = in ? 1.0f : 0.35f;
                 auto c = juce::Colour::fromRGB((juce::uint8)(p.rgb[i * 3] * k), (juce::uint8)(p.rgb[i * 3 + 1] * k), (juce::uint8)(p.rgb[i * 3 + 2] * k));
                 if (edge) c = juce::Colour(0xffff40ff);
                 image.setPixelAt(x, y, c);
             }
+        std::cout << "frame at " << juce::String(Roto::readTime(frame, grid.fps), 3) << " s: " << area << " px\n";
         return image;
     };
-    shots.push_back(shot(picture, matte));
+    std::vector<juce::Image> shots;
+    const auto first = plan->keyFrames[0];
     {
-        // The strokes over the first frame (cores bright).
+        // The painted frame, its strokes over it (cores bright).
+        auto painted = shot(first);
         std::vector<juce::uint8> keep, remove;
-        Roto::rasterise(strokes, picture.width, picture.height, keep, remove);
-        auto painted = shot(picture, Roto::Matte(matte.size(), 255));
-        for (int y = 0; y < picture.height; ++y)
-            for (int x = 0; x < picture.width; ++x)
+        Roto::rasterise(strokes, grid.width, grid.height, keep, remove);
+        for (int y = 0; y < grid.height; ++y)
+            for (int x = 0; x < grid.width; ++x)
             {
-                const size_t i = (size_t)y * (size_t)picture.width + (size_t)x;
+                const size_t i = (size_t)y * (size_t)grid.width + (size_t)x;
                 if (keep[i] != 0) painted.setPixelAt(x, y, painted.getPixelAt(x, y).interpolatedWith(juce::Colours::lime, keep[i] == 2 ? 0.7f : 0.35f));
-                if (remove[i] != 0) painted.setPixelAt(x, y, painted.getPixelAt(x, y).interpolatedWith(juce::Colours::red, 0.6f));
+                if (remove[i] != 0) painted.setPixelAt(x, y, painted.getPixelAt(x, y).interpolatedWith(juce::Colours::red, remove[i] == 2 ? 0.7f : 0.35f));
             }
-        shots.insert(shots.begin(), painted);
+        shots.push_back(painted);
     }
-    const auto reference = Roto::subjectColours(picture, matte);
-    double total = 0.0;
-    for (int i = 1; i < frames; ++i)
-    {
-        auto next = read(first + i);
-        t0 = juce::Time::getMillisecondCounterHiRes();
-        auto nextMatte = Roto::cutFromPrevious(picture, matte, next, nullptr, std::getenv("NO_REFERENCE") ? nullptr : &reference);
-        total += juce::Time::getMillisecondCounterHiRes() - t0;
-        if (i < 6 || i % step == 0)
-        {
-            int area = 0;
-            for (auto v : nextMatte) area += v > 127 ? 1 : 0;
-            std::cout << "frame " << i << ": " << area << " px\n";
-        }
-        picture = std::move(next);
-        matte = std::move(nextMatte);
-        if (i % step == 0 || i == frames - 1) shots.push_back(shot(picture, matte));
-    }
-    std::cout << "tracked " << frames - 1 << " frames: " << juce::roundToInt(total / juce::jmax(1, frames - 1)) << " ms a frame (grid "
-              << grid.width << " x " << grid.height << ")\n";
+    for (int k = 1; k < shotsWanted; ++k)
+        shots.push_back(shot(plan->firstFrame + (plan->lastFrame - plan->firstFrame) * k / juce::jmax(1, shotsWanted - 1)));
     const int columns = 3, rows = ((int)shots.size() + columns - 1) / columns;
     juce::Image sheet(juce::Image::ARGB, grid.width * columns, grid.height * rows, true, juce::SoftwareImageType());
     {
@@ -113,5 +115,6 @@ int main(int argc, char** argv)
     out.deleteFile();
     juce::FileOutputStream stream(out);
     juce::PNGImageFormat().writeImageToStream(sheet, stream);
+    Roto::Tracker::cacheFolder().deleteRecursively();
     return 0;
 }

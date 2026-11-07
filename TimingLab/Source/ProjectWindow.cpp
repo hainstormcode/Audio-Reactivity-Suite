@@ -268,8 +268,8 @@ public:
         spreadSlider.setDoubleClickReturnValue(true, 0.5);
         spreadSlider.textFromValueFunction = [](double value) { return juce::String(juce::roundToInt(value * 100.0)) + "%"; };
         spreadSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
-        spreadSlider.setTooltip("How much the brush selects: how far the selection spreads from the strokes into like colours "
-                                "(lower: close to what you paint; higher: further). Every frame is tracked again with it");
+        spreadSlider.setTooltip("How much the brush selects (lower: just the part you paint on, such as a shirt; higher: all of the "
+                                "subject it belongs to, and a little more around its edge). Every frame is tracked again with it");
         spreadSlider.onDragStart = [this] { context.project.beginGesture("Masking brush spread"); dragging = true; };
         spreadSlider.onDragEnd = [this] { dragging = false; context.project.endGesture(); };
         spreadSlider.onValueChange = [this]

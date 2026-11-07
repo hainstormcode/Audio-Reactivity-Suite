@@ -55,14 +55,16 @@ function Sign-File($file) {
     if ($LASTEXITCODE -ne 0) { throw "Signing failed: $file" }
 }
 
-foreach ($path in "$dist\$product\$product.exe", "$dist\$product\ffmpeg.exe") {
+foreach ($path in "$dist\$product\$product.exe", "$dist\$product\ffmpeg.exe", "$dist\$product\onnxruntime.dll",
+                  "$dist\$product\SubjectModel\encoder.onnx") {
     if (-not (Test-Path $path)) { throw "Missing $path`: run build-windows.ps1 first" }
 }
 
 # A copy laid out like dist\windows, so signing never touches the build itself.
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$stage\$product", $out | Out-Null
-Copy-Item "$dist\$product\$product.exe", "$dist\$product\ffmpeg.exe" "$stage\$product"
+Copy-Item "$dist\$product\$product.exe", "$dist\$product\ffmpeg.exe", "$dist\$product\onnxruntime.dll" "$stage\$product"
+Copy-Item "$dist\$product\SubjectModel" "$stage\$product" -Recurse
 
 $nsisArgs = @("/V2", "/WX", "/DVERSION=$version", "/DDIST=$stage", "/DOUTDIR=$out")
 if ($Sign) {

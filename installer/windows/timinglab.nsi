@@ -7,7 +7,7 @@
 ;   /DSIGN_INCLUDE=<file>     (optional) !finalize / !uninstfinalize lines that
 ;                             sign the installer and its uninstaller
 ;
-; Installs C:\Program Files\Hainstorm\Timing Lab\Timing Lab.exe (+ ffmpeg.exe),
+; Installs C:\Program Files\Hainstorm\Timing Lab\Timing Lab.exe (+ ffmpeg.exe, onnxruntime.dll and SubjectModel\),
 ; a Start menu entry, and double-click for .timinglab projects. Uninstalling
 ; leaves the user's looks, projects, settings and licence alone.
 ; (Lyric Video Maker and Audio Playground have installer.nsi: this script is
@@ -105,8 +105,14 @@ Section "${PRODUCT} app" SecApp
     SetOutPath "$INSTDIR"
     File "${DIST}\${PRODUCT}\${PRODUCT}.exe"
     File "${DIST}\${PRODUCT}\ffmpeg.exe"
+    File "${DIST}\${PRODUCT}\onnxruntime.dll" ; Runs the masking model (Microsoft, MIT).
     File "${__FILEDIR__}\..\..\THIRD_PARTY_NOTICES.md"
+    File "/oname=TIMING_LAB_NOTICES.md" "${__FILEDIR__}\..\..\TimingLab\THIRD_PARTY_NOTICES.md" ; SAM 2 and ONNX Runtime.
     File "${__FILEDIR__}\..\..\licenses\FFmpeg_LGPL.txt" ; The licence of the ffmpeg.exe beside the app.
+    SetOutPath "$INSTDIR\SubjectModel" ; The masking model (SAM 2.1 tiny, Apache-2.0).
+    File "${DIST}\${PRODUCT}\SubjectModel\*.onnx"
+    File "/oname=LICENSE.txt" "${__FILEDIR__}\..\..\TimingLab\Models\SubjectModel\LICENSE"
+    SetOutPath "$INSTDIR"
     CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${PRODUCT}.exe"
 
     ; Projects open in the app on double-click.
@@ -180,7 +186,10 @@ FunctionEnd
 Section "Uninstall"
     Delete "$INSTDIR\${PRODUCT}.exe"
     Delete "$INSTDIR\ffmpeg.exe"
+    Delete "$INSTDIR\onnxruntime.dll"
+    RMDir /r "$INSTDIR\SubjectModel"
     Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
+    Delete "$INSTDIR\TIMING_LAB_NOTICES.md"
     Delete "$INSTDIR\FFmpeg_LGPL.txt"
     Delete "$INSTDIR\${UNINSTALLER}"
     RMDir "$INSTDIR"

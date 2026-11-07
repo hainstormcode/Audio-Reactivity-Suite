@@ -84,6 +84,13 @@ For each product, on copies of the bundles from `dist/mac`:
    codesign --verify --strict --deep --verbose=2 "Lyric Video Maker.app"
    ```
 
+   Timing Lab also carries its masking model's runtime,
+   `Timing Lab.app/Contents/Frameworks/libonnxruntime.dylib` (ONNX Runtime, as
+   Microsoft releases it, signed ad hoc): sign it as the `ffmpeg` is, before
+   the bundle (`installer/mac/build-timinglab-installer.sh` does). With the
+   app's own signature the hardened runtime loads it; without, it refuses
+   it, and Timing Lab's masking quietly falls back to colours and motion.
+
    `--options runtime` is the hardened runtime and `--timestamp` a secure
    timestamp: notarization requires both. No entitlements are needed: the apps
    only play audio (no microphone), load no plug-ins and use no JIT. (If the app

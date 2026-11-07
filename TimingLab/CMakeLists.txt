@@ -47,6 +47,100 @@ list(APPEND TIMINGLAB_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/FactoryLooksData.cpp"
 
 target_sources(TimingLab PRIVATE ${TIMINGLAB_SOURCES})
 
+# The masking brush's model: SAM 2.1 tiny (Meta, Apache-2.0), exported to
+# ONNX in Models/SubjectModel (Models/README.md), run by ONNX Runtime
+# (Microsoft, MIT). The runtime is fetched as Microsoft releases it (its
+# headers to build with; its library ships with the app and is loaded when
+# masking first needs it, so the app runs without it, masking as before).
+# 1.23.2: the last release with a universal (Apple silicon and Intel) Mac library.
+option(TIMINGLAB_SUBJECT_MODEL "Timing Lab: masking with SAM 2 (fetches ONNX Runtime)" ON)
+set(TIMINGLAB_MODEL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Models/SubjectModel")
+set(TIMINGLAB_ORT_LIBRARY "")
+if(TIMINGLAB_SUBJECT_MODEL)
+    set(ort_version 1.23.2)
+    if(APPLE)
+        set(ort_package onnxruntime-osx-universal2-${ort_version})
+        set(ort_archive ${ort_package}.tgz)
+        set(ort_sha256 49ae8e3a66ccb18d98ad3fe7f5906b6d7887df8a5edd40f49eb2b14e20885809)
+        set(ort_library lib/libonnxruntime.${ort_version}.dylib)
+        set(ort_shipped libonnxruntime.dylib)
+    elseif(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(ort_package onnxruntime-win-x64-${ort_version})
+        set(ort_archive ${ort_package}.zip)
+        set(ort_sha256 0b38df9af21834e41e73d602d90db5cb06dbd1ca618948b8f1d66d607ac9f3cd)
+        set(ort_library lib/onnxruntime.dll)
+        set(ort_shipped onnxruntime.dll)
+    endif()
+    if(ort_package)
+        set(ort_root "${CMAKE_BINARY_DIR}/_deps/${ort_package}")
+        if(NOT EXISTS "${ort_root}/${ort_library}")
+            message(STATUS "Timing Lab: fetching ONNX Runtime ${ort_version}")
+            file(DOWNLOAD "https://github.com/microsoft/onnxruntime/releases/download/v${ort_version}/${ort_archive}"
+                 "${CMAKE_BINARY_DIR}/_deps/${ort_archive}" EXPECTED_HASH SHA256=${ort_sha256} STATUS ort_status)
+            list(GET ort_status 0 ort_code)
+            if(ort_code EQUAL 0)
+                file(ARCHIVE_EXTRACT INPUT "${CMAKE_BINARY_DIR}/_deps/${ort_archive}" DESTINATION "${CMAKE_BINARY_DIR}/_deps")
+            else()
+                message(WARNING "Timing Lab: ONNX Runtime could not be fetched (${ort_status}): masking is built without its model")
+            endif()
+        endif()
+        if(EXISTS "${ort_root}/${ort_library}" AND EXISTS "${TIMINGLAB_MODEL_DIR}/encoder.onnx")
+            target_include_directories(TimingLab PRIVATE "${ort_root}/include")
+            target_compile_definitions(TimingLab PRIVATE TIMINGLAB_HAS_ONNXRUNTIME=1)
+            set(TIMINGLAB_ORT_LIBRARY "${ort_root}/${ort_library}")
+        endif()
+    endif()
+endif()
+set(TIMINGLAB_MODEL_FILES encoder.onnx decoder.onnx memory_attention.onnx memory_encoder.onnx)
+
+# Timing Lab's own third-party notices (the model and its runtime), shown
+# after the suite's in its About box (Source/AboutNotices.h): its notices
+# file, SAM 2's licence, and ONNX Runtime's licence and notices, as fetched.
+set(timinglab_notices "${CMAKE_CURRENT_BINARY_DIR}/Notices")
+file(MAKE_DIRECTORY "${timinglab_notices}")
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${timinglab_notices}/TimingLabNotices.md" COPYONLY)
+configure_file("${TIMINGLAB_MODEL_DIR}/LICENSE" "${timinglab_notices}/SAM2_LICENSE.txt" COPYONLY)
+if(TIMINGLAB_ORT_LIBRARY)
+    configure_file("${ort_root}/LICENSE" "${timinglab_notices}/ONNXRuntime_LICENSE.txt" COPYONLY)
+    configure_file("${ort_root}/ThirdPartyNotices.txt" "${timinglab_notices}/ONNXRuntime_ThirdPartyNotices.txt" COPYONLY)
+else()
+    file(WRITE "${timinglab_notices}/ONNXRuntime_LICENSE.txt" "(Not in this build: ONNX Runtime was not fetched.)\n")
+    file(WRITE "${timinglab_notices}/ONNXRuntime_ThirdPartyNotices.txt" "(Not in this build.)\n")
+endif()
+juce_add_binary_data(TimingLabLegalData
+    HEADER_NAME TimingLabNoticesData.h
+    NAMESPACE TimingLabNotices
+    SOURCES "${timinglab_notices}/TimingLabNotices.md" "${timinglab_notices}/SAM2_LICENSE.txt"
+            "${timinglab_notices}/ONNXRuntime_LICENSE.txt" "${timinglab_notices}/ONNXRuntime_ThirdPartyNotices.txt")
+set_target_properties(TimingLabLegalData PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(TimingLab PUBLIC TimingLabLegalData)
+
+# Copies the runtime and the model beside a program (`folder`: where the
+# program looks: the app's Contents on the Mac, its own folder elsewhere).
+function(timinglab_ship_model target)
+    if(NOT TIMINGLAB_ORT_LIBRARY)
+        return()
+    endif()
+    if(APPLE AND ARGC GREATER 1 AND ARGV1 STREQUAL "bundle")
+        set(library_folder "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks")
+        set(model_folder "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Resources/SubjectModel")
+    else()
+        set(library_folder "$<TARGET_FILE_DIR:${target}>")
+        set(model_folder "$<TARGET_FILE_DIR:${target}>/SubjectModel")
+    endif()
+    set(copies)
+    foreach(model ${TIMINGLAB_MODEL_FILES})
+        list(APPEND copies COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TIMINGLAB_MODEL_DIR}/${model}" "${model_folder}/${model}")
+    endforeach()
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${library_folder}" "${model_folder}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TIMINGLAB_ORT_LIBRARY}" "${library_folder}/${ort_shipped}"
+        ${copies})
+endfunction()
+if(TARGET TimingLab_Standalone)
+    timinglab_ship_model(TimingLab_Standalone bundle)
+endif()
+
 # The ffmpeg program that encodes the exports travels with the app, as with
 # the other products: ffmpeg.exe beside it on Windows, Contents/Helpers on the Mac.
 if(LYRICVST_FFMPEG_EXE AND TARGET TimingLab_Standalone)
@@ -107,6 +201,8 @@ if(LYRICVST_BUILD_TESTS)
         target_link_libraries(${tool} PRIVATE TimingLab
             juce::juce_audio_processors juce::juce_audio_utils juce::juce_gui_extra)
         target_compile_features(${tool} PRIVATE cxx_std_20)
+        # (Masking with its model, as the app does.)
+        timinglab_ship_model(${tool})
     endforeach()
     # The checks make their test videos with the ffmpeg the build ships, when there is one.
     if(LYRICVST_FFMPEG_EXE)
@@ -121,5 +217,5 @@ if(LYRICVST_BUILD_TESTS)
         endif()
     endif()
     add_test(NAME TimingLabChecks COMMAND TimingLabChecks)
-    set_tests_properties(TimingLabChecks PROPERTIES TIMEOUT 120)
+    set_tests_properties(TimingLabChecks PROPERTIES TIMEOUT 600)
 endif()

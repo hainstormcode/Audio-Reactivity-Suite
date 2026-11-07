@@ -1,0 +1,464 @@
+#include "SubjectModel.h"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#if TIMINGLAB_HAS_ONNXRUNTIME
+ // The runtime is loaded when needed (not linked): its functions come from OrtGetApiBase.
+ #define ORT_API_MANUAL_INIT
+ #include <onnxruntime_cxx_api.h>
+#endif
+
+namespace Roto::Model
+{
+namespace
+{
+std::atomic<bool> wanted { true };
+
+// Resampling one way with a tent as wide as the reduction (antialiased, as
+// the resize SAM 2 was trained with): for each output sample, its taps.
+struct Taps
+{
+    std::vector<int> first, count;
+    std::vector<float> weights; // count[i] weights from first[i], at i * span.
+    int span = 0;
+};
+
+Taps tapsFor(int from, int to)
+{
+    Taps taps;
+    const double scale = (double)from / (double)to;
+    const double support = juce::jmax(1.0, scale);
+    taps.span = (int)std::ceil(support) * 2 + 2;
+    taps.first.resize((size_t)to);
+    taps.count.resize((size_t)to);
+    taps.weights.assign((size_t)to * (size_t)taps.span, 0.0f);
+    for (int o = 0; o < to; ++o)
+    {
+        const double centre = ((double)o + 0.5) * scale;
+        const int lo = juce::jmax(0, (int)std::floor(centre - support));
+        const int hi = juce::jmin(from, (int)std::ceil(centre + support));
+        double sum = 0.0;
+        int n = 0;
+        for (int i = lo; i < hi && n < taps.span; ++i, ++n)
+        {
+            const double w = juce::jmax(0.0, 1.0 - std::abs((double)i + 0.5 - centre) / support);
+            taps.weights[(size_t)o * (size_t)taps.span + (size_t)n] = (float)w;
+            sum += w;
+        }
+        if (sum <= 0.0)
+        {
+            // (Upsampling past the last sample: the nearest.)
+            n = 1;
+            taps.weights[(size_t)o * (size_t)taps.span] = 1.0f;
+            sum = 1.0;
+            taps.first[(size_t)o] = juce::jlimit(0, from - 1, (int)centre);
+        }
+        else
+            taps.first[(size_t)o] = lo;
+        taps.count[(size_t)o] = n;
+        for (int k = 0; k < n; ++k) taps.weights[(size_t)o * (size_t)taps.span + (size_t)k] /= (float)sum;
+    }
+    return taps;
+}
+
+// A frame as the encoder takes it: side x side, planar RGB, 0..1.
+std::vector<float> squeezed(const juce::Image& frame)
+{
+    const int w = frame.getWidth(), h = frame.getHeight();
+    std::vector<float> planar((size_t)3 * side * side, 0.0f);
+    if (w <= 0 || h <= 0) return planar;
+    // Rows first (each row to `side` across), then columns.
+    std::vector<float> rows((size_t)h * side * 3);
+    const auto across = tapsFor(w, side), down = tapsFor(h, side);
+    const juce::Image::BitmapData pixels(frame, juce::Image::BitmapData::readOnly);
+    std::vector<float> line((size_t)w * 3);
+    for (int y = 0; y < h; ++y)
+    {
+        for (int x = 0; x < w; ++x)
+        {
+            const auto c = pixels.getPixelColour(x, y);
+            line[(size_t)x * 3] = c.getFloatRed();
+            line[(size_t)x * 3 + 1] = c.getFloatGreen();
+            line[(size_t)x * 3 + 2] = c.getFloatBlue();
+        }
+        for (int o = 0; o < side; ++o)
+        {
+            float r = 0, g = 0, b = 0;
+            const float* wt = &across.weights[(size_t)o * (size_t)across.span];
+            for (int k = 0; k < across.count[(size_t)o]; ++k)
+            {
+                const float* p = &line[(size_t)(across.first[(size_t)o] + k) * 3];
+                r += wt[k] * p[0];
+                g += wt[k] * p[1];
+                b += wt[k] * p[2];
+            }
+            float* out = &rows[((size_t)y * side + (size_t)o) * 3];
+            out[0] = r;
+            out[1] = g;
+            out[2] = b;
+        }
+    }
+    const size_t plane = (size_t)side * side;
+    for (int o = 0; o < side; ++o)
+    {
+        const float* wt = &down.weights[(size_t)o * (size_t)down.span];
+        for (int x = 0; x < side; ++x)
+        {
+            float r = 0, g = 0, b = 0;
+            for (int k = 0; k < down.count[(size_t)o]; ++k)
+            {
+                const float* p = &rows[((size_t)(down.first[(size_t)o] + k) * side + (size_t)x) * 3];
+                r += wt[k] * p[0];
+                g += wt[k] * p[1];
+                b += wt[k] * p[2];
+            }
+            const size_t i = (size_t)o * side + (size_t)x;
+            planar[i] = juce::jlimit(0.0f, 1.0f, r);
+            planar[plane + i] = juce::jlimit(0.0f, 1.0f, g);
+            planar[plane * 2 + i] = juce::jlimit(0.0f, 1.0f, b);
+        }
+    }
+    return planar;
+}
+
+#if TIMINGLAB_HAS_ONNXRUNTIME
+struct Runtime
+{
+    juce::String problem;
+    std::unique_ptr<juce::DynamicLibrary> library;
+    std::unique_ptr<Ort::Env> env;
+    std::unique_ptr<Ort::MemoryInfo> cpu;
+    std::unique_ptr<Ort::Session> encoder, decoder, attention, memoryEncoder;
+    bool ready = false;
+};
+
+juce::File executableFolder() { return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory(); }
+
+juce::Array<juce::File> runtimePlaces()
+{
+    const auto folder = executableFolder();
+#if JUCE_MAC
+    return { folder.getSiblingFile("Frameworks").getChildFile("libonnxruntime.dylib"), folder.getChildFile("libonnxruntime.dylib") };
+#elif JUCE_WINDOWS
+    return { folder.getChildFile("onnxruntime.dll") };
+#else
+    return { folder.getChildFile("libonnxruntime.so") };
+#endif
+}
+
+juce::Array<juce::File> modelPlaces()
+{
+    const auto folder = executableFolder();
+    return { folder.getSiblingFile("Resources").getChildFile("SubjectModel"), folder.getChildFile("SubjectModel") };
+}
+
+const char* const modelNames[] { "encoder.onnx", "decoder.onnx", "memory_attention.onnx", "memory_encoder.onnx" };
+
+// Where the runtime and the models are (empty: not installed).
+struct Installation
+{
+    juce::File library, models;
+    bool complete() const { return library != juce::File() && models != juce::File(); }
+};
+
+const Installation& installation()
+{
+    static const Installation found = []
+    {
+        Installation install;
+        for (const auto& file : runtimePlaces())
+            if (file.existsAsFile()) { install.library = file; break; }
+        for (const auto& folder : modelPlaces())
+            if (std::all_of(std::begin(modelNames), std::end(modelNames), [&](const char* name) { return folder.getChildFile(name).existsAsFile(); }))
+            {
+                install.models = folder;
+                break;
+            }
+        return install;
+    }();
+    return found;
+}
+
+Runtime* load()
+{
+    auto* runtime = new Runtime(); // Kept for the program's life (the runtime is never unloaded).
+    const auto& install = installation();
+    const auto libraryFile = install.library, models = install.models;
+    if (libraryFile == juce::File()) { runtime->problem = "ONNX Runtime is not installed with the app"; return runtime; }
+    if (models == juce::File()) { runtime->problem = "the masking model is not installed with the app"; return runtime; }
+    runtime->library = std::make_unique<juce::DynamicLibrary>();
+    if (!runtime->library->open(libraryFile.getFullPathName()))
+    {
+        runtime->problem = "ONNX Runtime did not load (" + libraryFile.getFullPathName() + ")";
+        return runtime;
+    }
+    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
+    const auto getApiBase = (GetApiBase)runtime->library->getFunction("OrtGetApiBase");
+    const OrtApi* api = getApiBase != nullptr ? getApiBase()->GetApi(ORT_API_VERSION) : nullptr;
+    if (api == nullptr) { runtime->problem = "this ONNX Runtime is too old"; return runtime; }
+    Ort::InitApi(api);
+    try
+    {
+        runtime->env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "Timing Lab masking");
+        runtime->cpu = std::make_unique<Ort::MemoryInfo>(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
+        Ort::SessionOptions options;
+        // Two trackings (on and back) can run at once: each takes half the cores.
+        options.SetIntraOpNumThreads(juce::jmax(1, juce::SystemStats::getNumPhysicalCpus() / 2));
+        options.SetInterOpNumThreads(1);
+        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+        // Threads rest between frames rather than spin (the app plays video meanwhile).
+        options.AddConfigEntry("session.intra_op.allow_spinning", "0");
+        const auto open = [&](const char* name)
+        {
+            const auto path = models.getChildFile(name).getFullPathName();
+#if JUCE_WINDOWS
+            return std::make_unique<Ort::Session>(*runtime->env, path.toWideCharPointer(), options);
+#else
+            return std::make_unique<Ort::Session>(*runtime->env, path.toRawUTF8(), options);
+#endif
+        };
+        runtime->encoder = open("encoder.onnx");
+        runtime->decoder = open("decoder.onnx");
+        runtime->attention = open("memory_attention.onnx");
+        runtime->memoryEncoder = open("memory_encoder.onnx");
+        runtime->ready = true;
+    }
+    catch (const std::exception& e)
+    {
+        runtime->problem = juce::String("the masking model did not load: ") + e.what();
+    }
+    return runtime;
+}
+
+Runtime& runtime()
+{
+    static Runtime* loaded = load();
+    return *loaded;
+}
+
+Ort::Value tensor(const std::vector<float>& data, std::initializer_list<int64_t> shape)
+{
+    std::vector<int64_t> dims(shape);
+    return Ort::Value::CreateTensor<float>(*runtime().cpu, const_cast<float*>(data.data()), data.size(), dims.data(), dims.size());
+}
+
+Ort::Value tensor(const std::vector<int64_t>& data, std::initializer_list<int64_t> shape)
+{
+    std::vector<int64_t> dims(shape);
+    return Ort::Value::CreateTensor<int64_t>(*runtime().cpu, const_cast<int64_t*>(data.data()), data.size(), dims.data(), dims.size());
+}
+
+bool run(Ort::Session& session, const std::vector<const char*>& inputNames, std::vector<Ort::Value>& inputs,
+         const std::vector<const char*>& outputNames, std::vector<Ort::Value>& outputs)
+{
+    try
+    {
+        outputs = session.Run(Ort::RunOptions { nullptr }, inputNames.data(), inputs.data(), inputs.size(), outputNames.data(),
+                              outputNames.size());
+        return outputs.size() == outputNames.size();
+    }
+    catch (const std::exception& e)
+    {
+        DBG("Masking model: " << e.what());
+        return false;
+    }
+}
+
+void copyOut(const Ort::Value& value, std::vector<float>& out)
+{
+    const auto count = value.GetTensorTypeAndShapeInfo().GetElementCount();
+    const float* data = value.GetTensorData<float>();
+    out.assign(data, data + count);
+}
+#endif
+}
+
+bool installed()
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    return wanted.load() && installation().complete();
+#else
+    return false;
+#endif
+}
+
+void prepare()
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    static std::once_flag started;
+    if (installed())
+        std::call_once(started, [] { std::thread([] { runtime(); }).detach(); });
+#endif
+}
+
+bool available()
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    return installed() && runtime().ready;
+#else
+    return false;
+#endif
+}
+
+juce::String problem()
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    if (!wanted.load()) return "turned off";
+    return runtime().problem;
+#else
+    return "built without ONNX Runtime";
+#endif
+}
+
+void setEnabled(bool enabled) { wanted = enabled; }
+bool enabled() { return wanted.load(); }
+
+float stability(const Logits& mask)
+{
+    size_t inside = 0, around = 0;
+    for (const float v : mask)
+    {
+        inside += v > 0.05f ? 1 : 0;
+        around += v > -0.05f ? 1 : 0;
+    }
+    return around > 0 ? (float)inside / (float)around : 1.0f;
+}
+
+bool encode(const juce::Image& frame, Features& out)
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    if (!available() || !frame.isValid()) return false;
+    const auto image = squeezed(frame);
+    std::vector<Ort::Value> inputs;
+    inputs.push_back(tensor(image, { 1, 3, side, side }));
+    std::vector<Ort::Value> outputs;
+    if (!run(*runtime().encoder, { "image" }, inputs, { "features", "high0", "high1" }, outputs)) return false;
+    copyOut(outputs[0], out.top);
+    copyOut(outputs[1], out.high0);
+    copyOut(outputs[2], out.high1);
+    return out.top.size() == (size_t)channels * featureSide * featureSide;
+#else
+    juce::ignoreUnused(frame, out);
+    return false;
+#endif
+}
+
+bool decode(const std::vector<float>& features, bool conditioned, const Features& frame, const std::vector<juce::Point<float>>& points,
+            const std::vector<float>& labels, const Logits* maskInput, Decoded& out)
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    if (!available() || features.size() != (size_t)channels * featureSide * featureSide) return false;
+    // No points: one that is none (tracking).
+    std::vector<float> xy, kinds;
+    for (size_t i = 0; i < points.size() && i < labels.size(); ++i)
+    {
+        xy.push_back(points[i].x * (float)side);
+        xy.push_back(points[i].y * (float)side);
+        kinds.push_back(labels[i]);
+    }
+    if (kinds.empty())
+    {
+        xy = { 0.0f, 0.0f };
+        kinds = { -1.0f };
+    }
+    const std::vector<float> noMask((size_t)maskSide * maskSide, 0.0f);
+    const std::vector<float> hasMask { maskInput != nullptr ? 1.0f : 0.0f }, withMemory { conditioned ? 1.0f : 0.0f };
+    std::vector<Ort::Value> inputs;
+    const auto n = (int64_t)kinds.size();
+    inputs.push_back(tensor(features, { 1, channels, featureSide, featureSide }));
+    inputs.push_back(tensor(frame.high0, { 1, 32, featureSide * 4, featureSide * 4 }));
+    inputs.push_back(tensor(frame.high1, { 1, 64, featureSide * 2, featureSide * 2 }));
+    inputs.push_back(tensor(xy, { 1, n, 2 }));
+    inputs.push_back(tensor(kinds, { 1, n }));
+    inputs.push_back(tensor(maskInput != nullptr ? *maskInput : noMask, { 1, 1, maskSide, maskSide }));
+    inputs.push_back(tensor(hasMask, { 1 }));
+    inputs.push_back(tensor(withMemory, { 1 }));
+    std::vector<Ort::Value> outputs;
+    if (!run(*runtime().decoder, { "features", "high0", "high1", "points", "labels", "mask_input", "has_mask", "with_memory" }, inputs,
+             { "masks", "iou", "pointers", "object_score" }, outputs))
+        return false;
+    std::vector<float> masks, iou, pointers, score;
+    copyOut(outputs[0], masks);
+    copyOut(outputs[1], iou);
+    copyOut(outputs[2], pointers);
+    copyOut(outputs[3], score);
+    const size_t area = (size_t)maskSide * maskSide;
+    if (masks.size() != area * maskCount || iou.size() != maskCount || pointers.size() != (size_t)channels * maskCount || score.empty())
+        return false;
+    for (int k = 0; k < maskCount; ++k)
+    {
+        out.masks[(size_t)k].assign(masks.begin() + (std::ptrdiff_t)(area * (size_t)k), masks.begin() + (std::ptrdiff_t)(area * (size_t)(k + 1)));
+        out.iou[(size_t)k] = iou[(size_t)k];
+        out.pointers[(size_t)k].assign(pointers.begin() + (std::ptrdiff_t)((size_t)channels * (size_t)k),
+                                       pointers.begin() + (std::ptrdiff_t)((size_t)channels * (size_t)(k + 1)));
+    }
+    out.objectScore = score[0];
+    return true;
+#else
+    juce::ignoreUnused(features, conditioned, frame, points, labels, maskInput, out);
+    return false;
+#endif
+}
+
+bool remember(const Features& frame, const Logits& mask, bool prompted, float objectScore, std::vector<float>& memory)
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    if (!available() || mask.size() != (size_t)maskSide * maskSide) return false;
+    const std::vector<float> binarize { prompted ? 1.0f : 0.0f }, score { objectScore };
+    std::vector<Ort::Value> inputs;
+    inputs.push_back(tensor(frame.top, { 1, channels, featureSide, featureSide }));
+    inputs.push_back(tensor(mask, { 1, 1, maskSide, maskSide }));
+    inputs.push_back(tensor(binarize, { 1 }));
+    inputs.push_back(tensor(score, { 1, 1 }));
+    std::vector<Ort::Value> outputs;
+    if (!run(*runtime().memoryEncoder, { "features", "mask", "binarize", "object_score" }, inputs, { "memory" }, outputs)) return false;
+    copyOut(outputs[0], memory);
+    return memory.size() == (size_t)memoryChannels * featureSide * featureSide;
+#else
+    juce::ignoreUnused(frame, mask, prompted, objectScore, memory);
+    return false;
+#endif
+}
+
+bool condition(const Features& frame, const std::vector<Recalled>& memories, const std::vector<Pointer>& pointers, std::vector<float>& out)
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    if (!available() || memories.empty() || pointers.empty()) return false;
+    const size_t memorySize = (size_t)memoryChannels * featureSide * featureSide;
+    std::vector<float> memory;
+    memory.reserve(memorySize * memories.size());
+    std::vector<int64_t> slots;
+    for (const auto& recalled : memories)
+    {
+        if (recalled.memory == nullptr || recalled.memory->size() != memorySize) return false;
+        memory.insert(memory.end(), recalled.memory->begin(), recalled.memory->end());
+        slots.push_back(juce::jlimit(0, memoryFrames - 1, recalled.slot));
+    }
+    std::vector<float> pointerData, offsets;
+    for (const auto& pointer : pointers)
+    {
+        if (pointer.pointer == nullptr || pointer.pointer->size() != (size_t)channels) return false;
+        pointerData.insert(pointerData.end(), pointer.pointer->begin(), pointer.pointer->end());
+        offsets.push_back(pointer.offset);
+    }
+    std::vector<Ort::Value> inputs;
+    inputs.push_back(tensor(frame.top, { 1, channels, featureSide, featureSide }));
+    inputs.push_back(tensor(memory, { (int64_t)memories.size(), memoryChannels, featureSide, featureSide }));
+    inputs.push_back(tensor(slots, { (int64_t)slots.size() }));
+    inputs.push_back(tensor(pointerData, { (int64_t)pointers.size(), channels }));
+    inputs.push_back(tensor(offsets, { (int64_t)offsets.size() }));
+    std::vector<Ort::Value> outputs;
+    if (!run(*runtime().attention, { "features", "memory", "memory_slot", "pointers", "pointer_offsets" }, inputs, { "conditioned" }, outputs))
+        return false;
+    copyOut(outputs[0], out);
+    return out.size() == (size_t)channels * featureSide * featureSide;
+#else
+    juce::ignoreUnused(frame, memories, pointers, out);
+    return false;
+#endif
+}
+}

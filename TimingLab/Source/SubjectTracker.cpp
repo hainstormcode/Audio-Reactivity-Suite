@@ -1,5 +1,6 @@
 #include "SubjectTracker.h"
 #include "Edition.h"
+#include "SubjectModel.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,7 +13,7 @@ namespace Roto
 namespace
 {
 // Bumped when the cut changes: older cache files are not used.
-constexpr int algorithmVersion = 4;
+constexpr int algorithmVersion = 5;
 // The cut is made at most this many pixels across: thin outlines (drawn
 // animation, hair) survive it, and a frame takes some 30-60 ms.
 constexpr int gridSide = 640;
@@ -1149,6 +1150,414 @@ void addLocalCosts(Costs& costs, int width, const LocalColours& local, const std
 int windowFor(int width, int height) { return juce::jlimit(12, 64, juce::roundToInt(0.05f * (float)juce::jmax(width, height))); }
 float rimFor(int width, int height) { return juce::jmax(1.5f, 0.004f * (float)juce::jmax(width, height)); }
 
+// --- The model's cut (SAM 2) ------------------------------------------------------------------------------
+
+// The model's logits (over the whole frame, squeezed square) at the grid's pixels.
+std::vector<float> logitsOnGrid(const Model::Logits& logits, int width, int height)
+{
+    const int s = Model::maskSide;
+    std::vector<float> out((size_t)width * (size_t)height, -32.0f);
+    if (logits.size() != (size_t)s * (size_t)s) return out;
+    const auto axis = [s](int count, std::vector<int>& lo, std::vector<int>& hi, std::vector<float>& t)
+    {
+        lo.resize((size_t)count);
+        hi.resize((size_t)count);
+        t.resize((size_t)count);
+        for (int i = 0; i < count; ++i)
+        {
+            const float at = juce::jlimit(0.0f, (float)(s - 1), ((float)i + 0.5f) * (float)s / (float)count - 0.5f);
+            lo[(size_t)i] = (int)at;
+            hi[(size_t)i] = juce::jmin(s - 1, lo[(size_t)i] + 1);
+            t[(size_t)i] = at - (float)lo[(size_t)i];
+        }
+    };
+    std::vector<int> x0, x1, y0, y1;
+    std::vector<float> fx, fy;
+    axis(width, x0, x1, fx);
+    axis(height, y0, y1, fy);
+    for (int y = 0; y < height; ++y)
+    {
+        const float* a = &logits[(size_t)y0[(size_t)y] * (size_t)s];
+        const float* b = &logits[(size_t)y1[(size_t)y] * (size_t)s];
+        const float v = fy[(size_t)y];
+        for (int x = 0; x < width; ++x)
+        {
+            const float u = fx[(size_t)x];
+            const float top = a[x0[(size_t)x]] + (a[x1[(size_t)x]] - a[x0[(size_t)x]]) * u;
+            const float bottom = b[x0[(size_t)x]] + (b[x1[(size_t)x]] - b[x0[(size_t)x]]) * u;
+            out[(size_t)y * (size_t)width + (size_t)x] = top + (bottom - top) * v;
+        }
+    }
+    return out;
+}
+
+// A cut as the model's logits (each cell the share of it cut, sure either way
+// away from the edge): a mask for the model to refine, or to remember.
+Model::Logits logitsFromMatte(const Matte& matte, int width, int height)
+{
+    const int s = Model::maskSide;
+    Model::Logits out((size_t)s * (size_t)s, -8.0f);
+    if (matte.size() != (size_t)width * (size_t)height) return out;
+    for (int v = 0; v < s; ++v)
+    {
+        const int ya = v * height / s, yb = juce::jmax(ya + 1, (v + 1) * height / s);
+        for (int u = 0; u < s; ++u)
+        {
+            const int xa = u * width / s, xb = juce::jmax(xa + 1, (u + 1) * width / s);
+            float sum = 0.0f;
+            int count = 0;
+            for (int y = ya; y < juce::jmin(height, yb); ++y)
+                for (int x = xa; x < juce::jmin(width, xb); ++x, ++count)
+                    sum += (float)matte[(size_t)y * (size_t)width + (size_t)x];
+            const float share = count > 0 ? sum / (255.0f * (float)count) : 0.0f;
+            out[(size_t)v * (size_t)s + (size_t)u] = (share - 0.5f) * 16.0f;
+        }
+    }
+    return out;
+}
+
+// Where the model's logits are cut (0 as it says): the spread moves it a
+// little (lower: in, higher: out).
+float thresholdFor(float spread) { return (0.5f - juce::jlimit(0.0f, 1.0f, spread)) * 4.0f; }
+
+// Points along strokes (in shares of the frame), as clicks for the model:
+// each stroke's ends and every few brush widths along it; at most a handful
+// of each kind, spread out (each the farthest from those chosen).
+void promptOf(const std::vector<Stroke>& strokes, int width, int height, std::vector<juce::Point<float>>& points,
+              std::vector<float>& labels)
+{
+    std::vector<juce::Point<float>> keeps, removes; // In grid pixels.
+    for (const auto& stroke : strokes)
+    {
+        if (stroke.points.empty()) continue;
+        auto& into = stroke.keep ? keeps : removes;
+        const auto at = [&](juce::Point<float> p) { return juce::Point<float>(p.x * (float)width, p.y * (float)height); };
+        const float radius = juce::jmax(1.0f, stroke.radius * (float)height);
+        const float step = juce::jmax(3.0f * radius, 0.05f * (float)juce::jmax(width, height));
+        auto last = at(stroke.points[0]);
+        into.push_back(last);
+        float since = 0.0f;
+        for (size_t i = 1; i < stroke.points.size(); ++i)
+        {
+            const auto next = at(stroke.points[i]);
+            const float length = last.getDistanceFrom(next);
+            float along = step - since;
+            while (along <= length)
+            {
+                into.push_back(last + (next - last) * (along / juce::jmax(1.0e-6f, length)));
+                along += step;
+            }
+            since = length - (along - step);
+            last = next;
+        }
+        if (stroke.points.size() > 1 && into.back().getDistanceFrom(last) > step * 0.4f) into.push_back(last);
+    }
+    const auto spreadOut = [](std::vector<juce::Point<float>>& set, size_t most)
+    {
+        if (set.size() <= most) return;
+        std::vector<juce::Point<float>> chosen { set.front() };
+        std::vector<float> nearest(set.size(), std::numeric_limits<float>::max());
+        while (chosen.size() < most)
+        {
+            size_t far = 0;
+            for (size_t i = 0; i < set.size(); ++i)
+            {
+                nearest[i] = juce::jmin(nearest[i], set[i].getDistanceFrom(chosen.back()));
+                if (nearest[i] > nearest[far]) far = i;
+            }
+            chosen.push_back(set[far]);
+        }
+        set = std::move(chosen);
+    };
+    spreadOut(keeps, 8);
+    spreadOut(removes, 6);
+    for (const auto& p : keeps)
+    {
+        points.push_back({ juce::jlimit(0.0f, 1.0f, p.x / (float)width), juce::jlimit(0.0f, 1.0f, p.y / (float)height) });
+        labels.push_back(1.0f);
+    }
+    for (const auto& p : removes)
+    {
+        points.push_back({ juce::jlimit(0.0f, 1.0f, p.x / (float)width), juce::jlimit(0.0f, 1.0f, p.y / (float)height) });
+        labels.push_back(0.0f);
+    }
+}
+
+// How well a mask keeps to the strokes: the share of their middles (what
+// was surely painted) it takes in, and of the Option strokes' it takes in too.
+struct Fit
+{
+    float covered = 1.0f, leaked = 0.0f;
+    size_t area = 0;
+    float score() const { return covered - leaked; }
+};
+
+Fit fitOf(const std::vector<float>& logits, float threshold, const std::vector<juce::uint8>& keep, const std::vector<juce::uint8>& remove)
+{
+    size_t keepAll = 0, keepIn = 0, removeAll = 0, removeIn = 0;
+    Fit fit;
+    for (size_t i = 0; i < logits.size(); ++i)
+    {
+        const bool in = logits[i] > threshold;
+        fit.area += in ? 1 : 0;
+        if (keep[i] == 2) { ++keepAll; keepIn += in ? 1 : 0; }
+        if (remove[i] == 2) { ++removeAll; removeIn += in ? 1 : 0; }
+    }
+    fit.covered = keepAll > 0 ? (float)keepIn / (float)keepAll : 1.0f;
+    fit.leaked = removeAll > 0 ? (float)removeIn / (float)removeAll : 0.0f;
+    return fit;
+}
+
+// The middle of the largest piece of a set (its pixel furthest inside), as a
+// share of the frame; false: the set is empty.
+bool middleOfLargest(const std::vector<juce::uint8>& set, int width, int height, juce::Point<float>& out)
+{
+    const size_t n = set.size();
+    std::vector<int> label(n, -1);
+    std::vector<size_t> stack, members, largest;
+    for (size_t seed = 0; seed < n; ++seed)
+    {
+        if (set[seed] == 0 || label[seed] >= 0) continue;
+        members.clear();
+        stack.assign(1, seed);
+        label[seed] = 1;
+        while (!stack.empty())
+        {
+            const auto i = stack.back();
+            stack.pop_back();
+            members.push_back(i);
+            const int x = (int)(i % (size_t)width), y = (int)(i / (size_t)width);
+            const int nx[4] { x - 1, x + 1, x, x }, ny[4] { y, y, y - 1, y + 1 };
+            for (int k = 0; k < 4; ++k)
+            {
+                if (nx[k] < 0 || ny[k] < 0 || nx[k] >= width || ny[k] >= height) continue;
+                const size_t j = (size_t)ny[k] * (size_t)width + (size_t)nx[k];
+                if (set[j] == 0 || label[j] >= 0) continue;
+                label[j] = 1;
+                stack.push_back(j);
+            }
+        }
+        if (members.size() > largest.size()) largest = members;
+    }
+    if (largest.empty()) return false;
+    std::vector<juce::uint8> outside(n, 1);
+    for (const auto i : largest) outside[i] = 0;
+    const auto depth = distanceTo(outside, width, height);
+    size_t best = largest.front();
+    for (const auto i : largest)
+        if (depth[i] > depth[best]) best = i;
+    out = { ((float)(best % (size_t)width) + 0.5f) / (float)width, ((float)(best / (size_t)width) + 0.5f) / (float)height };
+    return true;
+}
+
+// The model's answer for a painted frame.
+struct Answer
+{
+    Model::Logits logits;
+    std::vector<float> pointer;
+    float objectScore = 0.0f;
+    bool ok = false;
+};
+
+int likeliestOfThree(const Model::Decoded& decoded)
+{
+    int best = 1;
+    for (int k = 2; k < Model::maskCount; ++k)
+        if (decoded.iou[(size_t)k] > decoded.iou[(size_t)best]) best = k;
+    return best;
+}
+
+// SAM 2's own choice: for one click (or none, tracking) the likeliest of its
+// three answers; for more, its one answer unless it is unsure of it.
+int ownChoice(const Model::Decoded& decoded, bool three)
+{
+    if (three) return likeliestOfThree(decoded);
+    return Model::stability(decoded.masks[0]) >= 0.98f ? 0 : likeliestOfThree(decoded);
+}
+
+// Of the model's answers, the one that keeps to the strokes: its own choice,
+// unless another takes in clearly more of what was painted (less of what
+// was painted out), or more of it and no more besides (an answer that
+// covers the strokes better while smaller is the subject more nearly; one
+// that covers them a little better only by taking in more of the frame is
+// a stroke gone over the subject's edge, and does not win).
+int keptToStrokes(const Model::Decoded& decoded, bool three, const std::array<Fit, Model::maskCount>& fits)
+{
+    int chosen = ownChoice(decoded, three);
+    for (int k = 0; k < Model::maskCount; ++k)
+    {
+        const auto& a = fits[(size_t)k];
+        const auto& b = fits[(size_t)chosen];
+        if (a.score() > b.score() + 0.05f || (a.score() > b.score() + 0.01f && a.area <= b.area && a.area > 0)) chosen = k;
+    }
+    return chosen;
+}
+
+// The strokes as clicks, answered by the model; then, as a person using it
+// would, another click where its answer most misses what was painted (in
+// the middle of the largest piece missed), until it keeps to the strokes.
+// `conditioned`: the frame's features with what is remembered (null: the
+// frame alone); `arrived`: the mask tracked to it (or null), refined by the clicks.
+Answer answerStrokes(const Model::Features& frame, const std::vector<float>* conditioned, const Model::Logits* arrived,
+                     const std::vector<Stroke>& strokes, int width, int height, float spread)
+{
+    Answer answer;
+    std::vector<juce::uint8> keep, remove;
+    rasterise(strokes, width, height, keep, remove);
+    std::vector<juce::Point<float>> points;
+    std::vector<float> labels;
+    promptOf(strokes, width, height, points, labels);
+    if (points.empty()) return answer;
+    const float threshold = thresholdFor(spread);
+    const auto& features = conditioned != nullptr ? *conditioned : frame.top;
+    const auto clamped = [](Model::Logits logits)
+    {
+        for (auto& v : logits) v = juce::jlimit(-32.0f, 32.0f, v);
+        return logits;
+    };
+    Model::Logits input;
+    if (arrived != nullptr) input = clamped(*arrived);
+    const bool three = points.size() <= 1;
+    Model::Decoded decoded;
+    if (!Model::decode(features, conditioned != nullptr, frame, points, labels, arrived != nullptr ? &input : nullptr, decoded)) return answer;
+    std::array<std::vector<float>, Model::maskCount> grids;
+    std::array<Fit, Model::maskCount> fits;
+    for (size_t k = 0; k < (size_t)Model::maskCount; ++k)
+    {
+        grids[k] = logitsOnGrid(decoded.masks[k], width, height);
+        fits[k] = fitOf(grids[k], threshold, keep, remove);
+    }
+    int chosen = keptToStrokes(decoded, three, fits);
+    // The spread: of the answers that keep to the strokes as well, a smaller
+    // one (lower: the part painted on) or a larger (higher: all of it).
+    {
+        const auto asWell = [&](int k)
+        {
+            return fits[(size_t)k].score() >= fits[(size_t)chosen].score() - 0.03f && decoded.iou[(size_t)k] >= 0.5f
+                && fits[(size_t)k].area > 0;
+        };
+        int pick = chosen;
+        for (int k = 0; k < Model::maskCount; ++k)
+        {
+            if (k == chosen || !asWell(k)) continue;
+            const auto area = (double)fits[(size_t)k].area, best = (double)fits[(size_t)pick].area, own = (double)fits[(size_t)chosen].area;
+            if (spread < 0.4f && area < own * 0.9 && (pick == chosen || area < best)) pick = k;
+            if (spread > 0.6f && area > own * 1.1 && (pick == chosen || area > best)) pick = k;
+        }
+        chosen = pick;
+    }
+    answer.logits = decoded.masks[(size_t)chosen];
+    answer.pointer = decoded.pointers[(size_t)chosen];
+    answer.objectScore = decoded.objectScore;
+    answer.ok = true;
+    auto grid = grids[(size_t)chosen];
+    auto fit = fits[(size_t)chosen];
+    for (int round = 0; round < 3 && points.size() < 16; ++round)
+    {
+        if (fit.covered >= 0.97f && fit.leaked <= 0.03f) break;
+        const bool missed = 1.0f - fit.covered >= fit.leaked;
+        std::vector<juce::uint8> wrong(grid.size(), 0);
+        for (size_t i = 0; i < grid.size(); ++i)
+            wrong[i] = missed ? (keep[i] == 2 && grid[i] <= threshold) : (remove[i] == 2 && grid[i] > threshold);
+        juce::Point<float> click;
+        if (!middleOfLargest(wrong, width, height, click)) break;
+        points.push_back(click);
+        labels.push_back(missed ? 1.0f : 0.0f);
+        const auto previous = clamped(answer.logits);
+        Model::Decoded again;
+        if (!Model::decode(features, conditioned != nullptr, frame, points, labels, &previous, again)) break;
+        std::array<std::vector<float>, Model::maskCount> againGrids;
+        std::array<Fit, Model::maskCount> againFits;
+        for (size_t c = 0; c < (size_t)Model::maskCount; ++c)
+        {
+            againGrids[c] = logitsOnGrid(again.masks[c], width, height);
+            againFits[c] = fitOf(againGrids[c], threshold, keep, remove);
+        }
+        const int k = keptToStrokes(again, false, againFits);
+        auto kGrid = std::move(againGrids[(size_t)k]);
+        const auto kFit = againFits[(size_t)k];
+        if (kFit.score() <= fit.score() + 0.01f) break;
+        answer.logits = again.masks[(size_t)k];
+        answer.pointer = again.pointers[(size_t)k];
+        answer.objectScore = again.objectScore;
+        grid = std::move(kGrid);
+        fit = kFit;
+    }
+    return answer;
+}
+
+// The model's mask (logits on the grid) with its edge settled on the
+// picture's: where the model is sure it stands (more than a band from its
+// edge it is held); along its edge, where it is not, the colours either side
+// of it there (local colours, as the tracking without the model uses) and
+// the picture's edges decide, by graph cut. A painted frame's strokes are held.
+Matte settle(const Picture& picture, const std::vector<float>& logits, float threshold, const std::vector<juce::uint8>* keep,
+             const std::vector<juce::uint8>* remove)
+{
+    const int width = picture.width, height = picture.height;
+    const size_t n = (size_t)width * (size_t)height;
+    std::vector<juce::uint8> shape(n), outside(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        shape[i] = logits[i] > threshold ? 1 : 0;
+        outside[i] = shape[i] != 0 ? 0 : 1;
+    }
+    auto bounds = boundsOf(shape, width, height);
+    if (keep != nullptr)
+    {
+        std::vector<juce::uint8> core(n);
+        for (size_t i = 0; i < n; ++i) core[i] = (*keep)[i] == 2 ? 1 : 0;
+        const auto painted = boundsOf(core, width, height);
+        bounds = bounds.isEmpty() ? painted : painted.isEmpty() ? bounds : bounds.getUnion(painted);
+    }
+    if (bounds.isEmpty()) return Matte(n, 0);
+    const float band = juce::jmax(4.0f, 0.025f * (float)juce::jmax(width, height));
+    const auto toOutside = distanceTo(outside, width, height), toInside = distanceTo(shape, width, height);
+    Costs costs;
+    costs.area = bounds.expanded(juce::roundToInt(band) + 2).getIntersection({ 0, 0, width, height });
+    costs.hold.assign(n, 0);
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (shape[i] != 0 && toOutside[i] > band) costs.hold[i] = 1;
+        else if (shape[i] == 0 && toInside[i] > band) costs.hold[i] = 2;
+        if (keep != nullptr && (*keep)[i] == 2) costs.hold[i] = 1;
+        if (remove != nullptr && (*remove)[i] == 2) costs.hold[i] = 2;
+    }
+    Matte modelMatte(n);
+    for (size_t i = 0; i < n; ++i) modelMatte[i] = shape[i] != 0 ? 255 : 0;
+    const auto local = localColours(picture, modelMatte, picture, shape, nullptr, windowFor(width, height), rimFor(width, height));
+    constexpr float strength = 2.5f;
+    const size_t areaCount = (size_t)costs.area.getWidth() * (size_t)costs.area.getHeight();
+    costs.subject.resize(areaCount);
+    costs.other.resize(areaCount);
+    size_t k = 0;
+    for (int y = costs.area.getY(); y < costs.area.getBottom(); ++y)
+        for (int x = costs.area.getX(); x < costs.area.getRight(); ++x, ++k)
+        {
+            const size_t i = (size_t)y * (size_t)width + (size_t)x;
+            const float sure = 1.0f / (1.0f + std::exp(-juce::jlimit(-30.0f, 30.0f, logits[i] - threshold)));
+            float p = sure;
+            if (local.weight[i] > 0.0f)
+            {
+                const float cover = juce::jmin(1.0f, local.weight[i] / 0.6f);
+                const float trust = juce::jlimit(0.0f, 1.0f, (local.confidence[i] - 0.5f) / 0.3f);
+                const float unsure = 1.0f - std::abs(2.0f * sure - 1.0f);
+                p += cover * trust * unsure * (local.probability[i] - sure);
+            }
+            p = juce::jlimit(0.01f, 0.99f, p);
+            costs.subject[k] = -std::log(p) * strength;
+            costs.other[k] = -std::log(1.0f - p) * strength;
+        }
+    auto matte = graphCut(picture, costs);
+    // (Pieces kept: those on the model's mask or on what was painted.)
+    auto anchor = shape;
+    if (keep != nullptr)
+        for (size_t i = 0; i < n; ++i)
+            if ((*keep)[i] == 2) anchor[i] = 1;
+    tidy(matte, width, height, anchor, remove);
+    return matte;
+}
+
 // --- Cache files of tracked frames ------------------------------------------------------------------------
 
 // A matte as runs: (value, length as a varint)...
@@ -1204,7 +1613,7 @@ juce::File& testingFolder()
     return folder;
 }
 
-const char fileMagic[4] { 'R', 'T', 'O', '1' };
+const char fileMagic[4] { 'R', 'T', 'O', '2' };
 }
 
 // --- The brush ---------------------------------------------------------------------------------------------
@@ -1278,6 +1687,10 @@ std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& i
     plan->media = media;
     plan->grid = gridFor(info);
     plan->spread = juce::jlimit(0.0f, 1.0f, brush.spread);
+    plan->fileFps = info.frameRate > 1.0 && info.frameRate < 241.0 ? info.frameRate : 30.0;
+    // The model, when it is installed (loading meanwhile, off this thread).
+    plan->model = Model::installed();
+    if (plan->model) Model::prepare();
     const double fps = plan->grid.fps;
     // One key a frame (strokes on one frame together), in time order.
     auto sorted = brush.keys;
@@ -1318,6 +1731,7 @@ std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& i
     media0.add(fps);
     media0.add(algorithmVersion);
     media0.add(juce::jlimit(0.0f, 1.0f, brush.spread));
+    media0.add(plan->model ? 1 : 0);
     const int n = (int)plan->keys.size(), b = plan->base;
     const auto next = [](juce::uint64 previous, juce::int64 frame, const std::vector<Stroke>& strokes, int direction)
     {
@@ -1764,18 +2178,69 @@ Matte cutFromPrevious(const Picture& previous, const Matte& previousMatte, const
     return matte;
 }
 
+// --- The model's cut ------------------------------------------------------------------------------------------
+
+juce::Point<int> readSizeFor(const Grid& grid, bool model)
+{
+    // (The model squeezes the frame to 512 square: read finer than the grid,
+    // so that the way across the frame that the grid has fewer of is not blurred.)
+    return model ? juce::Point<int>(grid.width * 2, grid.height * 2) : juce::Point<int>(grid.width, grid.height);
+}
+
+struct ModelFrame
+{
+    Model::Features features;
+};
+
+std::shared_ptr<const ModelFrame> encodeForModel(const juce::Image& frame)
+{
+    auto encoded = std::make_shared<ModelFrame>();
+    if (!Model::encode(frame, encoded->features)) return nullptr;
+    return encoded;
+}
+
+Matte modelCut(const ModelFrame& frame, const Picture& picture, const std::vector<Stroke>& strokes, const Matte* arrived, float spread)
+{
+    const int width = picture.width, height = picture.height;
+    const size_t n = (size_t)width * (size_t)height;
+    Model::Logits arrivedLogits;
+    if (arrived != nullptr && arrived->size() == n && std::any_of(arrived->begin(), arrived->end(), [](juce::uint8 v) { return v > 127; }))
+        arrivedLogits = logitsFromMatte(*arrived, width, height);
+    const auto answer = answerStrokes(frame.features, nullptr, arrivedLogits.empty() ? nullptr : &arrivedLogits, strokes, width, height, spread);
+    std::vector<juce::uint8> keep, remove;
+    rasterise(strokes, width, height, keep, remove);
+    if (!answer.ok)
+    {
+        // (Only strokes saying what is not the subject, and nothing arrived: nothing.)
+        Matte matte(n, 0);
+        if (arrived != nullptr && arrived->size() == n)
+            for (size_t i = 0; i < n; ++i) matte[i] = remove[i] != 0 ? 0 : (*arrived)[i];
+        return matte;
+    }
+    return settle(picture, logitsOnGrid(answer.logits, width, height), thresholdFor(spread), &keep, &remove);
+}
+
 // --- The tracker ---------------------------------------------------------------------------------------------
 
-// A stretch's frames, compressed, and its cache file: "RTO1", the grid's
-// width and height, then each frame (its size, its runs), appended as cut.
+// A stretch's frames, compressed, and its cache file: "RTO2", the grid's
+// width and height, then each frame (its size, its runs, and what the model
+// kept of it: a count of floats, then them), appended as cut.
 struct Tracker::SpanData
 {
     juce::File file;
     int width = 0, height = 0;
-    std::mutex lock;                             // frames, out
+    std::mutex lock;                             // frames, extras, out
     std::vector<std::vector<juce::uint8>> frames;
+    std::vector<std::vector<float>> extras;      // The model's record of each frame (or empty).
     std::unique_ptr<juce::FileOutputStream> out;
     std::mutex work;                             // One job cuts it at a time.
+
+    std::vector<float> extra(int index)
+    {
+        const std::lock_guard<std::mutex> guard(lock);
+        if (index < 0 || index >= (int)extras.size()) return {};
+        return extras[(size_t)index];
+    }
 
     int count()
     {
@@ -1807,22 +2272,29 @@ struct Tracker::SpanData
             if (size <= 0 || size > width * height * 2 + 16) { good = false; break; }
             std::vector<juce::uint8> runs((size_t)size);
             if (in.read(runs.data(), size) != size) { good = false; break; }
+            const int count = in.readInt();
+            if (count < 0 || count > 4096 || in.getNumBytesRemaining() < (juce::int64)count * 4) { good = false; break; }
+            std::vector<float> extra((size_t)count);
+            for (auto& value : extra) value = in.readFloat();
             frames.push_back(std::move(runs));
+            extras.push_back(std::move(extra));
         }
         if (!good)
         {
             // Damaged (cut short): what was read is kept, written out again.
             file.deleteFile();
             auto kept = std::move(frames);
+            auto keptExtras = std::move(extras);
             frames.clear();
-            for (auto& runs : kept) appendRuns(std::move(runs));
+            extras.clear();
+            for (size_t i = 0; i < kept.size(); ++i) appendRuns(std::move(kept[i]), std::move(keptExtras[i]));
         }
     }
 
-    void append(const Matte& matte) { appendRuns(compress(matte)); }
+    void append(const Matte& matte, std::vector<float> extra = {}) { appendRuns(compress(matte), std::move(extra)); }
 
 private:
-    void appendRuns(std::vector<juce::uint8> runs)
+    void appendRuns(std::vector<juce::uint8> runs, std::vector<float> extra)
     {
         const std::lock_guard<std::mutex> guard(lock);
         if (out == nullptr)
@@ -1842,9 +2314,12 @@ private:
         {
             out->writeInt((int)runs.size());
             out->write(runs.data(), runs.size());
+            out->writeInt((int)extra.size());
+            for (const auto value : extra) out->writeFloat(value);
             out->flush();
         }
         frames.push_back(std::move(runs));
+        extras.push_back(std::move(extra));
     }
 };
 
@@ -1904,6 +2379,15 @@ std::shared_ptr<const Matte> Tracker::matte(const Plan& plan, juce::int64 frame)
     if (index < 0) return nullptr;
     const auto& span = plan.spans[(size_t)index];
     return spanData(span.hash, plan.grid)->frame((int)((frame - span.start) * span.direction));
+}
+
+std::vector<float> Tracker::record(const Plan& plan, juce::int64 frame)
+{
+    if (frame < plan.firstFrame || frame > plan.lastFrame) return {};
+    const int index = plan.spanOf(frame);
+    if (index < 0) return {};
+    const auto& span = plan.spans[(size_t)index];
+    return spanData(span.hash, plan.grid)->extra((int)((frame - span.start) * span.direction));
 }
 
 float Tracker::progress(const Plan& plan)
@@ -1995,6 +2479,11 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
     juce::String error;
     auto reader = VideoReader::open(plan.media, error);
     if (reader == nullptr) return;
+    if (plan.model)
+    {
+        runModel(job, forward, *reader);
+        return;
+    }
     reader->setMaximumSize(grid.width, grid.height);
     // Frames read forward one by one; read backward in runs, each read
     // forward from a little before (a seek a run, not a frame).
@@ -2087,6 +2576,309 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
             sendChangeMessage();
             previous = std::move(picture);
             previousMatte = std::move(matte);
+        }
+        return true;
+    };
+    for (const auto& span : plan.spans)
+    {
+        if (job->cancelled) return;
+        if ((span.direction > 0) != forward || span.length <= 0) continue;
+        if (!cut(span)) return;
+        if (span.fromBase) queueBack();
+    }
+}
+
+// --- Tracking with the model -----------------------------------------------------------------------------------
+
+namespace
+{
+// What the model remembers of a frame it cut.
+struct Recall
+{
+    juce::int64 frame = 0;
+    std::vector<float> memory; // (Kept for the latest few only.)
+    std::vector<float> pointer;
+    float score = 0.0f;
+};
+
+// A frame's record in the cache: its object score, whether it is the slot
+// before's frame held (1) or its own (0), then its object pointer.
+constexpr size_t recordSize = 2 + (size_t)Model::channels;
+
+std::vector<float> makeRecord(float score, bool held, const std::vector<float>& pointer)
+{
+    std::vector<float> record { score, held ? 1.0f : 0.0f };
+    record.insert(record.end(), pointer.begin(), pointer.end());
+    record.resize(recordSize, 0.0f);
+    return record;
+}
+}
+
+// As SAM 2's video predictor tracks: the frame painted first (the base) is
+// cut from its strokes alone; each frame after is found by what is
+// remembered (the painted frames, and the six frames cut just before it,
+// their memories and object pointers, with those of the fifteen before);
+// a later painted frame is found so, then corrected by its strokes, and
+// remembered as painted. Frames held (the slot before's frame again) share
+// its cut and are not remembered twice. Each way from the base is a chain of
+// its own (the backward one remembers the base, not the frames after it).
+void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReader& reader)
+{
+    const auto& plan = *job->plan;
+    const auto& grid = plan.grid;
+    const int width = grid.width, height = grid.height, direction = forward ? 1 : -1;
+    const size_t n = (size_t)width * (size_t)height;
+    const auto size = readSizeFor(grid, true);
+    reader.setMaximumSize(size.x, size.y);
+    if (!Model::available()) return;
+    const float threshold = thresholdFor(plan.spread);
+    const auto baseFrame = plan.keyFrames[(size_t)plan.base];
+    // The file's frames to a slot; pointers' distances are counted in them (at most 15 of them: 1).
+    const double perSlot = plan.fileFps / grid.fps;
+    const float farthest = (float)juce::jmax(1, juce::jmin(Model::pointerFrames, (int)std::ceil((double)plan.frameCount() * perSlot)) - 1);
+    const auto isKey = [&](juce::int64 frame) { return std::find(plan.keyFrames.begin(), plan.keyFrames.end(), frame) != plan.keyFrames.end(); };
+
+    struct Frame
+    {
+        juce::Image image;
+        Picture picture;
+    };
+    std::map<juce::int64, Frame> cached;
+    const auto load = [&](juce::int64 frame)
+    {
+        Frame f;
+        reader.readFrame(readTime(frame, grid.fps), f.image);
+        f.picture = Picture::fromImage(f.image, width, height);
+        f.picture.time = reader.getFrameTime();
+        return f;
+    };
+    // Forward one by one; backward in runs read forward from a little before.
+    const auto read = [&](juce::int64 frame, int towards) -> Frame
+    {
+        if (const auto found = cached.find(frame); found != cached.end()) return found->second;
+        cached.clear();
+        if (towards > 0) return load(frame);
+        for (auto f = juce::jmax(plan.firstFrame, frame - 7); f <= frame; ++f) cached[f] = load(f);
+        return cached[frame];
+    };
+
+    std::vector<Recall> painted; // In the order reached.
+    std::deque<Recall> recent;   // Cut since (not painted, not held), the newest last.
+    auto reached = std::numeric_limits<juce::int64>::min();
+    const auto forget = [&]
+    {
+        painted.clear();
+        recent.clear();
+        reached = std::numeric_limits<juce::int64>::min();
+    };
+    const auto remembered = [&](Recall recall)
+    {
+        recent.push_back(std::move(recall));
+        if (recent.size() >= (size_t)Model::memoryFrames) recent[recent.size() - (size_t)Model::memoryFrames].memory.clear();
+        while (recent.size() > (size_t)Model::pointerFrames - 1) recent.pop_front();
+    };
+    // The frame's features with what is remembered.
+    const auto recall = [&](const Model::Features& features, juce::int64 frame, std::vector<float>& out)
+    {
+        std::vector<const Recall*> near;
+        for (const auto& p : painted) near.push_back(&p);
+        std::stable_sort(near.begin(), near.end(), [frame](const Recall* a, const Recall* b) { return std::abs(a->frame - frame) < std::abs(b->frame - frame); });
+        if (near.size() > 8) near.resize(8);
+        std::vector<Model::Recalled> memories;
+        std::vector<Model::Pointer> pointers;
+        for (const auto* p : near)
+        {
+            memories.push_back({ &p->memory, Model::memoryFrames - 1 });
+            const float apart = (float)juce::jmax(1.0, std::round(std::abs((double)(p->frame - frame)) * perSlot));
+            pointers.push_back({ &p->pointer, apart / farthest });
+        }
+        int t = 0;
+        for (auto it = recent.rbegin(); it != recent.rend(); ++it, ++t)
+        {
+            if (t < Model::memoryFrames - 1 && !it->memory.empty()) memories.push_back({ &it->memory, t });
+            if (t < Model::pointerFrames - 1) pointers.push_back({ &it->pointer, (float)(t + 1) / farthest });
+        }
+        return Model::condition(features, memories, pointers, out);
+    };
+    // A frame followed (not painted).
+    const auto follow = [&](const Frame& f, juce::int64 frame, Matte& matte, std::vector<float>& record)
+    {
+        Model::Features features;
+        std::vector<float> conditioned;
+        Model::Decoded decoded;
+        if (!Model::encode(f.image, features) || !recall(features, frame, conditioned)
+            || !Model::decode(conditioned, true, features, {}, {}, nullptr, decoded))
+            return false;
+        const auto k = (size_t)ownChoice(decoded, true);
+        auto logits = decoded.masks[k];
+        const bool there = decoded.objectScore > 0.0f;
+        if (!there) std::fill(logits.begin(), logits.end(), -1024.0f);
+        Recall memory;
+        memory.frame = frame;
+        memory.pointer = decoded.pointers[k];
+        memory.score = decoded.objectScore;
+        if (!Model::remember(features, logits, false, decoded.objectScore, memory.memory)) return false;
+        record = makeRecord(decoded.objectScore, false, memory.pointer);
+        remembered(std::move(memory));
+        matte = there ? settle(f.picture, logitsOnGrid(logits, width, height), threshold, nullptr, nullptr) : Matte(n, 0);
+        reached = frame;
+        return true;
+    };
+    // A painted frame.
+    const auto paint = [&](const Frame& f, juce::int64 frame, const std::vector<Stroke>& strokes, Matte& matte, std::vector<float>& record)
+    {
+        Model::Features features;
+        if (!Model::encode(f.image, features)) return false;
+        Answer answer;
+        if (painted.empty())
+            answer = answerStrokes(features, nullptr, nullptr, strokes, width, height, plan.spread);
+        else
+        {
+            // Found as any frame is, then corrected.
+            std::vector<float> conditioned;
+            Model::Decoded tracked;
+            if (!recall(features, frame, conditioned) || !Model::decode(conditioned, true, features, {}, {}, nullptr, tracked)) return false;
+            const auto k = (size_t)ownChoice(tracked, true);
+            auto arrived = tracked.masks[k];
+            if (tracked.objectScore <= 0.0f) std::fill(arrived.begin(), arrived.end(), -32.0f);
+            answer = answerStrokes(features, &conditioned, &arrived, strokes, width, height, plan.spread);
+            if (!answer.ok)
+            {
+                answer.logits = arrived;
+                answer.pointer = tracked.pointers[k];
+                answer.objectScore = tracked.objectScore;
+                answer.ok = true;
+            }
+        }
+        if (!answer.ok) return false;
+        Recall memory;
+        memory.frame = frame;
+        memory.pointer = answer.pointer;
+        memory.score = answer.objectScore;
+        // (Painted: the subject is there, whatever the model thought.)
+        if (!Model::remember(features, answer.logits, true, juce::jmax(0.5f, answer.objectScore), memory.memory)) return false;
+        record = makeRecord(answer.objectScore, false, memory.pointer);
+        painted.push_back(std::move(memory));
+        std::vector<juce::uint8> keep, remove;
+        rasterise(strokes, width, height, keep, remove);
+        matte = settle(f.picture, logitsOnGrid(answer.logits, width, height), threshold, &keep, &remove);
+        reached = frame;
+        return true;
+    };
+    // What is remembered at `frame`, worked out again from the frames cut
+    // (their cache): the painted frames from the base to it, and the frames
+    // cut just before it (their memories from their cuts, their pointers as kept).
+    const auto rebuild = [&](juce::int64 frame)
+    {
+        forget();
+        std::vector<juce::int64> keys;
+        for (const auto k : plan.keyFrames)
+            if ((k - baseFrame) * direction >= 0 && (frame - k) * direction >= 0) keys.push_back(k);
+        std::sort(keys.begin(), keys.end(), [&](juce::int64 a, juce::int64 b) { return (a - b) * direction < 0; });
+        for (const auto k : keys)
+        {
+            const auto matte = this->matte(plan, k);
+            const auto kept = record(plan, k);
+            Model::Features features;
+            if (matte == nullptr || kept.size() != recordSize || !Model::encode(read(k, 1).image, features)) return false;
+            Recall memory;
+            memory.frame = k;
+            memory.score = kept[0];
+            memory.pointer.assign(kept.begin() + 2, kept.end());
+            if (!Model::remember(features, logitsFromMatte(*matte, width, height), true, juce::jmax(0.5f, memory.score), memory.memory)) return false;
+            painted.push_back(std::move(memory));
+        }
+        std::vector<juce::int64> before; // Newest first.
+        for (auto f = frame; (f - baseFrame) * direction > 0 && before.size() < (size_t)Model::pointerFrames - 1; f -= direction)
+        {
+            if (isKey(f)) continue;
+            const auto kept = record(plan, f);
+            if (kept.size() != recordSize) return false;
+            if (kept[1] < 0.5f) before.push_back(f);
+        }
+        for (size_t j = before.size(); j-- > 0;)
+        {
+            const auto f = before[j];
+            const auto kept = record(plan, f);
+            Recall memory;
+            memory.frame = f;
+            memory.score = kept[0];
+            memory.pointer.assign(kept.begin() + 2, kept.end());
+            if (j < (size_t)Model::memoryFrames - 1)
+            {
+                const auto matte = this->matte(plan, f);
+                Model::Features features;
+                if (matte == nullptr || !Model::encode(read(f, 1).image, features)) return false;
+                const auto logits = memory.score > 0.0f ? logitsFromMatte(*matte, width, height)
+                                                        : Model::Logits((size_t)Model::maskSide * Model::maskSide, -1024.0f);
+                if (!Model::remember(features, logits, false, memory.score, memory.memory)) return false;
+            }
+            recent.push_back(std::move(memory));
+        }
+        reached = frame;
+        return true;
+    };
+
+    const auto queueBack = [&]
+    {
+        if (job->backQueued.exchange(true)) return;
+        ++job->running;
+        auto shared = job;
+        pool.addJob([this, shared] { run(shared, false); });
+    };
+    const auto cut = [&](const Span& span)
+    {
+        auto data = spanData(span.hash, grid);
+        const std::lock_guard<std::mutex> working(data->work);
+        const int have = data->count();
+        if (have >= span.length)
+        {
+            forget(); // (Not carried on from here: the next stretch works it out again.)
+            return true;
+        }
+        const auto resumeAt = span.start + (juce::int64)(have - 1) * span.direction;
+        const bool fresh = have == 0 && span.fromBase;
+        Matte previousMatte;
+        std::vector<float> previousRecord;
+        double previousTime = -1.0;
+        if (fresh)
+            forget();
+        else
+        {
+            if (reached != resumeAt && !rebuild(resumeAt)) return false;
+            if (const auto m = this->matte(plan, resumeAt)) previousMatte = *m;
+            previousRecord = record(plan, resumeAt);
+            previousTime = read(resumeAt, span.direction).picture.time;
+        }
+        for (juce::int64 i = have; i < span.length; ++i)
+        {
+            if (job->cancelled) return false;
+            const auto frame = span.start + i * span.direction;
+            const auto f = read(frame, span.direction);
+            Matte matte;
+            std::vector<float> kept;
+            if (i == 0 && span.key >= 0)
+            {
+                if (!paint(f, frame, plan.keys[(size_t)span.key].strokes, matte, kept)) return false;
+            }
+            else if (previousTime >= 0.0 && f.picture.time >= 0.0 && std::abs(f.picture.time - previousTime) < 1.0e-6
+                     && previousRecord.size() == recordSize && previousMatte.size() == n)
+            {
+                // The same frame of the file as the slot before: the same cut.
+                matte = previousMatte;
+                kept = previousRecord;
+                kept[1] = 1.0f;
+                reached = frame;
+            }
+            else if (!follow(f, frame, matte, kept))
+                return false;
+            data->append(matte, kept);
+            ++version;
+            sendChangeMessage();
+            previousMatte = std::move(matte);
+            previousRecord = std::move(kept);
+            previousTime = f.picture.time;
+            if (span.fromBase && i == 0) queueBack();
         }
         return true;
     };

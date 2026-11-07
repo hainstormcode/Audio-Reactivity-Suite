@@ -1,0 +1,61 @@
+# Timing Lab's masking model
+
+`SubjectModel/` holds the masking brush's model: **SAM 2.1** (Segment Anything
+Model 2.1, its tiny size, "Hiera-T") by Meta, converted to four ONNX models that
+Timing Lab runs with ONNX Runtime (`Source/SubjectModel.cpp`; how masking uses
+them: TIMING_LAB.md, "The model").
+
+| File | Size | What it does |
+|---|---|---|
+| `encoder.onnx` | 55 MB | a frame (512 x 512, RGB 0..1) -> its features, and the decoder's finer ones |
+| `decoder.onnx` | 10 MB | features + clicks (+ a mask to refine) -> four masks, their predicted IoU, an object pointer each, and whether the object is there |
+| `memory_attention.onnx` | 13 MB | a frame's features + the memories and object pointers of frames cut before -> the features with the object found |
+| `memory_encoder.onnx` | 3 MB | a frame's features + its mask -> its memory |
+
+## Licence
+
+SAM 2's code and its released checkpoints are under the **Apache License 2.0**
+(`SubjectModel/LICENSE`, the licence text from Meta's repository; its README
+licenses the checkpoints under it). Selling Timing Lab with them needs no fee:
+the licence asks for its text and a notice of the changes made, which
+`TimingLab/THIRD_PARTY_NOTICES.md` gives (shown in the app's Help >
+Third-Party Notices). ONNX Runtime is MIT (the same notices). Neither has a
+clause against commercial use. SAM 2's training data (SA-1B, SA-V) has terms
+of its own, but nothing of it ships: only the trained weights, which Meta
+licenses as above.
+
+## How the files were made
+
+From the released checkpoint `sam2.1_hiera_tiny.pt`
+(https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt,
+SHA-256 `7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69`; read with
+`torch.load(..., weights_only=True)`, as data only), with the scripts in
+`tools/` (Python 3, `torch`, `onnx`, `onnxruntime`, `numpy`, `pillow`):
+
+- `sam2_tiny.py`: the SAM 2.1 tiny network written out again (from Meta's
+  `sam2` code, Apache-2.0), its parameter names matching the checkpoint's so
+  the weights load into it as plain data (every weight loads; only
+  `mask_downsample`, for masks given as input in place of clicks, is unused).
+  Its rotary attention is written with cosines and sines (ONNX has no
+  complex numbers), and memories and pointers come in separately (any number
+  of each).
+- `export_sam2.py`: exports the four models (`SAM_SIZE=512`, the size the
+  app uses; SAM 2 is trained at 1024, which is seven times slower on a
+  processor: 0.3 s a frame against 2 s on an M3 Pro).
+- `half_weights.py`: stores each model's weights at half precision with a
+  cast back as it loads (ONNX Runtime folds the casts away, so it runs at
+  full precision): half the size, the masks unchanged (IoU 0.9999).
+- `check_sam2.py`: the exported models on a photo and a video (Meta's
+  sample `truck.jpg` and `bedroom`), tracking with memory as the app does.
+- `bench_sam2.py`: each model's time.
+
+```
+python -I tools/export_sam2.py sam2.1_hiera_tiny.pt onnx512        # with SAM_SIZE=512 set
+python -I tools/half_weights.py onnx512/encoder.onnx SubjectModel/encoder.onnx   # and the other three
+```
+
+On an M3 Pro (ONNX Runtime 1.31, processor only) at 512: encoder 154 ms,
+memory attention 106 ms (seven memories, sixteen pointers), decoder 7 ms,
+memory encoder 14 ms. Core ML would make the encoder some four times quicker,
+but it takes half a minute to prepare the model the first time and fails on
+the other three, so the app uses the processor on both platforms.

@@ -128,6 +128,10 @@ struct Plan
     float spread = 0.5f;
     std::vector<Span> spans;
     juce::uint64 id = 0;                       // The whole plan.
+    // Cut by the model (SAM 2: SubjectModel.h), when it is installed; else
+    // by colours and motion (the cuts below).
+    bool model = false;
+    double fileFps = 30.0;                     // The file's own frame rate (its frames, not the slots').
 
     // The stretch with a frame in it, or -1.
     int spanOf(juce::int64 frame) const;
@@ -171,6 +175,28 @@ bool isHardCut(const Picture& previous, const Picture& next);
 void rasterise(const std::vector<Stroke>& strokes, int width, int height, std::vector<juce::uint8>& keep,
                std::vector<juce::uint8>& remove);
 
+// --- The model's cut (SAM 2: SubjectModel.h) ---------------------------------------------------------
+// Masking with the model: a frame's strokes become clicks (along each stroke,
+// the subject's, and the Option strokes' as not), the model outlines what
+// they are on, and more clicks go where its outline misses what was painted
+// (as a person clicking SAM would). From the frame painted first it follows
+// the subject by what it remembers of it; strokes on later frames correct
+// it there and are remembered too. Its outline (at a quarter of 512 squeezed
+// across the frame) is settled on the picture's own edges on the grid (a
+// graph cut: the model decides where it is sure, the picture where it is not).
+// The spread chooses between its answers (lower: the part painted on, such
+// as a shirt; higher: the whole subject) and moves its edge a little.
+//
+// A frame read for the model and the grid both: as large as this.
+juce::Point<int> readSizeFor(const Grid& grid, bool model);
+// A frame's features for the model (encoded once, cut again as strokes come).
+struct ModelFrame;
+std::shared_ptr<const ModelFrame> encodeForModel(const juce::Image& frame);
+// A frame cut by the model from its strokes (null features: nothing).
+// `arrived` (or null): the cut tracked to this frame, or a neighbour's, which
+// the strokes correct (the tracking itself also remembers the frames before).
+Matte modelCut(const ModelFrame& frame, const Picture& picture, const std::vector<Stroke>& strokes, const Matte* arrived, float spread);
+
 // --- The tracker -------------------------------------------------------------------------------------
 // Tracks clips' strokes in the background and keeps the frames cut. Shared:
 // the window, the preview and the export each hold it
@@ -213,7 +239,10 @@ private:
     std::atomic<int> version { 0 };
 
     std::shared_ptr<SpanData> spanData(juce::uint64 hash, const Grid& grid);
+    // What the model kept of a frame cut (its object pointer and score), or empty.
+    std::vector<float> record(const Plan& plan, juce::int64 frame);
     void run(const std::shared_ptr<Job>& job, bool forward);
+    void runModel(const std::shared_ptr<Job>& job, bool forward, VideoReader& reader);
     friend struct Job;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Tracker)

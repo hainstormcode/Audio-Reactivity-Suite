@@ -65,9 +65,12 @@ xattr -cr "$WORK"
 if [ "$SIGN" = 1 ]; then
     echo "Signing the $PRODUCT app"
     bundle="$WORK/root-app/Applications/$PRODUCT.app"
-    # Inside out: the bundled ffmpeg first, then the app (never --deep), with
-    # the hardened runtime and a secure timestamp, which notarization requires.
-    for helper in "$bundle/Contents/Helpers/"*; do
+    # Inside out: the bundled ffmpeg and the masking model's runtime
+    # (Contents/Frameworks/libonnxruntime.dylib: with the app's own signature,
+    # or the hardened runtime will not load it) first, then the app (never
+    # --deep), with the hardened runtime and a secure timestamp, which
+    # notarization requires.
+    for helper in "$bundle/Contents/Helpers/"* "$bundle/Contents/Frameworks/"*.dylib; do
         if [ -f "$helper" ]; then
             codesign --force --timestamp --options runtime --sign "$MAC_APP_IDENTITY" "$helper"
         fi

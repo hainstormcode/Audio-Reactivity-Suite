@@ -62,6 +62,7 @@ Still open after this branch:
 | 10 | Libraries compiled in via JUCE: HarfBuzz, SheenBidi, libpng, IJG libjpeg, zlib, FLAC, Ogg Vorbis, Apple AudioUnitSDK, GLEW/Mesa/Khronos headers | MIT, Apache-2.0, zlib, BSD, IJG (IJG needs a credit line) |
 | 11 | NVIDIA nv-codec-headers, AMD AMF headers (Windows) | MIT |
 | 12 | OS components: VideoToolbox, AudioToolbox, Core Audio, Media Foundation, MSVC static runtime | covered by the Apple and Microsoft SDK terms |
+| 12a | Timing Lab only: its masking model, SAM 2.1 tiny (Meta's weights, converted to ONNX; `TimingLab/Models`), and ONNX Runtime 1.23.2, which runs it (Microsoft's library, unmodified, with its own bundled libraries: MIT, BSD, Apache-2.0, and Eigen under MPL-2.0, unmodified) | Apache-2.0 (code and checkpoints), MIT: notices and licence texts only (`TimingLab/THIRD_PARTY_NOTICES.md`, shown in Timing Lab's About box). No fee for selling |
 
 ### Brand and assets
 

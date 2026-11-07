@@ -183,4 +183,12 @@ Remove-Item $appFolder -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $appFolder | Out-Null
 Copy-Item $app.FullName $appFolder
 Copy-Item $ffmpegExe "$appFolder\ffmpeg.exe"
+# Its masking model (TimingLab\Models) and the runtime that runs it, beside it.
+$builtFolder = $app.DirectoryName
+if ((Test-Path "$builtFolder\onnxruntime.dll") -and (Test-Path "$builtFolder\SubjectModel")) {
+    Copy-Item "$builtFolder\onnxruntime.dll" $appFolder
+    Copy-Item "$builtFolder\SubjectModel" $appFolder -Recurse
+} else {
+    Write-Warning "Timing Lab was built without its masking model (ONNX Runtime was not fetched): its masking uses colours and motion only."
+}
 Write-Host "Built: $appFolder\$($app.Name)"

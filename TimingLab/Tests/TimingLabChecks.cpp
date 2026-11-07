@@ -16,6 +16,8 @@
 #include "../Source/ClipEffects.h"
 #include "../Source/TransformTool.h"
 #include "../Source/SubjectEntrances.h"
+#include "../Source/SubjectModel.h"
+#include "../Source/AboutNotices.h"
 #include "../Source/SubjectStages.h"
 #include "../Source/SubjectEntrances.h"
 #include "../Source/TempoDetection.h"
@@ -48,7 +50,13 @@ void checkIdentity()
     require(juce::String(Edition::title) == "TL", "its short title is TL");
     require(AppProject::fileExtension() == ".timinglab", "its projects are .timinglab files");
     require(juce::String(JucePlugin_Name) == "Timing Lab", "the app is built as Timing Lab");
-    std::cout << "Passed: Timing Lab's name, title and project files\n";
+    // Its third-party notices: the suite's, then its masking model's and its runtime's, with their licences.
+    const auto notices = AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices);
+    require(notices.contains("# Third-party notices") && notices.contains("SAM 2.1 (Segment Anything Model 2)")
+                && notices.contains("Apache License") && notices.contains("ONNX Runtime's licence") && notices.contains("MIT License")
+                && notices.contains("FFmpeg's licence"),
+            "its third-party notices name its masking model (SAM 2, Apache-2.0) and ONNX Runtime (MIT), with their licences");
+    std::cout << "Passed: Timing Lab's name, title, project files and third-party notices\n";
 }
 
 void checkProjects()
@@ -1495,7 +1503,26 @@ void checkTempo()
 // crossing a background that has both its colours. `worstCartoon` and
 // `worstStripes`: the least overlap with the truth over the frames tracked;
 // `edgeCartoon`: the share of the cartoon's edge pixels cut right.
-struct HardScenes { double firstCartoon = 0, worstCartoon = 0, edgeCartoon = 0, firstStripes = 0, worstStripes = 0; };
+// `modelCartoon`, `modelEdgeCartoon`, `modelStripes`: the model's cut of the
+// first frame from the same strokes (-1: the model is not installed).
+struct HardScenes
+{
+    double firstCartoon = 0, worstCartoon = 0, edgeCartoon = 0, firstStripes = 0, worstStripes = 0;
+    double modelCartoon = -1, modelEdgeCartoon = -1, modelStripes = -1;
+};
+
+// A picture as an image (for the model, which reads images).
+juce::Image imageOf(const Roto::Picture& p)
+{
+    juce::Image image(juce::Image::RGB, p.width, p.height, false, juce::SoftwareImageType());
+    for (int y = 0; y < p.height; ++y)
+        for (int x = 0; x < p.width; ++x)
+        {
+            const size_t i = (size_t)y * (size_t)p.width + (size_t)x;
+            image.setPixelAt(x, y, juce::Colour::fromRGB((juce::uint8)p.rgb[i * 3], (juce::uint8)p.rgb[i * 3 + 1], (juce::uint8)p.rgb[i * 3 + 2]));
+        }
+    return image;
+}
 
 HardScenes measureHardScenes()
 {
@@ -1539,9 +1566,37 @@ HardScenes measureHardScenes()
         return either > 0 ? (double)both / either : 0.0;
     };
     const auto track = [&](auto&& pictureAt, auto&& truthAt, const std::vector<Roto::Stroke>& strokes, int frames, double& first,
-                           double& worst, double* edge)
+                           double& worst, double* edge, double& modelFirst, double* modelEdge)
     {
         auto current = pictureAt(0);
+        if (Roto::Model::available())
+            if (const auto encoded = Roto::encodeForModel(imageOf(current)))
+            {
+                const auto cut = Roto::modelCut(*encoded, current, strokes, nullptr, 0.5f);
+                modelFirst = score(cut, truthAt(0), modelEdge);
+                if (const auto folder = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); folder.isNotEmpty())
+                {
+                    std::vector<juce::uint8> keep, remove;
+                    Roto::rasterise(strokes, w, h, keep, remove);
+                    juce::Image sheet(juce::Image::RGB, w, h, true);
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x)
+                        {
+                            const size_t i = (size_t)y * w + x;
+                            auto colour = juce::Colour::fromRGB((juce::uint8)current.rgb[i * 3], (juce::uint8)current.rgb[i * 3 + 1], (juce::uint8)current.rgb[i * 3 + 2]);
+                            const bool t = truthAt(0)(x, y), in = cut[i] > 127;
+                            if (!in) colour = colour.darker(1.5f);
+                            if (t && !in) colour = juce::Colours::lime;
+                            if (in && !t) colour = juce::Colours::red;
+                            if (keep[i] == 2) colour = colour.interpolatedWith(juce::Colours::white, 0.6f);
+                            sheet.setPixelAt(x, y, colour);
+                        }
+                    juce::FileOutputStream out(juce::File(folder).getChildFile("model-hard-" + juce::String((int)(modelFirst * 1000)) + ".png"));
+                    out.setPosition(0);
+                    out.truncate();
+                    juce::PNGImageFormat().writeImageToStream(sheet, out);
+                }
+            }
         auto matte = Roto::cutFromStrokes(current, strokes);
         first = score(matte, truthAt(0), nullptr);
         const auto reference = Roto::subjectColours(current, matte);
@@ -1639,7 +1694,8 @@ HardScenes measureHardScenes()
         body.radius = 7.0f / h;
         head.points = { { 84.0f / w, 70.0f / h }, { 96.0f / w, 70.0f / h } };
         head.radius = 5.0f / h;
-        track(cartoon, cartoonTruth, { body, head }, 40, result.firstCartoon, result.worstCartoon, &result.edgeCartoon);
+        track(cartoon, cartoonTruth, { body, head }, 40, result.firstCartoon, result.worstCartoon, &result.edgeCartoon, result.modelCartoon,
+              &result.modelEdgeCartoon);
     }
 
     // The stripes: a disc of red and green stripes crossing a background whose
@@ -1674,7 +1730,7 @@ HardScenes measureHardScenes()
         across.radius = 6.0f / h;
         down.points = { { 70.0f / w, 68.0f / h }, { 72.0f / w, 112.0f / h } };
         down.radius = 6.0f / h;
-        track(stripes, stripesTruth, { across, down }, 36, result.firstStripes, result.worstStripes, nullptr);
+        track(stripes, stripesTruth, { across, down }, 36, result.firstStripes, result.worstStripes, nullptr, result.modelStripes, nullptr);
     }
     return result;
 }
@@ -1693,6 +1749,20 @@ void checkRoto()
                 "the masking brush hugs a flat-colour cartoon's edge, its ink outline in, painted on one frame and tracked through 40");
         require(hard.firstStripes > 0.85 && hard.worstStripes > 0.8,
                 "and keeps a subject whose colours are in the background too, as it crosses them");
+        if (Roto::Model::installed())
+        {
+            require(Roto::Model::available(), "the masking model, installed, loads (" + Roto::Model::problem() + ")");
+            std::cout << "  masking model (SAM 2), first frame from the same strokes: cartoon " << hard.modelCartoon << ", edge "
+                      << hard.modelEdgeCartoon << "; stripes " << hard.modelStripes << "\n";
+            // (The cartoon's thin arm, not painted, is left out by the model:
+            // the body and head painted are the figure to it. The stripes' red
+            // is the wall's own: the model's answers include the wall, and the
+            // one kept is the one that keeps to the strokes, the disc.)
+            require(hard.modelCartoon > 0.9 && hard.modelEdgeCartoon > 0.85 && hard.modelStripes > 0.85,
+                    "the model cuts the cartoon (its outline in) and the striped subject from the same strokes");
+        }
+        else
+            std::cout << "  (the masking model is not installed here: " << Roto::Model::problem() << ")\n";
     }
     constexpr int w = 320, h = 180;
     // A disc with a dark outline moving over a textured background, and a
@@ -1903,8 +1973,56 @@ void checkRoto()
         require(compared > 30 && wrong == 0, "every frame of a drawn animation has its own drawing's cut (" + juce::String(compared)
                                                   + " frames, " + juce::String(wrong) + " wrong" + (worstAt.isNotEmpty() ? ": " + worstAt : juce::String()) + ")");
     }
+    // A correction on a later frame, then taken away: the stretch from the
+    // base runs on past where the correction was, carried on from the frames
+    // cut already (what the model remembered of them worked out again from
+    // the cache), not cut again from the start.
+    {
+        Roto::Brush corrected = brush;
+        Roto::Key later;
+        later.time = 1.5 + 0.5 / 24.0;
+        Roto::Stroke onIt;
+        onIt.points = { { (80.0f + 80.0f * 1.5f) / 320.0f, 0.45f }, { (80.0f + 80.0f * 1.5f) / 320.0f, 0.55f } };
+        onIt.radius = 0.05f;
+        later.strokes = { onIt };
+        corrected.keys.push_back(later);
+        const auto withCorrection = Roto::makePlan(video, reader->getInfo(), corrected, 0.0, 2.0);
+        require(withCorrection != nullptr && withCorrection->spans.size() == 3, "a plan with a correction");
+        tracker->track(withCorrection, "disc");
+        tracker->waitUntilIdle();
+        const auto corrected0 = tracker->matte(*withCorrection, withCorrection->lastFrame);
+        require(tracker->progress(*withCorrection) > 0.999f && corrected0 != nullptr
+                    && overlap(*corrected0, truthAt(withCorrection->lastFrame)) > 0.85,
+                "a correction later on is tracked on from (" + juce::String(corrected0 != nullptr ? overlap(*corrected0, truthAt(withCorrection->lastFrame)) : 0.0, 3) + ")");
+        auto again = Roto::makePlan(video, reader->getInfo(), brush, 0.0, 2.0);
+        require(again->spans[0].hash == withCorrection->spans[0].hash && again->spans[0].length > withCorrection->spans[0].length,
+                "taken away, the base's stretch is the same, only longer");
+        const auto before = tracker->progress(*again);
+        tracker->track(again, "disc");
+        tracker->waitUntilIdle();
+        const auto end = tracker->matte(*again, again->lastFrame);
+        const double atEndAgain = end != nullptr ? overlap(*end, truthAt(again->lastFrame)) : 0.0;
+        require(before > 0.6f && tracker->progress(*again) > 0.999f && atEndAgain > 0.85,
+                "taken away, tracking carries on from the frames cut before it (" + juce::String(before, 2) + " cut already; "
+                    + juce::String(atEndAgain, 3) + " at the end)");
+    }
+    // Without the model (not installed, or turned off): the colours and the motion track it.
+    if (plan->model)
+    {
+        Roto::Model::setEnabled(false);
+        const auto classic = Roto::makePlan(video, reader->getInfo(), brush, 0.0, 2.0);
+        Roto::Model::setEnabled(true);
+        require(classic != nullptr && !classic->model && classic->spans[0].hash != plan->spans[0].hash,
+                "without the model, a plan of its own (its cuts kept apart)");
+        tracker->track(classic, "classic disc");
+        tracker->waitUntilIdle();
+        const auto start = tracker->matte(*classic, classic->firstFrame), end = tracker->matte(*classic, classic->lastFrame);
+        require(start != nullptr && end != nullptr && overlap(*start, truthAt(classic->firstFrame)) > 0.85
+                    && overlap(*end, truthAt(classic->lastFrame)) > 0.85,
+                "and it tracks the disc without the model too");
+    }
     std::cout << "Passed: the masking brush cuts a subject painted roughly, tracks it both ways through a clip (a drawn animation's "
-                 "uneven frames too) and keeps the cut\n";
+                 "uneven frames too) and keeps the cut" << (plan->model ? " (with its model, SAM 2)" : " (without its model)") << "\n";
 }
 
 // A tone as a WAV (48 kHz stereo float).
@@ -3534,9 +3652,12 @@ void checkCutoutTransitions()
     std::cout << "Passed: transitions on a cut-out keep the subject inside its mask, and show what they are made to add around it\n";
 }
 
-int main()
+int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    // (A word given runs only the checks named with it: "roto", "editor".)
+    const juce::String only = argc > 1 ? juce::String(argv[1]).toLowerCase() : juce::String();
+    const auto want = [&](const char* name) { return only.isEmpty() || juce::String(name).toLowerCase().contains(only); };
     AppMode::setStandalone(true);
     // A looks library of the checks' own, never the user's.
     PresetManager::setLibraryDirectoryForTesting(scratchFolder().getChildFile("Library"));
@@ -3545,24 +3666,24 @@ int main()
     int result = 0;
     try
     {
-        checkIdentity();
-        checkProjects();
-        checkProjectModel();
-        checkSplit();
-        checkChannelBounds();
-        checkCutoutEffects();
-        checkPositioning();
-        checkCutoutTransitions();
-        checkRoto();
-        checkVideoFiles();
-        checkEditor(scratchFolder().getChildFile("shots.mp4"));
-        checkExport(scratchFolder().getChildFile("shots.mp4"));
-        checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
-        checkSubjectStages();
-        checkTextWatercolor();
-        checkSubjectEntrances();
-        checkTempo();
-        checkAudioTracks();
+        if (want("checkIdentity")) checkIdentity();
+        if (want("checkProjects")) checkProjects();
+        if (want("checkProjectModel")) checkProjectModel();
+        if (want("checkSplit")) checkSplit();
+        if (want("checkChannelBounds")) checkChannelBounds();
+        if (want("checkCutoutEffects")) checkCutoutEffects();
+        if (want("checkPositioning")) checkPositioning();
+        if (want("checkCutoutTransitions")) checkCutoutTransitions();
+        if (want("checkRoto")) checkRoto();
+        if (want("checkVideoFiles")) checkVideoFiles();
+        if (want("checkEditor")) checkEditor(scratchFolder().getChildFile("shots.mp4"));
+        if (want("checkExport")) checkExport(scratchFolder().getChildFile("shots.mp4"));
+        if (want("checkMovedProject")) checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
+        if (want("checkSubjectStages")) checkSubjectStages();
+        if (want("checkTextWatercolor")) checkTextWatercolor();
+        if (want("checkSubjectEntrances")) checkSubjectEntrances();
+        if (want("checkTempo")) checkTempo();
+        if (want("checkAudioTracks")) checkAudioTracks();
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

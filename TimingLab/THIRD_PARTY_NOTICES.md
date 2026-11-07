@@ -1,0 +1,35 @@
+# Timing Lab: its own third-party notices
+
+> **DRAFT FOR LEGAL REVIEW**, as the suite's notices above it are.
+
+Besides the software in the suite's notices, Timing Lab includes the software
+below, for its masking brush. Neither is part of Lyric Video Maker or Audio
+Playground. Both are free for commercial use: selling Timing Lab needs no
+licence fee for either, only these notices and the licence texts that follow
+them (shown in Help > Third-Party Notices, and installed beside the app).
+
+---
+
+## SAM 2.1 (Segment Anything Model 2), tiny
+
+- **What:** the masking brush's model of what a subject is: the trained
+  weights of the released "SAM 2.1 Hiera tiny" checkpoint, converted to ONNX
+  models (`SubjectModel/` in the app). They were changed in the conversion:
+  exported at a working size of 512 x 512 (SAM 2 is trained at 1024), and
+  stored at half precision. How, and with what: `TimingLab/Models/README.md`.
+- **Copyright:** (c) Meta Platforms, Inc. and affiliates.
+- **Licence:** Apache License 2.0; its full text follows these notices. SAM 2's
+  README licenses its code and its model checkpoints under it.
+- **Source:** https://github.com/facebookresearch/sam2
+
+## ONNX Runtime 1.23.2
+
+- **What:** the library that runs the model (`libonnxruntime.dylib` in the Mac
+  app's Frameworks, `onnxruntime.dll` beside the Windows app), unmodified, as
+  Microsoft releases it.
+- **Copyright:** (c) Microsoft Corporation.
+- **Licence:** MIT; its text follows, then its own third-party notices (the
+  libraries built into it, under MIT, BSD, Apache-2.0 and like licences).
+  Among them is Eigen, under the Mozilla Public License 2.0, unmodified: its
+  source is at https://gitlab.com/libeigen/eigen. **[VERIFY]**
+- **Source:** https://github.com/microsoft/onnxruntime

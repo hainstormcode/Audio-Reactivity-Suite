@@ -298,9 +298,11 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     strokes so far a few times a second, in the background, and shown (the
     rest dimmed, the edge magenta); the strokes themselves show as thin
     lines. Command-drag sideways, or [ and ], sizes the brush. **Spread**
-    (beside the brush's size) is how much a stroke selects: low, close to
-    what is painted; high, as far into like colours as they carry it.
-    Changing it tracks every frame again.
+    (beside the brush's size) is how much a stroke selects: with the model,
+    low takes just the part painted on (a shirt), high all of the subject it
+    belongs to (the person), and moves the edge a little in or out; without
+    it, low keeps close to what is painted, high goes as far into like
+    colours as they carry it. Changing it tracks every frame again.
   - **The Masking tab follows the selection:** with a cut-out selected (or
     a clip a cut-out was made of), going to Masking, or selecting one while
     it shows, opens that cut-out to paint, and takes the playhead into its
@@ -317,7 +319,51 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     terminal's blocks, the drips, the dissolve, CRT channel and tape tear.
   - **Hide the cut-out's track** (its eye) to see the clip under it while
     masking: the brush and its overlay stand aside until it is shown again.
-  - **The cut:** graph cut of the frame (Boykov-Kolmogorov max flow), each
+  - **The model (SAM 2.1):** masking knows what a subject is with Meta's
+    Segment Anything 2.1 (its tiny size, Apache-2.0; `SubjectModel.cpp`,
+    the model files in `TimingLab/Models`, how they were made in
+    `TimingLab/Models/README.md`), run by ONNX Runtime (Microsoft, MIT),
+    both installed with the app (Mac: the runtime in `Contents/Frameworks`,
+    the model in `Contents/Resources/SubjectModel`; Windows: beside the
+    app). It outlines the thing painted on (a person, an animal, a car, a
+    drawn character) as a thing, whatever its colours, and follows it by
+    what it remembers of it, so a subject whose colours are also around it,
+    or that passes behind something, stays itself. A frame's strokes become
+    clicks (along each stroke every few brush widths, the ends too, at most
+    eight; Option strokes as clicks of what is not it); of the model's
+    answers (one, and three: a part, more, the whole) the one kept is its
+    own unless another keeps to the strokes clearly better (more of what was
+    painted, less of what was painted out; or more of it while no larger);
+    then, as a person using it would, another click goes in the middle of
+    the largest piece it misses, up to three times. Its outline (logits on a
+    128 x 128 grid over the frame) is settled on the picture's own edge on
+    the 640-pixel grid: more than a band (2.5% of the frame) inside or
+    outside it, the model's word stands; along it, where the model is
+    unsure, the local colours either side and the picture's edges decide,
+    by graph cut (as below). A painted frame's strokes are held.
+    **Tracking with it** is SAM 2's: the first frame painted (the base) is
+    cut from its strokes alone; each frame after is found by memory
+    attention over what is remembered (the painted frames nearest, at most
+    eight, and the six frames cut just before it, with the object pointers
+    of the fifteen before), and the model says whether the subject is there
+    at all: when it is not (gone behind something, out of the frame, another
+    shot), the frame is empty, and the subject is found again when it comes
+    back. A later painted frame is found so, then its strokes correct it,
+    and it is remembered as painted. Each way from the base is a chain of
+    its own. It runs on frames squeezed to 512 x 512 (read at twice the
+    grid, so the shorter side is not blurred): SAM 2 is trained at 1024,
+    but at 512 it is seven times quicker on the computer's processor, some
+    a third of a second a frame (a frame held over slots, or by drawn
+    animation, is cut once), and its masks agree with 1024's to an IoU of
+    about 0.9. Two trackings (on and back) share the processor's cores. The
+    live cut while painting encodes its frame once and cuts it again as
+    strokes come (a correction refines the cut tracked to it). On a real
+    clip (two children jumping on a bed, one passing behind the other) the
+    colours alone drift onto the other child within a second; the model
+    keeps the boy painted for the whole clip (`TimingLabRotoProbe`).
+    Without the model (not installed, or a build without ONNX Runtime),
+    masking cuts and tracks by colours and motion, below.
+  - **The cut without the model:** graph cut of the frame (Boykov-Kolmogorov max flow), each
     pixel's colour against colour models of the subject and of the rest
     (Gaussian mixtures, refined over three passes as GrabCut does), the
     edge drawn where neighbours differ. A stroke's middle is held as
@@ -329,7 +375,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     just outside the subject in colours unlike the background beside it (an
     ink outline, a dark edge). Frames are cut at most 640 pixels across (thin
     outlines of drawn animation and hair survive), some 40-70 ms each.
-  - **Tracking** runs in the background from the first frame painted (the
+  - **Tracking without the model** runs in the background from the first frame painted (the
     base) to both ends of the clip: each frame's cut is moved along the
     picture's motion (pyramidal Lucas-Kanade on points around the subject,
     smoothed on each side of its edge apart, so a leg moves apart from the
@@ -372,10 +418,13 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     scaled up to the frame with its edge snapped to the picture's (a guided
     filter). Show the cut-out alone shows it as it is.
   - **Kept:** each stretch of tracking is kept compressed in the cache
-    folder, named for what it depends on (the file, the strokes up to it),
-    so nothing is tracked twice (copies of a cut-out share it) and a
-    project opened elsewhere tracks again by itself. The export waits for
-    a frame still being tracked.
+    folder, named for what it depends on (the file, the strokes up to it,
+    and whether the model cut it), so nothing is tracked twice (copies of a
+    cut-out share it) and a project opened elsewhere tracks again by itself.
+    With each frame the model's object pointer and score are kept, so
+    tracking carries on from the frames cut (a correction taken away lets
+    the stretch before it run on): what the model remembered is worked out
+    again from them. The export waits for a frame still being tracked.
   - Projects from before the masking brush keep their outlines drawn point by
     point (keyed, moving in straight lines between keys) until a stroke is
     painted.

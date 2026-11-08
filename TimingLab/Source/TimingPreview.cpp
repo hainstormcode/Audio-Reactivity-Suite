@@ -153,6 +153,7 @@ void TimingPreview::run()
         request.audio = in.audio;
         request.beat = in.beat;
         request.beatValid = in.beatValid;
+        request.frameRate = in.frameRate;
         request.threads = threads;
         request.unmaskedClip = in.unmaskedClip;
         juce::Image frame;

@@ -2,6 +2,7 @@
 #include "RenderCost.h"
 #include "AudioVisual.h"
 #include "CutPaperStage.h"
+#include "FontLibrary.h"
 #include "LetterStyle.h"
 #include "LookModifiers.h"
 #include "LyricText.h"
@@ -177,6 +178,9 @@ void LookFrame::resolveLook(const LookParams& lookParams, const juce::String& cu
     params = lookParams;
     LookModifiers::applyMacros(params);
     applyBypass(params);
+    // Font spam picks this frame's typeface before the rows are wrapped, so
+    // the line fits the frame in every font.
+    params.fontChoice = frameFontChoice(params, context, timeSeconds);
     // Type is sized to the frame's shorter side: a vertical frame keeps the
     // type size of a widescreen frame of the same width.
     if (width < height) params.textSize *= (float)width / (float)height;
@@ -263,7 +267,7 @@ void LookFrame::buildLyricLayers()
         bool shadowUsed = false, valid = false;
     };
     static thread_local TextCache cache;
-    const auto& customFont = params.fontChoice >= 6 ? params.customFont : nullptr;
+    const auto& customFont = params.fontChoice == FontLibrary::customChoice ? params.customFont : nullptr;
     const juce::String fontKey = customFont != nullptr ? customFont->key : juce::String();
     auto cacheKey = params;
     cacheKey.customFont.reset();
@@ -1514,6 +1518,20 @@ juce::Image LookFrame::shade() const
     runRowsParallel(processRow, height, numThreads);
     return outputImg;
 }
+}
+
+int frameFontChoice(const LookParams& params, const LyricRenderContext& context, double timeSeconds)
+{
+    const auto& e = params.effects;
+    if (e.fspAmount < 0.5f || e.bypFsp >= 0.5f) return params.fontChoice;
+    // The song's time when the lyric is timed (as every effect that follows
+    // the song), so a frame shows the same font in the preview and the export.
+    const double time = context.timed ? context.timelineTime : timeSeconds;
+    const double rate = context.frameRate > 0.0 ? context.frameRate : 30.0;
+    const auto frame = (std::int64_t)std::floor(time * rate + 1.0e-4);
+    const auto hold = (std::int64_t)juce::jlimit(1, 12, juce::roundToInt(e.fspHold));
+    const auto step = frame >= 0 ? frame / hold : -((-frame - 1) / hold) - 1;
+    return FontLibrary::spamChoice(step, params.customFont != nullptr);
 }
 
 juce::Image render(int width, int height, double timeSeconds, const juce::String& text,

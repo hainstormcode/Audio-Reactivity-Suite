@@ -141,7 +141,7 @@ shape things below" is always true.
 
 | Stage | Effects, in order | Why this order |
 |---|---|---|
-| **Words** | Typeface & size, Auto wrap, Line height, Letter width → **Cut-Paper staging** (where words sit) → **Melisma**, **Decode**, **Ransom & Chaos** (letter shape) → **Living Letters** | Layout first; letter effects reshape the laid-out words; vines grow from the *final* letter outlines, so they come last. |
+| **Words** | Typeface & size, Auto wrap, Line height, Letter width → **Cut-Paper staging** (where words sit) → **Melisma**, **Decode**, **Ransom & Chaos**, **Font spam** (letter shape) → **Living Letters** | Layout first; letter effects reshape the laid-out words; vines grow from the *final* letter outlines, so they come last. |
 | **Colour** | Foreground, Background (+ readability guard indicator) | Read by every stage below. |
 | **Medium** | Light / Watercolor / Cut-Paper, mix | Takes the shaped words and decides what they are made of. Watercolor soaks into styled letters; paper is cut from them. |
 | **Artwork** | Audio visualization (behind the words), vines (on top) | Laid in the chosen medium: light on the CRT, paint in Watercolor, card on paper. |

@@ -1,5 +1,6 @@
 #pragma once
 #include "LookParams.h"
+#include "FontLibrary.h"
 #include "LyricRenderContext.h"
 #include "PresetManager.h"
 #include "LookControls.h"
@@ -231,7 +232,7 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
             const float amount = child.getProperty("transition_amount", 1.0f);
             slot.transitionAmount = std::isfinite(amount) ? juce::jlimit(0.0f, 1.0f, amount) : 1.0f;
         }
-        slot.look.fontChoice = juce::jlimit(0, 7, (int)child.getProperty("font_choice", 0));
+        slot.look.fontChoice = FontLibrary::clampChoice((int)child.getProperty("font_choice", 0));
         const auto read = [&](const char* id, float fallback)
         {
             const float value = child.getProperty(id, fallback);

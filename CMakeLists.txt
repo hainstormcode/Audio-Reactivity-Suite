@@ -161,8 +161,19 @@ set(LYRICVST_FFMPEG_EXE "" CACHE FILEPATH "The ffmpeg program to ship inside the
 juce_add_binary_data(LyricLegalData
     HEADER_NAME LegalNoticesData.h
     NAMESPACE LegalNotices
-    SOURCES THIRD_PARTY_NOTICES.md installer/EULA.txt licenses/FFmpeg_LGPL.txt)
+    SOURCES THIRD_PARTY_NOTICES.md installer/EULA.txt licenses/FFmpeg_LGPL.txt
+            licenses/OFL-1.1.txt licenses/Apache-2.0.txt)
 set_target_properties(LyricLegalData PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# The fonts bundled in every product (Resources/Fonts, each under the SIL Open
+# Font License or Apache-2.0, listed in THIRD_PARTY_NOTICES.md), offered in the
+# Typeface menu and cycled by Font spam (Source/FontLibrary.h).
+file(GLOB LYRICVST_FONT_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/*.ttf")
+juce_add_binary_data(LyricFontData
+    HEADER_NAME LyricFontsData.h
+    NAMESPACE LyricFonts
+    SOURCES ${LYRICVST_FONT_FILES})
+set_target_properties(LyricFontData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # One plug-in's shared code: sources, JUCE modules, and the ffmpeg program that
 # encodes its exports, shipped with each binary (LYRICVST_FFMPEG_EXE).
@@ -210,7 +221,7 @@ function(lyricvst_setup_plugin target)
         juce::juce_dsp
     )
     # PUBLIC: the test programs include AboutNotices.h too.
-    target_link_libraries(${target} PUBLIC LyricLegalData)
+    target_link_libraries(${target} PUBLIC LyricLegalData LyricFontData)
     juce_generate_juce_header(${target})
 endfunction()
 

@@ -1,4 +1,5 @@
 #include "TimingProject.h"
+#include "FontLibrary.h"
 #include "PresetManager.h"
 #include <algorithm>
 #include <functional>
@@ -726,7 +727,7 @@ void TimingProject::setClipFont(const juce::String& clipId, int fontChoice)
     auto clip = findClip(clipId);
     if (!clip.isValid()) return;
     auto look = clipLook(clip);
-    look.fontChoice = juce::jlimit(0, 6, fontChoice);
+    look.fontChoice = FontLibrary::clampChoice(fontChoice);
     setClipLook(clipId, look);
 }
 

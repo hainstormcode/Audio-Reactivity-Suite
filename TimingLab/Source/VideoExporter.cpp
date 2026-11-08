@@ -948,6 +948,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     // Project Design says.
     request.opaque = !armedSettings.alpha;
     request.waitForTracking = true;
+    request.frameRate = (double)armedSettings.fps;
     if (armedVisuals) request.audio = visualFeed.snapshot();
     if (chunk.hasBeat)
     {

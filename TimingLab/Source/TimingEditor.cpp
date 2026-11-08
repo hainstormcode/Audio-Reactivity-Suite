@@ -890,6 +890,7 @@ void TimingEditor::feedPreview()
     inputs.soloLayer = projectWindow.getSoloLayer();
     inputs.unmaskedClip = projectWindow.getUnmaskedClip();
     inputs.rotoVersion = tracker->getVersion();
+    inputs.frameRate = (double)exportPanel.getFrameRate();
     preview.setInputs(inputs);
     preview.setPlaying(playing);
     const float chosen = processor.getAPVTS().getRawParameterValue("render_scale")->load();

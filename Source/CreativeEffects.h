@@ -70,6 +70,9 @@ struct CreativeEffects
     // Ransom & Chaos
     float ranChaos = 0.0f, ranFonts = 0.8f, ranSize = 0.5f, ranBaseline = 0.4f, ranTilt = 0.4f;
     float ranCase = 0.3f, ranScraps = 0.6f, ranKnockout = 0.35f, ranShuffle = 0.0f;
+    // Font spam: a different typeface on every video frame (on at 50% and up,
+    // so a snapshot blend switches it at its middle), each held this many frames.
+    float fspAmount = 0.0f, fspHold = 1.0f;
     // Living Letters
     float livAmount = 0.0f, livTime = 2.0f, livTendrils = 0.5f, livReach = 0.5f, livCurl = 0.6f;
     float livBranch = 0.35f, livLeaves = 0.5f, livHue = 120.0f, livColour = 0.7f, livWilt = 0.5f;
@@ -123,7 +126,7 @@ struct CreativeEffects
     // effect without touching its settings. Continuous, so snapshots fade.
     float bypCrt = 0.0f, bypInk = 0.0f, bypCut = 0.0f, bypPrism = 0.0f, bypRep = 0.0f, bypMel = 0.0f;
     float bypBeat = 0.0f, bypDec = 0.0f, bypRan = 0.0f, bypLiv = 0.0f, bypViz = 0.0f;
-    float bypMeter = 0.0f, bypLoud = 0.0f, bypSpec = 0.0f, bypStereo = 0.0f;
+    float bypMeter = 0.0f, bypLoud = 0.0f, bypSpec = 0.0f, bypStereo = 0.0f, bypFsp = 0.0f;
 
     bool operator==(const CreativeEffects&) const = default;
 };
@@ -151,6 +154,7 @@ inline void applyBypass(Params& p, bool fullyOnly = false)
     e.beatAmount *= keep(e.bypBeat);
     e.decAmount *= keep(e.bypDec);
     e.ranChaos *= keep(e.bypRan);
+    e.fspAmount *= keep(e.bypFsp);
     e.livAmount *= keep(e.bypLiv);
     const float viz = keep(e.bypViz);
     e.scAmount *= viz; e.wfAmount *= viz;
@@ -166,5 +170,5 @@ inline void clearBypass(CreativeEffects& e)
 {
     e.bypCrt = e.bypInk = e.bypCut = e.bypPrism = e.bypRep = e.bypMel = 0.0f;
     e.bypBeat = e.bypDec = e.bypRan = e.bypLiv = e.bypViz = 0.0f;
-    e.bypMeter = e.bypLoud = e.bypSpec = e.bypStereo = 0.0f;
+    e.bypMeter = e.bypLoud = e.bypSpec = e.bypStereo = e.bypFsp = 0.0f;
 }

@@ -31,7 +31,7 @@ struct LookParams
     float crtStatic = 0.0f;
     float staticBrightness = 0.3f;
     float textBrightness = 0.8f;
-    int fontChoice = 0;
+    int fontChoice = 0; // The Typeface: numbered as FontLibrary.h lists them.
     float textHue = 0.0f;
     float textSaturation = 0.0f;
     float bgRotation = 0.0f;

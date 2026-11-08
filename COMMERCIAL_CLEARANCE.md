@@ -23,6 +23,7 @@ counsel (see `THIRD_PARTY_NOTICES.md` and `installer/EULA.txt`).
 | 13 | "audioLAB" | **Done.** Renamed Audio Playground (shown as AP). |
 | 14 | Icons | **Done.** Audio Playground has a new icon ("AP"); Lyric Video Maker keeps its own. |
 | 15 to 18 | Marks, fonts, NSIS, Visual Studio | Nothing needed. |
+| 16a | Bundled fonts | **Done.** 41 font files under the SIL Open Font License 1.1 or Apache-2.0, from Google Fonts, unmodified (`Resources/Fonts/`). Each is listed with its copyright in `THIRD_PARTY_NOTICES.md`, and both licence texts are in the About box (`licenses/OFL-1.1.txt`, `licenses/Apache-2.0.txt`) and beside the Windows apps. |
 
 Still open after this branch:
 
@@ -72,6 +73,7 @@ Still open after this branch:
 | 14 | The two app icons | no third-party logos or "VST" text in them; confirm the artwork is yours |
 | 15 | Other companies' marks named in the UI and notices (ProRes, NVENC, AMF, Audio Units) | descriptive use only, with trademark notices; no logos without their logo licences |
 | 16 | System fonts offered by name (Courier, American Typewriter, Monaco, Impact, Georgia) | none are bundled, so nothing to clear for the software |
+| 16a | Bundled fonts (`Resources/Fonts/`, 41 files, see List 2 item 16a) | OFL-1.1 or Apache-2.0: notices and licence texts only, no fee |
 
 ### Tooling
 
@@ -84,8 +86,9 @@ Still open after this branch:
 
 `Source/` and `Tests/` include only the standard library, JUCE and (in the
 tests) FFmpeg headers, with no copied third-party code. The demo lyrics are six
-original lines and the factory look names are generic. No fonts, LUTs, audio or
-images are embedded apart from the icons.
+original lines and the factory look names are generic. No LUTs, audio or images
+are embedded apart from the icons; the only fonts embedded are the open fonts of
+item 16a.
 
 ## List 2: a free closed-source route for each item
 
@@ -173,9 +176,25 @@ images are embedded apart from the icons.
 
 15. **Third-party marks:** keep the notices section.
 
-16. **Fonts:** nothing required. For identical looks on both platforms, bundle
-    open fonts (SIL OFL or Apache-2.0) such as Inter, Courier Prime, Special
-    Elite, JetBrains Mono, Anton and Gelasio.
+16. **Fonts:** nothing required for the system fonts, which are not bundled.
+
+16a. **Bundled fonts:** done. Every bundled font is under the SIL Open Font
+    License 1.1 or the Apache License 2.0, both free for commercial use and
+    redistribution inside a product that is sold. Their files are unmodified,
+    so the OFL's Reserved Font Names may be shown as they are (the Typeface
+    menu names each font). What the licences ask, and where it is done: each
+    font's copyright notice (`THIRD_PARTY_NOTICES.md`, Fonts) and the licence
+    texts (`licenses/OFL-1.1.txt`, `licenses/Apache-2.0.txt`) travel with the
+    product, in the About box and beside the Windows apps; the fonts are never
+    sold on their own. Each family's original licence file is kept in
+    `Resources/Fonts/licenses/`. To add a font: OFL or Apache-2.0 only, add it
+    there and at the end of `Source/FontLibrary.h` (and Timing Lab's copy), and
+    list it in the notices.
+
+    | Licence | Fonts |
+    |---|---|
+    | OFL-1.1 (32) | Abril Fatface, Alfa Slab One, Anton, Archivo Black, Audiowide, Bangers, Bebas Neue, Black Ops One, Bungee, Bungee Shade, Cinzel Decorative, Courier Prime, Creepster, DM Serif Display, Faster One, Gloria Hallelujah, Lilita One, Lobster, Monoton, Nosifer, Pacifico, Press Start 2P, Righteous, Rubik Mono One, Rye, Shrikhand, Sigmar One, Silkscreen, Space Mono, Staatliches, UnifrakturMaguntia, VT323 |
+    | Apache-2.0 (9) | Calligraffitti, Homemade Apple, Luckiest Guy, Permanent Marker, Rock Salt, Satisfy, Special Elite, Ultra, Yellowtail |
 
 17. **NSIS:** keep. Inno Setup asks commercial users to pay.
 
@@ -195,3 +214,5 @@ images are embedded apart from the icons.
 - OpenH264 binary licence: https://www.openh264.org/BINARY_LICENSE.txt
 - Apple ProRes authorised products: https://support.apple.com/118584
 - Visual Studio Community: https://visualstudio.microsoft.com/vs/community/
+- SIL Open Font License 1.1 and FAQ: https://openfontlicense.org/
+- Google Fonts licences (OFL, Apache-2.0, UFL): https://github.com/google/fonts

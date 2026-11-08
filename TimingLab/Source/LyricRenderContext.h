@@ -37,6 +37,10 @@ struct LyricRenderContext
     // An opaque frame whatever Transparent background says: an export to a
     // format without alpha.
     bool opaque = false;
+    // The video's frame rate (the export's, or in a preview the export
+    // settings'), for effects that change on every frame (Font spam). 0: not
+    // known, taken as 30.
+    double frameRate = 0.0;
     // Timing Lab: Scene & frame (camera, backdrop, light leak, scene tint,
     // vignette, letterbox, grade) is applied once over every layer, so a
     // lyric chunk is rendered without it (after beat pulses and drops have

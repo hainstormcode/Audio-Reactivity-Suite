@@ -32,6 +32,7 @@ struct FrameRequest
     std::shared_ptr<const AudioVisualFrame> audio; // For visualizers.
     double beat = 0.0;             // Musical time in quarter notes, when known.
     bool beatValid = false;
+    double frameRate = 30.0;       // The video's: Font spam shows a font per frame of it.
     int threads = 0;
     bool opaque = false;           // No alpha, whatever Project Design says (an export to MP4).
     juce::String unmaskedClip;     // A cut-out shown whole (Masking paints on it).

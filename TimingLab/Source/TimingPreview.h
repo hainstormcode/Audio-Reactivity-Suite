@@ -32,6 +32,7 @@ public:
         int visualsVersion = 0; // The visualizers' analysis of the timeline (worked out again: drawn again).
         double beat = 0.0;
         bool beatValid = false;
+        double frameRate = 30.0; // The export's (Font spam shows its frames).
         juce::String soloLayer; // One layer alone (Masking), no Project Design.
         juce::String unmaskedClip; // A cut-out shown whole (Masking paints on it).
         int rotoVersion = 0;    // Cut-outs' tracking (more frames tracked: drawn again).

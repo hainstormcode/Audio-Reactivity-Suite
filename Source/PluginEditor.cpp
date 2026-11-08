@@ -1878,6 +1878,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     transportTime = currentTime;
     audioMeters.setTransportRunning(isPlaying);
     lyricPreview.setAnimationActive(isPlaying);
+    lyricPreview.setVideoFrameRate((double)exportPanel.getFrameRate());
     if (transportDisplayChanged && !previewFullscreen && !showExportPanel)
     {
         // The stage bar shows the DAW's state and time.

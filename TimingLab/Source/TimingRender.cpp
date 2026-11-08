@@ -450,6 +450,7 @@ juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& 
     context.applyDrops(snapshot.drops, request.time);
     context.beat = request.beat;
     context.beatValid = request.beatValid;
+    context.frameRate = request.frameRate;
     context.sceneApart = true;
     context.opaque = false;
     auto look = TimingLooks::merged(clip.look, snapshot.design);

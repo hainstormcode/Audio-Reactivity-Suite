@@ -119,10 +119,71 @@ videos are QuickTime Animation.
 
 ## Fonts
 
-No font files are included. The typefaces offered (Courier, American Typewriter,
-Monaco, Impact, Georgia and the system default) are the ones already installed
-on the user's computer, and are the property of their makers. Custom fonts
-loaded by the user remain under the user's own licence.
+### System fonts (not included)
+
+The typefaces offered by name (Courier, American Typewriter, Monaco, Impact,
+Georgia and the system default) are the ones already installed on the user's
+computer, and are the property of their makers. Custom fonts loaded by the user
+remain under the user's own licence.
+
+### Bundled fonts
+
+- **What:** the 41 font files below, compiled into every product unmodified
+  (`Resources/Fonts/`), offered in the Typeface menu and used by Font spam.
+  Taken from the Google Fonts repository (https://github.com/google/fonts,
+  `ofl/` and `apache/` folders, commit `86aced9`, November 2026). Each family's
+  own licence file is kept beside them in `Resources/Fonts/licenses/`.
+- **Licences:** the SIL Open Font License 1.1 (OFL-1.1) or the Apache License
+  2.0, as listed. Both allow commercial use and redistribution, bundled with
+  software that is sold; neither asks for a fee. The OFL forbids selling the
+  fonts on their own (they are not: they are part of the product) and keeps the
+  Reserved Font Names for the original, unmodified fonts, which these are. The
+  full text of both licences follows these notices.
+- **Copyright:** each font's copyright notice, as its licence file states it:
+
+| Font | File | Designer | Copyright | Licence |
+|---|---|---|---|---|
+| Abril Fatface | `AbrilFatface-Regular.ttf` | TypeTogether | Copyright (c) 2011, TypeTogether (www.type-together.com), with Reserved Font Names "Abril" and "Abril Fatface" | OFL-1.1 |
+| Alfa Slab One | `AlfaSlabOne-Regular.ttf` | JM Solé | Copyright 2016 The Alfa Slab One Project Authors (http://www.jmsole.cl \| info@jmsole.cl), with Reserved Font Name "Alfa Slab". | OFL-1.1 |
+| Anton | `Anton-Regular.ttf` | Vernon Adams | Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git) | OFL-1.1 |
+| Archivo Black | `ArchivoBlack-Regular.ttf` | Omnibus-Type | Copyright 2017 The Archivo Black Project Authors (https://github.com/Omnibus-Type/ArchivoBlack) | OFL-1.1 |
+| Audiowide | `Audiowide-Regular.ttf` | Astigmatic | Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com), with Reserved Font Names "Audiowide" | OFL-1.1 |
+| Bangers | `Bangers-Regular.ttf` | Vernon Adams | Copyright 2010 The Bangers Project Authors (https://github.com/googlefonts/bangers) | OFL-1.1 |
+| Bebas Neue | `BebasNeue-Regular.ttf` | Ryoichi Tsunekawa | Copyright © 2010 by Dharma Type. | OFL-1.1 |
+| Black Ops One | `BlackOpsOne-Regular.ttf` | James Grieshaber, Eben Sorkin | Copyright 2022 The Black-Ops Project Authors (https://github.com/googlefonts/googlefonts-project-template) | OFL-1.1 |
+| Bungee | `Bungee-Regular.ttf` | David Jonathan Ross | Copyright 2023 The Bungee Project Authors (https://github.com/djrrb/Bungee) | OFL-1.1 |
+| Bungee Shade | `BungeeShade-Regular.ttf` | David Jonathan Ross | Copyright 2023 The Bungee Project Authors (https://github.com/djrrb/Bungee) | OFL-1.1 |
+| Calligraffitti | `Calligraffitti-Regular.ttf` | Open Window | Copyright (c) 2010 by Open Window. All rights reserved. | Apache-2.0 |
+| Cinzel Decorative | `CinzelDecorative-Regular.ttf` | Natanael Gama | Copyright (c) 2012 Natanael Gama (info@ndiscovered.com), with Reserved Font Name 'Cinzel' | OFL-1.1 |
+| Courier Prime | `CourierPrime-Regular.ttf` | Alan Dague-Greene | Copyright 2015 The Courier Prime Project Authors (https://github.com/quoteunquoteapps/CourierPrime). | OFL-1.1 |
+| Creepster | `Creepster-Regular.ttf` | Sideshow | Copyright (c) 2011, Font Diner, Inc (diner@fontdiner.com), with Reserved Font Names "Creepster" | OFL-1.1 |
+| DM Serif Display | `DMSerifDisplay-Regular.ttf` | Colophon Foundry | Copyright 2014-2018 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. All Rights Reserved. Source is a trademark of Adobe in the United States and/or other countries. Copyright 2019 Google LLC. | OFL-1.1 |
+| Faster One | `FasterOne-Regular.ttf` | Eduardo Tunni | Copyright 2012 The Faster Project Authors (https://github.com/etunni/faster), with Reserved Font Name 'Faster' | OFL-1.1 |
+| Gloria Hallelujah | `GloriaHallelujah.ttf` | Kimberly Geswein | Copyright (c) 2010, Kimberly Geswein (kimberlygeswein.com) | OFL-1.1 |
+| Homemade Apple | `HomemadeApple-Regular.ttf` | Font Diner | Copyright (c) 2010 by Font Diner, Inc. All rights reserved. | Apache-2.0 |
+| Lilita One | `LilitaOne-Regular.ttf` | Juan Montoreano | Copyright (c) 2011 Juan Montoreano (juan@remolacha.biz), with Reserved Font Name Lilita | OFL-1.1 |
+| Lobster | `Lobster-Regular.ttf` | Impallari Type | Copyright 2010 The Lobster Project Authors (https://github.com/impallari/The-Lobster-Font), with Reserved Font Name "Lobster". | OFL-1.1 |
+| Luckiest Guy | `LuckiestGuy-Regular.ttf` | Astigmatic | Copyright (c) 2010 by Brian J. Bonislawsky DBA Astigmatic (AOETI). All rights reserved. | Apache-2.0 |
+| Monoton | `Monoton-Regular.ttf` | Vernon Adams | Copyright (c) 2011 by vernon adams (vern@newtypography.co.uk), with Reserved Font Names "Monoton" | OFL-1.1 |
+| Nosifer | `Nosifer-Regular.ttf` | Typomondo | Copyright (c) 2011, Typomondo, with Reserved Font Name "Nosifer". | OFL-1.1 |
+| Pacifico | `Pacifico-Regular.ttf` | Vernon Adams, Jacques Le Bailly, Botjo Nikoltchev, Ani Petrova | Copyright 2018 The Pacifico Project Authors (https://github.com/googlefonts/Pacifico) | OFL-1.1 |
+| Permanent Marker | `PermanentMarker-Regular.ttf` | Font Diner | Copyright (c) 2010 by Font Diner, Inc. All rights reserved. | Apache-2.0 |
+| Press Start 2P | `PressStart2P-Regular.ttf` | CodeMan38 | Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font Name "Press Start 2P". | OFL-1.1 |
+| Righteous | `Righteous-Regular.ttf` | Astigmatic | Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com), with Reserved Font Names "Righteous" | OFL-1.1 |
+| Rock Salt | `RockSalt-Regular.ttf` | Sideshow | Copyright (c) 2010 by Font Diner, Inc DBA Sideshow. All rights reserved. | Apache-2.0 |
+| Rubik Mono One | `RubikMonoOne-Regular.ttf` | Hubert and Fischer | Copyright 2015 The Rubik Project Authors (mail@hubertfischer.com) | OFL-1.1 |
+| Rye | `Rye-Regular.ttf` | Nicole Fally | Copyright (c) 2011 by Sorkin Type Co (www.sorkintype.com), with Reserved Font Name "Rye". | OFL-1.1 |
+| Satisfy | `Satisfy-Regular.ttf` | Sideshow | Copyright (c) 2011 by Font Diner, Inc. All rights reserved. | Apache-2.0 |
+| Shrikhand | `Shrikhand-Regular.ttf` | Jonny Pinhorn | Copyright (c) 2015 Jonny Pinhorn (jonpinhorn.typedesign@gmail.com) | OFL-1.1 |
+| Sigmar One | `SigmarOne-Regular.ttf` | Vernon Adams | Copyright 2011 The Sigmar One Project Authors (contact@sansoxygen.com) | OFL-1.1 |
+| Silkscreen | `Silkscreen-Regular.ttf` | Jason Kottke | Copyright 2001 The Silkscreen Project Authors (https://github.com/googlefonts/silkscreen) | OFL-1.1 |
+| Space Mono | `SpaceMono-Regular.ttf` | Colophon Foundry | Copyright 2016 The Space Mono Project Authors (https://github.com/googlefonts/spacemono) | OFL-1.1 |
+| Special Elite | `SpecialElite-Regular.ttf` | Astigmatic | Copyright (c) 2010 by Brian J. Bonislawsky DBA Astigmatic (AOETI). All rights reserved. | Apache-2.0 |
+| Staatliches | `Staatliches-Regular.ttf` | Brian LaRossa, Erica Carras | Copyright 2018 The Staatliches Authors (https://github.com/googlefonts/staatliches) | OFL-1.1 |
+| Ultra | `Ultra-Regular.ttf` | Astigmatic | Copyright (c) 2010 by Brian J. Bonislawsky DBA Astigmatic (AOETI). All rights reserved. | Apache-2.0 |
+| UnifrakturMaguntia | `UnifrakturMaguntia-Book.ttf` | j. \'mach\' wust | Copyright (c) 2010, j. 'mach' wust, with Reserved Font Name UnifrakturMaguntia. Copyright (c) 2009, Peter Wiegel. | OFL-1.1 |
+| VT323 | `VT323-Regular.ttf` | Peter Hull | Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com) | OFL-1.1 |
+| Yellowtail | `Yellowtail-Regular.ttf` | Astigmatic | Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI). All rights reserved. | Apache-2.0 |
 
 ## Build tools (not distributed)
 

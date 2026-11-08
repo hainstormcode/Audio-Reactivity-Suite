@@ -1,4 +1,5 @@
 #include "LyricText.h"
+#include "FontLibrary.h"
 #include "MaterialGlyphField.h"
 
 // Fonts and every way the lyric is laid out as light on the frame: plain
@@ -54,10 +55,11 @@ std::shared_ptr<const CustomFontState> loadCustomFont(const juce::File& file)
 
 juce::Font createFont(const LookParams& params, float fontSize)
 {
-    const auto& custom = params.fontChoice >= 6 ? params.customFont : nullptr;
-    auto font = custom != nullptr
-        ? getCustomFont(*custom, fontSize)
-        : juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
+    const auto& custom = params.fontChoice == FontLibrary::customChoice ? params.customFont : nullptr;
+    const auto bundled = FontLibrary::bundledTypeface(params.fontChoice);
+    auto font = custom != nullptr ? getCustomFont(*custom, fontSize)
+              : bundled != nullptr ? juce::Font(juce::FontOptions(bundled).withHeight(fontSize))
+              : juce::Font(juce::FontOptions(getFontName(params.fontChoice), fontSize, juce::Font::plain));
     font.setHorizontalScale(1.0f + params.tracking * 0.005f);
     return font;
 }

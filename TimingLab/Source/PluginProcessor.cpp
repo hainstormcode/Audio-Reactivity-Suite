@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "LookControls.h"
+#include "FontLibrary.h"
 #include "LyricText.h"
 #include "TimingEditor.h"
 #include "TimingLooks.h"
@@ -78,8 +79,9 @@ std::unique_ptr<LyricVSTAudioProcessor> LyricVSTAudioProcessor::createForApp()
 juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
-    // 0-5 are the built-in typefaces; 6 is the project's custom font.
-    params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "font_choice", 1 }, "Typeface", 0, 6, 0));
+    // 0-5 the system typefaces, 6 the project's custom font, then the bundled
+    // fonts (FontLibrary.h).
+    params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "font_choice", 1 }, "Typeface", 0, FontLibrary::lastChoice, 0));
     for (const auto& control : lookControls)
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID { control.id, 1 }, juce::String(control.name),
@@ -210,7 +212,7 @@ void LyricVSTAudioProcessor::convertLyricVideoMakerState(const juce::XmlElement&
         if (entered != nullptr)
         {
             readInto(*entered, false);
-            look.fontChoice = juce::jlimit(0, 6, entered->getIntAttribute("font_choice", 0));
+            look.fontChoice = FontLibrary::clampChoice(entered->getIntAttribute("font_choice", 0));
         }
     }
     else if (settings != nullptr)

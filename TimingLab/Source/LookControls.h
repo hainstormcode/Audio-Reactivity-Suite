@@ -16,7 +16,7 @@ enum class LookStage { quick, words, colour, medium, artwork, light, lens, scene
 enum class LookPage
 {
     quick,
-    type, melisma, decode, ransom, living,          // Words
+    type, melisma, decode, ransom, fontSpam, living, // Words
     colour,                                         // Colour
     watercolor, cutPaper,                           // Medium
     audioViz, levelMeters, loudness,                // Visualizers
@@ -176,6 +176,16 @@ inline constexpr auto allLookControls = std::to_array<LookControl>({
     { "ran_shuffle", "Reshuffle", LookPage::ransom, "",
       "When the letters are cut again: once per line, or on the song's bars and beats.",
       0.0f, 3.0f, 0.0f, ControlUnit::choice, nullptr, &CreativeEffects::ranShuffle, "Per line|Every bar|Every beat|Every half beat", false },
+    // --- font spam
+    { "byp_fsp", "Bypass Font spam", LookPage::fontSpam, "",
+      "Mute Font spam without changing its settings.",
+      0.0f, 1.0f, 0.0f, ControlUnit::toggle, nullptr, &CreativeEffects::bypFsp, nullptr, true },
+    { "fsp_amount", "Font spam", LookPage::fontSpam, "FONT SPAM",
+      "A different typeface on every video frame, from the whole library (the built-in and bundled fonts, plus your custom font). The same frame always shows the same font, so exports match the preview.",
+      0.0f, 1.0f, 0.0f, ControlUnit::toggle, nullptr, &CreativeEffects::fspAmount, nullptr, false },
+    { "fsp_hold", "Hold", LookPage::fontSpam, "",
+      "How many video frames each font stays: 1 changes it on every frame.",
+      1.0f, 12.0f, 1.0f, ControlUnit::count, nullptr, &CreativeEffects::fspHold, nullptr, false },
     // --- living
     { "byp_liv", "Bypass Living Letters", LookPage::living, "",
       "Mute Living Letters without changing its settings.",
@@ -862,7 +872,8 @@ constexpr bool pageInAudioLab(LookPage page)
     switch (page)
     {
         case LookPage::quick: case LookPage::type: case LookPage::melisma: case LookPage::decode:
-        case LookPage::ransom: case LookPage::living: case LookPage::watercolor: case LookPage::cutPaper:
+        case LookPage::ransom: case LookPage::fontSpam: case LookPage::living: case LookPage::watercolor:
+        case LookPage::cutPaper:
         case LookPage::repetition:
             return false;
         default:
@@ -1023,6 +1034,7 @@ inline constexpr LookPageInfo allLookPages[] {
     { LookPage::melisma, LookStage::words, "Melisma", "Held notes stretch the sung word", "byp_mel", "mel_amount" },
     { LookPage::decode, LookStage::words, "Decode", "Letters resolve like a split-flap or a terminal", "byp_dec", "dec_amount" },
     { LookPage::ransom, LookStage::words, "Ransom & Chaos", "Letters break out into cutout collage type", "byp_ran", "ran_chaos" },
+    { LookPage::fontSpam, LookStage::words, "Font spam", "A different typeface on every video frame", "byp_fsp", "fsp_amount" },
     { LookPage::living, LookStage::words, "Living Letters", "Tendrils grow from the letters as they hold", "byp_liv", "liv_amount" },
     { LookPage::colour, LookStage::colour, "Colour", "Lyric and background colours", nullptr, "" },
     { LookPage::watercolor, LookStage::medium, "Watercolor", "Wet paint that soaks into paper", "byp_ink", "ink_amount" },

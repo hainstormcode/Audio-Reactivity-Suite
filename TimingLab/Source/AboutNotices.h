@@ -11,8 +11,9 @@
 // THIRD_PARTY_NOTICES.md and installer/EULA.txt (juce_add_binary_data in
 // CMakeLists.txt), so the apps and plug-ins always show the same text as the
 // files in the repository. The notices end with the full text of the LGPL
-// (licenses/FFmpeg_LGPL.txt), which must accompany the ffmpeg program. The same box serves the apps' Help > About and the
-// plug-in's About button in the status bar.
+// (licenses/FFmpeg_LGPL.txt), which must accompany the ffmpeg program, then the
+// licences of the bundled fonts (licenses/OFL-1.1.txt, licenses/Apache-2.0.txt).
+// The same box serves the apps' Help > About and the plug-in's About button in the status bar.
 namespace AboutNotices
 {
 enum class Document { thirdPartyNotices, licence };
@@ -32,7 +33,11 @@ inline juce::String textOf(Document document)
          + "\n\n---\n\n# ONNX Runtime's third-party notices\n\n"
          + juce::String::fromUTF8(ONNXRuntime_ThirdPartyNotices_txt, ONNXRuntime_ThirdPartyNotices_txtSize)
          + "\n\n---\n\n# FFmpeg's licence\n\n"
-         + juce::String::fromUTF8(LegalNotices::FFmpeg_LGPL_txt, LegalNotices::FFmpeg_LGPL_txtSize);
+         + juce::String::fromUTF8(LegalNotices::FFmpeg_LGPL_txt, LegalNotices::FFmpeg_LGPL_txtSize)
+         + "\n\n---\n\n# The bundled fonts' licences\n\n## SIL Open Font License 1.1\n\n"
+         + juce::String::fromUTF8(LegalNotices::OFL1_1_txt, LegalNotices::OFL1_1_txtSize)
+         + "\n\n## Apache License 2.0\n\n"
+         + juce::String::fromUTF8(LegalNotices::Apache2_0_txt, LegalNotices::Apache2_0_txtSize);
 }
 
 // A scrolling, read-only copy of one document, in its own window.

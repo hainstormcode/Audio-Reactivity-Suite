@@ -1,3 +1,4 @@
+#include "../Source/FontLibrary.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/PresetBlendBar.h"
 #include "../Source/NewcomerTour.h"
@@ -635,7 +636,7 @@ private:
 
         fontCombo = findComponent<juce::ComboBox>(*editor, [](auto& combo)
         {
-            return combo.getNumItems() == 8 && combo.getItemText(0) == "Default Sans";
+            return combo.getNumItems() == FontLibrary::choiceCount + 1 && combo.getItemText(0) == "Default Sans";
         });
         require(fontCombo != nullptr, "Typeface dropdown was not found");
 
@@ -647,13 +648,14 @@ private:
         auto* parameter = processor.getAPVTS().getParameter("font_choice");
         require(parameter != nullptr, "Published font parameter was not found");
         require(parameter->getNormalisableRange().start == 0.0f
-                    && parameter->getNormalisableRange().end == 6.0f,
-                "Published font range: six built-in typefaces and the custom font");
+                    && parameter->getNormalisableRange().end == (float)FontLibrary::lastChoice,
+                "Published font range: six system typefaces, the custom font, then the bundled fonts");
 
-        for (int rawValue = 0; rawValue <= 6; ++rawValue)
+        constexpr float last = (float)FontLibrary::lastChoice;
+        for (int rawValue = 0; rawValue <= FontLibrary::lastChoice; ++rawValue)
         {
-            parameter->setValueNotifyingHost((float)rawValue / 6.0f);
-            const int expectedItem = rawValue < 6 ? rawValue + 1 : 7;
+            parameter->setValueNotifyingHost((float)rawValue / last);
+            const int expectedItem = rawValue + 1; // (Every item's id is its font choice plus one.)
             require(fontCombo->getSelectedId() == expectedItem,
                     "Host font value maps to the wrong visible typeface");
             require(juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load())
@@ -661,11 +663,12 @@ private:
                     "Displaying a font changed the host parameter");
         }
 
+        parameter->setValueNotifyingHost((float)FontLibrary::customChoice / last);
         auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
         require(inspector != nullptr, "Property inspector was not found");
         inspector->detachFromParameters();
         inspector->attachToParameters(processor.getAPVTS());
-        require(fontCombo->getSelectedId() == 7,
+        require(fontCombo->getSelectedId() == FontLibrary::customChoice + 1,
                 "Reattaching the editor did not restore the custom font");
 
         // Let any accidentally queued ComboBox notifications arrive before checking.
@@ -907,14 +910,15 @@ private:
         fontCombo->onChange = fontUserChange;
 
         auto* parameter = processor.getAPVTS().getParameter("font_choice");
-        for (int rawValue = 0; rawValue < 6; ++rawValue)
+        for (int rawValue = 0; rawValue <= FontLibrary::lastChoice; ++rawValue)
         {
+            if (rawValue == FontLibrary::customChoice) continue; // (Without a custom font it opens a chooser.)
             fontCombo->setSelectedId(rawValue + 1, juce::sendNotificationSync);
             require(juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load())
                         == rawValue,
-                    "Selecting a built-in typeface wrote the wrong raw font value");
-            require(std::abs(parameter->getValue() - (float)rawValue / 6.0f) < 0.0001f,
-                    "Selecting a built-in typeface changed its published automation mapping");
+                    "Selecting a system or bundled typeface wrote the wrong raw font value");
+            require(std::abs(parameter->getValue() - (float)rawValue / (float)FontLibrary::lastChoice) < 0.0001f,
+                    "Selecting a typeface changed its published automation mapping");
         }
         std::cout << "Passed: font mapping, silent restoration, and built-in selection\n";
 

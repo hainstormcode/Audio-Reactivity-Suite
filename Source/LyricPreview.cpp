@@ -62,6 +62,7 @@ void LyricPreview::renderThreadEntry()
         }
         context.beat = beatPosition.load();
         context.beatValid = beatKnown.load();
+        context.frameRate = videoFrameRate.load();
         LookParams p;
         {
             juce::CriticalSection::ScopedLockType lock(paramLock);

@@ -2,6 +2,7 @@
 
 #include <juce_data_structures/juce_data_structures.h>
 #include "LookControls.h"
+#include "FontLibrary.h"
 #include "LookParams.h"
 #include <cmath>
 #include <functional>
@@ -181,7 +182,7 @@ inline LookParams read(const juce::ValueTree& node, const LookParams& base)
             const float number = (float)*value;
             if (std::isfinite(number)) control.ref(look) = juce::jlimit(control.minimum, control.maximum, number);
         }
-    if (node.hasProperty(fontAttribute)) look.fontChoice = juce::jlimit(0, 6, (int)node.getProperty(fontAttribute));
+    if (node.hasProperty(fontAttribute)) look.fontChoice = FontLibrary::clampChoice((int)node.getProperty(fontAttribute));
     return look;
 }
 }

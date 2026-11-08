@@ -83,7 +83,9 @@ installed version.
   and the Windows installer copies it next to the app. The Mac .pkg does not
   install it separately: the apps and plug-ins carry it. The notices end with
   the full text of FFmpeg's licence, the LGPL (`licenses/FFmpeg_LGPL.txt`,
-  which the Windows installer also copies next to `ffmpeg.exe`). The licence
+  which the Windows installer also copies next to `ffmpeg.exe`), then the
+  bundled fonts' licences (`licenses/OFL-1.1.txt`, `licenses/Apache-2.0.txt`,
+  also copied next to the app on Windows). The licence
   texts of the libraries inside JUCE are still to be added; see HANDOFF.md,
   "Before the apps ship".
 

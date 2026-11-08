@@ -49,6 +49,7 @@ std::vector<Effect> effects()
           } },
         { "dec", "Decode", [](LookParams& p) { p.effects.decAmount = 1.0f; p.effects.decTime = 1.2f; } },
         { "ran", "Ransom", [](LookParams& p) { p.effects.ranChaos = 0.8f; } },
+        { "fsp", "Font spam", [](LookParams& p) { p.effects.fspAmount = 1.0f; } },
         { "liv", "Living Letters", [](LookParams& p) { p.effects.livAmount = 1.0f; p.effects.livTime = 1.4f; } },
         { "hotglow", "Strong glow", [](LookParams& p) { p.glow = 1.6f; p.bloom = 0.5f; p.sensitivity = 1.5f; } },
         { "small", "Small text", [](LookParams& p) { p.textSize = 40.0f; } },

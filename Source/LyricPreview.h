@@ -36,6 +36,9 @@ public:
     // Host musical position (quarter notes) for beat-driven effects.
     void setBeat(double quarterNotes, bool valid) { beatPosition.store(quarterNotes); beatKnown.store(valid); }
     void setAnimationActive(bool active);
+    // The export's frame rate: effects that change on every video frame (Font
+    // spam) show the frames the export will have.
+    void setVideoFrameRate(double fps) { videoFrameRate.store(fps); }
     void setRenderScale(float scale) { renderScale.store(scale); textureNeedsUpdate.store(true); }
     float getRenderScale() const { return renderScale.load(); }
     // Called on the message thread before each frame is asked for, at the
@@ -78,6 +81,7 @@ private:
     juce::String currentLyricText;
     LyricRenderContext lyricContext;
     std::atomic<bool> animationActive{false};
+    std::atomic<double> videoFrameRate{30.0};
 
     // Cached last rendered preview frame: when idle (transport stopped and
     // nothing changed) the preview just redraws this instead of re-rendering.

@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "LyricText.h"
+#include "FontLibrary.h"
 #include "PluginEditor.h"
 #include "StartupDefaults.h"
 #include "LookControls.h"
@@ -649,8 +650,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     for (const auto& control : lookControls)
     {
         if (juce::String(control.id) == "text_size")
-            // 0-5 are the built-in typefaces; 6 is the project's custom font.
-            params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "font_choice", 1 }, "Typeface", 0, 6, 0));
+            // 0-5 the system typefaces, 6 the project's custom font, then the
+            // bundled fonts (FontLibrary.h).
+            params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "font_choice", 1 }, "Typeface",
+                                                                       0, FontLibrary::lastChoice, 0));
         const auto& page = pageInfo(control.page);
         juce::String name = control.name;
         const juce::String id = control.id;
@@ -697,7 +700,7 @@ LookParams LyricVSTAudioProcessor::getRawLook() const
         const float value = layer.value->load();
         layer.control->ref(result) = std::isfinite(value) ? value : layer.control->defaultValue;
     }
-    result.fontChoice = juce::jlimit(0, 7, (int)std::lround(numberOr(layerFontChoice.load()))); // (As a snapshot stores it.)
+    result.fontChoice = FontLibrary::clampChoice((int)std::lround(numberOr(layerFontChoice.load()))); // (As a snapshot stores it.)
     result.customFont = getCustomFont();
     result.lut = getLut();
     return result;
@@ -712,7 +715,7 @@ LookParams LyricVSTAudioProcessor::readHostLook() const
         control->ref(result) = std::isfinite(read) ? read : control->defaultValue;
     }
     // Audio Playground has no typeface parameter (no text).
-    result.fontChoice = rawFontChoice != nullptr ? juce::jlimit(0, 7, (int)std::lround(numberOr(rawFontChoice->load()))) : 0;
+    result.fontChoice = rawFontChoice != nullptr ? FontLibrary::clampChoice((int)std::lround(numberOr(rawFontChoice->load()))) : 0;
     result.customFont = getCustomFont();
     result.lut = getLut();
     return result;

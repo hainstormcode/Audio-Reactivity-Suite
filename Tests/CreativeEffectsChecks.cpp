@@ -1,6 +1,8 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/StartupDefaults.h"
 #include "../Source/FrameRenderer.h"
+#include "../Source/FontLibrary.h"
+#include "../Source/LookRenderer.h"
 #include "../Source/LyricPreview.h"
 #include "../Source/LyricText.h"
 #include "../Source/PresetBlend.h"
@@ -451,6 +453,8 @@ void checkBypass()
         { "Watercolor", [](LookParams& p) { p.effects.inkAmount = 1.0f; }, &CreativeEffects::bypInk },
         { "Cut-Paper", [](LookParams& p) { p.effects.cutAmount = 1.0f; }, &CreativeEffects::bypCut },
         { "Ransom", [](LookParams& p) { p.effects.ranChaos = 1.0f; }, &CreativeEffects::bypRan },
+        // (Hold 2: frame 330 of 30 fps is step 165, a bundled font, not the look's own Default Sans.)
+        { "Font spam", [](LookParams& p) { p.effects.fspAmount = 1.0f; p.effects.fspHold = 2.0f; }, &CreativeEffects::bypFsp },
         { "CRT texture", [](LookParams& p) { p.scanlines = 0.8f; p.warp = 0.6f; }, &CreativeEffects::bypCrt },
         { "Prism & echo", [](LookParams& p) { p.effects.prismAmount = 0.6f; p.effects.echoAmount = 0.5f; }, &CreativeEffects::bypPrism },
     };
@@ -2522,6 +2526,148 @@ void checkTransparentBackground()
     }
 }
 
+// The bundled fonts, the Typeface control's range, and Font spam: a font per
+// video frame, the same one for the same frame, from the whole library.
+void checkFontsAndFontSpam()
+{
+    // Every bundled font is compiled in, reads, and draws its own letters.
+    const auto sansWidth = juce::GlyphArrangement::getStringWidth(
+        juce::Font(juce::FontOptions(juce::Font::getDefaultSansSerifFontName(), 40.0f, juce::Font::plain)), "Font spam");
+    std::set<int> widths;
+    for (int choice = FontLibrary::firstBundled; choice <= FontLibrary::lastChoice; ++choice)
+    {
+        const std::string name = FontLibrary::menuName(choice).toStdString();
+        const auto typeface = FontLibrary::bundledTypeface(choice);
+        require(typeface != nullptr, "bundled font loads: " + name);
+        LookParams look;
+        look.fontChoice = choice;
+        const auto font = LyricText::createFont(look, 40.0f);
+        require(font.getTypefacePtr() == typeface, "the Typeface choice draws with the bundled font: " + name);
+        const float width = juce::GlyphArrangement::getStringWidth(font, "Font spam");
+        require(width > 10.0f && std::abs(width - sansWidth) > 0.01f, "bundled font has its own glyphs: " + name);
+        widths.insert(juce::roundToInt(width * 10.0f));
+    }
+    require((int)widths.size() > FontLibrary::bundledCount * 3 / 4, "the bundled fonts are different fonts");
+    require(FontLibrary::bundledTypeface(0) == nullptr && FontLibrary::bundledTypeface(FontLibrary::customChoice) == nullptr,
+            "system and custom choices are not bundled fonts");
+    require(FontLibrary::clampChoice(FontLibrary::lastChoice + 5) == FontLibrary::lastChoice && FontLibrary::clampChoice(-2) == 0,
+            "font choices clamp to the library");
+
+    // The Typeface parameter reaches every bundled font, and a project keeps it.
+    {
+        LyricVSTAudioProcessor processor;
+        auto* parameter = processor.getAPVTS().getParameter("font_choice");
+        require(parameter != nullptr, "the Typeface parameter exists");
+        if (parameter != nullptr)
+        {
+            const int last = FontLibrary::lastChoice;
+            parameter->setValueNotifyingHost(parameter->convertTo0to1((float)last));
+            require(processor.getCurrentLook().fontChoice == last, "the Typeface parameter reaches the last bundled font");
+            juce::MemoryBlock state;
+            processor.getStateInformation(state);
+            LyricVSTAudioProcessor restored;
+            restored.setStateInformation(state.getData(), (int)state.getSize());
+            require(restored.getCurrentLook().fontChoice == last, "a project restores a bundled typeface");
+        }
+    }
+
+    // The page is in the Words stage, with its controls and bypass.
+    require(findControl("fsp_amount") != nullptr && findControl("fsp_hold") != nullptr && findControl("byp_fsp") != nullptr,
+            "Font spam's controls exist");
+    require(pageInfo(LookPage::fontSpam).page == LookPage::fontSpam && pageInfo(LookPage::fontSpam).stage == LookStage::words,
+            "Font spam is a Words page");
+
+    // The cycle: deterministic, the whole library once per run, never the same
+    // font twice in a row, and the custom slot only when there is a custom font.
+    for (const bool withCustom : { false, true })
+    {
+        const int size = FontLibrary::spamLibrarySize(withCustom);
+        const std::string which = withCustom ? " (with a custom font)" : " (no custom font)";
+        bool repeats = false, customWhenEmpty = false, deterministic = true;
+        int previous = FontLibrary::spamChoice(-1000, withCustom);
+        for (std::int64_t step = -999; step < 5000; ++step)
+        {
+            const int choice = FontLibrary::spamChoice(step, withCustom);
+            repeats = repeats || choice == previous;
+            customWhenEmpty = customWhenEmpty || (!withCustom && choice == FontLibrary::customChoice);
+            deterministic = deterministic && choice == FontLibrary::spamChoice(step, withCustom);
+            previous = choice;
+        }
+        require(!repeats, "Font spam never shows a font twice in a row" + which);
+        require(!customWhenEmpty, "Font spam skips the empty custom slot" + which);
+        require(deterministic, "Font spam's font depends only on the frame" + which);
+        for (const std::int64_t run : { 0, 1, 7, 250 })
+        {
+            std::set<int> seen;
+            for (int i = 0; i < size; ++i) seen.insert(FontLibrary::spamChoice(run * size + i, withCustom));
+            require((int)seen.size() == size, "each run of Font spam shows the whole library" + which);
+        }
+    }
+
+    // The frame's font comes from the song's time and the video's frame rate.
+    {
+        LookParams look = cleanParams();
+        look.fontChoice = 3;
+        LyricRenderContext cue;
+        cue.timed = true;
+        cue.frameRate = 24.0;
+        cue.timelineTime = 10.0;
+        require(LookRenderer::frameFontChoice(look, cue, 0.0) == 3, "without Font spam a look keeps its typeface");
+        look.effects.fspAmount = 1.0f;
+        const auto at = [&](double seconds, double rate)
+        {
+            auto c = cue;
+            c.timelineTime = seconds;
+            c.frameRate = rate;
+            return LookRenderer::frameFontChoice(look, c, 99.0);
+        };
+        require(at(10.0, 24.0) == FontLibrary::spamChoice(240, false), "Font spam's font is the frame's (24 fps)");
+        require(at(10.0 + 0.5 / 24.0, 24.0) == at(10.0, 24.0), "within one frame the font stays");
+        require(at(10.0 + 1.0 / 24.0, 24.0) != at(10.0, 24.0), "the next frame has another font");
+        require(at(10.0, 60.0) == FontLibrary::spamChoice(600, false), "the frame number follows the frame rate");
+        // An export at frame 25 of 30 fps (time 25 / 30, a little under in floating point) is frame 25.
+        require(at(25.0 / 30.0 - 1.0e-9, 30.0) == FontLibrary::spamChoice(25, false), "an export frame's time is its own frame");
+        look.effects.fspHold = 3.0f;
+        require(at(0.0, 30.0) == at(2.0 / 30.0, 30.0) && at(3.0 / 30.0, 30.0) != at(2.0 / 30.0, 30.0),
+                "Hold keeps each font for that many frames");
+        look.effects.fspHold = 1.0f;
+        auto bypassed = look;
+        bypassed.effects.bypFsp = 1.0f;
+        applyBypass(bypassed);
+        require(LookRenderer::frameFontChoice(bypassed, cue, 0.0) == 3, "a bypassed Font spam keeps the look's typeface");
+        auto untimed = cue;
+        untimed.timed = false;
+        untimed.frameRate = 0.0; // Unknown: 30 fps.
+        require(LookRenderer::frameFontChoice(look, untimed, 2.0) == FontLibrary::spamChoice(60, false),
+                "untimed text follows the render time at 30 fps");
+    }
+
+    // Rendered: consecutive frames differ, a frame rendered again is the same.
+    {
+        LookParams look = cleanParams();
+        look.effects.fspAmount = 1.0f;
+        LyricRenderContext cue;
+        cue.timed = true; cue.cueIndex = 0; cue.duration = 4.0; cue.frameRate = 30.0;
+        const auto frameAt = [&](int frame)
+        {
+            auto c = cue;
+            c.timelineTime = 5.0 + frame / 30.0;
+            c.elapsed = frame / 30.0;
+            juce::Image image(juce::Image::ARGB, frameWidth, frameHeight, true);
+            juce::Graphics g(image);
+            FrameRenderer::render(g, frameWidth, frameHeight, c.timelineTime, "FONT SPAM", look, 0.0f, 0.0f, 0.0f, 1.0f, 2, true, c);
+            return image;
+        };
+        const auto first = frameAt(0), again = frameAt(0), next = frameAt(1);
+        require(differentPixels(first, again) == 0, "a Font spam frame renders the same every time (and through the text cache)");
+        require(differentPixels(first, next) > 200, "consecutive Font spam frames show different fonts");
+        auto off = look;
+        off.effects.fspAmount = 0.0f;
+        look = off;
+        require(differentPixels(frameAt(0), frameAt(1)) == 0, "without Font spam the frames match");
+    }
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -2555,6 +2701,7 @@ int main(int argc, char* argv[])
     checkLetterEffects();
     checkAudioVisualization();
     checkTransparentBackground();
+    checkFontsAndFontSpam();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

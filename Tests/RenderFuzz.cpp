@@ -5,6 +5,7 @@
 //
 //   LyricVSTRenderFuzz [frames] [seed] [only this frame]
 //   RENDER_FUZZ_VERBOSE=1 names each frame before it is rendered.
+#include "../Source/FontLibrary.h"
 #include "../Source/FrameRenderer.h"
 #include "../Source/PresetBlend.h"
 #include "../Source/LookControls.h"
@@ -40,7 +41,7 @@ LookParams randomLook(juce::Random& random)
         const auto& control = lookControls[(size_t)random.nextInt((int)lookControls.size())];
         control.ref(look) = randomValue(control, random);
     }
-    look.fontChoice = random.nextInt(8);
+    look.fontChoice = random.nextInt(FontLibrary::choiceCount + 1); // (One past the library: clamped.)
     return look;
 }
 

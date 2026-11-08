@@ -24,6 +24,8 @@
 #include "../Source/ClipAudio.h"
 #include "../Source/SongDecoder.h"
 #include "../Source/PresetManager.h"
+#include "../Source/FontLibrary.h"
+#include "../Source/TimingLooks.h"
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
@@ -3765,6 +3767,61 @@ void checkCutoutTransitions()
     std::cout << "Passed: transitions on a cut-out keep the subject inside its mask, and show what they are made to add around it\n";
 }
 
+// The bundled fonts in a lyric chunk, and Font spam: a font per video frame
+// of the export's frame rate, the same in the preview and the export.
+void checkFontSpam()
+{
+    constexpr int width = 480, height = 270;
+    TimingProject project;
+    const auto lyricLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto line = project.addTextClip(lyricLayer, "FONT SPAM");
+    project.setClipTiming(line, 1.0);
+    // A chunk keeps a bundled typeface (the last of the library).
+    project.setClipFont(line, FontLibrary::lastChoice);
+    require(project.clipLook(project.findClip(line)).fontChoice == FontLibrary::lastChoice,
+            "a lyric chunk keeps a bundled typeface");
+    auto look = TimingLooks::defaultTextLook();
+    look.effects.fspAmount = 1.0f;
+    project.setClipLook(line, look);
+    require(project.clipLook(project.findClip(line)).effects.fspAmount == 1.0f, "a lyric chunk keeps Font spam");
+
+    TimingRender::Renderer renderer;
+    TimingRender::FrameRequest request;
+    request.width = width;
+    request.height = height;
+    request.threads = 2;
+    request.frameRate = 30.0;
+    const auto frameAt = [&](int frame)
+    {
+        request.time = 1.5 + frame / 30.0;
+        return renderer.render(*project.getSnapshot(10.0), request);
+    };
+    const auto differing = [](const juce::Image& a, const juce::Image& b)
+    {
+        int count = 0;
+        for (int y = 0; y < a.getHeight(); y += 2)
+            for (int x = 0; x < a.getWidth(); x += 2)
+                count += a.getPixelAt(x, y) != b.getPixelAt(x, y);
+        return count;
+    };
+    const auto first = frameAt(0), again = frameAt(0), next = frameAt(1), later = frameAt(2);
+    require(differing(first, again) == 0, "a Font spam frame renders the same every time");
+    require(differing(first, next) > 100 && differing(next, later) > 100,
+            "consecutive frames of Font spam show different fonts (" + juce::String(differing(first, next)) + ")");
+    review(first, "font-spam-0");
+    review(next, "font-spam-1");
+    look.effects.fspAmount = 0.0f;
+    project.setClipLook(line, look);
+    require(differing(frameAt(0), frameAt(1)) == 0, "without Font spam the frames match");
+
+    // The notices list the bundled fonts, and the About box has their licences.
+    const auto notices = AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices);
+    require(notices.contains("### Bundled fonts") && notices.contains("Bebas Neue") && notices.contains("SIL OPEN FONT LICENSE Version 1.1")
+                && notices.contains("## Apache License 2.0"),
+            "the notices list the bundled fonts, with the OFL's and Apache's texts");
+    std::cout << "Passed: bundled typefaces on a chunk, and Font spam changes the font on every frame, the same each time\n";
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -3794,6 +3851,7 @@ int main(int argc, char** argv)
         if (want("checkMovedProject")) checkMovedProject(scratchFolder().getChildFile("shots.mp4"));
         if (want("checkSubjectStages")) checkSubjectStages();
         if (want("checkTextWatercolor")) checkTextWatercolor();
+        if (want("checkFontSpam")) checkFontSpam();
         if (want("checkSubjectEntrances")) checkSubjectEntrances();
         if (want("checkTempo")) checkTempo();
         if (want("checkAudioTracks")) checkAudioTracks();

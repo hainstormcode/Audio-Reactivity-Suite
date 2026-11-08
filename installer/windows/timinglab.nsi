@@ -109,6 +109,8 @@ Section "${PRODUCT} app" SecApp
     File "${__FILEDIR__}\..\..\THIRD_PARTY_NOTICES.md"
     File "/oname=TIMING_LAB_NOTICES.md" "${__FILEDIR__}\..\..\TimingLab\THIRD_PARTY_NOTICES.md" ; SAM 2 and ONNX Runtime.
     File "${__FILEDIR__}\..\..\licenses\FFmpeg_LGPL.txt" ; The licence of the ffmpeg.exe beside the app.
+    File "${__FILEDIR__}\..\..\licenses\OFL-1.1.txt" ; The bundled fonts' licences (THIRD_PARTY_NOTICES.md).
+    File "${__FILEDIR__}\..\..\licenses\Apache-2.0.txt"
     SetOutPath "$INSTDIR\SubjectModel" ; The masking model (SAM 2.1 base plus, Apache-2.0).
     File "${DIST}\${PRODUCT}\SubjectModel\*.onnx"
     File "/oname=LICENSE.txt" "${__FILEDIR__}\..\..\TimingLab\Models\SubjectModel\LICENSE"
@@ -191,6 +193,8 @@ Section "Uninstall"
     Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
     Delete "$INSTDIR\TIMING_LAB_NOTICES.md"
     Delete "$INSTDIR\FFmpeg_LGPL.txt"
+    Delete "$INSTDIR\OFL-1.1.txt"
+    Delete "$INSTDIR\Apache-2.0.txt"
     Delete "$INSTDIR\${UNINSTALLER}"
     RMDir "$INSTDIR"
     RMDir "$PROGRAMFILES64\Hainstorm" ; Only when empty (the other apps may be there too).

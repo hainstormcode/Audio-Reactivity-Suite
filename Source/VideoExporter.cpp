@@ -964,6 +964,7 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
     // Without an alpha channel, a look made transparent during the bounce
     // (automation) still renders on its background.
     context.opaque = !armedSettings.alpha;
+    context.frameRate = (double)armedSettings.fps; // Font spam: a font per video frame.
     {
         context.audio = PresetBlend::showsVisualizers(crtParams) ? visualFeed.snapshot() : nullptr;
     }

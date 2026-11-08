@@ -207,7 +207,7 @@ target_link_libraries(TimingLab PRIVATE
     juce::juce_gui_extra
     juce::juce_dsp
 )
-target_link_libraries(TimingLab PUBLIC LyricLegalData)
+target_link_libraries(TimingLab PUBLIC LyricLegalData LyricFontData)
 juce_generate_juce_header(TimingLab)
 
 if(LYRICVST_BUILD_TESTS)

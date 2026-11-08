@@ -28,6 +28,7 @@
 #include "../Source/FontBrowser.h"
 #include "../Source/FontLibrary.h"
 #include "../Source/TimingLooks.h"
+#include "../Source/LyricLineEditor.h"
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
@@ -3954,6 +3955,97 @@ void checkExportFrameRate()
     std::cout << "Passed: export frame rate (Match clips, chosen rates) and masking per clip\n";
 }
 
+// The media script's clips: Command-click toggles, Shift-click takes the
+// range from the clip clicked last; Subdivide and Split at Playhead cut
+// exactly the selected clips (none selected: none), one undo for all.
+// The lyric script's lines select and split the same way.
+void checkScriptSelection()
+{
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    require(editor != nullptr, "selection: the window is Timing Lab's");
+    editor->setSize(1440, 900);
+    dispatch();
+    auto& context = editor->getContext();
+    auto& project = processor->getProject();
+    auto& script = editor->getScripts().getMediaEditor();
+    const auto layer = context.getMediaLayer();
+    VideoInfo info;
+    info.duration = 8.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    project.beginTransaction("Clips");
+    const auto media = project.addMedia(juce::File("/tmp/selection.mov"), info);
+    juce::StringArray clips;
+    for (int i = 0; i < 4; ++i) clips.add(project.addVideoClip(layer, media));
+    dispatch();
+    require(script.getClips() == clips, "selection: the clips are in the media script");
+
+    const juce::ModifierKeys command(juce::ModifierKeys::commandModifier), shift(juce::ModifierKeys::shiftModifier), none;
+    context.clickClip(clips[0], none, clips);
+    context.clickClip(clips[2], command, clips);
+    require(context.getSelectedClips() == juce::StringArray { clips[0], clips[2] }, "selection: Command-click adds a clip");
+    context.clickClip(clips[3], shift, clips);
+    require(context.getSelectedClips() == juce::StringArray { clips[2], clips[3] }, "selection: Shift-click takes the range from the clip clicked last");
+    context.clickClip(clips[2], command, clips);
+    context.clickClip(clips[0], command, clips);
+    require(context.getSelectedClips() == juce::StringArray { clips[3], clips[0] }, "selection: Command-click takes a clip out and puts one back");
+    context.clickClip(clips[1], none, clips);
+    require(context.getSelectedClips() == juce::StringArray { clips[1] }, "selection: a plain click selects just that clip");
+
+    // Subdivide: the two selected clips only.
+    context.clickClip(clips[0], none, clips);
+    context.clickClip(clips[2], command, clips);
+    require(script.subdivideTargets() == juce::StringArray { clips[0], clips[2] }, "subdivide: its targets are the selected clips");
+    script.subdivideByLength(2.0);
+    dispatch();
+    auto now = script.getClips();
+    require(now.size() == 4 + 3 + 3, "subdivide: each selected 8 s clip becomes four 2 s clips, the others stay whole");
+    const auto playsWhole = [&](const juce::String& clipId) { return (double)project.findClip(clipId).getProperty(TimingIds::out, -1.0) < 0.0; };
+    require(playsWhole(clips[1]) && playsWhole(clips[3]), "subdivide: the clips not selected are untouched");
+    project.getUndoManager().undo();
+    dispatch();
+    require(script.getClips() == clips && playsWhole(clips[0]) && playsWhole(clips[2]), "subdivide: one undo joins every selected clip again");
+
+    // One selected: just that clip.
+    context.clickClip(clips[3], none, clips);
+    script.subdivideByLength(4.0);
+    dispatch();
+    require(script.getClips().size() == 5 && script.getClips()[3] == clips[3] && playsWhole(clips[0]), "subdivide: one clip selected, only it is cut");
+    project.getUndoManager().undo();
+    dispatch();
+
+    // Nothing selected: nothing is cut or split.
+    context.clearSelection();
+    require(script.subdivideTargets().isEmpty(), "subdivide: none selected, no targets (not every clip)");
+    script.subdivideByLength(2.0);
+    require(!editor->splitClips(), "split: none selected, nothing splits (not the clip under the playhead)");
+    dispatch();
+    require(script.getClips() == clips, "subdivide and split leave the clips whole with nothing selected");
+
+    // The lyric script: selected lines split, the rest stay.
+    {
+        LyricManager lyrics;
+        lyrics.setLyrics({});
+        for (const auto* line : { "one two", "three four", "five six" }) lyrics.addEvent(lyrics.getNumEvents() - 1, line);
+        LyricLineEditorComponent lines;
+        lines.setSize(420, 400);
+        lines.setLyricManager(&lyrics);
+        lines.selectRow(0, false);
+        lines.clickRow(2, command);
+        require(lines.getSelectedRows() == std::vector<int> { 0, 2 }, "lyric script: Command-click adds a line");
+        require(lines.splitSelectedWords() && lyrics.getNumEvents() == 5 && lyrics.getEvents()[2].text == "three four",
+                "lyric script: Split words splits only the selected lines");
+        lines.setLyricManager(nullptr);
+    }
+    owner.reset();
+    std::cout << "Passed: script multi-selection, and subdivide and split on the selected clips only\n";
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -3972,6 +4064,7 @@ int main(int argc, char** argv)
         if (want("checkProjects")) checkProjects();
         if (want("checkProjectModel")) checkProjectModel();
         if (want("checkSplit")) checkSplit();
+        if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkChannelBounds")) checkChannelBounds();
         if (want("checkCutoutEffects")) checkCutoutEffects();
         if (want("checkPositioning")) checkPositioning();

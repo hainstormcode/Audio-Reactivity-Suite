@@ -19,10 +19,25 @@ public:
     static constexpr int toolRowHeight = 36, hintHeight = 22;
     void paint(juce::Graphics& g) override;
     void resized() override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
+    // The row being edited or shown (the add row: the line count). With
+    // Command (Ctrl on Windows) or Shift clicks, more lines are selected
+    // with it: getSelectedRows, in order (none while the add row is).
     int getSelectedRow() const { return selectedRow; }
     int getNumEventRows() const { return (int)rows.size(); }
+    // A plain selection: this line alone.
     void selectRow(int row, bool focusEditor = true);
+    const std::vector<int>& getSelectedRows() const { return selectedRows; }
+    bool isRowSelected(int row) const;
+    // A click on a line (its number or its text): alone; with Command, added
+    // or taken out; with Shift, every line from the one clicked last to it.
+    void clickRow(int row, const juce::ModifierKeys& mods);
+    void selectAllRows();
+    // Split words (the button) and Split line > In two, evenly, on the
+    // selected lines only; one undo takes back the whole split.
+    bool splitSelectedWords();
+    bool splitSelectedInTwo();
     // Save any last queued row edit and append a pending new line, without
     // changing keyboard focus or invalidating another row's click target.
     void commitPendingText();
@@ -59,9 +74,12 @@ private:
         // button calls that after clicked() as well, so a click would act
         // twice: the remove button removed the line after too.)
         std::function<void()> onPress, onMenu;
+        // A click with its modifier keys (used instead of onPress when set).
+        std::function<void(const juce::ModifierKeys&)> onClick;
         void clicked(const juce::ModifierKeys& modifiers) override
         {
             if (modifiers.isPopupMenu()) { if (onMenu) onMenu(); }
+            else if (onClick) onClick(modifiers);
             else if (onPress) onPress();
         }
 
@@ -79,6 +97,12 @@ private:
         bool keyPressed(const juce::KeyPress& key) override;
         void focusGained(juce::Component::FocusChangeType cause) override;
         void focusLost(juce::Component::FocusChangeType cause) override;
+        // Command- and Shift-clicks select lines instead of placing the caret.
+        void mouseDown(const juce::MouseEvent& e) override;
+        void mouseDrag(const juce::MouseEvent& e) override;
+        void mouseUp(const juce::MouseEvent& e) override;
+        void mouseDoubleClick(const juce::MouseEvent& e) override;
+        bool selectingLines = false;
         void addPopupMenuItems(juce::PopupMenu& menu, const juce::MouseEvent* event) override;
         void performPopupMenuAction(int menuItemID) override;
     };
@@ -116,6 +140,8 @@ private:
     void setAddRowSelected();
     void updateRowHighlights();
     void setSelectedRowForEditor(int index);
+    void scrollRowIntoView(int row);
+    void updateSplitTooltip();
     void paintListContent(juce::Graphics&);
     void updateAccessibilityForRow(int index);
     int getFirstRowY() const;
@@ -136,6 +162,9 @@ private:
 
     LyricManager* lyricManager = nullptr;
     int selectedRow = 0;
+    std::vector<int> selectedRows { 0 }; // In order; selectedRow among them.
+    int anchorRow = 0;                    // Where a Shift-click's range starts.
+    bool keepingSelection = false;
     bool rebuilding = false;
 
     static constexpr int rowHeight = 38;

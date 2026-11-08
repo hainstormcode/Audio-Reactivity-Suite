@@ -1261,17 +1261,11 @@ bool TimingEditor::splitClips()
     auto& project = processor.getProject();
     const auto snapshot = processor.getSnapshot();
     if (snapshot == nullptr) return false;
-    auto clips = context.getSelectedClips();
+    // Exactly the selected clips (none selected: nothing is split).
+    const auto clips = context.getSelectedClips();
     if (clips.isEmpty())
     {
-        // Nothing selected: the media script's clip under the playhead.
-        for (const auto& layer : snapshot->layers)
-            if (layer.id == context.getMediaLayer())
-                if (const int index = layer.clipAt(at); index >= 0) clips.add(layer.clips[(size_t)index].id);
-    }
-    if (clips.isEmpty())
-    {
-        context.notice("Split: select a video or audio clip under the playhead first");
+        context.notice("Split: select the clips to split at the playhead first");
         return false;
     }
     project.beginTransaction("Split at playhead");

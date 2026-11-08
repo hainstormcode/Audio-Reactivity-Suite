@@ -111,6 +111,70 @@ juce::MouseEvent mouseDownOn(juce::Component& target)
              &target, &target, now, position, now, 1, false };
 }
 
+// The script's lines: Command-click toggles a line, Shift-click takes the
+// range from the line clicked last, a plain click one line; Split words and
+// Split line > In two act on exactly the selected lines.
+void checkScriptMultiSelection()
+{
+    const juce::ModifierKeys command(juce::ModifierKeys::commandModifier), shift(juce::ModifierKeys::shiftModifier), none;
+    LyricManager manager;
+    manager.setLyrics({});
+    for (const auto* line : { "one two", "three four", "five six", "seven eight" }) manager.addEvent(manager.getNumEvents() - 1, line);
+    LyricLineEditorComponent script;
+    script.setSize(420, 480);
+    script.setLyricManager(&manager);
+    const auto selected = [&] { return script.getSelectedRows(); };
+    script.selectRow(0, false);
+    require(selected() == std::vector<int> { 0 }, "a plain selection is one line");
+    script.clickRow(2, command);
+    require(selected() == std::vector<int> { 0, 2 } && script.getSelectedRow() == 2, "Command-click adds a line");
+    script.clickRow(3, shift);
+    require(selected() == std::vector<int> { 2, 3 }, "Shift-click selects from the line clicked last");
+    script.clickRow(0, command);
+    script.clickRow(2, command);
+    require(selected() == std::vector<int> { 0, 3 }, "Command-click takes a selected line out");
+    require(script.isRowSelected(0) && !script.isRowSelected(1) && !script.isRowSelected(2) && script.isRowSelected(3),
+            "each selected line shows as selected");
+    script.clickRow(1, none);
+    require(selected() == std::vector<int> { 1 } && script.getSelectedRow() == 1, "a plain click selects just that line");
+    script.clickRow(2, shift);
+    require(selected() == std::vector<int> { 1, 2 }, "Shift-click from a plain click's line");
+    script.rebuild();
+    require(selected() == std::vector<int> { 1, 2 }, "the selection stays through a rebuild");
+
+    // Split words: the two selected lines only.
+    require(script.splitSelectedWords(), "Split words splits the selected lines");
+    const auto& events = manager.getEvents();
+    juce::StringArray texts;
+    for (const auto& event : events) texts.add(event.text);
+    require(texts == juce::StringArray { "one two", "three", "four", "five", "six", "seven eight" },
+            "Split words leaves the lines not selected alone: " + texts.joinIntoString(" | "));
+    require(selected() == std::vector<int> { 1, 2, 3, 4 }, "the words made are selected");
+
+    // One line selected: just that line.
+    script.selectRow(0, false);
+    require(script.splitSelectedWords() && manager.getNumEvents() == 7 && events[0].text == "one" && events[1].text == "two"
+                && events[6].text == "seven eight",
+            "Split words with one line selected splits just that line");
+
+    // In two, evenly, on several lines.
+    manager.setLyrics({});
+    for (const auto* line : { "a b c d", "e f g h", "i j k l" }) manager.addEvent(manager.getNumEvents() - 1, line);
+    script.rebuild();
+    script.selectRow(0, false);
+    script.clickRow(2, command);
+    require(script.splitSelectedInTwo(), "Split line in two splits the selected lines");
+    texts.clear();
+    for (const auto& event : events) texts.add(event.text);
+    require(texts == juce::StringArray { "a b", "c d", "e f g h", "i j", "k l" },
+            "each selected line splits in two, the others stay: " + texts.joinIntoString(" | "));
+    require(selected() == std::vector<int> { 0, 1, 3, 4 }, "the halves are selected");
+    script.selectAllRows();
+    require(selected().size() == 5, "Command-A selects every line");
+    script.setLyricManager(nullptr);
+    std::cout << "Passed: script multi-selection (Command, Shift, plain clicks) and split on the selected lines only\n";
+}
+
 void checkCommandBackspace()
 {
    #if JUCE_MAC
@@ -1059,6 +1123,7 @@ private:
         std::cout << "Passed: restored preview quality and responsive timeline fit\n";
 
         checkCommandBackspace();
+        checkScriptMultiSelection();
         // Focus changes require a real peer. Add it only after paste assertions:
         // native focus notifications must not prematurely commit that fixture.
        #if JUCE_MAC

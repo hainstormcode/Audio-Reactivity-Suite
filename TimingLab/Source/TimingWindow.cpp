@@ -46,18 +46,23 @@ void TimingContext::clickClip(const juce::String& clipId, const juce::ModifierKe
         }
         else next.add(clipId);
         selectClips(next);
+        anchorClip = clipId;
         return;
     }
-    if (mods.isShiftDown() && !selectedClips.isEmpty() && range.contains(selectedClips[0]) && range.contains(clipId))
+    const auto from = range.contains(anchorClip) ? anchorClip : selectedClips[0];
+    if (mods.isShiftDown() && from.isNotEmpty() && range.contains(from) && range.contains(clipId))
     {
-        const int from = range.indexOf(selectedClips[0]), to = range.indexOf(clipId);
-        juce::StringArray next { selectedClips[0] };
-        for (int i = juce::jmin(from, to); i <= juce::jmax(from, to); ++i)
-            if (range[i] != selectedClips[0]) next.add(range[i]);
+        // The range, from the clip clicked last (it stays the one shown).
+        const int a = range.indexOf(from), b = range.indexOf(clipId);
+        juce::StringArray next { from };
+        for (int i = juce::jmin(a, b); i <= juce::jmax(a, b); ++i)
+            if (range[i] != from) next.add(range[i]);
         selectClips(next);
+        anchorClip = from;
         return;
     }
     selectClips({ clipId });
+    anchorClip = clipId;
 }
 
 void TimingContext::selectTransition(const juce::String& transitionId)

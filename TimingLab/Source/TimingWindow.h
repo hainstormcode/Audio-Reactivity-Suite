@@ -38,9 +38,9 @@ public:
     void selectClips(const juce::StringArray& clipIds);
     // The clips chosen, without the linked ones that came with them.
     const juce::StringArray& getChosenClips() const { return chosenClips; }
-    // A click on a clip: alone; with Command, added or taken out; with
-    // Shift, the clips of `range` (its layer's, in order) from the primary
-    // one to it.
+    // A click on a clip: alone; with Command (Ctrl on Windows), added or
+    // taken out; with Shift, the clips of `range` (its layer's, in order)
+    // from the clip clicked last to it.
     void clickClip(const juce::String& clipId, const juce::ModifierKeys& mods, const juce::StringArray& range = {});
     juce::String getSelectedTransition() const { return selectedTransition; }
     void selectTransition(const juce::String& transitionId);
@@ -104,6 +104,7 @@ private:
     juce::StringArray selectedClips, chosenClips;
     juce::String selectedTransition, pasteLayer;
     juce::String mediaLayer;
+    juce::String anchorClip; // Where a Shift-click's range starts: the clip clicked last.
     void changed() { sendSynchronousChangeMessage(); }
 };
 

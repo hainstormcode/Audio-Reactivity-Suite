@@ -1,4 +1,5 @@
 #include "LyricLineEditor.h"
+#include <algorithm>
 #include "LyricLookAndFeel.h"
 
 #include <cmath>
@@ -184,11 +185,52 @@ void LyricLineEditorComponent::NavTextEditor::focusGained(juce::Component::Focus
     // Focus handed around while rows are rebuilt is not a user selection.
     if (owner != nullptr && !owner->rebuilding)
     {
+        const auto mods = juce::ModifierKeys::currentModifiers;
+        if (cause == juce::Component::focusChangedByMouseClick && !isAddRow)
+        {
+            // A Command- or Shift-click selects lines (mouseDown does it);
+            // a right-click on a selected line keeps the selection.
+            if (mods.isCommandDown() || mods.isShiftDown()) return;
+            if (mods.isPopupMenu() && owner->isRowSelected(rowIndex))
+            {
+                const juce::ScopedValueSetter<bool> keep(owner->keepingSelection, true);
+                owner->setSelectedRowForEditor(rowIndex);
+                return;
+            }
+        }
         if (isAddRow)
             owner->setAddRowSelected();
         else
             owner->setSelectedRowForEditor(rowIndex);
     }
+}
+
+void LyricLineEditorComponent::NavTextEditor::mouseDown(const juce::MouseEvent& e)
+{
+    selectingLines = owner != nullptr && !isAddRow && !e.mods.isPopupMenu()
+                  && (e.mods.isCommandDown() || (e.mods.isShiftDown() && !(owner->selectedRow == rowIndex && owner->selectedRows.size() == 1)));
+    if (selectingLines)
+    {
+        owner->clickRow(rowIndex, e.mods);
+        return;
+    }
+    LyricTextEditor::mouseDown(e);
+}
+
+void LyricLineEditorComponent::NavTextEditor::mouseDrag(const juce::MouseEvent& e)
+{
+    if (!selectingLines) LyricTextEditor::mouseDrag(e);
+}
+
+void LyricLineEditorComponent::NavTextEditor::mouseUp(const juce::MouseEvent& e)
+{
+    if (!selectingLines) LyricTextEditor::mouseUp(e);
+    selectingLines = false;
+}
+
+void LyricLineEditorComponent::NavTextEditor::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    if (!selectingLines && !e.mods.isCommandDown() && !e.mods.isShiftDown()) LyricTextEditor::mouseDoubleClick(e);
 }
 
 void LyricLineEditorComponent::NavTextEditor::focusLost(juce::Component::FocusChangeType cause)
@@ -206,16 +248,10 @@ LyricLineEditorComponent::LyricLineEditorComponent()
     setDescription("Edit and arrange the lyric lines used by the video.");
     addAndMakeVisible(splitWordsButton);
     LyricTheme::setStyle(splitWordsButton, LyricTheme::ButtonStyle::secondary, "split");
-    splitWordsButton.setTooltip("Put each word on its own line. Split lines become untimed so you can record word-by-word cues. Undo restores the original script and timing.");
+    updateSplitTooltip();
     splitWordsButton.onClick = [this]
     {
-        commitPendingText();
-        if (lyricManager != nullptr && lyricManager->splitWords())
-        {
-            rebuildRows();
-            selectRow(0, false);
-            if (onLyricsChanged) onLyricsChanged();
-        }
+        splitSelectedWords();
         grabKeyboardFocus();
     };
 
@@ -340,13 +376,21 @@ void LyricLineEditorComponent::rebuildRows()
     addRowWidgets.textEditor->setText(addRowText, false);
 
     rebuilding = false;
+    // The lines selected stay selected (those still there).
+    selectedRows.erase(std::remove_if(selectedRows.begin(), selectedRows.end(),
+                                      [this](int r) { return r < 0 || r >= (int)rows.size(); }),
+                       selectedRows.end());
     layoutRows();
     updateRowHighlights();
 
     if (selectedRow >= 0 && selectedRow < (int)rows.size())
+    {
+        const juce::ScopedValueSetter<bool> keep(keepingSelection, isRowSelected(selectedRow));
         selectRow(selectedRow, false);
+    }
     else
         setAddRowSelected();
+    const juce::ScopedValueSetter<bool> keepTyping(keepingSelection, true); // (Focus given back, not a click.)
     if (typingIn == std::numeric_limits<int>::max()) addRowWidgets.textEditor->grabKeyboardFocus();
     else if (typingIn >= 0 && typingIn < (int)rows.size()) rows[(size_t)typingIn].textEditor->grabKeyboardFocus();
 }
@@ -360,12 +404,17 @@ void LyricLineEditorComponent::appendRowWidgets(int i)
     row.numberBtn->setButtonText(juce::String(i + 1));
 
     const int capturedIndex = i;
-    row.numberBtn->onPress = [this, capturedIndex]
+    row.numberBtn->onClick = [this, capturedIndex](const juce::ModifierKeys& mods)
     {
         grabKeyboardFocus();
-        selectRow(capturedIndex, false);
+        if (mods.isCommandDown() || mods.isShiftDown()) clickRow(capturedIndex, mods);
+        else selectRow(capturedIndex, false);
     };
-    row.numberBtn->onMenu = [this, capturedIndex] { showLineMenu(capturedIndex); };
+    row.numberBtn->onMenu = [this, capturedIndex]
+    {
+        if (!isRowSelected(capturedIndex)) selectRow(capturedIndex, false);
+        showLineMenu(capturedIndex);
+    };
     listContent.addAndMakeVisible(row.numberBtn.get());
 
     row.textEditor = std::make_unique<NavTextEditor>();
@@ -536,7 +585,7 @@ void LyricLineEditorComponent::paintListContent(juce::Graphics& g)
         const auto rowBounds = juce::Rectangle<int>(pad, getRowY(i),
                                                     contentWidth - pad * 2 - 1,
                                                     rowHeight);
-        const bool isSelected = i == selectedRow;
+        const bool isSelected = isRowSelected(i);
         const bool isTimed = events != nullptr && i < (int)events->size()
                           && (*events)[i].startTime >= 0.0;
         const juce::String section = events != nullptr && i < (int)events->size() ? (*events)[(size_t)i].section : juce::String();
@@ -764,6 +813,11 @@ void LyricLineEditorComponent::setSelectedRowForEditor(int index)
 
     const bool changed = selectedRow != index;
     selectedRow = index;
+    if (!keepingSelection)
+    {
+        selectedRows = { index };
+        anchorRow = index;
+    }
     updateRowHighlights();
 
     if (changed && onSelectionChanged)
@@ -783,11 +837,28 @@ void LyricLineEditorComponent::selectRow(int row, bool focusEditor)
 
     const bool changed = selectedRow != row;
     selectedRow = row;
+    if (!keepingSelection)
+    {
+        selectedRows = { row };
+        anchorRow = row;
+    }
     updateRowHighlights();
 
     if (focusEditor)
+    {
+        // (Its focus is not a click: the selection stays as set here.)
+        const juce::ScopedValueSetter<bool> keep(keepingSelection, true);
         rows[row].textEditor->grabKeyboardFocus();
+    }
 
+    scrollRowIntoView(row);
+
+    if (changed && onSelectionChanged)
+        onSelectionChanged(row);
+}
+
+void LyricLineEditorComponent::scrollRowIntoView(int row)
+{
     const int rowY = getRowY(row);
     const int currentY = viewport.getViewPositionY();
     const int viewH = viewport.getHeight();
@@ -795,9 +866,153 @@ void LyricLineEditorComponent::selectRow(int row, bool focusEditor)
         viewport.setViewPosition(0, rowY);
     else if (rowY + rowHeight > currentY + viewH)
         viewport.setViewPosition(0, rowY + rowHeight - viewH);
+}
 
-    if (changed && onSelectionChanged)
-        onSelectionChanged(row);
+bool LyricLineEditorComponent::isRowSelected(int row) const
+{
+    return std::binary_search(selectedRows.begin(), selectedRows.end(), row);
+}
+
+void LyricLineEditorComponent::clickRow(int row, const juce::ModifierKeys& mods)
+{
+    if (row < 0 || row >= (int)rows.size()) return;
+    if (!mods.isCommandDown() && !mods.isShiftDown())
+    {
+        selectRow(row, true);
+        return;
+    }
+    commitPendingText();
+    if (row >= (int)rows.size()) return;
+    const int before = selectedRow;
+    if (mods.isCommandDown())
+    {
+        // Added, or taken out (the last selected line stays).
+        const auto at = std::lower_bound(selectedRows.begin(), selectedRows.end(), row);
+        if (at != selectedRows.end() && *at == row)
+        {
+            if (selectedRows.size() > 1) selectedRows.erase(at);
+        }
+        else selectedRows.insert(at, row);
+        selectedRow = isRowSelected(row) ? row : selectedRows.front();
+        anchorRow = row;
+    }
+    else
+    {
+        // Shift: the range from the line clicked last.
+        const int from = juce::jlimit(0, (int)rows.size() - 1, anchorRow);
+        selectedRows.clear();
+        for (int r = juce::jmin(from, row); r <= juce::jmax(from, row); ++r) selectedRows.push_back(r);
+        selectedRow = row;
+    }
+    // Typing goes nowhere while several lines are selected: the script has the keys.
+    if (!hasKeyboardFocus(false))
+    {
+        const juce::ScopedValueSetter<bool> keep(keepingSelection, true);
+        grabKeyboardFocus();
+    }
+    updateRowHighlights();
+    scrollRowIntoView(row);
+    if (selectedRow != before && onSelectionChanged) onSelectionChanged(selectedRow);
+}
+
+void LyricLineEditorComponent::selectAllRows()
+{
+    if (rows.empty()) return;
+    commitPendingText();
+    selectedRows.clear();
+    for (int r = 0; r < (int)rows.size(); ++r) selectedRows.push_back(r);
+    if (selectedRow < 0 || selectedRow >= (int)rows.size())
+    {
+        selectedRow = 0;
+        if (onSelectionChanged) onSelectionChanged(0);
+    }
+    anchorRow = selectedRow;
+    if (!hasKeyboardFocus(false))
+    {
+        const juce::ScopedValueSetter<bool> keep(keepingSelection, true);
+        grabKeyboardFocus();
+    }
+    updateRowHighlights();
+}
+
+bool LyricLineEditorComponent::keyPressed(const juce::KeyPress& key)
+{
+    // (The script itself has the keys while several lines are selected.)
+    if (key == juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0))
+    {
+        selectAllRows();
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey && selectedRows.size() > 1)
+    {
+        selectRow(selectedRow, false);
+        return true;
+    }
+    return false;
+}
+
+bool LyricLineEditorComponent::splitSelectedWords()
+{
+    if (lyricManager == nullptr) return false;
+    commitPendingText();
+    const auto lines = selectedRows;
+    if (lines.empty())
+    {
+        if (onNotice) onNotice("Split words: select the lines to split first (Shift-click for a range, Command-A for all)");
+        return false;
+    }
+    std::vector<int> produced;
+    if (!lyricManager->splitWords(lines, &produced))
+    {
+        if (onNotice) onNotice(lines.size() == 1 ? "Split words: the line is one word already" : "Split words: the selected lines are one word each already");
+        return false;
+    }
+    const int lineCount = (int)lines.size();
+    selectedRows = produced;
+    selectedRow = produced.empty() ? 0 : produced.front();
+    anchorRow = selectedRow;
+    rebuildRows();
+    if (onSelectionChanged) onSelectionChanged(selectedRow);
+    if (onLyricsChanged) onLyricsChanged();
+    if (onNotice)
+        onNotice("Split " + juce::String(lineCount) + (lineCount == 1 ? " line" : " lines") + " into " + juce::String((int)produced.size())
+                 + " words, each on its own line (Undo puts them back)");
+    return true;
+}
+
+bool LyricLineEditorComponent::splitSelectedInTwo()
+{
+    if (lyricManager == nullptr) return false;
+    commitPendingText();
+    std::vector<std::pair<int, int>> splits;
+    for (const int r : selectedRows)
+        if (r >= 0 && r < lyricManager->getNumEvents())
+            if (const int words = balancedSplit(lyricManager->getEvents()[(size_t)r].text); words > 0) splits.push_back({ r, words });
+    std::vector<int> produced;
+    if (splits.empty() || !lyricManager->splitLines(splits, &produced))
+    {
+        if (onNotice) onNotice("Split line: the selected lines are too short to split");
+        return false;
+    }
+    selectedRows = produced;
+    selectedRow = produced.front();
+    anchorRow = selectedRow;
+    rebuildRows();
+    if (onSelectionChanged) onSelectionChanged(selectedRow);
+    if (onLyricsChanged) onLyricsChanged();
+    if (onNotice)
+        onNotice("Split " + juce::String((int)splits.size()) + (splits.size() == 1 ? " line" : " lines")
+                 + " in two; each one's time is shared by length (Undo joins them again)");
+    return true;
+}
+
+void LyricLineEditorComponent::updateSplitTooltip()
+{
+    const int count = (int)selectedRows.size();
+    splitWordsButton.setTooltip(juce::String("Put each word of ")
+                                + (count > 1 ? "the " + juce::String(count) + " selected lines" : juce::String("the selected line"))
+                                + " on its own line (no other line). Command-click (Ctrl-click) picks more lines, Shift-click a range, "
+                                  "Command-A all. Split lines become untimed so you can record word-by-word cues; Undo restores them.");
 }
 
 void LyricLineEditorComponent::focusAddRow()
@@ -817,6 +1032,8 @@ void LyricLineEditorComponent::setAddRowSelected()
 {
     const bool changed = selectedRow != (int)rows.size();
     selectedRow = (int)rows.size();
+    selectedRows.clear();
+    anchorRow = selectedRow;
     updateRowHighlights();
 
     if (changed && onSelectionChanged)
@@ -827,10 +1044,11 @@ void LyricLineEditorComponent::updateRowHighlights()
 {
     for (int i = 0; i < (int)rows.size(); ++i)
     {
-        rows[i].numberBtn->setSelected(i == selectedRow);
+        rows[i].numberBtn->setSelected(isRowSelected(i));
         updateAccessibilityForRow(i);
     }
     addRowWidgets.numberBtn->setSelected(selectedRow == (int)rows.size());
+    updateSplitTooltip();
     listContent.repaint();
 }
 
@@ -929,12 +1147,19 @@ void LyricLineEditorComponent::addLineMenuItems(juce::PopupMenu& menu, int row)
     }
     menu.addSubMenu("Mark a word", wordMenu, words.size() > 0);
 
+    // With several lines selected (this one among them), In two splits each of them.
+    const bool several = selectedRows.size() > 1 && isRowSelected(row);
     juce::PopupMenu split;
-    split.addItem(menuBase + 2000, "In two, evenly", words.size() >= 2);
+    if (several)
+        split.addItem(menuBase + 2000, "The " + juce::String((int)selectedRows.size()) + " selected lines, each in two evenly");
+    else
+        split.addItem(menuBase + 2000, "In two, evenly", words.size() >= 2);
     split.addSeparator();
     for (int k = 1; k < juce::jmin(24, words.size()); ++k)
-        split.addItem(menuBase + 2000 + k, "After \"" + words[k - 1] + "\"");
-    menu.addSubMenu(isHardToRead(event) ? "Split line (hard to read in time)" : "Split line", split, words.size() >= 2);
+        split.addItem(menuBase + 2000 + k, juce::String(several ? "This line after \"" : "After \"") + words[k - 1] + "\"");
+    menu.addSubMenu(several ? "Split lines" : isHardToRead(event) ? "Split line (hard to read in time)" : "Split line", split,
+                    several || words.size() >= 2);
+    if (rows.size() > 1) menu.addItem(menuBase + 3001, "Select every line", (int)selectedRows.size() < (int)rows.size());
     menu.addItem(menuBase + 3000, "Clear this line's timing", event.startTime >= 0.0);
 }
 
@@ -1005,8 +1230,12 @@ void LyricLineEditorComponent::performLineMenuAction(int row, int id)
         if (onNotice && flag == 'e') onNotice("Emphasised words grow and brighten: set how much under Type & layout > Emphasis");
         if (onNotice && flag == 'h') onNotice("The held word stretches when Melisma is on (Words > Melisma)");
     }
+    else if (item == 2000 && selectedRows.size() > 1 && isRowSelected(row))
+        splitSelectedInTwo();
     else if (item >= 2000 && item < 3000)
         splitRow(row, item == 2000 ? balancedSplit(event.text) : item - 2000);
+    else if (item == 3001)
+        selectAllRows();
     else if (item == 3000)
     {
         lyricManager->clearTiming(row);

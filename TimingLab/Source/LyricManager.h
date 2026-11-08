@@ -168,7 +168,10 @@ public:
     void updateTiming(int index, double startTime);
     void clearTiming(int index);
     void clearAllTiming();
+    // Every line's words onto lines of their own; or only `lines`' (others
+    // stay as they are). `produced` gets the lines they became. One edit.
     bool splitWords();
+    bool splitWords(const std::vector<int>& lines, std::vector<int>* produced = nullptr);
     void beginEdit();
     void endEdit();
     struct ScopedEdit
@@ -196,6 +199,9 @@ public:
     void setTimings(const std::vector<double>& startTimes);
     // Splits a line in two at a word boundary; timing is shared in proportion.
     bool splitLine(int index, int wordsInFirst);
+    // Several lines split at once ({ line, words in its first half }), as
+    // one edit (one undo). `produced` gets the lines they became.
+    bool splitLines(const std::vector<std::pair<int, int>>& splits, std::vector<int>* produced = nullptr);
 
     // Arrangement: drop markers and (in the apps) the Blend lane.
     const std::vector<DropMarker>& getDrops() const { return drops; }

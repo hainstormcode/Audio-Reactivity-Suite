@@ -488,12 +488,11 @@ private:
 class MediaScriptEditor::SubdividePanel final : public juce::Component
 {
 public:
-    SubdividePanel(MediaScriptEditor& editor, int clipCount, bool selection) : owner(editor)
+    SubdividePanel(MediaScriptEditor& editor, int clipCount) : owner(editor)
     {
         setTitle("Subdivide clips");
-        description = juce::String("Cuts ") + (selection ? (clipCount == 1 ? "the selected clip" : "the " + juce::String(clipCount) + " selected clips")
-                                                          : (clipCount == 1 ? "the script's clip" : "the script's " + juce::String(clipCount) + " clips"))
-                    + " into shorter clips, each a slot of its own (timed clips stay where they play).";
+        description = juce::String("Cuts ") + (clipCount == 1 ? "the selected clip" : "the " + juce::String(clipCount) + " selected clips")
+                    + " (and no others) into shorter clips, each a slot of its own (timed clips stay where they play).";
         for (auto* button : { &lengthChoice, &autoChoice })
         {
             button->setRadioGroupId(1);
@@ -658,7 +657,7 @@ MediaScriptEditor::MediaScriptEditor(TimingContext& c) : context(c)
 
     LyricTheme::setStyle(subdivideButton, LyricTheme::ButtonStyle::secondary, "split");
     subdivideButton.setTooltip("Cut clips into shorter ones: pieces of a set length, or Auto, at the video's own hard cuts. "
-                               "Works on the selected clips (or every clip, with none selected).");
+                               "Works on the selected clips only: Command-click (Ctrl-click) picks more, Shift-click a range.");
     subdivideButton.onClick = [this] { openSubdivide(); };
     addAndMakeVisible(subdivideButton);
     LyricTheme::setStyle(cancelCutsButton, LyricTheme::ButtonStyle::quiet);
@@ -753,11 +752,18 @@ void MediaScriptEditor::resized()
 
 juce::StringArray MediaScriptEditor::subdivideTargets() const
 {
+    // Exactly the selected video clips (in the script's order first); never
+    // the clips that are not selected.
     const auto& clips = slots->getClips();
     juce::StringArray targets;
+    for (const auto& clipId : clips)
+        if (context.isSelected(clipId)) targets.add(clipId);
     for (const auto& clipId : context.getSelectedClips())
-        if (clips.contains(clipId)) targets.add(clipId);
-    return targets.isEmpty() ? clips : targets;
+    {
+        const auto clip = context.project.findClip(clipId);
+        if (clip.isValid() && TimingProject::kindOf(clip.getParent()) == LayerKind::video) targets.addIfNotAlreadyThere(clipId);
+    }
+    return targets;
 }
 
 void MediaScriptEditor::openSubdivide()
@@ -770,13 +776,11 @@ void MediaScriptEditor::openSubdivide()
     const auto targets = subdivideTargets();
     if (targets.isEmpty())
     {
-        context.notice("Put clips in the media script first, then subdivide them");
+        context.notice(slots->getClips().isEmpty() ? "Put clips in the media script first, then subdivide them"
+                                                   : "Select the clips to subdivide first (Shift-click for a range, Command-A for all)");
         return;
     }
-    bool selection = false;
-    for (const auto& clipId : context.getSelectedClips())
-        selection = selection || slots->getClips().contains(clipId);
-    auto panel = std::make_unique<SubdividePanel>(*this, targets.size(), selection);
+    auto panel = std::make_unique<SubdividePanel>(*this, targets.size());
     auto* top = getTopLevelComponent();
     const auto anchor = top->getLocalArea(this, subdivideButton.getBounds());
     juce::CallOutBox::launchAsynchronously(std::move(panel), anchor, top);
@@ -786,6 +790,11 @@ void MediaScriptEditor::subdivideByLength(double seconds)
 {
     seconds = juce::jmax(0.1, seconds);
     const auto targets = subdivideTargets();
+    if (targets.isEmpty())
+    {
+        context.notice("Select the clips to subdivide first");
+        return;
+    }
     context.project.beginTransaction("Subdivide clips");
     int made = 0;
     juce::StringArray pieces;
@@ -833,6 +842,11 @@ void MediaScriptEditor::findCuts(float similarity)
     }
     if (job->targets.empty())
     {
+        if (subdivideTargets().isEmpty())
+        {
+            context.notice("Select the clips to subdivide first");
+            return;
+        }
         context.notice("Their files are missing: right-click a slot to find its file");
         return;
     }

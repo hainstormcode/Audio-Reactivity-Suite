@@ -4,6 +4,7 @@
 // Built for both editions (LyricVSTAppChecks, AudioLabAppChecks).
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/LyricLineEditor.h"
 #include "../Source/ExportPanel.h"
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
@@ -436,6 +437,33 @@ int main()
                 require(undo.redo(), "and redoable");
                 processor->applyPendingContentEdit();
                 require(manager.getNumEvents() == 2, "redo brings the lines back");
+                // Split words on two selected lines: one undo takes it all back.
+                {
+                    {
+                        LyricManager::ScopedEdit edit(manager);
+                        manager.setLyrics({});
+                        for (const auto* line : { "a b", "c d", "e f" }) manager.addEvent(manager.getNumEvents() - 1, line);
+                    }
+                    processor->applyPendingContentEdit();
+                    undo.flush();
+                    LyricLineEditorComponent script;
+                    script.setSize(420, 400);
+                    script.setLyricManager(&manager);
+                    script.selectRow(0, false);
+                    script.clickRow(2, juce::ModifierKeys(juce::ModifierKeys::commandModifier));
+                    require(script.splitSelectedWords(), "the selected lines split into words");
+                    processor->applyPendingContentEdit();
+                    undo.flush();
+                    require(manager.getNumEvents() == 5 && manager.getEvents()[2].text == "c d", "only the selected lines split");
+                    require(undo.undo(), "the split is undoable");
+                    processor->applyPendingContentEdit();
+                    require(manager.getNumEvents() == 3 && manager.getEvents()[0].text == "a b" && manager.getEvents()[2].text == "e f",
+                            "one undo takes back the split of every selected line");
+                    script.setLyricManager(nullptr);
+                    require(undo.undo(), "and the script set for it");
+                    processor->applyPendingContentEdit();
+                    require(manager.getNumEvents() == 2, "the script is as it was before the split check");
+                }
             }
             // Playing the song is not an edit.
             undo.flush();

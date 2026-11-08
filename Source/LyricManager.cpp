@@ -240,15 +240,26 @@ void LyricManager::endEdit()
 
 bool LyricManager::splitWords()
 {
+    std::vector<int> all;
+    for (int i = 0; i < (int)events.size(); ++i) all.push_back(i);
+    return splitWords(all);
+}
+
+bool LyricManager::splitWords(const std::vector<int>& lines, std::vector<int>* produced)
+{
     if (onBeforeEdit) onBeforeEdit();
+    if (produced != nullptr) produced->clear();
     std::vector<LyricEvent> words;
     bool changed = false;
-    for (const auto& event : events)
+    for (int i = 0; i < (int)events.size(); ++i)
     {
+        const auto& event = events[(size_t)i];
+        const bool chosen = std::find(lines.begin(), lines.end(), i) != lines.end();
         auto tokens = juce::StringArray::fromTokens(event.text, false);
         tokens.removeEmptyStrings();
-        if (tokens.size() <= 1)
+        if (!chosen || tokens.size() <= 1)
         {
+            if (chosen && produced != nullptr) produced->push_back((int)words.size());
             auto copy = event;
             copy.index = (int)words.size();
             words.push_back(copy);
@@ -259,6 +270,7 @@ bool LyricManager::splitWords()
         // newly split words untimed; Undo restores the original exact timing.
         for (const auto& token : tokens)
         {
+            if (produced != nullptr) produced->push_back((int)words.size());
             LyricEvent word { token, -1.0, 0.0, (int)words.size() };
             word.section = event.section;
             words.push_back(word);
@@ -356,40 +368,67 @@ void LyricManager::setTimings(const std::vector<double>& startTimes)
 
 bool LyricManager::splitLine(int index, int wordsInFirst)
 {
+    return splitLines({ { index, wordsInFirst } });
+}
+
+bool LyricManager::splitLines(const std::vector<std::pair<int, int>>& splits, std::vector<int>* produced)
+{
     if (onBeforeEdit) onBeforeEdit();
-    if (index < 0 || index >= (int)events.size()) return false;
-    auto words = juce::StringArray::fromTokens(events[(size_t)index].text, false);
-    words.removeEmptyStrings();
-    if (words.size() < 2) return false;
-    wordsInFirst = juce::jlimit(1, words.size() - 1, wordsInFirst);
-    auto first = events[(size_t)index], second = first;
-    first.text = words.joinIntoString(" ", 0, wordsInFirst);
-    second.text = words.joinIntoString(" ", wordsInFirst, words.size() - wordsInFirst);
-    // Marks follow their words into the second line.
-    first.marks = second.marks = {};
-    for (int w = 0; w < words.size(); ++w)
-        if (const auto flag = wordMark(events[(size_t)index].marks, w); flag != 0)
+    if (produced != nullptr) produced->clear();
+    // From the last line up, so the lines still to split keep their places.
+    auto order = splits;
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<int> done; // The lines split, where they were.
+    for (const auto& split : order)
+    {
+        const int index = split.first;
+        if (index < 0 || index >= (int)events.size()
+            || std::find(done.begin(), done.end(), index) != done.end()) continue;
+        auto words = juce::StringArray::fromTokens(events[(size_t)index].text, false);
+        words.removeEmptyStrings();
+        if (words.size() < 2) continue;
+        const int wordsInFirst = juce::jlimit(1, words.size() - 1, split.second);
+        auto first = events[(size_t)index], second = first;
+        first.text = words.joinIntoString(" ", 0, wordsInFirst);
+        second.text = words.joinIntoString(" ", wordsInFirst, words.size() - wordsInFirst);
+        // Marks follow their words into the second line.
+        first.marks = second.marks = {};
+        for (int w = 0; w < words.size(); ++w)
+            if (const auto flag = wordMark(events[(size_t)index].marks, w); flag != 0)
+            {
+                if (w < wordsInFirst) first.marks = withWordMark(first.marks, w, flag);
+                else second.marks = withWordMark(second.marks, w - wordsInFirst, flag);
+            }
+        if (first.startTime >= 0.0 && first.duration > 0.0)
         {
-            if (w < wordsInFirst) first.marks = withWordMark(first.marks, w, flag);
-            else second.marks = withWordMark(second.marks, w - wordsInFirst, flag);
+            // Time shared by character count, as a sung line roughly is.
+            const double share = (double)first.text.length() / (double)juce::jmax(1, first.text.length() + second.text.length());
+            second.startTime = first.startTime + first.duration * share;
+            second.duration = first.duration - (second.startTime - first.startTime);
+            first.duration = second.startTime - first.startTime;
         }
-    if (first.startTime >= 0.0 && first.duration > 0.0)
-    {
-        // Time shared by character count, as a sung line roughly is.
-        const double share = (double)first.text.length() / (double)juce::jmax(1, first.text.length() + second.text.length());
-        second.startTime = first.startTime + first.duration * share;
-        second.duration = first.duration - (second.startTime - first.startTime);
-        first.duration = second.startTime - first.startTime;
+        else
+        {
+            second.startTime = -1.0;
+            second.duration = 0.0;
+        }
+        events[(size_t)index] = first;
+        events.insert(events.begin() + index + 1, second);
+        done.push_back(index);
     }
-    else
-    {
-        second.startTime = -1.0;
-        second.duration = 0.0;
-    }
-    events[(size_t)index] = first;
-    events.insert(events.begin() + index + 1, second);
+    if (done.empty()) return false;
     for (int i = 0; i < (int)events.size(); ++i)
         events[(size_t)i].index = i;
+    if (produced != nullptr)
+    {
+        // Each split line is two now, moved down one by each split above it.
+        std::sort(done.begin(), done.end());
+        for (size_t k = 0; k < done.size(); ++k)
+        {
+            produced->push_back(done[k] + (int)k);
+            produced->push_back(done[k] + (int)k + 1);
+        }
+    }
     syncToState();
     return true;
 }

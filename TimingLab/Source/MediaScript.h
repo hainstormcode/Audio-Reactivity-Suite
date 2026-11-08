@@ -39,6 +39,10 @@ public:
     // The Subdivide Clips call-out (the button; a slot's menu).
     void openSubdivide();
     bool isFindingCuts() const { return cutJob != nullptr; }
+    // The clips Subdivide works on: exactly the selected video clips (none
+    // selected: none). One undo takes back the whole subdivision.
+    juce::StringArray subdivideTargets() const;
+    void subdivideByLength(double seconds);
     void cancelFindingCuts();
 
     void paint(juce::Graphics& g) override;
@@ -60,10 +64,6 @@ private:
     double lastLength = 2.0;
     float lastSimilarity = 0.7f;
 
-    // The clips Subdivide works on: the selected video clips of this
-    // script, or (none selected) all of them.
-    juce::StringArray subdivideTargets() const;
-    void subdivideByLength(double seconds);
     void findCuts(float similarity);
     void applyCuts();
 

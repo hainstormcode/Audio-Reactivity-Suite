@@ -44,6 +44,8 @@ public:
     juce::StringArray subdivideTargets() const;
     void subdivideByLength(double seconds);
     void cancelFindingCuts();
+    // The Select all button (every clip in the script).
+    juce::TextButton& getSelectAllButton() { return selectAllButton; }
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -55,7 +57,7 @@ private:
     TimingContext& context;
     juce::Viewport viewport;
     std::unique_ptr<Slots> slots;
-    juce::TextButton subdivideButton { "Subdivide clips" }, cancelCutsButton { "Cancel" };
+    juce::TextButton subdivideButton { "Subdivide clips" }, selectAllButton { "Select all" }, cancelCutsButton { "Cancel" };
     juce::Component::SafePointer<juce::Component> toolLead, toolHint;
     std::unique_ptr<CutJob> cutJob;
     float shownProgress = -1.0f;

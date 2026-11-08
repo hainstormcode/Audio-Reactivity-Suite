@@ -72,7 +72,6 @@ set(LYRICVST_SOURCES
     Source/FontBrowser.cpp
     Source/FontBrowser.h
     Source/FontLibrary.h
-    Source/SplitScope.h
     Source/FrameRenderer.cpp
     Source/Transitions.cpp
     Source/LookRenderer.cpp

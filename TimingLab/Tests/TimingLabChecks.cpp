@@ -27,7 +27,6 @@
 #include "../Source/ExportPanel.h"
 #include "../Source/FontBrowser.h"
 #include "../Source/FontLibrary.h"
-#include "../Source/SplitScope.h"
 #include "../Source/TimingLooks.h"
 #include "../Source/LyricLineEditor.h"
 #include <iostream>
@@ -4040,6 +4039,10 @@ void checkScriptSelection()
     dispatch();
     require(!editor->getClipWindow().getDesignPanel().showsPage(LookPage::quick), "a video clip's Clip Effects have no Macros page");
 
+    // Select all (the button): every clip in the media script.
+    script.getSelectAllButton().onClick();
+    require(context.getSelectedClips() == clips, "Select all selects every clip in the media script");
+
     // Subdivide: the two selected clips only.
     context.clickClip(clips[0], none, clips);
     context.clickClip(clips[2], command, clips);
@@ -4073,17 +4076,10 @@ void checkScriptSelection()
     // Clips never ask "just this one, or all?" (only lyric lines do): Subdivide
     // and Split at Playhead (Command-E) work on the selection as it is.
     {
-        juce::String asked;
-        SplitScope::testAnswer() = [&](const juce::String& action)
-        {
-            asked = action;
-            return SplitScope::all;
-        };
         context.clickClip(clips[1], none, clips);
         script.openSubdivide();
         dispatch();
-        require(asked.isEmpty() && context.getSelectedClips() == juce::StringArray { clips[1] },
-                "subdivide: one clip of several selected, it does not ask (and keeps the selection)");
+        require(context.getSelectedClips() == juce::StringArray { clips[1] }, "subdivide: one clip of several selected, it keeps the selection");
         // (Its settings opened: close them.)
         std::function<juce::CallOutBox*(juce::Component&)> findBox = [&](juce::Component& root) -> juce::CallOutBox*
         {
@@ -4107,13 +4103,11 @@ void checkScriptSelection()
         engine.setPlayPosition(4.0);
         const auto count = [&](const juce::String& layerId) { return project.findLayer(layerId).getNumChildren(); };
         context.clickClip(clips[0], none, clips);
-        asked.clear();
-        require(editor->splitClips() && asked.isEmpty() && count(layer) == 5 && count(secondTrack) == 1,
+        require(editor->splitClips() && count(layer) == 5 && count(secondTrack) == 1,
                 "split: Command-E splits the selected clip without asking");
         project.getUndoManager().undo();
         dispatch();
         require(count(layer) == 4 && count(secondTrack) == 1, "split: one undo joins it again");
-        SplitScope::testAnswer() = nullptr;
     }
 
     // Shift-Delete: the clip goes, and the clips after it on its track move back into its place.
@@ -4170,6 +4164,10 @@ void checkScriptSelection()
         lines.selectRow(0, false);
         lines.clickRow(2, command);
         require(lines.getSelectedRows() == std::vector<int> { 0, 2 }, "lyric script: Command-click adds a line");
+        lines.getSelectAllButton().onClick();
+        require(lines.getSelectedRows() == std::vector<int> { 0, 1, 2 }, "lyric script: Select all selects every line");
+        lines.selectRow(0, false);
+        lines.clickRow(2, command);
         require(lines.splitSelectedWords() && lyrics.getNumEvents() == 5 && lyrics.getEvents()[2].text == "three four",
                 "lyric script: Split words splits only the selected lines");
         lines.setLyricManager(nullptr);

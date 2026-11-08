@@ -1,7 +1,6 @@
 #include "../Source/FontBrowser.h"
 #include "../Source/FontLibrary.h"
 #include "../Source/PluginEditor.h"
-#include "../Source/SplitScope.h"
 #include "../Source/LookRenderer.h"
 #include "../Source/PresetBlendBar.h"
 #include "../Source/NewcomerTour.h"
@@ -153,31 +152,16 @@ void checkScriptMultiSelection()
             "Split words leaves the lines not selected alone: " + texts.joinIntoString(" | "));
     require(selected() == std::vector<int> { 1, 2, 3, 4 }, "the words made are selected");
 
-    // One line selected of several: it asks, just that line or all of them.
-    juce::String asked;
-    auto answer = SplitScope::cancel;
-    SplitScope::testAnswer() = [&](const juce::String& action)
-    {
-        asked = action;
-        return answer;
-    };
+    // One line selected: just that line, never a question.
     script.selectRow(0, false);
-    require(!script.splitSelectedWords() && asked == "Split words" && manager.getNumEvents() == 6,
-            "one line selected: Split words asks first, and Cancel splits nothing");
-    answer = SplitScope::justSelected;
     require(script.splitSelectedWords() && manager.getNumEvents() == 7 && events[0].text == "one" && events[1].text == "two"
                 && events[6].text == "seven eight",
-            "Split words, just the selected line: that line only");
-    answer = SplitScope::all;
-    asked.clear();
-    script.selectRow(6, false);
-    require(script.splitSelectedWords() && asked == "Split words" && manager.getNumEvents() == 8 && events[6].text == "seven"
-                && events[7].text == "eight",
-            "Split words, all of them: every line");
-    answer = SplitScope::justSelected;
-    asked.clear();
-    script.clickRow(1, command);
-    require(script.splitSelectedWords() == false && asked.isEmpty(), "two lines selected: no question");
+            "Split words with one line selected splits just that line (no question)");
+    // Select all (the button): every line, then Split words splits them all.
+    script.getSelectAllButton().onClick();
+    require(selected().size() == 7, "Select all selects every line");
+    require(script.splitSelectedWords() && manager.getNumEvents() == 8 && events[6].text == "seven" && events[7].text == "eight",
+            "Split words after Select all: every line");
 
     // In two, evenly, on several lines.
     manager.setLyrics({});
@@ -191,13 +175,10 @@ void checkScriptMultiSelection()
     require(texts == juce::StringArray { "a b", "c d", "e f g h", "i j", "k l" },
             "each selected line splits in two, the others stay: " + texts.joinIntoString(" | "));
     require(selected() == std::vector<int> { 0, 1, 3, 4 }, "the halves are selected");
-    asked.clear();
-    answer = SplitScope::all;
     script.selectRow(2, false);
-    require(script.splitSelectedInTwo() && asked == "Split line in two" && manager.getNumEvents() == 10 && events[4].text == "e f"
-                && events[5].text == "g h" && events[9].text == "l",
-            "Split line in two, one selected, all of them: every line splits");
-    SplitScope::testAnswer() = nullptr;
+    require(script.splitSelectedInTwo() && manager.getNumEvents() == 6 && events[2].text == "e f" && events[3].text == "g h"
+                && events[5].text == "k l",
+            "Split line in two, one selected: that line only (no question)");
     manager.setLyrics({});
     for (const auto* line : { "a b c d", "e f g h", "i j", "k l" }) manager.addEvent(manager.getNumEvents() - 1, line);
     script.rebuild();

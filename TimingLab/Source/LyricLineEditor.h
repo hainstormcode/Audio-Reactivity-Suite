@@ -38,6 +38,8 @@ public:
     // selected lines only; one undo takes back the whole split.
     bool splitSelectedWords();
     bool splitSelectedInTwo();
+    // The Select all button (every line).
+    juce::TextButton& getSelectAllButton() { return selectAllButton; }
     // Save any last queued row edit and append a pending new line, without
     // changing keyboard focus or invalidating another row's click target.
     void commitPendingText();
@@ -153,7 +155,7 @@ private:
     static juce::String formatTimestamp(double seconds);
 
     juce::Viewport viewport;
-    juce::TextButton splitWordsButton { "Split words" };
+    juce::TextButton splitWordsButton { "Split words" }, selectAllButton { "Select all" };
     juce::Component::SafePointer<juce::Component> toolLead, toolHint;
     ListContentComponent listContent;
 
@@ -165,11 +167,6 @@ private:
     std::vector<int> selectedRows { 0 }; // In order; selectedRow among them.
     int anchorRow = 0;                    // Where a Shift-click's range starts.
     bool keepingSelection = false;
-    // Set while a split runs after its question (SplitScope.h) was answered.
-    bool scopeChosen = false;
-    bool lastScopedSplit = false; // What the split after the question did (when it was answered at once).
-    // One line selected of several: asks just it or all (SplitScope.h), then runs `split` again.
-    bool askSplitScope(const juce::String& action, bool (LyricLineEditorComponent::*split)());
     bool rebuilding = false;
 
     static constexpr int rowHeight = 38;

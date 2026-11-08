@@ -1,7 +1,6 @@
 #include "LyricLineEditor.h"
 #include <algorithm>
 #include "LyricLookAndFeel.h"
-#include "SplitScope.h"
 
 #include <cmath>
 
@@ -247,6 +246,14 @@ LyricLineEditorComponent::LyricLineEditorComponent()
     setWantsKeyboardFocus(true);
     setTitle("Lyric script");
     setDescription("Edit and arrange the lyric lines used by the video.");
+    addAndMakeVisible(selectAllButton);
+    LyricTheme::setStyle(selectAllButton, LyricTheme::ButtonStyle::secondary);
+    selectAllButton.setTooltip("Select every line (Command-A), to split or edit them all");
+    selectAllButton.onClick = [this]
+    {
+        selectAllRows();
+        grabKeyboardFocus();
+    };
     addAndMakeVisible(splitWordsButton);
     LyricTheme::setStyle(splitWordsButton, LyricTheme::ButtonStyle::secondary, "split");
     updateSplitTooltip();
@@ -529,7 +536,9 @@ void LyricLineEditorComponent::resized()
 {
     auto bounds = getLocalBounds();
     auto tools = bounds.removeFromTop(toolRowHeight).reduced(12, 4);
-    splitWordsButton.setBounds(tools.removeFromRight(juce::jmin(100, tools.getWidth() / 2)));
+    splitWordsButton.setBounds(tools.removeFromRight(juce::jmin(100, tools.getWidth() / 3)));
+    tools.removeFromRight(6);
+    selectAllButton.setBounds(tools.removeFromRight(juce::jmin(84, tools.getWidth() / 2)));
     if (toolLead != nullptr)
     {
         tools.removeFromRight(8);
@@ -947,7 +956,6 @@ bool LyricLineEditorComponent::splitSelectedWords()
 {
     if (lyricManager == nullptr) return false;
     commitPendingText();
-    if (askSplitScope("Split words", &LyricLineEditorComponent::splitSelectedWords)) return lastScopedSplit;
     const auto lines = selectedRows;
     if (lines.empty())
     {
@@ -973,27 +981,10 @@ bool LyricLineEditorComponent::splitSelectedWords()
     return true;
 }
 
-bool LyricLineEditorComponent::askSplitScope(const juce::String& action, bool (LyricLineEditorComponent::*split)())
-{
-    const int lines = lyricManager != nullptr ? lyricManager->getNumEvents() : 0;
-    if (scopeChosen || selectedRows.size() != 1 || lines < 2) return false;
-    lastScopedSplit = false;
-    juce::Component::SafePointer<LyricLineEditorComponent> safe(this);
-    SplitScope::ask(this, action, "the selected line", "all " + juce::String(lines) + " lines", [safe, split](bool all)
-    {
-        if (safe == nullptr) return;
-        if (all) safe->selectAllRows();
-        const juce::ScopedValueSetter<bool> chosen(safe->scopeChosen, true);
-        safe->lastScopedSplit = (safe.getComponent()->*split)();
-    });
-    return true;
-}
-
 bool LyricLineEditorComponent::splitSelectedInTwo()
 {
     if (lyricManager == nullptr) return false;
     commitPendingText();
-    if (askSplitScope("Split line in two", &LyricLineEditorComponent::splitSelectedInTwo)) return lastScopedSplit;
     std::vector<std::pair<int, int>> splits;
     for (const int r : selectedRows)
         if (r >= 0 && r < lyricManager->getNumEvents())

@@ -660,6 +660,10 @@ MediaScriptEditor::MediaScriptEditor(TimingContext& c) : context(c)
                                "Works on the selected clips only: Command-click (Ctrl-click) picks more, Shift-click a range.");
     subdivideButton.onClick = [this] { openSubdivide(); };
     addAndMakeVisible(subdivideButton);
+    LyricTheme::setStyle(selectAllButton, LyricTheme::ButtonStyle::secondary);
+    selectAllButton.setTooltip("Select every clip in the media script (Command-A), to subdivide or edit them all");
+    selectAllButton.onClick = [this] { context.selectClips(slots->getClips()); };
+    addAndMakeVisible(selectAllButton);
     LyricTheme::setStyle(cancelCutsButton, LyricTheme::ButtonStyle::quiet);
     cancelCutsButton.onClick = [this] { cancelFindingCuts(); };
     addChildComponent(cancelCutsButton);
@@ -740,7 +744,9 @@ void MediaScriptEditor::resized()
     auto tools = bounds.removeFromTop(toolRowHeight).reduced(10, 4);
     if (toolLead != nullptr) toolLead->setBounds(tools.removeFromLeft(juce::jmin(132, tools.getWidth() / 2)));
     tools.removeFromLeft(8);
-    subdivideButton.setBounds(tools.removeFromLeft(juce::jmin(150, tools.getWidth())));
+    subdivideButton.setBounds(tools.removeFromLeft(juce::jmin(150, tools.getWidth() / 2)));
+    tools.removeFromLeft(6);
+    selectAllButton.setBounds(tools.removeFromLeft(juce::jmin(90, tools.getWidth())));
     auto hint = bounds.removeFromTop(hintHeight).withTrimmedLeft(12).withTrimmedRight(10);
     if (cutJob != nullptr) cancelCutsButton.setBounds(hint.removeFromRight(70));
     if (toolHint != nullptr) toolHint->setBounds(hint);

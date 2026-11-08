@@ -3906,6 +3906,44 @@ void checkExportFrameRate()
         require(panel.getFrameRate() == 50.0, "a rate chosen stays, whatever the clips");
         require(panel.getSettings().fps == 50.0, "the export uses the rate chosen");
     }
+    // The project keeps its export frame rate (0: Match clips), and opens with it.
+    {
+        auto processor = LyricVSTAudioProcessor::createForApp();
+        AppEngine engine(*processor);
+        processor->setAppHost(&engine);
+        ExportPanel projectPanel;
+        projectPanel.setProcessor(processor.get());
+        projectPanel.setClipFrameRate(25.0);
+        require(projectPanel.getFrameRate() == 25.0, "a new project's export matches its clips");
+        auto* rateMenu = dynamic_cast<juce::ComboBox*>([&projectPanel]() -> juce::Component*
+        {
+            for (auto* child : projectPanel.getChildren())
+                if (child->getTitle() == "Video frame rate") return child;
+            return nullptr;
+        }());
+        require(rateMenu != nullptr, "the export page has its frame rate menu");
+        if (rateMenu != nullptr)
+            for (int i = 0; i < (int)std::size(VideoExporter::frameRates); ++i)
+                if (VideoExporter::frameRates[i] == 60000.0 / 1001.0) rateMenu->setSelectedId(i + 1, juce::sendNotificationSync);
+        require((double)processor->getProject().getSetting("exportFrameRate", 0.0) == 60000.0 / 1001.0,
+                "the project keeps the frame rate chosen");
+        const auto file = scratchFolder().getChildFile("Rate" + AppProject::fileExtension());
+        require(AppProject::save(file, *processor, engine).wasOk(), "a project with a frame rate saves");
+        auto reopened = LyricVSTAudioProcessor::createForApp();
+        AppEngine reopenedEngine(*reopened);
+        reopened->setAppHost(&reopenedEngine);
+        juce::File missing;
+        require(AppProject::load(file, *reopened, reopenedEngine, missing).wasOk(), "the project with a frame rate opens");
+        ExportPanel reopenedPanel;
+        reopenedPanel.setProcessor(reopened.get());
+        reopenedPanel.setClipFrameRate(25.0);
+        require(reopenedPanel.getFrameRate() == 60000.0 / 1001.0, "a project opens with its export frame rate (not Match clips)");
+        // Back to Match clips: kept as that.
+        if (rateMenu != nullptr) rateMenu->setSelectedId(ExportPanel::matchClipsId, juce::sendNotificationSync);
+        require((double)processor->getProject().getSetting("exportFrameRate", -1.0) == 0.0 && projectPanel.getFrameRate() == 25.0,
+                "Match clips is kept as Match clips");
+        file.deleteFile();
+    }
     // Masked clips of different rates each keep frames of their own.
     VideoInfo film, phone, fast;
     film.frameRate = 24.0;

@@ -4,6 +4,7 @@
 // Built for both editions (LyricVSTAppChecks, AudioLabAppChecks).
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/ExportPanel.h"
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
 #include "../Source/AppUndo.h"
@@ -685,6 +686,35 @@ int main()
                             "the plug-in's play head is at the stepped frame's exact time");
                 }
                 fpsMenu->setSelectedId(2, juce::sendNotificationSync);
+                // The project keeps its export frame rate: in its file, and in a DAW's session.
+                require((double)processor->getAPVTS().state.getProperty("export_fps", 0.0) == 24.0,
+                        "the project keeps the frame rate chosen");
+                {
+                    const auto rateProject = scratch.getChildFile("Rate" + AppProject::fileExtension());
+                    require(AppProject::save(rateProject, *processor, *engine).wasOk(), "a project with a frame rate saves");
+                    auto reopened = std::make_unique<LyricVSTAudioProcessor>();
+                    AppEngine reopenedEngine(*reopened);
+                    juce::File missing;
+                    require(AppProject::load(rateProject, *reopened, reopenedEngine, missing).wasOk(), "the project with a frame rate opens");
+                    ExportPanel reopenedPanel;
+                    reopenedPanel.setProcessor(reopened.get());
+                    require(reopenedPanel.getFrameRate() == 24.0 && reopenedPanel.getSettings().fps == 24.0,
+                            "a project opens with its export frame rate");
+                    auto* reopenedMenu = find<juce::ComboBox>(reopenedPanel, [](juce::ComboBox& c) { return c.getTitle() == "Video frame rate"; });
+                    require(reopenedMenu != nullptr && reopenedMenu->getSelectedId() == 2, "and its export page shows it");
+                    juce::MemoryBlock session;
+                    processor->getStateInformation(session);
+                    LyricVSTAudioProcessor inDaw;
+                    inDaw.setStateInformation(session.getData(), (int)session.getSize());
+                    ExportPanel dawPanel;
+                    dawPanel.setProcessor(&inDaw);
+                    require(dawPanel.getFrameRate() == 24.0, "a DAW session keeps the export frame rate");
+                    LyricVSTAudioProcessor fresh;
+                    ExportPanel freshPanel;
+                    freshPanel.setProcessor(&fresh);
+                    require(freshPanel.getFrameRate() == 30.0, "a new project exports at 30 fps");
+                    rateProject.deleteFile();
+                }
                 require(engine->loadAudioFile(song2), "the second song loads again");
             }
             editor.openExportPanel();

@@ -328,7 +328,13 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     };
 
     outputPath.setText(createTimestampedOutputPath(".mp4"), false);
-    fpsBox.onChange = [this] { updateSettingsSummary(); };
+    fpsBox.onChange = [this]
+    {
+        // The project keeps the rate chosen.
+        const int id = fpsBox.getSelectedId();
+        if (id >= 1 && id <= (int)std::size(VideoExporter::frameRates)) storeFrameRate(VideoExporter::frameRates[id - 1]);
+        updateSettingsSummary();
+    };
     customWidth.onTextChange = [this] { updateSettingsSummary(); };
     customHeight.onTextChange = [this] { updateSettingsSummary(); };
     resolutionBox.onChange();
@@ -378,6 +384,7 @@ void ExportPanel::updateTransparency(const LookParams& params)
 void ExportPanel::setProcessor(LyricVSTAudioProcessor* processor)
 {
     processorPtr = processor;
+    showStoredFrameRate();
     if (processorPtr != nullptr)
     {
         const auto progress = processorPtr->getExportProgress();
@@ -777,6 +784,7 @@ void ExportPanel::visibilityChanged()
 
 void ExportPanel::timerCallback()
 {
+    showStoredFrameRate(); // (A project opened since.)
     if (processorPtr != nullptr)
         updateStateDisplay(processorPtr->getExportProgress());
     if (!hardwareKnown && hardwareToggle.isVisible() && VideoExporter::hardwareProbeFinished())
@@ -937,9 +945,31 @@ void ExportPanel::setControlsEnabled(bool enabled)
 }
 double ExportPanel::getFrameRate() const
 {
-    const int id = fpsBox.getSelectedId();
-    if (id >= 1 && id <= (int)std::size(VideoExporter::frameRates)) return VideoExporter::frameRates[id - 1];
-    return VideoExporter::defaultFrameRate;
+    const double stored = storedFrameRate();
+    return stored > 0.0 ? VideoExporter::exactRate(stored) : VideoExporter::defaultFrameRate;
+}
+
+// The project keeps its export frame rate, in the plug-in's state (saved in
+// the DAW's session and in project files; absent: 30 fps).
+double ExportPanel::storedFrameRate() const
+{
+    if (processorPtr == nullptr) return storedWithoutProject;
+    return (double)processorPtr->getAPVTS().state.getProperty("export_fps", 0.0);
+}
+
+void ExportPanel::storeFrameRate(double fps)
+{
+    if (processorPtr == nullptr) { storedWithoutProject = fps; return; }
+    processorPtr->getAPVTS().state.setProperty("export_fps", fps, nullptr);
+}
+
+void ExportPanel::showStoredFrameRate()
+{
+    const double rate = getFrameRate();
+    int id = 0;
+    for (int i = 0; i < (int)std::size(VideoExporter::frameRates); ++i)
+        if (VideoExporter::frameRates[i] == rate) id = i + 1;
+    if (id != 0 && fpsBox.getSelectedId() != id) fpsBox.setSelectedId(id, juce::dontSendNotification);
 }
 
 VideoExporter::ExportSettings ExportPanel::collectSettings() const

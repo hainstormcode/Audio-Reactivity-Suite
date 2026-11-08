@@ -81,6 +81,11 @@ private:
     void updateStateDisplay(const VideoExporter::ExportProgress& progress);
     void setControlsEnabled(bool enabled);
     void updateSettingsSummary();
+    // The project's export frame rate (0: none chosen), kept with its settings.
+    double storedFrameRate() const;
+    void storeFrameRate(double fps);
+    void showStoredFrameRate();
+    double storedWithoutProject = 0.0; // (Before a processor is set.)
     void updateHint();
     VideoExporter::ExportSettings collectSettings() const;
     juce::String getOutputPath() const;

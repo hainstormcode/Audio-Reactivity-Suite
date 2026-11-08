@@ -334,7 +334,14 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     };
 
     outputPath.setText(createTimestampedOutputPath(".mp4"), false);
-    fpsBox.onChange = [this] { updateSettingsSummary(); };
+    fpsBox.onChange = [this]
+    {
+        // The project keeps the rate chosen.
+        const int id = fpsBox.getSelectedId();
+        if (id >= 1 && id <= (int)std::size(VideoExporter::frameRates)) storeFrameRate(VideoExporter::frameRates[id - 1]);
+        else if (id == matchClipsId) storeFrameRate(0.0);
+        updateSettingsSummary();
+    };
     customWidth.onTextChange = [this] { updateSettingsSummary(); };
     customHeight.onTextChange = [this] { updateSettingsSummary(); };
     resolutionBox.onChange();
@@ -384,6 +391,7 @@ void ExportPanel::updateTransparency(const LookParams& params)
 void ExportPanel::setProcessor(LyricVSTAudioProcessor* processor)
 {
     processorPtr = processor;
+    showStoredFrameRate();
     if (processorPtr != nullptr)
     {
         const auto progress = processorPtr->getExportProgress();
@@ -783,6 +791,7 @@ void ExportPanel::visibilityChanged()
 
 void ExportPanel::timerCallback()
 {
+    showStoredFrameRate(); // (A project opened since.)
     if (processorPtr != nullptr)
         updateStateDisplay(processorPtr->getExportProgress());
     if (!hardwareKnown && hardwareToggle.isVisible() && VideoExporter::hardwareProbeFinished())
@@ -944,10 +953,33 @@ void ExportPanel::setControlsEnabled(bool enabled)
 
 double ExportPanel::getFrameRate() const
 {
-    const int id = fpsBox.getSelectedId();
-    if (id >= 1 && id <= (int)std::size(VideoExporter::frameRates)) return VideoExporter::frameRates[id - 1];
-    if (id == matchClipsId && clipFrameRate > 0.0) return VideoExporter::exactRate(clipFrameRate);
+    // The project's rate, else Match clips (30 before any clip).
+    if (const double stored = storedFrameRate(); stored > 0.0) return VideoExporter::exactRate(stored);
+    if (clipFrameRate > 0.0) return VideoExporter::exactRate(clipFrameRate);
     return VideoExporter::defaultFrameRate;
+}
+
+// The project keeps its export frame rate (0: Match clips), with the rest of
+// its settings: it opens with the rate it was saved with.
+double ExportPanel::storedFrameRate() const
+{
+    if (processorPtr == nullptr) return storedWithoutProject;
+    return (double)processorPtr->getProject().getSetting("exportFrameRate", 0.0);
+}
+
+void ExportPanel::storeFrameRate(double fps)
+{
+    if (processorPtr == nullptr) { storedWithoutProject = fps; return; }
+    if (storedFrameRate() != fps) processorPtr->getProject().setSetting("exportFrameRate", fps);
+}
+
+void ExportPanel::showStoredFrameRate()
+{
+    const double stored = storedFrameRate();
+    int id = matchClipsId;
+    for (int i = 0; i < (int)std::size(VideoExporter::frameRates); ++i)
+        if (stored > 0.0 && VideoExporter::frameRates[i] == VideoExporter::exactRate(stored)) id = i + 1;
+    if (fpsBox.getSelectedId() != id) fpsBox.setSelectedId(id, juce::dontSendNotification);
 }
 
 void ExportPanel::setClipFrameRate(double fps)

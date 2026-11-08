@@ -2,7 +2,6 @@
 #include "HoverHelp.h"
 #include "MediaService.h"
 #include "PluginProcessor.h"
-#include "SplitScope.h"
 
 using namespace TimingIds;
 
@@ -751,18 +750,6 @@ void MediaScriptEditor::resized()
 
 // --- Subdividing -------------------------------------------------------------------------------------------
 
-juce::StringArray MediaScriptEditor::layerClips(const juce::String& clipId) const
-{
-    // The clips of the selected clip's layer (its track), in their order;
-    // never another layer's.
-    juce::StringArray every;
-    const auto clip = context.project.findClip(clipId);
-    if (!clip.isValid()) return every;
-    for (const auto& other : clip.getParent())
-        if (!TimingProject::isCutout(other) || TimingProject::isCutout(clip)) every.add(other[TimingIds::id].toString());
-    return every;
-}
-
 juce::StringArray MediaScriptEditor::subdivideTargets() const
 {
     // Exactly the selected video clips (in the script's order first); never
@@ -791,22 +778,6 @@ void MediaScriptEditor::openSubdivide()
     {
         context.notice(slots->getClips().isEmpty() ? "Put clips in the media script first, then subdivide them"
                                                    : "Select the clips to subdivide first (Shift-click for a range, Command-A for all)");
-        return;
-    }
-    // One clip selected of several on its layer: just it, or all of that layer's?
-    if (const auto every = layerClips(targets[0]); !scopeChosen && targets.size() == 1 && every.size() > 1)
-    {
-        juce::Component::SafePointer<MediaScriptEditor> safe(this);
-        const auto layerName = context.project.findClip(targets[0]).getParent()[TimingIds::name].toString();
-        SplitScope::ask(this, "Subdivide clips", "the selected clip",
-                        "all " + juce::String(every.size()) + " clips on " + (layerName.isNotEmpty() ? layerName : juce::String("its layer")),
-                        [safe, every](bool all)
-                        {
-                            if (safe == nullptr) return;
-                            if (all) safe->context.selectClips(every);
-                            const juce::ScopedValueSetter<bool> chosen(safe->scopeChosen, true);
-                            safe->openSubdivide();
-                        });
         return;
     }
     auto panel = std::make_unique<SubdividePanel>(*this, targets.size());

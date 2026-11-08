@@ -4070,34 +4070,44 @@ void checkScriptSelection()
     dispatch();
     require(script.getClips() == clips, "subdivide and split leave the clips whole with nothing selected");
 
-    // One clip selected of several on its layer: Subdivide asks, just it or all of that layer's.
-    // Split at Playhead (Command-E) never asks: it splits the selection.
+    // Clips never ask "just this one, or all?" (only lyric lines do): Subdivide
+    // and Split at Playhead (Command-E) work on the selection as it is.
     {
         juce::String asked;
-        auto answer = SplitScope::cancel;
         SplitScope::testAnswer() = [&](const juce::String& action)
         {
             asked = action;
-            return answer;
+            return SplitScope::all;
         };
         context.clickClip(clips[1], none, clips);
         script.openSubdivide();
-        require(asked == "Subdivide clips" && context.getSelectedClips() == juce::StringArray { clips[1] } && script.getClips() == clips,
-                "subdivide: one clip of several selected, it asks first; Cancel changes nothing");
-        // A second track, with one clip.
+        dispatch();
+        require(asked.isEmpty() && context.getSelectedClips() == juce::StringArray { clips[1] },
+                "subdivide: one clip of several selected, it does not ask (and keeps the selection)");
+        // (Its settings opened: close them.)
+        std::function<juce::CallOutBox*(juce::Component&)> findBox = [&](juce::Component& root) -> juce::CallOutBox*
+        {
+            if (auto* box = dynamic_cast<juce::CallOutBox*>(&root)) return box;
+            for (auto* child : root.getChildren())
+                if (auto* found = findBox(*child)) return found;
+            return nullptr;
+        };
+        auto* settingsBox = findBox(*editor);
+        for (int i = 0; settingsBox == nullptr && i < juce::Desktop::getInstance().getNumComponents(); ++i)
+            settingsBox = dynamic_cast<juce::CallOutBox*>(juce::Desktop::getInstance().getComponent(i));
+        require(settingsBox != nullptr, "subdivide: its settings open straight away");
+        if (settingsBox != nullptr) settingsBox->dismiss();
+        dispatch(100);
         project.beginTransaction("Timing");
         const auto secondTrack = project.addLayer(LayerKind::video);
         const auto other = project.addVideoClip(secondTrack, media);
         project.setClipTiming(clips[0], 0.0, 8.0);
         project.setClipTiming(other, 0.0, 8.0);
         dispatch();
-        require(script.layerClips(clips[1]) == clips, "subdivide: \"all\" is the selected clip's layer's clips, not another track's");
-        require(script.layerClips(other) == juce::StringArray { other }, "subdivide: a clip alone on its layer: nothing to ask about");
         engine.setPlayPosition(4.0);
         const auto count = [&](const juce::String& layerId) { return project.findLayer(layerId).getNumChildren(); };
         context.clickClip(clips[0], none, clips);
         asked.clear();
-        answer = SplitScope::all;
         require(editor->splitClips() && asked.isEmpty() && count(layer) == 5 && count(secondTrack) == 1,
                 "split: Command-E splits the selected clip without asking");
         project.getUndoManager().undo();

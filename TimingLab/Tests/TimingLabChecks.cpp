@@ -3080,6 +3080,31 @@ void checkEditor(const juce::File& video)
             context.selectClips({ clips[0] });
             dispatch();
             require(brush.getSubject() == subject, "the clip a cut-out came from, selected in Masking, opens its cut-out");
+            // A cut-out's button in Masking's list: clicking it opens that
+            // cut-out (it once crashed: selecting the clip rebuilt the list
+            // under the click).
+            context.clearSelection();
+            brush.edit({});
+            dispatch(100);
+            std::function<juce::TextButton*(juce::Component&)> findCutoutButton = [&](juce::Component& root) -> juce::TextButton*
+            {
+                if (auto* button = dynamic_cast<juce::TextButton*>(&root); button != nullptr && button->isVisible()
+                                                                            && button->getTooltip() == "Paint this cut-out")
+                    return button;
+                for (auto* child : root.getChildren())
+                    if (auto* found = findCutoutButton(*child)) return found;
+                return nullptr;
+            };
+            auto* cutoutButton = findCutoutButton(*editor);
+            require(cutoutButton != nullptr, "Masking lists the cut-out with a button");
+            if (cutoutButton != nullptr)
+            {
+                cutoutButton->onClick(); // (The click rebuilds the list: the button is gone after it.)
+                dispatch(150);
+                require(brush.getSubject() == subject && context.getSelectedClips().contains(subject),
+                        "clicking a cut-out's button selects it (with what is linked to it) and opens it for painting (opened: " + brush.getSubject() + ", selected: "
+                            + context.getSelectedClips().joinIntoString(",") + ", the cut-out: " + subject + ")");
+            }
             engine.setPlayPosition(before);
             context.selectClips({ subject });
             dispatch(150);

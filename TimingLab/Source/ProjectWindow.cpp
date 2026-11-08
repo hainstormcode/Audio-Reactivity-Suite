@@ -428,6 +428,17 @@ private:
         context.notice("Deleted the cut-out (Undo brings it back)");
     }
 
+public:
+    // A cut-out's button: select it and paint it (on its clip).
+    void paintCutout(const juce::String clipId)
+    {
+        if (!context.project.findClip(clipId).isValid()) return;
+        context.selectClips({ clipId });
+        owner.maskEditor.edit(clipId);
+        if (const auto state = owner.maskEditor.getState(); state.editing && !state.onClip) owner.maskEditor.goToClip();
+    }
+
+private:
     void rebuildCutoutButtons(bool editing)
     {
         for (auto& button : cutoutButtons) content.removeChildComponent(button.get());
@@ -439,11 +450,18 @@ private:
             auto button = std::make_unique<juce::TextButton>(context.clipName(clip) + "  (" + clip.getParent()[name].toString() + ")");
             LyricTheme::setStyle(*button, LyricTheme::ButtonStyle::secondary);
             button->setTooltip("Paint this cut-out");
+            // After the click: selecting the clip refreshes this page, which
+            // rebuilds these buttons, so this one (and what its callback
+            // holds) is gone by then. Run while it was still alive, that
+            // read a freed clip id and crashed.
             button->onClick = [this, clipId]
             {
-                context.selectClips({ clipId });
-                owner.maskEditor.edit(clipId);
-                if (const auto state = owner.maskEditor.getState(); state.editing && !state.onClip) owner.maskEditor.goToClip();
+                juce::Component::SafePointer<juce::Component> safe(this);
+                juce::MessageManager::callAsync([safe, this, clipId]
+                {
+                    if (safe == nullptr) return;
+                    paintCutout(clipId);
+                });
             };
             content.addAndMakeVisible(*button);
             cutoutButtons.push_back(std::move(button));

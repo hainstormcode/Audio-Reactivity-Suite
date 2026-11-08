@@ -27,6 +27,7 @@
 #include "../Source/ExportPanel.h"
 #include "../Source/FontBrowser.h"
 #include "../Source/FontLibrary.h"
+#include "../Source/SplitScope.h"
 #include "../Source/TimingLooks.h"
 #include "../Source/LyricLineEditor.h"
 #include <iostream>
@@ -3872,6 +3873,19 @@ void checkFontBrowser()
     review(browser->getStill(), "font-browser-still");
     require(browser->getStill().isValid(), "the browser shows a still");
     require(!browser->showsFallback(), "the browser shows the chunk's words in its own look");
+    // Font spam's checkboxes go into the chunk's look; the arrow keys step over the headings.
+    browser->setInSpam(2, false);
+    browser->setInSpam(FontLibrary::lastChoice, false);
+    dispatch();
+    {
+        const auto& e = project.clipLook(project.findClip(line)).effects;
+        const auto leftOut = FontLibrary::spamMask(e.fspSkipA, e.fspSkipB, e.fspSkipC);
+        require(leftOut == (((std::uint64_t)1 << 2) | ((std::uint64_t)1 << FontLibrary::lastChoice)),
+                "the fonts unticked are left out of the chunk's Font spam");
+    }
+    browser->selectChoice(FontLibrary::systemCount - 1);
+    browser->getList().keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+    require(browser->selectedChoice() == FontLibrary::firstBundled, "Down over the Bundled heading: the first bundled font");
     browser->selectChoice(FontLibrary::lastChoice);
     browser->chooseSelected();
     dispatch();
@@ -4027,6 +4041,45 @@ void checkScriptSelection()
     dispatch();
     require(script.getClips() == clips, "subdivide and split leave the clips whole with nothing selected");
 
+    // One clip selected of several: Subdivide and Split at Playhead ask, just it or all of them.
+    {
+        juce::String asked;
+        auto answer = SplitScope::cancel;
+        SplitScope::testAnswer() = [&](const juce::String& action)
+        {
+            asked = action;
+            return answer;
+        };
+        context.clickClip(clips[1], none, clips);
+        script.openSubdivide();
+        require(asked == "Subdivide clips" && context.getSelectedClips() == juce::StringArray { clips[1] } && script.getClips() == clips,
+                "subdivide: one clip of several selected, it asks first; Cancel changes nothing");
+        // Two clips under the playhead, on two tracks.
+        project.beginTransaction("Timing");
+        const auto secondTrack = project.addLayer(LayerKind::video);
+        const auto other = project.addVideoClip(secondTrack, media);
+        project.setClipTiming(clips[0], 0.0, 8.0);
+        project.setClipTiming(other, 0.0, 8.0);
+        dispatch();
+        engine.setPlayPosition(4.0);
+        const auto count = [&](const juce::String& layerId) { return project.findLayer(layerId).getNumChildren(); };
+        context.clickClip(clips[0], none, clips);
+        asked.clear();
+        require(!editor->splitClips() && asked == "Split at playhead" && count(layer) == 4 && count(secondTrack) == 1,
+                "split: one clip of several selected, it asks first; Cancel splits nothing");
+        answer = SplitScope::justSelected;
+        require(editor->splitClips() && count(layer) == 5 && count(secondTrack) == 1, "split: just the selected clip");
+        project.getUndoManager().undo();
+        dispatch();
+        context.clickClip(clips[0], none, clips);
+        answer = SplitScope::all;
+        require(editor->splitClips() && count(layer) == 5 && count(secondTrack) == 2, "split: all of them, every clip at the playhead");
+        project.getUndoManager().undo();
+        dispatch();
+        require(count(layer) == 4 && count(secondTrack) == 1, "split: one undo joins them all again");
+        SplitScope::testAnswer() = nullptr;
+    }
+
     // The lyric script: selected lines split, the rest stay.
     {
         LyricManager lyrics;
@@ -4044,6 +4097,71 @@ void checkScriptSelection()
     }
     owner.reset();
     std::cout << "Passed: script multi-selection, and subdivide and split on the selected clips only\n";
+}
+
+// A clip dragged onto another video track keeps its own entrance and exit,
+// and the cut between clips that move together; a cut to a clip that stays
+// behind is removed.
+void checkTransitionsAcrossTracks()
+{
+    TimingProject project;
+    const auto first = project.getLayers().getChild(0)[TimingIds::id].toString();
+    const auto second = project.addLayer(LayerKind::video);
+    VideoInfo info;
+    info.duration = 10.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    const auto media = project.addMedia(juce::File("/tmp/tracks.mov"), info);
+    project.beginTransaction();
+    juce::StringArray clips;
+    for (int i = 0; i < 4; ++i)
+    {
+        clips.add(project.addVideoClip(first, media, 0.0, 2.0));
+        project.setClipTiming(clips[i], 2.0 * i, 2.0 * (i + 1));
+    }
+    const auto& a = clips[0];
+    const auto& b = clips[1];
+    const auto& c = clips[2];
+    const auto& d = clips[3];
+    const auto intoA = project.addTransition(first, {}, a, TransitionKind::dissolve, 0.5);
+    const auto ab = project.addTransition(first, a, b, TransitionKind::dissolve, 0.5);
+    const auto bc = project.addTransition(first, b, c, TransitionKind::channel, 0.5);
+    const auto cd = project.addTransition(first, c, d, TransitionKind::dissolve, 0.5);
+    const auto outOfD = project.addTransition(first, d, {}, TransitionKind::dissolve, 0.5);
+    const auto layerOf = [&](const juce::String& transition)
+    {
+        const auto node = project.findTransition(transition);
+        return node.isValid() ? node[TimingIds::layer].toString() : juce::String("(removed)");
+    };
+
+    // A alone: its entrance goes with it; the cut to B (still on the first track) is removed.
+    project.beginTransaction("Move");
+    require(project.moveClipToLayer(a, second), "tracks: a clip moves to another video track");
+    require(layerOf(intoA) == second, "tracks: a clip's entrance transition goes with it");
+    require(layerOf(ab) == "(removed)", "tracks: the cut to a clip left behind is removed");
+
+    // B and C together: the cut between them goes; the cut from C to D (left behind) is removed.
+    project.beginTransaction("Move");
+    require(project.moveClipsToLayer({ b, c }, second), "tracks: two clips move together");
+    require(layerOf(bc) == second, "tracks: the cut between two clips moved together goes with them");
+    require(layerOf(cd) == "(removed)", "tracks: the cut to the clip left behind is removed");
+    project.getUndoManager().undo();
+    require(layerOf(bc) == first && layerOf(cd) == first && project.findClip(b).getParent()[TimingIds::id].toString() == first,
+            "tracks: undo puts the clips and their transitions back");
+    project.getUndoManager().redo();
+
+    // D: its exit goes with it, and the snapshot plays every kept one on the second track.
+    project.beginTransaction("Move");
+    require(project.moveClipToLayer(d, second) && layerOf(outOfD) == second, "tracks: a clip's exit transition goes with it");
+    const auto snapshot = project.getSnapshot(20.0);
+    const int secondIndex = snapshot->layerIndex(second);
+    int shown = 0;
+    for (const auto& transition : snapshot->transitions)
+        if (transition.id == intoA || transition.id == bc || transition.id == outOfD)
+            shown += transition.layer == second ? 1 : 0;
+    require(secondIndex >= 0 && shown == 3, "tracks: the kept transitions play on the new track");
+    std::cout << "Passed: transitions follow clips onto another track (their own, and between clips moved together)\n";
 }
 
 int main(int argc, char** argv)
@@ -4065,6 +4183,7 @@ int main(int argc, char** argv)
         if (want("checkProjectModel")) checkProjectModel();
         if (want("checkSplit")) checkSplit();
         if (want("checkScriptSelection")) checkScriptSelection();
+        if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkChannelBounds")) checkChannelBounds();
         if (want("checkCutoutEffects")) checkCutoutEffects();
         if (want("checkPositioning")) checkPositioning();

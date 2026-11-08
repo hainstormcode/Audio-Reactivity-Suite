@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <iterator>
+#include <vector>
 #include "LyricFontsData.h"
 
 // Every typeface a look can use, numbered as the Typeface control
@@ -148,8 +149,8 @@ inline void shuffledRun(std::int64_t run, int* order, int size)
 }
 }
 
-// The font choices Font spam cycles through: the whole library (system
-// fonts, bundled fonts, and the custom font when the project has one).
+// The whole library, in order (system fonts, the custom font when the project
+// has one, bundled fonts): Font spam's fonts when none are left out.
 inline int spamLibrarySize(bool withCustom) { return choiceCount - (withCustom ? 0 : 1); }
 
 inline int spamLibraryChoice(int index, bool withCustom)
@@ -158,14 +159,63 @@ inline int spamLibraryChoice(int index, bool withCustom)
     return withCustom ? index : index + 1; // Skips the empty custom slot.
 }
 
-// The typeface Font spam shows on step `step` (the video frame, or the frame
-// divided by the hold). The same step always gives the same font. Each run of
-// N steps (N = the library's size) shows every font of the library once, in
-// an order shuffled for that run, and no two steps in a row share a font,
-// across runs too.
-inline int spamChoice(std::int64_t step, bool withCustom)
+// Font spam's list: the fonts it leaves out, one bit per font choice (bit 0
+// Default Sans ... bit 6 the custom font, 7 on the bundled fonts), kept in
+// three look controls of 16 bits each (fsp_skip_a, _b, _c; LookControls.h),
+// so looks, snapshots, presets and undo carry it as they carry any control.
+// 0, the default: every font. (A font added at the end of `bundledFonts` is
+// in until it is unticked.)
+using SpamMask = std::uint64_t;
+constexpr int spamMaskParts = 3, spamBitsPerPart = 16;
+static_assert(choiceCount <= spamMaskParts * spamBitsPerPart, "Font spam's list needs another fsp_skip control");
+
+inline SpamMask spamMask(float a, float b, float c)
 {
-    const int size = spamLibrarySize(withCustom);
+    SpamMask mask = 0;
+    const float parts[spamMaskParts] { a, b, c };
+    for (int i = 0; i < spamMaskParts; ++i)
+    {
+        const float part = parts[i];
+        const auto bits = part >= 0.0f && part < 65536.0f ? (SpamMask)(part + 0.5f) : 0;
+        mask |= (bits & 0xffffu) << (i * spamBitsPerPart);
+    }
+    return mask;
+}
+
+inline float spamMaskPart(SpamMask mask, int part) { return (float)((mask >> (part * spamBitsPerPart)) & 0xffffu); }
+
+inline bool spamIncludes(SpamMask leftOut, int choice)
+{
+    return choice >= 0 && choice < choiceCount && ((leftOut >> choice) & 1u) == 0;
+}
+
+inline SpamMask spamWith(SpamMask leftOut, int choice, bool included)
+{
+    if (choice < 0 || choice >= choiceCount) return leftOut;
+    const SpamMask bit = (SpamMask)1 << choice;
+    return included ? leftOut & ~bit : leftOut | bit;
+}
+
+// The fonts Font spam cycles through, in library order: those not left out,
+// the custom font only when the project has one.
+inline std::vector<int> spamFonts(SpamMask leftOut, bool withCustom)
+{
+    std::vector<int> fonts;
+    for (int choice = 0; choice < choiceCount; ++choice)
+        if ((choice != customChoice || withCustom) && spamIncludes(leftOut, choice)) fonts.push_back(choice);
+    return fonts;
+}
+
+// The typeface Font spam shows on step `step` (the video frame, or the frame
+// divided by the hold), from `fonts` (-1: none). The same step always gives
+// the same font. Each run of N steps (N = the number of fonts) shows every
+// font once, in an order shuffled for that run, and no two steps in a row
+// share a font, across runs too (with two fonts or more).
+inline int spamChoice(std::int64_t step, const std::vector<int>& fonts)
+{
+    const int size = (int)fonts.size();
+    if (size == 0) return -1;
+    if (size == 1) return fonts.front();
     const std::int64_t run = step >= 0 ? step / size : -((-step - 1) / size) - 1;
     const int position = (int)(step - run * size);
     std::array<int, (size_t)choiceCount> order {}, previous {};
@@ -178,6 +228,9 @@ inline int spamChoice(std::int64_t step, bool withCustom)
         Detail::shuffledRun(run - 1, previous.data(), size);
         if (order[0] == previous[(size_t)(size - 1)]) std::swap(order[0], order[1]);
     }
-    return spamLibraryChoice(order[(size_t)position], withCustom);
+    return fonts[(size_t)order[(size_t)position]];
 }
+
+// The whole library (none left out).
+inline int spamChoice(std::int64_t step, bool withCustom) { return spamChoice(step, spamFonts(0, withCustom)); }
 }

@@ -1196,6 +1196,19 @@ void LyricVSTAudioProcessorEditor::openFontBrowser()
         safe->inspector.chooseFontFile(file);
         safe->hoverHelp.showNotice("Typeface: " + file.getFileNameWithoutExtension());
     };
+    // Font spam's list (the checkboxes), in the look being edited.
+    setup.spamLeftOut = FontLibrary::spamMask(inspector.valueOf("fsp_skip_a"), inspector.valueOf("fsp_skip_b"), inspector.valueOf("fsp_skip_c"));
+    setup.onSpamFontsChanged = [safe](std::uint64_t leftOut)
+    {
+        if (safe == nullptr) return;
+        int part = 0;
+        for (const auto* id : { "fsp_skip_a", "fsp_skip_b", "fsp_skip_c" })
+            if (const float value = FontLibrary::spamMaskPart(leftOut, part++); value != safe->inspector.valueOf(id))
+                safe->inspector.setControl(id, value);
+        const auto count = FontLibrary::spamFonts(leftOut, safe->processor.getCustomFont() != nullptr).size();
+        safe->hoverHelp.showNotice("Font spam: " + juce::String((int)count) + (count == 1 ? " font" : " fonts")
+                                   + (count == 0 ? " (it keeps the Typeface)" : ""));
+    };
     auto owner = std::make_unique<FontBrowser>(std::move(setup));
     auto* browser = owner.get();
     browser->onClose = [safe, browser]

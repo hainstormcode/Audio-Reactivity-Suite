@@ -2242,10 +2242,11 @@ void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
         const auto from = context.project.findLayer(dragLayer);
         if (lane.layerId != dragLayer && from.isValid() && lane.kind == TimingProject::kindOf(from))
         {
-            bool movedAll = true;
+            juce::StringArray going;
             for (const auto& m : moving)
-                if (!m.follower) movedAll = context.project.moveClipToLayer(m.clipId, lane.layerId) && movedAll;
-            if (movedAll) dragLayer = lane.layerId;
+                if (!m.follower) going.add(m.clipId);
+            // Together, so the transitions between them go with them.
+            if (context.project.moveClipsToLayer(going, lane.layerId)) dragLayer = lane.layerId;
             else if (const auto clip = context.project.findClip(dragClip); clip.isValid())
                 dragLayer = clip.getParent()[TimingIds::id].toString();
         }

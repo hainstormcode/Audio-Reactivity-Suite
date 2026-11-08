@@ -2674,6 +2674,91 @@ void checkFontsAndFontSpam()
         look = off;
         require(differentPixels(frameAt(0), frameAt(1)) == 0, "without Font spam the frames match");
     }
+
+    // Font spam's list: only the fonts ticked, the custom font among them when there is one.
+    {
+        require(findControl("fsp_skip_a") != nullptr && findControl("fsp_skip_c") != nullptr && findControl("fsp_skip_a")->hidden
+                    && closeEnough(findControl("fsp_skip_b")->defaultValue, 0.0f),
+                "Font spam's list is in three hidden controls, every font in by default");
+        FontLibrary::SpamMask leftOut = 0;
+        for (const int choice : { 0, 5, FontLibrary::customChoice, FontLibrary::firstBundled + 9, FontLibrary::lastChoice })
+            leftOut = FontLibrary::spamWith(leftOut, choice, false);
+        require(FontLibrary::spamMask(FontLibrary::spamMaskPart(leftOut, 0), FontLibrary::spamMaskPart(leftOut, 1),
+                                      FontLibrary::spamMaskPart(leftOut, 2)) == leftOut,
+                "the list survives its three parts");
+        const auto fonts = FontLibrary::spamFonts(leftOut, true);
+        require((int)fonts.size() == FontLibrary::choiceCount - 5, "the fonts left out are not in Font spam");
+        bool onlyIn = true, repeats = false, everyOne = true;
+        std::set<int> seen;
+        int previous = -1;
+        for (std::int64_t step = 0; step < 400; ++step)
+        {
+            const int choice = FontLibrary::spamChoice(step, fonts);
+            onlyIn = onlyIn && FontLibrary::spamIncludes(leftOut, choice);
+            repeats = repeats || choice == previous;
+            previous = choice;
+            if (step < (std::int64_t)fonts.size()) seen.insert(choice);
+        }
+        everyOne = seen.size() == fonts.size();
+        require(onlyIn && !repeats && everyOne, "Font spam cycles through only the ticked fonts, each once a run, never twice in a row");
+        require(FontLibrary::spamChoice(3, std::vector<int> { 9 }) == 9, "one font ticked: that font");
+        require(FontLibrary::spamChoice(3, std::vector<int> {}) == -1, "none ticked: none");
+        require(FontLibrary::spamFonts(0, false) == FontLibrary::spamFonts(FontLibrary::spamWith(0, FontLibrary::customChoice, true), false)
+                    && std::find(FontLibrary::spamFonts(0, true).begin(), FontLibrary::spamFonts(0, true).end(), FontLibrary::customChoice)
+                           != FontLibrary::spamFonts(0, true).end(),
+                "the custom font is in the list when the project has one");
+        for (std::int64_t step = 0; step < 200; ++step)
+            require(FontLibrary::spamChoice(step, FontLibrary::spamFonts(0, false)) == FontLibrary::spamChoice(step, false),
+                    "with every font ticked, the cycle is the one it always was (projects look as before)");
+
+        LookParams look = cleanParams();
+        look.fontChoice = 4;
+        look.effects.fspAmount = 1.0f;
+        FontLibrary::SpamMask all = 0;
+        for (int choice = 0; choice < FontLibrary::choiceCount; ++choice) all = FontLibrary::spamWith(all, choice, false);
+        look.effects.fspSkipA = FontLibrary::spamMaskPart(all, 0);
+        look.effects.fspSkipB = FontLibrary::spamMaskPart(all, 1);
+        look.effects.fspSkipC = FontLibrary::spamMaskPart(all, 2);
+        LyricRenderContext cue;
+        cue.timed = true;
+        cue.frameRate = 30.0;
+        cue.timelineTime = 3.0;
+        require(LookRenderer::frameFontChoice(look, cue, 0.0) == 4, "every font left out: the look keeps its typeface");
+        const auto two = FontLibrary::spamWith(FontLibrary::spamWith(all, 1, true), FontLibrary::firstBundled, true);
+        look.effects.fspSkipA = FontLibrary::spamMaskPart(two, 0);
+        look.effects.fspSkipB = FontLibrary::spamMaskPart(two, 1);
+        look.effects.fspSkipC = FontLibrary::spamMaskPart(two, 2);
+        bool onlyTwo = true;
+        for (int frame = 0; frame < 60; ++frame)
+        {
+            cue.timelineTime = frame / 30.0;
+            const int choice = LookRenderer::frameFontChoice(look, cue, 0.0);
+            onlyTwo = onlyTwo && (choice == 1 || choice == FontLibrary::firstBundled);
+        }
+        require(onlyTwo, "two fonts ticked: Font spam alternates between them");
+    }
+
+    // Font spam keeps the words on one row: Auto wrap is set aside.
+    {
+        LookParams look = cleanParams();
+        look.textSize = 120.0f;
+        look.effects.fspAmount = 1.0f;
+        LyricRenderContext cue;
+        cue.timed = true; cue.cueIndex = 0; cue.duration = 4.0; cue.frameRate = 30.0; cue.timelineTime = 2.0;
+        const auto frame = [&](const LookParams& params)
+        {
+            juce::Image image(juce::Image::ARGB, 640, 360, true);
+            juce::Graphics g(image);
+            FrameRenderer::render(g, 640, 360, 2.0, "A LONG LINE THAT WOULD WRAP ONTO ROWS", params, 0.0f, 0.0f, 0.0f, 1.0f, 2, false, cue);
+            return image;
+        };
+        auto wrapped = look, oneRow = look;
+        wrapped.effects.autoWrap = 1.0f;
+        oneRow.effects.autoWrap = 0.0f;
+        require(differentPixels(frame(wrapped), frame(oneRow)) == 0, "with Font spam on, Auto wrap makes no difference: one row");
+        wrapped.effects.fspAmount = oneRow.effects.fspAmount = 0.0f;
+        require(differentPixels(frame(wrapped), frame(oneRow)) > 200, "without Font spam, Auto wrap breaks the long line");
+    }
 }
 
 // The font browser's still: the current look if its words can be read,

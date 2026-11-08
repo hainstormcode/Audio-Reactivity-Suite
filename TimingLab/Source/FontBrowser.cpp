@@ -3,6 +3,7 @@
 #include "FontLibrary.h"
 #include "LyricLookAndFeel.h"
 #include "LyricText.h"
+#include <algorithm>
 
 namespace
 {
@@ -75,6 +76,12 @@ bool FontBrowser::keyPressed(const juce::KeyPress& key)
         close();
         return true;
     }
+    if (key == juce::KeyPress::spaceKey)
+    {
+        // Space ticks or unticks the selected font for Font spam.
+        if (const int choice = selectedChoice(); choice >= 0) setInSpam(choice, !inSpam(choice));
+        return true;
+    }
     return juce::Component::keyPressed(key);
 }
 
@@ -92,6 +99,42 @@ void FontBrowser::buildList()
         items.add({ setup.customFontName.isNotEmpty() ? setup.customFontName : FontLibrary::menuName(FontLibrary::customChoice),
                     FontLibrary::customChoice });
     }
+}
+
+int FontBrowser::rowOf(int choice) const
+{
+    for (int row = 0; row < items.size(); ++row)
+        if (items.getReference(row).choice == choice) return row;
+    return -1;
+}
+
+bool FontBrowser::inSpam(int choice) const { return FontLibrary::spamIncludes(setup.spamLeftOut, choice); }
+
+void FontBrowser::sendSpam(std::uint64_t leftOut)
+{
+    if (leftOut == setup.spamLeftOut) return;
+    setup.spamLeftOut = leftOut;
+    list.repaint();
+    if (setup.onSpamFontsChanged) setup.onSpamFontsChanged(leftOut);
+}
+
+void FontBrowser::setInSpam(int choice, bool included) { sendSpam(FontLibrary::spamWith(setup.spamLeftOut, choice, included)); }
+
+std::vector<int> FontBrowser::sectionChoices(int headingRow) const
+{
+    std::vector<int> choices;
+    for (int row = headingRow + 1; row < items.size() && !isHeading(row); ++row) choices.push_back(items.getReference(row).choice);
+    return choices;
+}
+
+void FontBrowser::toggleSection(int headingRow)
+{
+    if (!isHeading(headingRow)) return;
+    const auto choices = sectionChoices(headingRow);
+    const bool allIn = std::all_of(choices.begin(), choices.end(), [this](int choice) { return inSpam(choice); });
+    auto leftOut = setup.spamLeftOut;
+    for (const int choice : choices) leftOut = FontLibrary::spamWith(leftOut, choice, !allIn);
+    sendSpam(leftOut);
 }
 
 int FontBrowser::selectedChoice() const
@@ -166,11 +209,54 @@ void FontBrowser::paintListBoxItem(int row, juce::Graphics& g, int width, int he
         g.setColour(LyricTheme::accent);
         g.fillRoundedRectangle((float)bounds.getX() + 1.0f, (float)bounds.getY() + 9.0f, 2.5f, (float)bounds.getHeight() - 18.0f, 1.25f);
     }
+    // Font spam's checkbox: ticked, unticked, or (a heading's) some of its section.
+    {
+        int ticked = 0, total = 0;
+        if (heading)
+            for (const int choice : sectionChoices(row))
+            {
+                ++total;
+                ticked += inSpam(choice) ? 1 : 0;
+            }
+        else
+        {
+            total = 1;
+            ticked = inSpam(item.choice) ? 1 : 0;
+        }
+        if (total > 0)
+        {
+            const auto box = checkArea(width, height).toFloat().reduced(heading ? 1.5f : 0.5f);
+            if (ticked > 0)
+            {
+                g.setColour(LyricTheme::accent.withAlpha(ticked == total ? 1.0f : 0.55f));
+                g.fillRoundedRectangle(box, 3.5f);
+                g.setColour(LyricTheme::canvas);
+                juce::Path mark;
+                if (ticked == total)
+                {
+                    mark.startNewSubPath(box.getX() + box.getWidth() * 0.24f, box.getCentreY());
+                    mark.lineTo(box.getX() + box.getWidth() * 0.43f, box.getBottom() - box.getHeight() * 0.27f);
+                    mark.lineTo(box.getRight() - box.getWidth() * 0.22f, box.getY() + box.getHeight() * 0.28f);
+                }
+                else
+                {
+                    mark.startNewSubPath(box.getX() + box.getWidth() * 0.27f, box.getCentreY());
+                    mark.lineTo(box.getRight() - box.getWidth() * 0.27f, box.getCentreY());
+                }
+                g.strokePath(mark, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            else
+            {
+                g.setColour(LyricTheme::subtle);
+                g.drawRoundedRectangle(box.reduced(0.5f), 3.5f, 1.2f);
+            }
+        }
+    }
     g.setColour(heading ? LyricTheme::subtle : selected ? LyricTheme::text : LyricTheme::muted);
     if (heading)
     {
         g.setFont(LyricTheme::ui(10.0f, true));
-        g.drawText(item.text.toUpperCase(), 16, 5, width - 36, height - 5, juce::Justification::centredLeft, true);
+        g.drawText(item.text.toUpperCase(), 16, 5, width - 56, height - 5, juce::Justification::centredLeft, true);
         return;
     }
     // Each font's name in the font itself.
@@ -178,11 +264,30 @@ void FontBrowser::paintListBoxItem(int row, juce::Graphics& g, int width, int he
     sample.fontChoice = item.choice;
     sample.customFont = setup.look.customFont;
     g.setFont(LyricText::createFont(sample, 17.0f));
-    g.drawFittedText(item.text, 16, 0, width - 36, height, juce::Justification::centredLeft, 1, 0.8f);
+    g.drawFittedText(item.text, 16, 0, width - 56, height, juce::Justification::centredLeft, 1, 0.8f);
 }
 
 void FontBrowser::selectedRowsChanged(int)
 {
+    // A heading is never selected: the arrow keys (Home, End, Page Up and
+    // Down) step over it to the next font the way they were going; a click
+    // on one keeps the font that was selected.
+    if (const int row = list.getSelectedRow(); isHeading(row))
+    {
+        int target = -1;
+        if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown() && lastFontRow >= 0) target = lastFontRow;
+        const int way = lastFontRow < 0 || row > lastFontRow ? 1 : -1;
+        for (int r = row + way; target < 0 && r >= 0 && r < items.size(); r += way)
+            if (!isHeading(r)) target = r;
+        for (int r = row - way; target < 0 && r >= 0 && r < items.size(); r -= way)
+            if (!isHeading(r)) target = r;
+        if (target >= 0)
+        {
+            list.selectRow(target);
+            return;
+        }
+    }
+    if (!isHeading(list.getSelectedRow())) lastFontRow = list.getSelectedRow();
     const int choice = selectedChoice();
     const bool shown = choice >= 0;
     for (auto* component : std::initializer_list<juce::Component*> { &nameLabel, &sourceLabel, &detailLabel, &useButton })
@@ -201,12 +306,24 @@ void FontBrowser::selectedRowsChanged(int)
                                                               : juce::String("BUNDLED WITH ") + juce::String(Edition::productName).toUpperCase(),
                         juce::dontSendNotification);
     renderStill(choice);
-    detailLabel.setText(choice == setup.current ? "The font in use" : "Use font (or double-click) to use it", juce::dontSendNotification);
+    detailLabel.setText(juce::String(choice == setup.current ? "The font in use" : "Use font (or double-click) to use it")
+                            + (inSpam(choice) ? ".  In Font spam (Space leaves it out)" : ".  Left out of Font spam (Space puts it in)"),
+                        juce::dontSendNotification);
     repaint();
 }
 
-void FontBrowser::listBoxItemDoubleClicked(int row, const juce::MouseEvent&)
+void FontBrowser::listBoxItemClicked(int row, const juce::MouseEvent& e)
 {
+    if (row < 0 || row >= items.size()) return;
+    // The checkbox (with room around it, as it is small).
+    if (!checkArea(list.getVisibleRowWidth(), list.getRowHeight()).expanded(8, 10).contains(e.getPosition())) return;
+    if (isHeading(row)) toggleSection(row);
+    else setInSpam(items.getReference(row).choice, !inSpam(items.getReference(row).choice));
+}
+
+void FontBrowser::listBoxItemDoubleClicked(int row, const juce::MouseEvent& e)
+{
+    if (checkArea(list.getVisibleRowWidth(), list.getRowHeight()).expanded(8, 10).contains(e.getPosition())) return;
     if (row >= 0 && row < items.size() && items.getReference(row).choice >= 0) chooseSelected();
 }
 
@@ -279,6 +396,10 @@ void FontBrowser::paint(juce::Graphics& g)
     g.drawHorizontalLine(panel.getY() + 88, (float)panel.getX() + 1.0f, (float)panel.getRight() - 1.0f);
     g.drawHorizontalLine(panel.getBottom() - 66, (float)panel.getX() + 1.0f, (float)panel.getRight() - 1.0f);
     g.drawVerticalLine(list.getRight() + 13, (float)panel.getY() + 106.0f, (float)panel.getBottom() - 83.0f);
+    // Over the checkboxes: what they are for.
+    g.setColour(LyricTheme::subtle);
+    g.setFont(LyricTheme::ui(9.5f, true));
+    g.drawText("IN FONT SPAM", list.getX(), list.getY() - 15, list.getWidth() - 12, 14, juce::Justification::centredRight);
     if (!still.isValid()) return;
     g.setColour(LyricTheme::canvas);
     g.fillRoundedRectangle(stillArea.toFloat(), 7.0f);
@@ -302,7 +423,7 @@ void FontBrowser::resized()
 {
     const auto panel = panelArea();
     const auto detail = detailArea();
-    list.setBounds(panel.getX() + 18, panel.getY() + 98, listWidth(), panel.getHeight() - 176);
+    list.setBounds(panel.getX() + 18, panel.getY() + 112, listWidth(), panel.getHeight() - 190);
     if (list.getSelectedRow() >= 0) list.scrollToEnsureRowIsOnscreen(list.getSelectedRow()); // (The font in use, once the list has a size.)
     const int stillHeight = juce::jmin(juce::jmax(90, detail.getHeight() - 150), (int)(detail.getWidth() * 9.0 / 16.0));
     stillArea = { detail.getX(), detail.getY() + 92, stillHeight * 16 / 9, stillHeight };

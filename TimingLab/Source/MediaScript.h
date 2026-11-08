@@ -42,6 +42,8 @@ public:
     // The clips Subdivide works on: exactly the selected video clips (none
     // selected: none). One undo takes back the whole subdivision.
     juce::StringArray subdivideTargets() const;
+    // Every video clip (the script's first): "all of them", when one is selected and Subdivide asks.
+    juce::StringArray allVideoClips() const;
     void subdivideByLength(double seconds);
     void cancelFindingCuts();
 
@@ -63,6 +65,7 @@ private:
     bool lastAuto = false;
     double lastLength = 2.0;
     float lastSimilarity = 0.7f;
+    bool scopeChosen = false; // Subdivide's question (SplitScope.h) answered.
 
     void findCuts(float similarity);
     void applyCuts();

@@ -2,6 +2,7 @@
 #include "HoverHelp.h"
 #include "MediaService.h"
 #include "PluginProcessor.h"
+#include "SplitScope.h"
 
 using namespace TimingIds;
 
@@ -750,6 +751,16 @@ void MediaScriptEditor::resized()
 
 // --- Subdividing -------------------------------------------------------------------------------------------
 
+juce::StringArray MediaScriptEditor::allVideoClips() const
+{
+    juce::StringArray every(slots->getClips());
+    for (const auto& layer : context.project.getLayers())
+        if (TimingProject::kindOf(layer) == LayerKind::video)
+            for (const auto& clip : layer)
+                every.addIfNotAlreadyThere(clip[TimingIds::id].toString());
+    return every;
+}
+
 juce::StringArray MediaScriptEditor::subdivideTargets() const
 {
     // Exactly the selected video clips (in the script's order first); never
@@ -778,6 +789,20 @@ void MediaScriptEditor::openSubdivide()
     {
         context.notice(slots->getClips().isEmpty() ? "Put clips in the media script first, then subdivide them"
                                                    : "Select the clips to subdivide first (Shift-click for a range, Command-A for all)");
+        return;
+    }
+    // One clip selected of several: just it, or all of them?
+    if (const auto every = allVideoClips(); !scopeChosen && targets.size() == 1 && every.size() > 1)
+    {
+        juce::Component::SafePointer<MediaScriptEditor> safe(this);
+        SplitScope::ask(this, "Subdivide clips", "the selected clip", "all " + juce::String(every.size()) + " video clips",
+                        [safe, every](bool all)
+                        {
+                            if (safe == nullptr) return;
+                            if (all) safe->context.selectClips(every);
+                            const juce::ScopedValueSetter<bool> chosen(safe->scopeChosen, true);
+                            safe->openSubdivide();
+                        });
         return;
     }
     auto panel = std::make_unique<SubdividePanel>(*this, targets.size());

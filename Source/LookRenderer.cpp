@@ -181,6 +181,9 @@ void LookFrame::resolveLook(const LookParams& lookParams, const juce::String& cu
     // Font spam picks this frame's typeface before the rows are wrapped, so
     // the line fits the frame in every font.
     params.fontChoice = frameFontChoice(params, context, timeSeconds);
+    // And keeps the words on one row (Auto wrap set aside): rows that broke
+    // differently in each font would jump about.
+    if (params.effects.fspAmount >= 0.5f && params.effects.bypFsp < 0.5f) params.effects.autoWrap = 0.0f;
     // Type is sized to the frame's shorter side: a vertical frame keeps the
     // type size of a widescreen frame of the same width.
     if (width < height) params.textSize *= (float)width / (float)height;
@@ -1534,7 +1537,8 @@ int frameFontChoice(const LookParams& params, const LyricRenderContext& context,
     // the same font on two frames in a row).
     const double perSecond = juce::jlimit(1.0, 60.0, (double)std::round(e.fspRate));
     const auto step = perSecond >= rate ? frame : (std::int64_t)std::floor((double)frame * perSecond / rate + 1.0e-9);
-    return FontLibrary::spamChoice(step, params.customFont != nullptr);
+    const auto fonts = FontLibrary::spamFonts(FontLibrary::spamMask(e.fspSkipA, e.fspSkipB, e.fspSkipC), params.customFont != nullptr);
+    return fonts.empty() ? params.fontChoice : FontLibrary::spamChoice(step, fonts);
 }
 
 juce::Image render(int width, int height, double timeSeconds, const juce::String& text,

@@ -150,9 +150,12 @@ public:
     void removeClip(const juce::String& id);
     // Moves a clip to another place in its layer's script.
     void moveClip(const juce::String& id, int newIndex);
-    // Moves a clip onto another layer of its kind (video or text), into
-    // that layer's script in time order. Transitions touching it are
-    // removed (they belong to its old layer). False when it cannot go.
+    // Moves clips onto another layer of their kind (video or text), each
+    // into that layer's script in time order. A clip's own entrance and exit
+    // transitions go with it, and so does one between two of the clips that
+    // move together; any other transition touching them is removed (its
+    // other clip stays on the old layer). False when one of them cannot go.
+    bool moveClipsToLayer(const juce::StringArray& ids, const juce::String& layerId);
     bool moveClipToLayer(const juce::String& id, const juce::String& layerId);
     // Puts a clip on the timeline: start < 0 takes it off (untimed); end <
     // 0 ends it where the next clip starts.

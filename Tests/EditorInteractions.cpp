@@ -1,6 +1,8 @@
 #include "../Source/FontBrowser.h"
 #include "../Source/FontLibrary.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/SplitScope.h"
+#include "../Source/LookRenderer.h"
 #include "../Source/PresetBlendBar.h"
 #include "../Source/NewcomerTour.h"
 #include "../Source/QuickStart.h"
@@ -151,11 +153,31 @@ void checkScriptMultiSelection()
             "Split words leaves the lines not selected alone: " + texts.joinIntoString(" | "));
     require(selected() == std::vector<int> { 1, 2, 3, 4 }, "the words made are selected");
 
-    // One line selected: just that line.
+    // One line selected of several: it asks, just that line or all of them.
+    juce::String asked;
+    auto answer = SplitScope::cancel;
+    SplitScope::testAnswer() = [&](const juce::String& action)
+    {
+        asked = action;
+        return answer;
+    };
     script.selectRow(0, false);
+    require(!script.splitSelectedWords() && asked == "Split words" && manager.getNumEvents() == 6,
+            "one line selected: Split words asks first, and Cancel splits nothing");
+    answer = SplitScope::justSelected;
     require(script.splitSelectedWords() && manager.getNumEvents() == 7 && events[0].text == "one" && events[1].text == "two"
                 && events[6].text == "seven eight",
-            "Split words with one line selected splits just that line");
+            "Split words, just the selected line: that line only");
+    answer = SplitScope::all;
+    asked.clear();
+    script.selectRow(6, false);
+    require(script.splitSelectedWords() && asked == "Split words" && manager.getNumEvents() == 8 && events[6].text == "seven"
+                && events[7].text == "eight",
+            "Split words, all of them: every line");
+    answer = SplitScope::justSelected;
+    asked.clear();
+    script.clickRow(1, command);
+    require(script.splitSelectedWords() == false && asked.isEmpty(), "two lines selected: no question");
 
     // In two, evenly, on several lines.
     manager.setLyrics({});
@@ -169,8 +191,28 @@ void checkScriptMultiSelection()
     require(texts == juce::StringArray { "a b", "c d", "e f g h", "i j", "k l" },
             "each selected line splits in two, the others stay: " + texts.joinIntoString(" | "));
     require(selected() == std::vector<int> { 0, 1, 3, 4 }, "the halves are selected");
+    asked.clear();
+    answer = SplitScope::all;
+    script.selectRow(2, false);
+    require(script.splitSelectedInTwo() && asked == "Split line in two" && manager.getNumEvents() == 10 && events[4].text == "e f"
+                && events[5].text == "g h" && events[9].text == "l",
+            "Split line in two, one selected, all of them: every line splits");
+    SplitScope::testAnswer() = nullptr;
+    manager.setLyrics({});
+    for (const auto* line : { "a b c d", "e f g h", "i j", "k l" }) manager.addEvent(manager.getNumEvents() - 1, line);
+    script.rebuild();
+    script.selectRow(0, false);
+    script.clickRow(1, command);
+    script.clickRow(3, command);
+    require(selected() == std::vector<int> { 0, 1, 3 }, "a fresh selection for the last check");
+    require(script.splitSelectedInTwo(), "three lines in two");
+    texts.clear();
+    for (const auto& event : events) texts.add(event.text);
+    require(texts == juce::StringArray { "a b", "c d", "e f", "g h", "i j", "k", "l" },
+            "the halves: " + texts.joinIntoString(" | "));
+    require(selected() == std::vector<int> { 0, 1, 2, 3, 5, 6 }, "the halves are selected");
     script.selectAllRows();
-    require(selected().size() == 5, "Command-A selects every line");
+    require(selected().size() == 7, "Command-A selects every line");
     script.setLyricManager(nullptr);
     std::cout << "Passed: script multi-selection (Command, Shift, plain clicks) and split on the selected lines only\n";
 }
@@ -992,7 +1034,66 @@ private:
             require(fontButton->getButtonText() == FontLibrary::menuName(rawValue), "The Typeface button shows the font in use");
         }
         require(findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); }) == nullptr, "Using a font closes the browser");
-        std::cout << "Passed: font mapping, silent restoration, and choosing fonts in the font browser\n";
+
+        // The arrow keys go from font to font over the section headings.
+        fontButton->onClick();
+        if (auto* browser = findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); }))
+        {
+            auto& list = browser->getList();
+            const auto press = [&](int key) { list.keyPressed(juce::KeyPress(key)); };
+            browser->selectChoice(FontLibrary::systemCount - 1);
+            press(juce::KeyPress::downKey);
+            require(browser->selectedChoice() == FontLibrary::firstBundled, "Down from the last system font: the first bundled font, not the heading");
+            press(juce::KeyPress::upKey);
+            require(browser->selectedChoice() == FontLibrary::systemCount - 1, "Up from the first bundled font: the last system font");
+            browser->selectChoice(0);
+            press(juce::KeyPress::upKey);
+            require(browser->selectedChoice() == 0, "Up from the first font stays on it (the heading above is not selected)");
+            press(juce::KeyPress::homeKey);
+            require(browser->selectedChoice() == 0, "Home: the first font");
+            press(juce::KeyPress::endKey);
+            require(browser->selectedChoice() == FontLibrary::lastChoice, "End: the last font");
+
+            // Font spam's checkboxes: every font at first; each box, Space, and a heading's box for its section.
+            const auto leftOut = [this]
+            {
+                const auto raw = [this](const char* id) { return processor.getAPVTS().getRawParameterValue(id)->load(); };
+                return FontLibrary::spamMask(raw("fsp_skip_a"), raw("fsp_skip_b"), raw("fsp_skip_c"));
+            };
+            require(leftOut() == 0 && browser->inSpam(0) && browser->inSpam(FontLibrary::lastChoice), "every font is in Font spam at first");
+            browser->setInSpam(FontLibrary::firstBundled + 1, false);
+            require(leftOut() == (std::uint64_t)1 << (FontLibrary::firstBundled + 1) && !browser->inSpam(FontLibrary::firstBundled + 1),
+                    "unticking a font leaves it out of Font spam (in the look)");
+            browser->selectChoice(FontLibrary::lastChoice);
+            browser->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+            require(!browser->inSpam(FontLibrary::lastChoice) && FontLibrary::spamMaskPart(leftOut(), 2) > 0.0f,
+                    "Space unticks the selected font (stored in the third part)");
+            const int bundledHeading = browser->rowOf(FontLibrary::firstBundled) - 1;
+            require(browser->isHeading(bundledHeading), "the bundled fonts have a heading");
+            browser->toggleSection(bundledHeading);
+            require(leftOut() == 0, "a heading's box with some of its fonts out puts them all in");
+            browser->toggleSection(bundledHeading);
+            const auto fonts = FontLibrary::spamFonts(leftOut(), false);
+            require(fonts == std::vector<int> { 0, 1, 2, 3, 4, 5 }, "and again leaves the whole section out: the system fonts remain");
+            LookParams look = processor.getRawLook();
+            look.effects.fspAmount = 1.0f;
+            LyricRenderContext cue;
+            cue.timed = true;
+            cue.frameRate = 30.0;
+            bool onlyTicked = true;
+            for (int frame = 0; frame < 120; ++frame)
+            {
+                cue.timelineTime = frame / 30.0;
+                onlyTicked = onlyTicked && LookRenderer::frameFontChoice(look, cue, 0.0) < FontLibrary::systemCount;
+            }
+            require(onlyTicked, "Font spam shows only the ticked fonts");
+            browser->toggleSection(bundledHeading);
+            require(leftOut() == 0, "every font is back in");
+            browser->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        }
+        else
+            require(false, "The Typeface button opens the font browser again");
+        std::cout << "Passed: font mapping, silent restoration, choosing fonts, arrow keys over headings, and Font spam's checkboxes\n";
 
         auto* addRow = findComponent<juce::TextEditor>(*editor, [](auto& textEditor)
         {

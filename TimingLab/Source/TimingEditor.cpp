@@ -4,6 +4,7 @@
 #include "AppProject.h"
 #include "AudioVisual.h"
 #include "Edition.h"
+#include "SplitScope.h"
 #include "FontLibrary.h"
 #include "FrameFormats.h"
 #include "TimingRender.h"
@@ -1268,6 +1269,28 @@ bool TimingEditor::splitClips()
         context.notice("Split: select the clips to split at the playhead first");
         return false;
     }
+    // One clip selected of several: just it, or every clip at the playhead?
+    if (!splitScopeChosen && clips.size() == 1)
+    {
+        juce::StringArray every;
+        for (const auto& layer : project.getLayers())
+            if (TimingProject::kindOf(layer) != LayerKind::text)
+                for (const auto& clip : layer)
+                    every.add(clip[TimingIds::id].toString());
+        if (every.size() > 1)
+        {
+            juce::Component::SafePointer<TimingEditor> safe(this);
+            splitScopeResult = false;
+            SplitScope::ask(this, "Split at playhead", "the selected clip", "every clip at the playhead", [safe, every](bool all)
+            {
+                if (safe == nullptr) return;
+                if (all) safe->context.selectClips(every);
+                const juce::ScopedValueSetter<bool> chosen(safe->splitScopeChosen, true);
+                safe->splitScopeResult = safe->splitClips();
+            });
+            return splitScopeResult;
+        }
+    }
     project.beginTransaction("Split at playhead");
     const auto made = project.splitClips(clips, *snapshot, at);
     if (made.isEmpty())
@@ -1714,6 +1737,19 @@ void TimingEditor::openFontBrowser(DesignPanel& panel)
         if (safe == nullptr || target == nullptr) return;
         target->chooseFontFile(file);
         safe->context.notice("Typeface: " + file.getFileNameWithoutExtension());
+    };
+    // Font spam's list (the checkboxes), in the selected chunks' look.
+    setup.spamLeftOut = FontLibrary::spamMask(panel.valueOf("fsp_skip_a"), panel.valueOf("fsp_skip_b"), panel.valueOf("fsp_skip_c"));
+    setup.onSpamFontsChanged = [safe, target](std::uint64_t leftOut)
+    {
+        if (safe == nullptr || target == nullptr) return;
+        int part = 0;
+        for (const auto* id : { "fsp_skip_a", "fsp_skip_b", "fsp_skip_c" })
+            if (const float value = FontLibrary::spamMaskPart(leftOut, part++); value != target->valueOf(id))
+                target->setControl(id, value);
+        const auto count = FontLibrary::spamFonts(leftOut, safe->processor.getCustomFont() != nullptr).size();
+        safe->context.notice("Font spam: " + juce::String((int)count) + (count == 1 ? " font" : " fonts")
+                             + (count == 0 ? " (it keeps the Typeface)" : ""));
     };
     fontsOverlay = std::make_unique<FontBrowser>(std::move(setup));
     fontsOverlay->onClose = [safe]

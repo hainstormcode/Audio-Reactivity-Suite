@@ -73,6 +73,8 @@ struct CreativeEffects
     // Font spam: the typeface changes this many times a second (at most once
     // a video frame). On at 50% and up, so a snapshot blend switches it at its middle.
     float fspAmount = 0.0f, fspRate = 15.0f;
+    // The fonts it leaves out, 16 a part (FontLibrary::spamMask); 0: none.
+    float fspSkipA = 0.0f, fspSkipB = 0.0f, fspSkipC = 0.0f;
     // Living Letters
     float livAmount = 0.0f, livTime = 2.0f, livTendrils = 0.5f, livReach = 0.5f, livCurl = 0.6f;
     float livBranch = 0.35f, livLeaves = 0.5f, livHue = 120.0f, livColour = 0.7f, livWilt = 0.5f;

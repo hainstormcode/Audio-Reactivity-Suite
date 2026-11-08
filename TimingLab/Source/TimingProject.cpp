@@ -653,16 +653,40 @@ int TimingProject::timeOrderIndex(const juce::ValueTree& layer, double clipStart
 
 bool TimingProject::moveClipToLayer(const juce::String& clipId, const juce::String& layerId)
 {
-    auto clip = findClip(clipId);
+    return moveClipsToLayer({ clipId }, layerId);
+}
+
+bool TimingProject::moveClipsToLayer(const juce::StringArray& clipIds, const juce::String& layerId)
+{
     auto target = findLayer(layerId);
-    if (!clip.isValid() || !target.isValid()) return false;
-    auto from = clip.getParent();
-    const auto clipKind = kindOf(from);
-    if (from == target || kindOf(target) != clipKind) return false;
-    removeTransitionsTouching(clipId);
-    from.removeChild(clip, &undo);
-    target.addChild(clip, timeOrderIndex(target, timeOf(clip, start)), &undo);
-    return true;
+    if (!target.isValid()) return false;
+    // The clips that can go: on another layer of the target's kind.
+    juce::StringArray going;
+    for (const auto& clipId : clipIds)
+        if (const auto clip = findClip(clipId); clip.isValid() && clip.getParent() != target
+                                                && kindOf(clip.getParent()) == kindOf(target))
+            going.addIfNotAlreadyThere(clipId);
+    // A transition goes with them when every clip it touches is going: a
+    // clip's own entrance or exit, or the cut between two clips moved
+    // together. Any other touching one stays behind, and is removed (its
+    // other clip is still on the old layer).
+    auto transitions = getTransitions();
+    for (int i = transitions.getNumChildren(); --i >= 0;)
+    {
+        auto transition = transitions.getChild(i);
+        const auto fromClip = transition[from].toString(), toClip = transition[to].toString();
+        if (!going.contains(fromClip) && !going.contains(toClip)) continue;
+        const bool fromGoes = fromClip.isEmpty() || going.contains(fromClip), toGoes = toClip.isEmpty() || going.contains(toClip);
+        if (fromGoes && toGoes) transition.setProperty(TimingIds::layer, layerId, &undo);
+        else transitions.removeChild(i, &undo);
+    }
+    for (const auto& clipId : going)
+    {
+        auto clip = findClip(clipId);
+        clip.getParent().removeChild(clip, &undo);
+        target.addChild(clip, timeOrderIndex(target, timeOf(clip, start)), &undo);
+    }
+    return going.size() == clipIds.size();
 }
 
 void TimingProject::moveClip(const juce::String& clipId, int newIndex)

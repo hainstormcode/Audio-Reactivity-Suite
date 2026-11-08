@@ -664,7 +664,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID { control.id, 1 }, name,
             juce::NormalisableRange<float> { control.minimum, control.maximum, control.stepped() ? 1.0f : 0.0f },
-            startupDefaultValue(control.id, control.defaultValue)));
+            startupDefaultValue(control.id, control.defaultValue),
+            // Font spam's list is ticked in the font browser, not automated.
+            juce::AudioParameterFloatAttributes().withAutomatable(!id.startsWith("fsp_skip_"))));
     }
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "render_scale", 1 }, "Preview Quality",

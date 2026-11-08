@@ -2,14 +2,18 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "LookParams.h"
+#include <cstdint>
 
 // The font browser, over the window: every typeface a look can use (the
 // system's, the fonts bundled with the products, the project's custom font),
 // laid out as the Looks library is, with a still of the words in the selected
 // font. The still wears the look the font is for, unless that look hides the
 // words (it fails `legible`): then it wears Tuff. It is the only way to pick
-// a font (the inspector's Typeface row opens it). The same file serves Lyric
-// Video Maker and Timing Lab (a copy in TimingLab/Source).
+// a font (the inspector's Typeface row opens it). Each font's checkbox puts it
+// in Font spam's list or leaves it out (a heading's box: its whole section;
+// Space: the selected font's). The arrow keys go from font to font, over the
+// headings. The same file serves Lyric Video Maker and Timing Lab (a copy in
+// TimingLab/Source).
 class FontBrowser final : public juce::Component, public juce::ListBoxModel
 {
 public:
@@ -25,6 +29,10 @@ public:
         std::function<void(int choice)> onChoose;
         // Loads a font file as the project's custom font, and uses it.
         std::function<void(const juce::File& file)> onChooseFile;
+        // Font spam's list: the fonts it leaves out (FontLibrary::SpamMask),
+        // and where a ticked or unticked box sends the new list.
+        std::uint64_t spamLeftOut = 0;
+        std::function<void(std::uint64_t leftOut)> onSpamFontsChanged;
     };
 
     explicit FontBrowser(Setup setup);
@@ -45,6 +53,15 @@ public:
     bool showsFallback() const { return stillInFallback; }
     const juce::Image& getStill() const { return still; }
     void chooseSelected();
+    // Font spam's list, as the checkboxes show it.
+    std::uint64_t getSpamLeftOut() const { return setup.spamLeftOut; }
+    bool inSpam(int choice) const;
+    void setInSpam(int choice, bool included);
+    // A heading's box: every font of its section in, or every one out.
+    void toggleSection(int headingRow);
+    int rowOf(int choice) const;
+    bool isHeading(int row) const { return row >= 0 && row < items.size() && items.getReference(row).choice < 0; }
+    juce::ListBox& getList() { return list; }
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -55,6 +72,7 @@ public:
     int getNumRows() override { return items.size(); }
     void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override;
     void selectedRowsChanged(int lastRow) override;
+    void listBoxItemClicked(int row, const juce::MouseEvent&) override;
     void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override;
     void returnKeyPressed(int lastRow) override;
 
@@ -72,6 +90,7 @@ private:
     juce::Label nameLabel, sourceLabel, detailLabel;
     juce::Image still, blank;
     bool stillInFallback = false;
+    int lastFontRow = -1; // The font row selected last (a heading is stepped over from it).
     juce::Rectangle<int> stillArea;
     std::shared_ptr<juce::FileChooser> chooser;
 
@@ -81,6 +100,10 @@ private:
     void buildList();
     void renderStill(int choice);
     void chooseFile();
+    // The checkbox's place in a row of the list.
+    static juce::Rectangle<int> checkArea(int width, int height) { return { width - 34, (height - 16) / 2, 16, 16 }; }
+    std::vector<int> sectionChoices(int headingRow) const;
+    void sendSpam(std::uint64_t leftOut);
     void close();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FontBrowser)

@@ -4274,6 +4274,79 @@ void checkLyricMacros()
     std::cout << "Passed: a lyric chunk's Macros (Input gain, then Energy, Grit and Chaos)\n";
 }
 
+// A lyric chunk moved (its Position): the look is made on the placed frame,
+// so its glow and frame-wide texture reach every edge of the picture; no
+// line where the unplaced frame ended.
+void checkPlacedLyricLook()
+{
+    TimingProject project;
+    const auto lyricLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto line = project.addTextClip(lyricLayer, "PLACED");
+    project.setClipTiming(line, 0.0, 4.0);
+    project.setClipControl(line, *findControl("crt_static"), 1.0f);
+    project.setClipControl(line, *findControl("noise"), 1.0f);
+    project.setClipControl(line, *findControl("glow"), 1.5f);
+    TimingRender::Renderer renderer;
+    TimingRender::FrameRequest request;
+    request.width = 320;
+    request.height = 180;
+    request.threads = 2;
+    request.time = 1.0;
+    request.quality = 1.0f;
+    const auto frame = [&] { return renderer.render(*project.getSnapshot(10.0), request); };
+    // How much the picture differs from black, on average, in rows [from, to).
+    const auto band = [](const juce::Image& image, int from, int to)
+    {
+        double sum = 0.0;
+        int count = 0;
+        for (int y = from; y < to; ++y)
+            for (int x = 0; x < image.getWidth(); x += 2)
+            {
+                const auto p = image.getPixelAt(x, y);
+                sum += (p.getRed() + p.getGreen() + p.getBlue()) / 3.0;
+                ++count;
+            }
+        return count > 0 ? sum / count : 0.0;
+    };
+    const auto still = frame();
+    const double topStill = band(still, 0, 30);
+    project.setClipProperty(line, juce::Identifier("y"), 0.3f); // Down by 30% of the frame.
+    const auto moved = frame();
+    const double topMoved = band(moved, 0, 30), aboveEdge = band(moved, 46, 52), belowEdge = band(moved, 56, 62);
+    std::cout << "  placed look: top unmoved " << topStill << ", moved " << topMoved << "; around the old edge " << aboveEdge << " / "
+              << belowEdge << "\n";
+    require(topStill > 2.0, "placed: the look's texture covers the whole frame (" + juce::String(topStill) + ")");
+    require(topMoved > topStill * 0.5, "placed: moved down, the texture still reaches the top of the frame (" + juce::String(topMoved) + ")");
+    require(std::abs(aboveEdge - belowEdge) < juce::jmax(4.0, belowEdge * 0.35),
+            "placed: no line where the unmoved frame ended (" + juce::String(aboveEdge) + " / " + juce::String(belowEdge) + ")");
+    // The words moved: the bright middle is lower.
+    const auto brightestRow = [](const juce::Image& image)
+    {
+        int best = 0;
+        double bestSum = -1.0;
+        for (int y = 0; y < image.getHeight(); ++y)
+        {
+            double sum = 0.0;
+            for (int x = 0; x < image.getWidth(); ++x) sum += image.getPixelAt(x, y).getBrightness();
+            if (sum > bestSum) { bestSum = sum; best = y; }
+        }
+        return best;
+    };
+    project.setClipControl(line, *findControl("crt_static"), 0.0f);
+    project.setClipControl(line, *findControl("noise"), 0.0f);
+    const auto plainMoved = frame();
+    project.setClipProperty(line, juce::Identifier("y"), 0.0f);
+    const auto plainStill = frame();
+    require(brightestRow(plainMoved) > brightestRow(plainStill) + 30,
+            "placed: the words are lower (" + juce::String(brightestRow(plainStill)) + " to " + juce::String(brightestRow(plainMoved)) + ")");
+    // Faded (its opacity) as before.
+    project.setClipProperty(line, juce::Identifier("y"), 0.3f);
+    project.setClipProperty(line, juce::Identifier("alpha"), 0.5f);
+    const auto half = frame();
+    require(band(half, 80, 140) < band(plainMoved, 80, 140) * 0.8, "placed: its opacity still fades it");
+    std::cout << "Passed: a moved lyric chunk's glow and texture are made after its Position (no edge)\n";
+}
+
 // A clip dragged onto another video track keeps its own entrance and exit,
 // and the cut between clips that move together; a cut to a clip that stays
 // behind is removed.
@@ -4360,6 +4433,7 @@ int main(int argc, char** argv)
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkLyricMacros")) checkLyricMacros();
+        if (want("checkPlacedLyricLook")) checkPlacedLyricLook();
         if (want("checkChannelBounds")) checkChannelBounds();
         if (want("checkCutoutEffects")) checkCutoutEffects();
         if (want("checkPositioning")) checkPositioning();

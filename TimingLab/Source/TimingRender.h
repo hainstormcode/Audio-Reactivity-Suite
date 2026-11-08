@@ -126,8 +126,12 @@ private:
         float absorb = 1.0f;     // Its absorb time.
         float direction = 0.0f;  // Its arrival angle.
     };
+    // A lyric chunk's picture. With `placedInside`, it may come already in
+    // its Position (the words drawn placed, the glow and texture made after:
+    // LyricRenderContext::wordsTransform), and says so; else it is the
+    // unplaced frame, for placedPicture.
     juce::Image textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request,
-                         const TextInk* ink = nullptr);
+                         const TextInk* ink = nullptr, bool* placedInside = nullptr);
     juce::Image textWatercolor(const TimingSnapshot& snapshot, const LayerView& layer, const TransitionView& transition,
                                const FrameRequest& request);
 };

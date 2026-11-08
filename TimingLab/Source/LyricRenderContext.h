@@ -46,6 +46,12 @@ struct LyricRenderContext
     // lyric chunk is rendered without it (after beat pulses and drops have
     // moved the look: a zoom punch moves the whole picture, not the words).
     bool sceneApart = false;
+    // Timing Lab: where a lyric chunk is placed (its Position: move, scale,
+    // turn, flip), in output pixels. The words, their shadow, vines and
+    // visualizations are drawn already placed, so glow, bloom and the
+    // frame-wide texture are made on the placed frame (no edge where the
+    // unplaced frame ended). Identity: as Lyric Video Maker draws them.
+    juce::AffineTransform wordsTransform;
 
     bool operator==(const LyricRenderContext&) const = default;
 

@@ -292,6 +292,7 @@ void LookFrame::buildLyricLayers()
     const juce::String fontKey = customFont != nullptr ? customFont->key : juce::String();
     auto cacheKey = params;
     cacheKey.customFont.reset();
+    if (!context.wordsTransform.isIdentity()) useTextCache = false; // (Placed words: not cached.)
     const bool cacheHit = useTextCache && cache.valid && cache.fontKey == fontKey
                        && cache.width == width && cache.height == height && cache.quality == quality
                        && cache.text == text && cache.params == cacheKey;
@@ -345,6 +346,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
             // lyric when the preview was enlarged back to its display size.
             sg.addTransform(juce::AffineTransform::translation(
                 params.shadowOffsetX * quality, params.shadowOffsetY * quality));
+            sg.addTransform(context.wordsTransform);
             if (posedText && posedLayout)
                 LyricText::drawPosed(sg, width, height, text, params, *posedLayout, params.shadowBrightness,
                                      *letterFrame, nullptr, nullptr, &*leavingFrame);
@@ -405,11 +407,13 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
                         layer.h, numThreads);
     };
     juce::Image textImg;
-    if ((posedText && posedLayout) || styledLetters || visualize)
+    const bool placedWords = !context.wordsTransform.isIdentity();
+    if ((posedText && posedLayout) || styledLetters || visualize || placedWords)
     {
         textImg = juce::Image(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
         juce::Graphics tg(textImg);
         tg.fillAll(juce::Colours::black);
+        tg.addTransform(context.wordsTransform);
         const float textAlpha = juce::jmax(0.1f, params.textBrightness);
         // Audio visualizations are light behind the words, in their own
         // layer: their large shapes (the loudness sun) feed only a little
@@ -421,6 +425,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
             {
                 vg.fillAll(juce::Colours::black);
                 vg.setOrigin(overscan, overscanRows);
+                vg.addTransform(context.wordsTransform);
                 AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha, t, AudioVisual::Layer::tube,
                                   (float)overscan, (float)overscanRows);
             }, numThreads);
@@ -434,6 +439,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
             {
                 og.fillAll(juce::Colours::black);
                 og.setOrigin(overscan, overscanRows);
+                og.addTransform(context.wordsTransform);
                 AudioVisual::draw(og, width, height, params.effects, *context.audio, 1.0f, t, AudioVisual::Layer::overlay,
                                   (float)overscan, (float)overscanRows);
             }, numThreads);
@@ -455,6 +461,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
             unlitImg = juce::Image(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
             unlit.emplace(*unlitImg);
             unlit->fillAll(juce::Colours::black);
+            unlit->addTransform(context.wordsTransform);
         }
         auto* matte = paperLetters ? &*unlit : nullptr;
         if (posedText && posedLayout)
@@ -482,6 +489,7 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
                     {
                         juce::Graphics vg(vineImg);
                         vg.fillAll(juce::Colours::black);
+                        vg.addTransform(context.wordsTransform);
                         drawVines(vg);
                     }
                     toLayer(vineImg, vineRgb);

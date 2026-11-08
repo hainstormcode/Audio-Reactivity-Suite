@@ -138,6 +138,17 @@ juce::Image placedPicture(const ClipView& clip, const juce::Image& picture, floa
     return placed;
 }
 
+// A picture at an opacity (0..1; 1: as it is).
+juce::Image faded(const juce::Image& picture, float alpha)
+{
+    if (!picture.isValid() || alpha >= 1.0f) return picture;
+    auto out = juce::Image(juce::Image::ARGB, picture.getWidth(), picture.getHeight(), true, RenderKit::LayerImageType());
+    juce::Graphics g(out);
+    g.setOpacity(juce::jlimit(0.0f, 1.0f, alpha));
+    g.drawImageAt(picture, 0, 0);
+    return out;
+}
+
 LookParams resolvedLook(const LookParams& clipLook, const LookParams& design, const LyricRenderContext& context,
                         float bass, float mid, float treble)
 {
@@ -442,8 +453,9 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
 }
 
 juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request,
-                               const TextInk* ink)
+                               const TextInk* ink, bool* placedInside)
 {
+    if (placedInside != nullptr) *placedInside = false;
     if (clip.text.trim().isEmpty()) return {};
     // The chunk as Lyric Video Maker draws a cue: its arrival, the line
     // before it, its repeats (a chunk shown before its start, in a
@@ -471,6 +483,15 @@ juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& 
         context.timed = true;
         context.elapsed = ink->elapsed;
         context.duration = 0.0; // (Its absorb time is the transition's.)
+    }
+    // Its Position, drawn inside the look (so glow, bloom and the frame-wide
+    // texture come after it, on the placed frame), unless a material paints
+    // the words (Watercolor, Cut-Paper: placed as a picture) or it is cropped.
+    if (placedInside != nullptr && clip.isPlaced() && look.effects.inkAmount <= 0.0f && look.effects.cutAmount <= 0.0f
+        && clip.cropLeft <= 0.0f && clip.cropRight <= 0.0f && clip.cropTop <= 0.0f && clip.cropBottom <= 0.0f)
+    {
+        context.wordsTransform = placement(clip, request.width, request.height, request.width, request.height);
+        *placedInside = true;
     }
     // The chunk's Input gain: what its effects hear.
     const auto heard = withInputGain(look.effects.inputGain, request.bass, request.mid, request.treble,
@@ -586,7 +607,13 @@ juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView
     juce::Image picture;
     switch (layer.kind)
     {
-        case LayerKind::text: picture = placedPicture(clip, textClip(snapshot, layer, clip, request), request.quality); break;
+        case LayerKind::text:
+        {
+            bool placed = false;
+            picture = textClip(snapshot, layer, clip, request, nullptr, &placed);
+            picture = placed ? faded(picture, clip.alpha) : placedPicture(clip, picture, request.quality);
+            break;
+        }
         case LayerKind::audio: return {}; // Sound: no picture.
         case LayerKind::video:
         default: picture = videoClip(snapshot, clip, request, clip.cutout && clip.id != request.unmaskedClip); break;

@@ -105,8 +105,6 @@ public:
     // under the playhead each become two clips there (only the selected
     // ones; with none selected, nothing is split). One undo joins them all.
     bool splitClips();
-    // Split at Playhead's question (SplitScope.h) answered; what the split then did.
-    bool splitScopeChosen = false, splitScopeResult = false;
     bool canPaste() const { return !clipboard().empty(); }
     bool hasSelectedClips() const { return !context.getSelectedClips().isEmpty(); }
     ClipWindow& getClipWindow() { return clipWindow; }

@@ -2556,7 +2556,12 @@ void LayerTimeline::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
 bool LayerTimeline::keyPressed(const juce::KeyPress& key)
 {
     const auto command = juce::ModifierKeys::commandModifier;
-    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    // Delete or Backspace, alone or with Shift (ripple). (KeyPress == a key
+    // code matches only with no modifier held.)
+    const auto deleteMods = key.getModifiers().withoutMouseButtons();
+    const bool rippleKey = deleteMods == juce::ModifierKeys(juce::ModifierKeys::shiftModifier);
+    if ((key.isKeyCode(juce::KeyPress::deleteKey) || key.isKeyCode(juce::KeyPress::backspaceKey))
+        && (!deleteMods.isAnyModifierKeyDown() || rippleKey))
     {
         if (selectedKey.clipId.isNotEmpty())
         {
@@ -2572,7 +2577,7 @@ bool LayerTimeline::keyPressed(const juce::KeyPress& key)
         }
         if (context.getSelectedClips().isEmpty()) return false;
         if (timingArmed) clearSelectedTiming();
-        else removeSelected();
+        else removeSelected(rippleKey); // Shift: the clips after them close the gap.
         return true;
     }
     if (key == juce::KeyPress('=', command, 0) || key == juce::KeyPress('+', command, 0))
@@ -2718,12 +2723,20 @@ void LayerTimeline::filesDropped(const juce::StringArray& files, int x, int y)
 
 // --- Menus and edits ---------------------------------------------------------------------------------------
 
-void LayerTimeline::removeSelected()
+void LayerTimeline::removeSelected(bool ripple)
 {
     // The clips chosen (not those that came along linked: a cut-out's clip stays).
     const auto selected = context.getChosenClips();
     if (selected.isEmpty()) return;
-    context.project.beginTransaction(selected.size() == 1 ? "Remove a clip" : "Remove clips");
+    context.project.beginTransaction(selected.size() == 1 ? (ripple ? "Ripple delete a clip" : "Remove a clip")
+                                                          : (ripple ? "Ripple delete clips" : "Remove clips"));
+    // Ripple (Shift-Delete): where each timed clip started, on its track.
+    std::vector<std::pair<juce::String, double>> gaps;
+    if (ripple)
+        for (const auto& clipId : selected)
+            if (const auto clip = context.project.findClip(clipId); clip.isValid())
+                if (const double s = (double)clip.getProperty(TimingIds::start, -1.0); s >= 0.0)
+                    gaps.push_back({ clip.getParent()[TimingIds::id].toString(), s });
     // A script's clips (a media script's videos, a lyric script's lines) only
     // leave the timeline: they stay in their script, untimed, to be timed
     // again or dragged back onto the timeline. Cut-outs and audio clips,
@@ -2745,6 +2758,10 @@ void LayerTimeline::removeSelected()
             ++removed;
         }
     }
+    // The latest gap first, so each closes on clips already in place.
+    std::sort(gaps.begin(), gaps.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    int closed = 0;
+    for (const auto& [layerId, at] : gaps) closed += context.project.closeGap(layerId, at) > 0 ? 1 : 0;
     context.pruneSelection();
     if (removed == 0)
         context.notice(untimed == 1 ? juce::String("Taken off the timeline: it is still in its script (drag it back, or time it again)")

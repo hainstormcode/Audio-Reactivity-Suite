@@ -4,7 +4,6 @@
 #include "AppProject.h"
 #include "AudioVisual.h"
 #include "Edition.h"
-#include "SplitScope.h"
 #include "FontLibrary.h"
 #include "FrameFormats.h"
 #include "TimingRender.h"
@@ -1268,28 +1267,6 @@ bool TimingEditor::splitClips()
     {
         context.notice("Split: select the clips to split at the playhead first");
         return false;
-    }
-    // One clip selected of several: just it, or every clip at the playhead?
-    if (!splitScopeChosen && clips.size() == 1)
-    {
-        juce::StringArray every;
-        for (const auto& layer : project.getLayers())
-            if (TimingProject::kindOf(layer) != LayerKind::text)
-                for (const auto& clip : layer)
-                    every.add(clip[TimingIds::id].toString());
-        if (every.size() > 1)
-        {
-            juce::Component::SafePointer<TimingEditor> safe(this);
-            splitScopeResult = false;
-            SplitScope::ask(this, "Split at playhead", "the selected clip", "every clip at the playhead", [safe, every](bool all)
-            {
-                if (safe == nullptr) return;
-                if (all) safe->context.selectClips(every);
-                const juce::ScopedValueSetter<bool> chosen(safe->splitScopeChosen, true);
-                safe->splitScopeResult = safe->splitClips();
-            });
-            return splitScopeResult;
-        }
     }
     project.beginTransaction("Split at playhead");
     const auto made = project.splitClips(clips, *snapshot, at);

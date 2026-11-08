@@ -4070,7 +4070,8 @@ void checkScriptSelection()
     dispatch();
     require(script.getClips() == clips, "subdivide and split leave the clips whole with nothing selected");
 
-    // One clip selected of several: Subdivide and Split at Playhead ask, just it or all of them.
+    // One clip selected of several on its layer: Subdivide asks, just it or all of that layer's.
+    // Split at Playhead (Command-E) never asks: it splits the selection.
     {
         juce::String asked;
         auto answer = SplitScope::cancel;
@@ -4083,30 +4084,69 @@ void checkScriptSelection()
         script.openSubdivide();
         require(asked == "Subdivide clips" && context.getSelectedClips() == juce::StringArray { clips[1] } && script.getClips() == clips,
                 "subdivide: one clip of several selected, it asks first; Cancel changes nothing");
-        // Two clips under the playhead, on two tracks.
+        // A second track, with one clip.
         project.beginTransaction("Timing");
         const auto secondTrack = project.addLayer(LayerKind::video);
         const auto other = project.addVideoClip(secondTrack, media);
         project.setClipTiming(clips[0], 0.0, 8.0);
         project.setClipTiming(other, 0.0, 8.0);
         dispatch();
+        require(script.layerClips(clips[1]) == clips, "subdivide: \"all\" is the selected clip's layer's clips, not another track's");
+        require(script.layerClips(other) == juce::StringArray { other }, "subdivide: a clip alone on its layer: nothing to ask about");
         engine.setPlayPosition(4.0);
         const auto count = [&](const juce::String& layerId) { return project.findLayer(layerId).getNumChildren(); };
         context.clickClip(clips[0], none, clips);
         asked.clear();
-        require(!editor->splitClips() && asked == "Split at playhead" && count(layer) == 4 && count(secondTrack) == 1,
-                "split: one clip of several selected, it asks first; Cancel splits nothing");
-        answer = SplitScope::justSelected;
-        require(editor->splitClips() && count(layer) == 5 && count(secondTrack) == 1, "split: just the selected clip");
-        project.getUndoManager().undo();
-        dispatch();
-        context.clickClip(clips[0], none, clips);
         answer = SplitScope::all;
-        require(editor->splitClips() && count(layer) == 5 && count(secondTrack) == 2, "split: all of them, every clip at the playhead");
+        require(editor->splitClips() && asked.isEmpty() && count(layer) == 5 && count(secondTrack) == 1,
+                "split: Command-E splits the selected clip without asking");
         project.getUndoManager().undo();
         dispatch();
-        require(count(layer) == 4 && count(secondTrack) == 1, "split: one undo joins them all again");
+        require(count(layer) == 4 && count(secondTrack) == 1, "split: one undo joins it again");
         SplitScope::testAnswer() = nullptr;
+    }
+
+    // Shift-Delete: the clip goes, and the clips after it on its track move back into its place.
+    {
+        project.beginTransaction("Timing");
+        const auto track = project.addLayer(LayerKind::video);
+        juce::StringArray row;
+        for (int i = 0; i < 4; ++i)
+        {
+            row.add(project.addVideoClip(track, media, 0.0, 2.0));
+            project.setClipTiming(row[i], 1.0 + 3.0 * i, 3.0 + 3.0 * i); // 1-3, 4-6, 7-9, 10-12: a second apart.
+        }
+        dispatch();
+        const auto startOf = [&](const juce::String& clipId) { return (double)project.findClip(clipId).getProperty(TimingIds::start, -1.0); };
+        const auto endOf = [&](const juce::String& clipId) { return (double)project.findClip(clipId).getProperty(TimingIds::end, -1.0); };
+        auto& timeline = editor->getTimeline();
+        context.selectClips({ row[1] });
+        require(timeline.keyPressed(juce::KeyPress(juce::KeyPress::backspaceKey, juce::ModifierKeys::shiftModifier, 0)),
+                "ripple: Shift-Backspace takes the key");
+        dispatch();
+        require(startOf(row[1]) < 0.0, "ripple: the clip leaves the timeline");
+        require(near(startOf(row[0]), 1.0) && near(startOf(row[2]), 4.0) && near(endOf(row[2]), 6.0) && near(startOf(row[3]), 7.0)
+                    && near(endOf(row[3]), 9.0),
+                "ripple: the next clip starts where it started, the rest keep their gaps (" + juce::String(startOf(row[2])) + ", "
+                    + juce::String(startOf(row[3])) + ")");
+        require(near(startOf(clips[0]), 0.0), "ripple: other tracks stay");
+        project.getUndoManager().undo();
+        dispatch();
+        require(near(startOf(row[1]), 4.0) && near(startOf(row[2]), 7.0) && near(startOf(row[3]), 10.0), "ripple: one undo puts it all back");
+        // Two at once (Delete, forward): both gaps close.
+        context.selectClips({ row[0], row[2] });
+        require(timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey, juce::ModifierKeys::shiftModifier, 0)), "ripple: Shift-Delete too");
+        dispatch();
+        require(near(startOf(row[1]), 1.0) && near(startOf(row[3]), 4.0), "ripple: two clips removed, the rest close up behind them");
+        project.getUndoManager().undo();
+        dispatch();
+        // Plain Delete: no ripple.
+        context.selectClips({ row[1] });
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        dispatch();
+        require(near(startOf(row[2]), 7.0), "ripple: plain Delete leaves the gap");
+        project.getUndoManager().undo();
+        dispatch();
     }
 
     // The lyric script: selected lines split, the rest stay.

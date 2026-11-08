@@ -751,13 +751,15 @@ void MediaScriptEditor::resized()
 
 // --- Subdividing -------------------------------------------------------------------------------------------
 
-juce::StringArray MediaScriptEditor::allVideoClips() const
+juce::StringArray MediaScriptEditor::layerClips(const juce::String& clipId) const
 {
-    juce::StringArray every(slots->getClips());
-    for (const auto& layer : context.project.getLayers())
-        if (TimingProject::kindOf(layer) == LayerKind::video)
-            for (const auto& clip : layer)
-                every.addIfNotAlreadyThere(clip[TimingIds::id].toString());
+    // The clips of the selected clip's layer (its track), in their order;
+    // never another layer's.
+    juce::StringArray every;
+    const auto clip = context.project.findClip(clipId);
+    if (!clip.isValid()) return every;
+    for (const auto& other : clip.getParent())
+        if (!TimingProject::isCutout(other) || TimingProject::isCutout(clip)) every.add(other[TimingIds::id].toString());
     return every;
 }
 
@@ -791,11 +793,13 @@ void MediaScriptEditor::openSubdivide()
                                                    : "Select the clips to subdivide first (Shift-click for a range, Command-A for all)");
         return;
     }
-    // One clip selected of several: just it, or all of them?
-    if (const auto every = allVideoClips(); !scopeChosen && targets.size() == 1 && every.size() > 1)
+    // One clip selected of several on its layer: just it, or all of that layer's?
+    if (const auto every = layerClips(targets[0]); !scopeChosen && targets.size() == 1 && every.size() > 1)
     {
         juce::Component::SafePointer<MediaScriptEditor> safe(this);
-        SplitScope::ask(this, "Subdivide clips", "the selected clip", "all " + juce::String(every.size()) + " video clips",
+        const auto layerName = context.project.findClip(targets[0]).getParent()[TimingIds::name].toString();
+        SplitScope::ask(this, "Subdivide clips", "the selected clip",
+                        "all " + juce::String(every.size()) + " clips on " + (layerName.isNotEmpty() ? layerName : juce::String("its layer")),
                         [safe, every](bool all)
                         {
                             if (safe == nullptr) return;

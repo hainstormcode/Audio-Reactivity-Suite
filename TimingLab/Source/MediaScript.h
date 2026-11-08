@@ -42,8 +42,8 @@ public:
     // The clips Subdivide works on: exactly the selected video clips (none
     // selected: none). One undo takes back the whole subdivision.
     juce::StringArray subdivideTargets() const;
-    // Every video clip (the script's first): "all of them", when one is selected and Subdivide asks.
-    juce::StringArray allVideoClips() const;
+    // The clips on a clip's layer: "all of them", when one is selected and Subdivide asks.
+    juce::StringArray layerClips(const juce::String& clipId) const;
     void subdivideByLength(double seconds);
     void cancelFindingCuts();
 

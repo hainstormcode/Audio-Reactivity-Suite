@@ -313,7 +313,9 @@ private:
     void showRulerMenu(double time, int marker);
     void startRename(const juce::String& layerId);
     void finishRename(bool keep);
-    void removeSelected();
+    // Removes the selected clips (a script's leave the timeline); `ripple`
+    // (Shift-Delete): the clips after each on its track move back into its place.
+    void removeSelected(bool ripple = false);
 public:
     // "Use its audio" on the selected video clips: their sound onto an audio track.
     void useSelectedClipsAudio();

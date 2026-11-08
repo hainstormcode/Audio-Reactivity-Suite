@@ -216,6 +216,13 @@ public:
     // many clips moved.
     int quantizeClips(const juce::StringArray& clipIds, double offset, double step);
 
+    // --- Ripple delete (Shift-Delete) ----------------------------------------------------------
+    // Closes a gap on a layer from `at` (where a removed clip started): the
+    // first timed clip there starting at or after `at` moves back to start at
+    // `at`, and every clip after it on the layer by as much (their gaps kept;
+    // linked clips on other layers follow). Returns how many clips moved.
+    int closeGap(const juce::String& layerId, double at);
+
     // The default look of a layer kind's clips.
     static LookParams defaultLookFor(LayerKind kind);
     // A new lyric's look (the first of its layer; the rest take the one before's): the factory look Tuff.

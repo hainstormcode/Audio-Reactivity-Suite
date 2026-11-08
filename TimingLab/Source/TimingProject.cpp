@@ -600,6 +600,39 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
 
 // --- Quantize -----------------------------------------------------------------------------------------------
 
+int TimingProject::closeGap(const juce::String& layerId, double at)
+{
+    const auto layer = findLayer(layerId);
+    if (!layer.isValid() || !(at >= 0.0)) return 0;
+    double next = -1.0;
+    for (const auto& clip : layer)
+        if (const double s = timeOf(clip, start); s >= at - 1.0e-9 && (next < 0.0 || s < next)) next = s;
+    const double delta = next - at;
+    if (next < 0.0 || delta < 1.0e-9) return 0;
+    juce::StringArray following;
+    for (const auto& clip : layer)
+        if (timeOf(clip, start) >= next - 1.0e-9) following.add(clip[id].toString());
+    std::set<juce::String> followed;
+    int moved = 0;
+    const auto shift = [&](const juce::String& clipId)
+    {
+        const auto clip = findClip(clipId);
+        const double s = timeOf(clip, start);
+        if (s < 0.0) return;
+        const bool ends = (bool)clip[endSet] && timeOf(clip, end) >= 0.0;
+        setClipTiming(clipId, juce::jmax(0.0, s - delta), ends ? timeOf(clip, end) - delta : -1.0);
+        ++moved;
+    };
+    for (const auto& clipId : following)
+    {
+        shift(clipId);
+        // Its linked clips (a video's sound) move with it.
+        for (const auto& other : linkedClips(clipId))
+            if (!following.contains(other) && followed.insert(other).second) shift(other);
+    }
+    return moved;
+}
+
 int TimingProject::quantizeClips(const juce::StringArray& clipIds, double offset, double step)
 {
     if (!(step > 0.0) || !std::isfinite(offset)) return 0;

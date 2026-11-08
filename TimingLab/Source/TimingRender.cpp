@@ -142,6 +142,9 @@ LookParams resolvedLook(const LookParams& clipLook, const LookParams& design, co
                         float bass, float mid, float treble)
 {
     auto look = TimingLooks::merged(clipLook, design);
+    // (A video clip: no Macros page, which is a lyric chunk's.)
+    look.effects.macroEnergy = look.effects.macroGrit = look.effects.macroChaos = 0.0f;
+    look.effects.inputGain = 0.0f;
     LookModifiers::applyMacros(look);
     applyBypass(look);
     LookModifiers::apply(look, context, { bass, mid, treble });
@@ -469,9 +472,41 @@ juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& 
         context.elapsed = ink->elapsed;
         context.duration = 0.0; // (Its absorb time is the transition's.)
     }
-    if (request.audio != nullptr && AudioVisual::active(look.effects)) context.audio = request.audio;
-    return LookRenderer::render(request.width, request.height, time, clip.text, look, request.bass, request.mid, request.treble,
+    // The chunk's Input gain: what its effects hear.
+    const auto heard = withInputGain(look.effects.inputGain, request.bass, request.mid, request.treble,
+                                     AudioVisual::active(look.effects) ? request.audio : nullptr);
+    if (heard.audio != nullptr) context.audio = heard.audio;
+    return LookRenderer::render(request.width, request.height, time, clip.text, look, heard.bass, heard.mid, heard.treble,
                                 request.quality, request.threads, false, context);
+}
+
+HeardSound withInputGain(float decibels, float bass, float mid, float treble, std::shared_ptr<const AudioVisualFrame> audio)
+{
+    HeardSound heard { bass, mid, treble, std::move(audio) };
+    if (!std::isfinite(decibels) || std::abs(decibels) < 1.0e-3f) return heard;
+    decibels = juce::jlimit(-24.0f, 24.0f, decibels);
+    const float gain = juce::Decibels::decibelsToGain(decibels);
+    const auto level = [gain](float v) { return juce::jlimit(0.0f, 1.0f, v * gain); };
+    heard.bass = level(bass);
+    heard.mid = level(mid);
+    heard.treble = level(treble);
+    if (heard.audio != nullptr)
+    {
+        auto louder = std::make_shared<AudioVisualFrame>(*heard.audio);
+        for (auto* samples : { &louder->left, &louder->right })
+            for (auto& s : *samples) s = juce::jlimit(-1.0f, 1.0f, s * gain);
+        for (auto& c : louder->columns)
+            for (auto* v : { &c.peak, &c.low, &c.mid, &c.high, &c.peakL, &c.peakR, &c.rmsL, &c.rmsR })
+                *v = juce::jlimit(0.0f, 1.0f, *v * gain);
+        // (Silence stays silence: LUFS at the floor are not moved.)
+        const auto lufs = [decibels](float v) { return v <= -69.9f ? v : juce::jlimit(-70.0f, 0.0f, v + decibels); };
+        louder->momentary = lufs(louder->momentary);
+        louder->shortTerm = lufs(louder->shortTerm);
+        louder->integrated = lufs(louder->integrated);
+        for (auto& v : louder->history) v = lufs(v);
+        heard.audio = std::move(louder);
+    }
+    return heard;
 }
 
 juce::Image Renderer::textWatercolor(const TimingSnapshot& snapshot, const LayerView& layer, const TransitionView& transition,

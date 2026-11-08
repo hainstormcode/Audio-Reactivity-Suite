@@ -792,7 +792,8 @@ public:
             const bool words = kind == LayerKind::text;
             design.setFilter([words](LookPage page)
                              {
-                                 if (page == LookPage::quick || !TimingLooks::isClipPage(page)) return false;
+                                 if (page == LookPage::quick) return words; // (Input gain and the macros: a lyric chunk's.)
+                                 if (!TimingLooks::isClipPage(page)) return false;
                                  if (words) return true;
                                  for (const auto& control : lookControls)
                                      if (control.page == page && !control.hidden && TimingLooks::appliesToVideo(control)) return true;

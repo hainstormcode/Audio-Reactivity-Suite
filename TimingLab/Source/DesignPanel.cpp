@@ -290,14 +290,12 @@ DesignPanel::DesignPanel()
 
     for (const auto& stage : lookStages)
     {
-        if (stage.stage == LookStage::quick) continue; // Its knobs are in the app bar (QuickMacros).
         auto header = std::make_unique<StageHeader>(stage);
         addChildComponent(*header);
         stageHeaders.push_back(std::move(header));
     }
     for (const auto& info : lookPages)
     {
-        if (info.page == LookPage::quick) continue; // Its knobs are in the app bar (QuickMacros).
         auto row = std::make_unique<StackRow>(info, *this);
         row->onClick = [this, page = info.page] { showPage(pageId(page)); };
         addChildComponent(*row);
@@ -724,7 +722,7 @@ bool DesignPanel::rowShown(const ControlRow& row) const
 bool DesignPanel::stageShown(LookStage stage) const
 {
     for (const auto& info : lookPages)
-        if (info.stage == stage && info.page != LookPage::quick && pageShown(info.page)) return true;
+        if (info.stage == stage && pageShown(info.page)) return true;
     return false;
 }
 
@@ -796,7 +794,7 @@ void DesignPanel::rebuildResults()
     const auto query = search.getText().trim().toLowerCase();
     if (query.isEmpty()) return;
     for (const auto& info : lookPages)
-        if (pageShown(info.page) && info.page != LookPage::quick
+        if (pageShown(info.page)
             && (juce::String(info.name).toLowerCase().contains(query) || juce::String(info.blurb).toLowerCase().contains(query)))
         {
             auto result = std::make_unique<ResultRow>(info.name, "Page in " + juce::String(stageInfo(info.stage).name),
@@ -1241,7 +1239,7 @@ void DesignPanel::revealControl(const juce::String& paramId)
 {
     const auto* row = rowFor(paramId);
     if (row == nullptr) return;
-    if (row->page() == LookPage::quick)
+    if (row->page() == LookPage::quick && onRevealToolbarControl)
     {
         // The quick macros are in the app bar: the editor shows it there.
         if (onRevealToolbarControl) onRevealToolbarControl(paramId);

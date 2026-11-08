@@ -64,6 +64,9 @@ struct LookControl
 // all of these for Lyric Video Maker, the visualizer-related ones for Audio Playground.
 inline constexpr auto allLookControls = std::to_array<LookControl>({
     // --- quick
+    { "input_gain", "Input gain", LookPage::quick, "INPUT",
+      "How loud the sound is to this chunk's effects: its audio response, beat pulses and visualizers hear the song this much louder or quieter. 0 dB leaves it as it is; the song you hear does not change.",
+      -24.0f, 24.0f, 0.0f, ControlUnit::decibels, nullptr, &CreativeEffects::inputGain, nullptr, false },
     { "macro_energy", "Energy", LookPage::quick, "MACROS",
       "One knob for how lively the look is: glow, audio response and beat pulses. 0 leaves the look as set.",
       -1.0f, 1.0f, 0.0f, ControlUnit::percent, nullptr, &CreativeEffects::macroEnergy, nullptr, false },
@@ -1038,7 +1041,7 @@ struct LookPageInfo
 };
 
 inline constexpr LookPageInfo allLookPages[] {
-    { LookPage::quick, LookStage::quick, "Macros", "Energy, grit and chaos", nullptr, "" },
+    { LookPage::quick, LookStage::quick, "Macros", "Input gain, then energy, grit and chaos", nullptr, "" },
     { LookPage::type, LookStage::words, "Type & layout", "Typeface, size, wrapping and emphasis", nullptr, "" },
     { LookPage::melisma, LookStage::words, "Melisma", "Held notes stretch the sung word", "byp_mel", "mel_amount" },
     { LookPage::decode, LookStage::words, "Decode", "Letters resolve like a split-flap or a terminal", "byp_dec", "dec_amount" },

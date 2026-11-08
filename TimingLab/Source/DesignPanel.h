@@ -146,6 +146,9 @@ public:
     PreviewOverride getPreviewOverride() const;
     // Before/after: while held, the preview hides the open page's effect.
 
+    // Whether a page is offered (the filter: a clip's pages, or the project's).
+    bool showsPage(LookPage page) const { return pageShown(page); }
+
     // Value shown for a control (the look being edited).
     float valueOf(const juce::String& id) const;
     // Sets a control through the host (one gesture), like a slider drag.

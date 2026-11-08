@@ -47,6 +47,17 @@ struct FrameRequest
 // second one opens only for two clips of it in one frame (a transition
 // between them). A clip keeps the reader it last read with (it reads on
 // from where it was), else takes the idle one of its file nearest in time.
+// A lyric chunk's Input gain (Macros): the sound its effects hear, that
+// many decibels louder or quieter. The band levels are scaled (and held to
+// 0-1, as levels are); the visualizers' sound is a scaled copy (its LUFS
+// moved by the gain). 0 dB: the same sound, not copied.
+struct HeardSound
+{
+    float bass = 0.0f, mid = 0.0f, treble = 0.0f;
+    std::shared_ptr<const AudioVisualFrame> audio;
+};
+HeardSound withInputGain(float decibels, float bass, float mid, float treble, std::shared_ptr<const AudioVisualFrame> audio);
+
 class Renderer
 {
 public:

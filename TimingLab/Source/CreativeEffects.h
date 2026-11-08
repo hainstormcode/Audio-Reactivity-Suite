@@ -120,6 +120,9 @@ struct CreativeEffects
     float contrastGuard = 1.0f;
     // Quick macros (-1..1, 0 = as set): each moves several controls.
     float macroEnergy = 0.0f, macroGrit = 0.0f, macroChaos = 0.0f;
+    // Input gain (Timing Lab's lyric chunks): decibels on the sound the
+    // chunk's effects hear (its levels and visualizers), before the macros.
+    float inputGain = 0.0f;
     // Beat choreography slot sources: 0 the beat grid, 1-3 a band's level.
     float beat1Source = 0.0f, beat2Source = 0.0f, beat3Source = 0.0f, beat4Source = 0.0f;
     // How strongly drop markers hit this look.

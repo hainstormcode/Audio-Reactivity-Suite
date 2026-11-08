@@ -46,11 +46,12 @@ inline bool isProjectControl(const LookControl& control)
 // chunk's; for video clips, transitions).
 inline bool isTransitionPage(LookPage page) { return page == LookPage::watercolor || page == LookPage::cutPaper; }
 
-// A setting of a clip's own look (Clip Effects).
-// (Not the quick macros, Energy, Grit and Chaos: Timing Lab has none.)
+// A setting of a clip's own look (Clip Effects). The Macros page (Input
+// gain, Energy, Grit and Chaos) is a lyric chunk's (not a video clip's:
+// appliesToVideo).
 inline bool isClipControl(const LookControl& control)
 {
-    return !isProjectControl(control) && control.page != LookPage::quick;
+    return !isProjectControl(control);
 }
 
 // Clip Effects' pages: those of a clip's look (Colour also has the
@@ -122,8 +123,8 @@ inline LookParams merged(const LookParams& clipLook, const LookParams& design)
     auto result = clipLook;
     for (const auto& control : lookControls)
         if (isProjectControl(control)) control.ref(result) = control.get(design);
-    // No quick macros (a look from Lyric Video Maker's library may have them).
-    result.effects.macroEnergy = result.effects.macroGrit = result.effects.macroChaos = 0.0f;
+    // (The Macros page, Input gain, Energy, Grit and Chaos, is the clip's
+    // own: a lyric chunk's. A video clip's look has none: resolvedLook.)
     result.customFont = design.customFont;
     result.lut = design.lut;
     return result;

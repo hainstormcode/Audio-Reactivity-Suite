@@ -3886,6 +3886,8 @@ void checkFontBrowser()
             if (auto* found = find(*child, match)) return found;
         return nullptr;
     };
+    require(editor->getClipWindow().getDesignPanel().showsPage(LookPage::quick),
+            "a lyric chunk's Clip Effects offer the Macros page (Input gain, Energy, Grit, Chaos)");
     auto* button = dynamic_cast<juce::TextButton*>(find(editor->getClipWindow(), [](juce::Component& c) { return c.getTitle() == "Lyric typeface"; }));
     require(button != nullptr, "the clip window's Typeface is a button");
     if (button == nullptr) return;
@@ -4035,6 +4037,8 @@ void checkScriptSelection()
     require(context.getSelectedClips() == juce::StringArray { clips[3], clips[0] }, "selection: Command-click takes a clip out and puts one back");
     context.clickClip(clips[1], none, clips);
     require(context.getSelectedClips() == juce::StringArray { clips[1] }, "selection: a plain click selects just that clip");
+    dispatch();
+    require(!editor->getClipWindow().getDesignPanel().showsPage(LookPage::quick), "a video clip's Clip Effects have no Macros page");
 
     // Subdivide: the two selected clips only.
     context.clickClip(clips[0], none, clips);
@@ -4124,6 +4128,104 @@ void checkScriptSelection()
     std::cout << "Passed: script multi-selection, and subdivide and split on the selected clips only\n";
 }
 
+// A lyric chunk's Macros page: Input gain, then Energy, Grit and Chaos, a
+// chunk's own (saved with it, not a video clip's); the gain is what the
+// chunk's effects hear, before the macros.
+void checkLyricMacros()
+{
+    const auto* gain = findControl("input_gain");
+    require(gain != nullptr && gain->page == LookPage::quick && gain->unit == ControlUnit::decibels
+                && near(gain->defaultValue, 0.0) && near(gain->minimum, -24.0) && near(gain->maximum, 24.0),
+            "macros: Input gain is on the Macros page, -24 to +24 dB, 0 by default");
+    std::vector<juce::String> order;
+    for (const auto& control : lookControls)
+        if (control.page == LookPage::quick) order.push_back(control.id);
+    require(order == std::vector<juce::String> { "input_gain", "macro_energy", "macro_grit", "macro_chaos" },
+            "macros: Input gain comes before Energy, Grit and Chaos");
+    for (const auto& id : order)
+    {
+        const auto* control = findControl(id.toRawUTF8());
+        require(TimingLooks::isClipControl(*control) && !TimingLooks::isProjectControl(*control) && !TimingLooks::appliesToVideo(*control),
+                "macros: " + id + " is a lyric chunk's own (not the project's, not a video clip's)");
+    }
+
+    // Kept with the chunk, and back when the project opens again.
+    TimingProject project;
+    const auto lyricLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto line = project.addTextClip(lyricLayer, "GAIN AND MACROS");
+    project.setClipTiming(line, 0.0, 4.0);
+    project.setClipControl(line, *findControl("macro_energy"), 0.6f);
+    project.setClipControl(line, *findControl("macro_chaos"), -0.4f);
+    project.setClipControl(line, *gain, -12.0f);
+    {
+        const auto look = project.clipLook(project.findClip(line));
+        require(near(look.effects.macroEnergy, 0.6) && near(look.effects.macroChaos, -0.4) && near(look.effects.inputGain, -12.0),
+                "macros: a chunk's Energy, Chaos and Input gain are its own");
+        TimingProject reopened;
+        const auto opened = reopened.fromXml(*project.toXml());
+        const auto again = reopened.clipLook(reopened.findClip(line));
+        require(opened.wasOk() && near(again.effects.macroEnergy, 0.6) && near(again.effects.inputGain, -12.0),
+                "macros: saved with the project");
+    }
+
+    // The gain: levels and the visualizers' sound, that many dB louder or quieter.
+    const auto demo = AudioVisual::demoFrame();
+    {
+        const auto same = TimingRender::withInputGain(0.0f, 0.2f, 0.3f, 0.4f, demo);
+        require(same.audio == demo && near(same.bass, 0.2) && near(same.treble, 0.4), "gain: 0 dB is the same sound (not copied)");
+        const auto louder = TimingRender::withInputGain(6.0206f, 0.2f, 0.3f, 0.7f, demo);
+        require(near(louder.bass, 0.4, 1.0e-3) && near(louder.mid, 0.6, 1.0e-3) && near(louder.treble, 1.0),
+                "gain: +6 dB doubles the levels (held to 1)");
+        require(louder.audio != nullptr && louder.audio != demo && !demo->columns.empty()
+                    && near(louder.audio->columns.back().low, juce::jmin(1.0f, demo->columns.back().low * 2.0f), 1.0e-3)
+                    && (demo->momentary <= -69.9f || near(louder.audio->momentary, juce::jmin(0.0f, demo->momentary + 6.0206f), 1.0e-3)),
+                "gain: the visualizers hear it louder too (bands, and loudness in LUFS)");
+        const auto quieter = TimingRender::withInputGain(-24.0f, 0.5f, 0.5f, 0.5f, nullptr);
+        require(quieter.bass < 0.04f && quieter.audio == nullptr, "gain: -24 dB nearly silences what the effects hear");
+    }
+
+    // Rendered: a chunk with level meters shows the gain; Energy changes the picture.
+    {
+        project.setClipControl(line, *gain, 0.0f);
+        project.setClipControl(line, *findControl("macro_energy"), 0.0f);
+        project.setClipControl(line, *findControl("macro_chaos"), 0.0f);
+        project.setClipControl(line, *findControl("vm_amount"), 1.0f);
+        TimingRender::Renderer renderer;
+        TimingRender::FrameRequest request;
+        request.width = 320;
+        request.height = 180;
+        request.threads = 2;
+        request.time = 1.0;
+        request.audio = demo;
+        request.bass = 0.6f;
+        request.mid = 0.5f;
+        request.treble = 0.4f;
+        const auto frame = [&] { return renderer.render(*project.getSnapshot(10.0), request); };
+        const auto differ = [](const juce::Image& a, const juce::Image& b)
+        {
+            int count = 0;
+            for (int y = 0; y < a.getHeight(); ++y)
+                for (int x = 0; x < a.getWidth(); ++x)
+                    count += a.getPixelAt(x, y) != b.getPixelAt(x, y) ? 1 : 0;
+            return count;
+        };
+        const auto plain = frame();
+        require(differ(plain, frame()) == 0, "gain: a frame renders the same again");
+        project.setClipControl(line, *gain, -24.0f);
+        const auto quiet = frame();
+        require(differ(plain, quiet) > 50, "gain: -24 dB on the chunk lowers its level meters");
+        project.setClipControl(line, *gain, 0.0f);
+        project.setClipControl(line, *findControl("macro_energy"), 1.0f);
+        const auto energetic = frame();
+        project.setClipControl(line, *findControl("macro_energy"), -1.0f);
+        const auto calm = frame();
+
+        require(differ(plain, energetic) > 50 && differ(plain, calm) > 50 && differ(energetic, calm) > 50,
+                "macros: Energy on the chunk changes how it looks, up and down");
+    }
+    std::cout << "Passed: a lyric chunk's Macros (Input gain, then Energy, Grit and Chaos)\n";
+}
+
 // A clip dragged onto another video track keeps its own entrance and exit,
 // and the cut between clips that move together; a cut to a clip that stays
 // behind is removed.
@@ -4209,6 +4311,7 @@ int main(int argc, char** argv)
         if (want("checkSplit")) checkSplit();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
+        if (want("checkLyricMacros")) checkLyricMacros();
         if (want("checkChannelBounds")) checkChannelBounds();
         if (want("checkCutoutEffects")) checkCutoutEffects();
         if (want("checkPositioning")) checkPositioning();

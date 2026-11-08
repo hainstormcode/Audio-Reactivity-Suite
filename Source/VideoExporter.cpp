@@ -29,6 +29,7 @@ bool VideoExporter::armExport(const ExportSettings& settings,
         exportThread.join();
 
     armedSettings = settings;
+    armedSettings.fps = exactRate(settings.fps); // (A rounded 29.97 is 30000 / 1001.)
     // Transparent background anywhere in the look: the video keeps its alpha
     // channel, so it is a MOV whatever format was asked for.
     if (PresetBlend::usesTransparency(initialParams))
@@ -520,7 +521,7 @@ std::vector<std::string> encoderCommand(const juce::String& name, const VideoExp
     juce::StringArray command { VideoExporter::ffmpegPath(), "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-nostdin",
                                 "-f", "rawvideo", "-pixel_format", "bgra",
                                 "-video_size", juce::String(settings.width) + "x" + juce::String(settings.height),
-                                "-framerate", juce::String(settings.fps), "-i", "pipe:0", "-an", "-c:v", name };
+                                "-framerate", VideoExporter::rateForFfmpeg(settings.fps), "-i", "pipe:0", "-an", "-c:v", name };
     if (settings.alpha)
     {
         // Full colour and straight alpha. ProRes 4444 is intra-only and sized
@@ -541,7 +542,7 @@ std::vector<std::string> encoderCommand(const juce::String& name, const VideoExp
     else
     {
         command.addArray({ "-pix_fmt", "yuv420p", "-sws_flags", "bilinear", "-b:v", juce::String(settings.bitrate),
-                           "-g", juce::String(settings.fps), "-bf", "0" });
+                           "-g", juce::String(juce::roundToInt(settings.fps)), "-bf", "0" });
         // VideoToolbox uses the Mac's hardware encoder, or its software one on
         // a Mac without; the GPU encoders use their balanced quality presets
         // at the chosen bitrate.
@@ -592,7 +593,7 @@ std::shared_future<juce::String>& hardwareProbe()
             VideoExporter::ExportSettings small;
             small.width = 640;
             small.height = 360;
-            small.fps = 30;
+            small.fps = 30.0;
             small.bitrate = 2000000;
             const auto log = juce::File::createTempFile(".log");
             const std::atomic<bool> never { false };

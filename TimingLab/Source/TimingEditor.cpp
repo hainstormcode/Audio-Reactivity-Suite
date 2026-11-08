@@ -2,7 +2,13 @@
 #include "AboutNotices.h"
 #include "AppHost.h"
 #include "AppProject.h"
+#include "AudioVisual.h"
 #include "Edition.h"
+#include "FontLibrary.h"
+#include "FrameFormats.h"
+#include "TimingRender.h"
+#include "PresetBlend.h"
+#include "TimingLooks.h"
 #include "LookLibrary.h"
 #include "VideoReader.h"
 #include <cmath>
@@ -174,6 +180,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     clipWindow.setTabsShown(false);
     projectWindow.setTabsShown(false);
     clipWindow.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
+    clipWindow.onBrowseFonts = [this](DesignPanel& panel) { openFontBrowser(panel); };
     projectWindow.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
     projectWindow.onChooseLut = [this] { chooseLut(); };
     addAndMakeVisible(clipWindow);
@@ -342,6 +349,7 @@ TimingEditor::~TimingEditor()
     context.openSubdivide = nullptr;
     preview.setOverlay(nullptr);
     looksOverlay.reset();
+    fontsOverlay.reset();
     colourPicker.reset();
     qualityAttachment.reset();
     setLookAndFeel(nullptr);
@@ -506,6 +514,7 @@ void TimingEditor::resized()
 {
     const auto r = regions();
     if (looksOverlay != nullptr) looksOverlay->setBounds(getLocalBounds());
+    if (fontsOverlay != nullptr) fontsOverlay->setBounds(getLocalBounds());
     if (colourPicker != nullptr) colourPicker->setBounds(getLocalBounds());
     exportPanel.setBounds(getLocalBounds());
     const bool main = !showExport;
@@ -890,7 +899,12 @@ void TimingEditor::feedPreview()
     inputs.soloLayer = projectWindow.getSoloLayer();
     inputs.unmaskedClip = projectWindow.getUnmaskedClip();
     inputs.rotoVersion = tracker->getVersion();
-    inputs.frameRate = (double)exportPanel.getFrameRate();
+    // Export's "Match clips": the fastest imported clip's frame rate.
+    double fastest = 0.0;
+    for (const auto& item : context.project.getMedia())
+        fastest = juce::jmax(fastest, (double)item.getProperty(TimingIds::fps, 0.0));
+    exportPanel.setClipFrameRate(fastest);
+    inputs.frameRate = exportPanel.getFrameRate();
     preview.setInputs(inputs);
     preview.setPlaying(playing);
     const float chosen = processor.getAPVTS().getRawParameterValue("render_scale")->load();
@@ -1010,7 +1024,7 @@ bool TimingEditor::keysAreOurs() const
     auto* focused = juce::Component::getCurrentlyFocusedComponent();
     bool ours = focused != nullptr && (focused == this || isParentOf(focused) || focused->isParentOf(this))
              && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown() && !showExport && looksOverlay == nullptr
-             && colourPicker == nullptr;
+             && fontsOverlay == nullptr && colourPicker == nullptr;
     for (auto* component = focused; ours && component != nullptr && component != this; component = component->getParentComponent())
         if (dynamic_cast<juce::TextEditor*>(component) != nullptr || dynamic_cast<juce::ComboBox*>(component) != nullptr
             || dynamic_cast<juce::Slider*>(component) != nullptr)
@@ -1031,7 +1045,7 @@ void TimingEditor::tapNow()
 
 bool TimingEditor::timingKeyPressed()
 {
-    if (!timingArmed || showExport || looksOverlay != nullptr || colourPicker != nullptr) return false;
+    if (!timingArmed || showExport || looksOverlay != nullptr || fontsOverlay != nullptr || colourPicker != nullptr) return false;
     tapNow();
     return true;
 }
@@ -1643,6 +1657,86 @@ void TimingEditor::openLooks(bool save)
     looksOverlay->focusInitialControl();
 }
 
+void TimingEditor::openFontBrowser(DesignPanel& panel)
+{
+    setTimingArmed(false);
+    // The font for the selected chunks. The still is the chunk on the
+    // timeline (as the Looks library shows it), in its look or, if that look
+    // hides its words, in Tuff; nothing in the project changes.
+    const auto primary = context.project.findClip(context.getPrimaryClip());
+    if (!primary.isValid() || TimingProject::kindOf(primary.getParent()) != LayerKind::text)
+    {
+        context.notice("Select a lyric chunk to choose its font");
+        return;
+    }
+    FontBrowser::Setup setup;
+    const auto clipId = context.getPrimaryClip();
+    setup.look = context.project.clipLook(primary);
+    setup.look.customFont = processor.getCustomFont();
+    setup.current = (int)std::lround(panel.valueOf("font_choice"));
+    setup.fallback = TimingLooks::appliedTo(setup.look, presets.getPresetByName("Tuff").look, true);
+    setup.fallback.customFont = setup.look.customFont;
+    if (setup.look.customFont != nullptr && setup.look.customFont->typeface != nullptr)
+        setup.customFontName = setup.look.customFont->file.getFileNameWithoutExtension();
+    setup.subtitle = "The typeface of the selected lyric chunks.";
+    const auto snapshot = processor.getSnapshot();
+    const double playhead = context.getPlayhead();
+    setup.renderStill = [snapshot, clipId, playhead, project = &context.project](const LookParams& look, bool withWords)
+    {
+        auto dressed = std::make_shared<TimingSnapshot>(*snapshot);
+        double time = playhead;
+        for (auto& layer : dressed->layers)
+            for (auto& clip : layer.clips)
+                if (clip.id == clipId)
+                {
+                    clip.look = look;
+                    if (!withWords) clip.text = {};
+                    if (time < clip.start || time >= clip.end) time = clip.start + juce::jmin(0.5, clip.length() * 0.5);
+                }
+        const auto size = FrameFormats::fit({ 0, 0, 640, 360 }, FrameFormats::fromIndex((int)project->getSetting("frameFormat", 0)));
+        TimingRender::FrameRequest request;
+        request.time = time;
+        request.width = size.getWidth();
+        request.height = size.getHeight();
+        request.quality = 0.75f;
+        request.opaque = true;
+        request.audio = AudioVisual::demoFrame();
+        request.bass = 0.45f;
+        request.mid = 0.3f;
+        request.treble = 0.2f;
+        TimingRender::Renderer renderer;
+        return renderer.render(*dressed, request);
+    };
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    juce::Component::SafePointer<DesignPanel> target(&panel);
+    setup.onChoose = [safe, target](int choice)
+    {
+        if (safe == nullptr || target == nullptr) return;
+        target->chooseFont(choice);
+        safe->context.notice("Typeface: " + FontLibrary::menuName(choice));
+    };
+    setup.onChooseFile = [safe, target](const juce::File& file)
+    {
+        if (safe == nullptr || target == nullptr) return;
+        target->chooseFontFile(file);
+        safe->context.notice("Typeface: " + file.getFileNameWithoutExtension());
+    };
+    fontsOverlay = std::make_unique<FontBrowser>(std::move(setup));
+    fontsOverlay->onClose = [safe]
+    {
+        juce::MessageManager::callAsync([safe]
+        {
+            if (safe == nullptr) return;
+            safe->fontsOverlay.reset();
+            safe->grabKeyboardFocus();
+        });
+    };
+    addAndMakeVisible(*fontsOverlay);
+    fontsOverlay->setBounds(getLocalBounds());
+    fontsOverlay->toFront(true);
+    fontsOverlay->focusInitialControl();
+}
+
 void TimingEditor::openColourPicker(const ColourSpec& spec)
 {
     setTimingArmed(false);
@@ -1763,7 +1857,7 @@ void TimingEditor::updateExportChecklist()
     }
     const auto settings = exportPanel.getSettings();
     items.push_back({ juce::String(FrameFormats::description(frameFormat())) + " at " + juce::String(settings.width) + " x "
-                      + juce::String(settings.height) + ", " + juce::String(settings.fps) + " fps", Level::info });
+                      + juce::String(settings.height) + ", " + VideoExporter::rateName(settings.fps) + " fps", Level::info });
     if (auto* app = processor.getAppHost())
     {
         const double length = app->getTimelineLength();

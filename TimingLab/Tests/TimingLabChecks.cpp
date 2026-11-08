@@ -24,6 +24,8 @@
 #include "../Source/ClipAudio.h"
 #include "../Source/SongDecoder.h"
 #include "../Source/PresetManager.h"
+#include "../Source/ExportPanel.h"
+#include "../Source/FontBrowser.h"
 #include "../Source/FontLibrary.h"
 #include "../Source/TimingLooks.h"
 #include <iostream>
@@ -2741,6 +2743,13 @@ void checkEditor(const juce::File& video)
         editor->importVideos({ video, video }, {}, -1, -1.0);
         dispatch();
         require(project.getMedia().getNumChildren() == 1, "a file imported twice is one media item");
+        {
+            juce::String error;
+            const auto opened = VideoReader::open(video, error);
+            dispatch();
+            require(opened != nullptr && editor->getExportPanel().getFrameRate() == VideoExporter::exactRate(opened->getInfo().frameRate),
+                    "the export's frame rate matches the imported clip's");
+        }
         auto& script = editor->getScripts().getMediaEditor();
         auto clips = script.getClips();
         require(clips.size() == 2, "both clips went into the media script's slots");
@@ -3782,6 +3791,7 @@ void checkFontSpam()
             "a lyric chunk keeps a bundled typeface");
     auto look = TimingLooks::defaultTextLook();
     look.effects.fspAmount = 1.0f;
+    look.effects.fspRate = 30.0f; // (A font for every frame of 30 fps; 15 a second by default.)
     project.setClipLook(line, look);
     require(project.clipLook(project.findClip(line)).effects.fspAmount == 1.0f, "a lyric chunk keeps Font spam");
 
@@ -3822,6 +3832,90 @@ void checkFontSpam()
     std::cout << "Passed: bundled typefaces on a chunk, and Font spam changes the font on every frame, the same each time\n";
 }
 
+// The clip window's Typeface opens the font browser, and a font used there
+// is the selected chunk's.
+void checkFontBrowser()
+{
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    require(editor != nullptr, "the window is Timing Lab's");
+    if (editor == nullptr) return;
+    editor->setSize(1440, 900);
+    dispatch();
+    auto& project = processor->getProject();
+    const auto lyricLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto line = project.addTextClip(lyricLayer, "Pick a font");
+    project.setClipTiming(line, 1.0);
+    editor->getContext().selectClips({ line });
+    dispatch();
+    std::function<juce::Component*(juce::Component&, const std::function<bool(juce::Component&)>&)> find;
+    find = [&find](juce::Component& root, const std::function<bool(juce::Component&)>& match) -> juce::Component*
+    {
+        if (match(root)) return &root;
+        for (auto* child : root.getChildren())
+            if (auto* found = find(*child, match)) return found;
+        return nullptr;
+    };
+    auto* button = dynamic_cast<juce::TextButton*>(find(editor->getClipWindow(), [](juce::Component& c) { return c.getTitle() == "Lyric typeface"; }));
+    require(button != nullptr, "the clip window's Typeface is a button");
+    if (button == nullptr) return;
+    button->onClick();
+    dispatch();
+    auto* browser = dynamic_cast<FontBrowser*>(find(*editor, [](juce::Component& c) { return dynamic_cast<FontBrowser*>(&c) != nullptr && c.isVisible(); }));
+    require(browser != nullptr, "the Typeface button opens the font browser");
+    if (browser == nullptr) return;
+    paintWindow(*editor, "the font browser");
+    review(browser->getStill(), "font-browser-still");
+    require(browser->getStill().isValid(), "the browser shows a still");
+    require(!browser->showsFallback(), "the browser shows the chunk's words in its own look");
+    browser->selectChoice(FontLibrary::lastChoice);
+    browser->chooseSelected();
+    dispatch();
+    require(project.clipLook(project.findClip(line)).fontChoice == FontLibrary::lastChoice, "a font used in the browser is the chunk's");
+    require(find(*editor, [](juce::Component& c) { return dynamic_cast<FontBrowser*>(&c) != nullptr; }) == nullptr,
+            "using a font closes the browser");
+    std::cout << "Passed: the clip window's Typeface opens the font browser, and its font is the chunk's\n";
+}
+
+// Export's frame rate: by default the fastest imported clip's ("Match
+// clips"), else 30; a rate chosen stays. Masking is each clip's own: a masked
+// clip's frames come from its file, whatever the export's rate.
+void checkExportFrameRate()
+{
+    ExportPanel panel;
+    require(panel.getFrameRate() == 30.0, "before any clip is imported, the export is 30 fps");
+    panel.setClipFrameRate(59.94);
+    require(panel.getFrameRate() == 60000.0 / 1001.0, "Match clips: the fastest clip's 59.94 fps, exactly");
+    panel.setClipFrameRate(25.0);
+    require(panel.getFrameRate() == 25.0, "Match clips follows the clips");
+    auto* menu = dynamic_cast<juce::ComboBox*>([&panel]() -> juce::Component*
+    {
+        for (auto* child : panel.getChildren())
+            if (child->getTitle() == "Video frame rate") return child;
+        return nullptr;
+    }());
+    require(menu != nullptr && menu->getSelectedId() == ExportPanel::matchClipsId, "the frame rate menu starts on Match clips");
+    if (menu != nullptr)
+    {
+        for (int i = 0; i < (int)std::size(VideoExporter::frameRates); ++i)
+            if (VideoExporter::frameRates[i] == 50.0) menu->setSelectedId(i + 1, juce::sendNotificationSync);
+        panel.setClipFrameRate(60.0);
+        require(panel.getFrameRate() == 50.0, "a rate chosen stays, whatever the clips");
+        require(panel.getSettings().fps == 50.0, "the export uses the rate chosen");
+    }
+    // Masked clips of different rates each keep frames of their own.
+    VideoInfo film, phone, fast;
+    film.frameRate = 24.0;
+    phone.frameRate = 30000.0 / 1001.0;
+    fast.frameRate = 120.0;
+    require(Roto::gridFor(film).fps >= 60.0 && Roto::gridFor(phone).fps >= 60.0 && Roto::gridFor(fast).fps == 120.0,
+            "each masked clip's cut has frames as fine as its own file's (at least 60 a second)");
+    std::cout << "Passed: export frame rate (Match clips, chosen rates) and masking per clip\n";
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -3852,6 +3946,8 @@ int main(int argc, char** argv)
         if (want("checkSubjectStages")) checkSubjectStages();
         if (want("checkTextWatercolor")) checkTextWatercolor();
         if (want("checkFontSpam")) checkFontSpam();
+        if (want("checkFontBrowser")) checkFontBrowser();
+        if (want("checkExportFrameRate")) checkExportFrameRate();
         if (want("checkSubjectEntrances")) checkSubjectEntrances();
         if (want("checkTempo")) checkTempo();
         if (want("checkAudioTracks")) checkAudioTracks();

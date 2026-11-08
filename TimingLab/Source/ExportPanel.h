@@ -58,7 +58,11 @@ public:
     void setFrameFormat(FrameFormat format);
     VideoExporter::ExportSettings getSettings() const { return collectSettings(); }
     // The export's frames a second (the app's arrow keys step one frame).
-    int getFrameRate() const { return fpsBox.getSelectedId() == 1 ? 24 : fpsBox.getSelectedId() == 3 ? 60 : 30; }
+    double getFrameRate() const;
+    // The fastest imported clip's frame rate (0: none yet), which the frame
+    // rate's "Match clips" (the default) follows.
+    void setClipFrameRate(double fps);
+    static constexpr int matchClipsId = 100;
 
     // What to check before bouncing (lines timed, readable, frame, length,
     // render estimate, Blend source), shown beside the settings.
@@ -100,6 +104,7 @@ private:
     LyricTextEditor customHeight;
 
     juce::ComboBox fpsBox;
+    double clipFrameRate = 0.0;
     juce::Label fpsLabel;
 
     juce::Slider bitrateSlider;

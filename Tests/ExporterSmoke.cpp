@@ -17,6 +17,8 @@ int main(int argc, char* argv[])
     // A DAW that bounces at another rate than it plays at: armed at 44.1 kHz,
     // rendered at 48 kHz.
     const bool rateTest = argc > 1 && juce::String(argv[1]) == "--rate";
+    // An NTSC frame rate (29.97, as the menu shows it): exactly 30000 / 1001.
+    const bool ntscTest = argc > 1 && juce::String(argv[1]) == "--ntsc";
     LyricVSTAudioProcessor processor;
     const double sampleRate = rateTest ? 48000.0 : 44100.0;
     constexpr int blockSize = 512;
@@ -84,7 +86,7 @@ int main(int argc, char* argv[])
     VideoExporter::ExportSettings settings;
     settings.width = 160;
     settings.height = 90;
-    settings.fps = 10;
+    settings.fps = ntscTest ? 29.97 : 10.0;
     settings.bitrate = 500000;
     settings.renderThreads = 2;
     settings.outputPath = output.getFullPathName();
@@ -155,6 +157,21 @@ int main(int argc, char* argv[])
 
     std::cout << "Rendered " << progress.renderedFrames << " frames to "
               << output.getSize() << " bytes\n";
+
+    if (ntscTest)
+    {
+        const auto video = VideoProbe::read(output);
+        const double seconds = 44.0 * blockSize / sampleRate;
+        std::cout << "Video stream: " << video.frameRate << " fps, " << progress.renderedFrames << " frames\n";
+        output.deleteFile();
+        if (std::abs(video.frameRate - 30000.0 / 1001.0) > 1.0e-6
+            || std::abs((double)progress.renderedFrames - std::ceil(seconds * 30000.0 / 1001.0)) > 1.0)
+        {
+            std::cerr << "A 29.97 fps export should be 30000/1001 fps, " << seconds * 30000.0 / 1001.0 << " frames\n";
+            return 7;
+        }
+        return 0;
+    }
 
     if (rateTest)
     {

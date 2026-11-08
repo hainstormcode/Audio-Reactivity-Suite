@@ -15,6 +15,7 @@ struct Info
     juce::String audioCodec; // "aac".
     int audioSampleRate = 0;
     bool alpha = false;      // The video's pixel format has an alpha channel.
+    double frameRate = 0.0;  // The video's (r_frame_rate: 30000/1001 is 29.97).
 };
 
 inline juce::String tool(const juce::String& name)
@@ -57,7 +58,7 @@ inline Info read(const juce::File& file)
     Info info;
     juce::ChildProcess process;
     if (!process.start(juce::StringArray { tool("ffprobe"), "-v", "error", "-show_entries",
-                                           "stream=codec_type,codec_name,width,height,pix_fmt,sample_rate:format=duration",
+                                           "stream=codec_type,codec_name,width,height,pix_fmt,sample_rate,r_frame_rate:format=duration",
                                            "-of", "json", file.getFullPathName() },
                        juce::ChildProcess::wantStdOut))
         return info;
@@ -77,6 +78,9 @@ inline Info read(const juce::File& file)
             info.codec = stream["codec_name"].toString();
             info.width = (int)stream["width"];
             info.height = (int)stream["height"];
+            const auto rate = stream["r_frame_rate"].toString();
+            const double over = rate.fromFirstOccurrenceOf("/", false, false).getDoubleValue();
+            info.frameRate = rate.upToFirstOccurrenceOf("/", false, false).getDoubleValue() / (over > 0.0 ? over : 1.0);
             const auto format = stream["pix_fmt"].toString();
             info.alpha = format.startsWith("yuva") || format.startsWith("gbrap") || format.startsWith("ya")
                       || format.contains("rgba") || format.contains("argb") || format.contains("bgra") || format.contains("abgr");

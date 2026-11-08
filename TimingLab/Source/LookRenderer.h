@@ -16,7 +16,8 @@ juce::Image render(int width, int height, double timeSeconds, const juce::String
                    const LyricRenderContext& context);
 
 // The typeface (font_choice) a look shows at this moment: its own, or with
-// Font spam on, the one for this video frame (FontLibrary::spamChoice), found
-// from the time and the context's frame rate.
+// Font spam on, the one for this moment's step of its fonts per second
+// (FontLibrary::spamChoice), counted in whole video frames of the context's
+// frame rate.
 int frameFontChoice(const LookParams& params, const LyricRenderContext& context, double timeSeconds);
 }

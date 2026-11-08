@@ -1,3 +1,4 @@
+#include "../Source/FontBrowser.h"
 #include "../Source/FontLibrary.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/PresetBlendBar.h"
@@ -395,7 +396,8 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
             occupied.push_back(bounds);
             lastControlBottom = juce::jmax(lastControlBottom, bounds.getBottom());
             if (dynamic_cast<juce::Slider*>(child) != nullptr || dynamic_cast<juce::ToggleButton*>(child) != nullptr
-                || dynamic_cast<juce::ComboBox*>(child) != nullptr || dynamic_cast<ColourSwatchButton*>(child) != nullptr)
+                || dynamic_cast<juce::ComboBox*>(child) != nullptr || dynamic_cast<ColourSwatchButton*>(child) != nullptr
+                || child->getTitle() == "Lyric typeface") // (The Typeface button: it opens the font browser.)
                 ++controls;
         }
         require(inspector.getContentHeight() >= lastControlBottom + 6, "The Design controls lack bottom padding: " + where);
@@ -534,8 +536,8 @@ private:
     TestPlayHead playHead;
     LyricVSTAudioProcessor processor;
     std::unique_ptr<LyricVSTAudioProcessorEditor> editor;
-    juce::ComboBox* fontCombo = nullptr;
-    std::function<void()> fontUserChange;
+    juce::TextButton* fontButton = nullptr;
+    std::function<void(int)> fontBrowserOpener;
     int restorationNotifications = 0;
     int exitCode = 1;
     juce::Component::SafePointer<juce::TextEditor> focusedLyricRow;
@@ -634,16 +636,14 @@ private:
         checkComponentUiText(*editor);
         checkExportView();
 
-        fontCombo = findComponent<juce::ComboBox>(*editor, [](auto& combo)
-        {
-            return combo.getNumItems() == FontLibrary::choiceCount + 1 && combo.getItemText(0) == "Default Sans";
-        });
-        require(fontCombo != nullptr, "Typeface dropdown was not found");
+        fontButton = findComponent<juce::TextButton>(*editor, [](auto& button) { return button.getTitle() == "Lyric typeface"; });
+        require(fontButton != nullptr, "Typeface button (it opens the font browser) was not found");
+        auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        require(inspector != nullptr, "Property inspector was not found");
 
-        // Observe notifications without launching an actual file chooser if this
-        // regression returns. Parameter-originated changes must remain silent.
-        fontUserChange = fontCombo->onChange;
-        fontCombo->onChange = [this] { ++restorationNotifications; };
+        // Count browser openings: parameter-originated changes must never open it.
+        fontBrowserOpener = inspector->onBrowseFonts;
+        inspector->onBrowseFonts = [this](int) { ++restorationNotifications; };
 
         auto* parameter = processor.getAPVTS().getParameter("font_choice");
         require(parameter != nullptr, "Published font parameter was not found");
@@ -655,20 +655,17 @@ private:
         for (int rawValue = 0; rawValue <= FontLibrary::lastChoice; ++rawValue)
         {
             parameter->setValueNotifyingHost((float)rawValue / last);
-            const int expectedItem = rawValue + 1; // (Every item's id is its font choice plus one.)
-            require(fontCombo->getSelectedId() == expectedItem,
-                    "Host font value maps to the wrong visible typeface");
+            require(fontButton->getButtonText() == FontLibrary::menuName(rawValue),
+                    "Host font value shows the wrong typeface on the Typeface button");
             require(juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load())
                         == rawValue,
                     "Displaying a font changed the host parameter");
         }
 
         parameter->setValueNotifyingHost((float)FontLibrary::customChoice / last);
-        auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
-        require(inspector != nullptr, "Property inspector was not found");
         inspector->detachFromParameters();
         inspector->attachToParameters(processor.getAPVTS());
-        require(fontCombo->getSelectedId() == FontLibrary::customChoice + 1,
+        require(fontButton->getButtonText() == FontLibrary::menuName(FontLibrary::customChoice),
                 "Reattaching the editor did not restore the custom font");
 
         // Let any accidentally queued ComboBox notifications arrive before checking.
@@ -906,21 +903,32 @@ private:
     void checkFontSelectionAndPaste()
     {
         require(restorationNotifications == 0,
-                "Font restoration invoked a user-change callback and could open a chooser");
-        fontCombo->onChange = fontUserChange;
+                "Font restoration opened the font browser");
+        if (auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; }))
+            inspector->onBrowseFonts = fontBrowserOpener;
 
+        // The Typeface button opens the font browser on the font in use; using a
+        // font there sets the parameter.
         auto* parameter = processor.getAPVTS().getParameter("font_choice");
-        for (int rawValue = 0; rawValue <= FontLibrary::lastChoice; ++rawValue)
+        for (const int rawValue : { 0, 3, FontLibrary::firstBundled, FontLibrary::firstBundled + 20, FontLibrary::lastChoice })
         {
-            if (rawValue == FontLibrary::customChoice) continue; // (Without a custom font it opens a chooser.)
-            fontCombo->setSelectedId(rawValue + 1, juce::sendNotificationSync);
+            fontButton->onClick(); // (triggerClick is asynchronous.)
+            auto* browser = findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); });
+            require(browser != nullptr, "The Typeface button opens the font browser");
+            if (browser == nullptr) break;
+            require(browser->getStill().isValid(), "The font browser shows a still of the selected font");
+            browser->selectChoice(rawValue);
+            require(browser->selectedChoice() == rawValue, "The font browser lists every font");
+            browser->chooseSelected();
             require(juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load())
                         == rawValue,
-                    "Selecting a system or bundled typeface wrote the wrong raw font value");
+                    "Using a font in the browser wrote the wrong raw font value");
             require(std::abs(parameter->getValue() - (float)rawValue / (float)FontLibrary::lastChoice) < 0.0001f,
-                    "Selecting a typeface changed its published automation mapping");
+                    "Using a font changed its published automation mapping");
+            require(fontButton->getButtonText() == FontLibrary::menuName(rawValue), "The Typeface button shows the font in use");
         }
-        std::cout << "Passed: font mapping, silent restoration, and built-in selection\n";
+        require(findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); }) == nullptr, "Using a font closes the browser");
+        std::cout << "Passed: font mapping, silent restoration, and choosing fonts in the font browser\n";
 
         auto* addRow = findComponent<juce::TextEditor>(*editor, [](auto& textEditor)
         {

@@ -158,11 +158,12 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
 
     configureCombo(fpsBox);
     fpsBox.setTitle("Video frame rate");
-    fpsBox.addItem("24 fps", 1);
-    fpsBox.addItem("30 fps", 2);
-    fpsBox.addItem("60 fps", 3);
-    fpsBox.setSelectedId(2, juce::dontSendNotification);
-    fpsBox.setTooltip("30 fps balances smooth movement and render time. 60 fps renders twice as many frames.");
+    for (int i = 0; i < (int)std::size(VideoExporter::frameRates); ++i)
+        fpsBox.addItem(VideoExporter::rateName(VideoExporter::frameRates[i]) + " fps", i + 1);
+    for (int i = 0; i < (int)std::size(VideoExporter::frameRates); ++i)
+        if (VideoExporter::frameRates[i] == VideoExporter::defaultFrameRate) fpsBox.setSelectedId(i + 1, juce::dontSendNotification);
+    fpsBox.setTooltip("30 fps balances smooth movement and render time. 60 fps renders twice as many frames. "
+                      "23.976, 29.97 and 59.94 are the NTSC rates (video from cameras and phones).");
 
     configureCombo(formatBox);
     formatBox.setTitle("Video format");
@@ -670,7 +671,7 @@ void ExportPanel::updateSettingsSummary()
 {
     const auto settings = collectSettings();
     settingsSummary.setText(juce::String(FrameFormats::shortName(frameFormat)) + "  /  " + juce::String(settings.width)
-                            + " x " + juce::String(settings.height) + "  /  " + juce::String(settings.fps) + " fps"
+                            + " x " + juce::String(settings.height) + "  /  " + VideoExporter::rateName(settings.fps) + " fps"
                             + (settings.alpha ? "  /  alpha" : ""),
                             juce::dontSendNotification);
 }
@@ -933,6 +934,12 @@ void ExportPanel::setControlsEnabled(bool enabled)
     outputPath.setEnabled(enabled);
     browseButton.setEnabled(enabled);
     hardwareToggle.setEnabled(enabled && !transparentLook && hardwareKnown && VideoExporter::findHardwareEncoder().isNotEmpty());
+}
+double ExportPanel::getFrameRate() const
+{
+    const int id = fpsBox.getSelectedId();
+    if (id >= 1 && id <= (int)std::size(VideoExporter::frameRates)) return VideoExporter::frameRates[id - 1];
+    return VideoExporter::defaultFrameRate;
 }
 
 VideoExporter::ExportSettings ExportPanel::collectSettings() const

@@ -159,11 +159,16 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
 
     configureCombo(fpsBox);
     fpsBox.setTitle("Video frame rate");
-    fpsBox.addItem("24 fps", 1);
-    fpsBox.addItem("30 fps", 2);
-    fpsBox.addItem("60 fps", 3);
-    fpsBox.setSelectedId(2, juce::dontSendNotification);
-    fpsBox.setTooltip("30 fps balances smooth movement and render time. 60 fps renders twice as many frames.");
+    // Matching the clips (the fastest of them) by default: no clip's frames
+    // are dropped or doubled. Each masked clip keeps its own frames for its
+    // cut (Roto::gridFor), whatever the video's rate.
+    fpsBox.addItem("Match clips", matchClipsId);
+    fpsBox.addSeparator();
+    for (int i = 0; i < (int)std::size(VideoExporter::frameRates); ++i)
+        fpsBox.addItem(VideoExporter::rateName(VideoExporter::frameRates[i]) + " fps", i + 1);
+    fpsBox.setSelectedId(matchClipsId, juce::dontSendNotification);
+    fpsBox.setTooltip("Match clips: the frame rate of the fastest clip imported (30 fps before any). Or a rate of your own: "
+                      "60 fps renders twice as many frames as 30.");
 
     configureCombo(formatBox);
     formatBox.setTitle("Video format");
@@ -672,7 +677,7 @@ void ExportPanel::updateSettingsSummary()
 {
     const auto settings = collectSettings();
     settingsSummary.setText(juce::String(FrameFormats::shortName(frameFormat)) + "  /  " + juce::String(settings.width)
-                            + " x " + juce::String(settings.height) + "  /  " + juce::String(settings.fps) + " fps"
+                            + " x " + juce::String(settings.height) + "  /  " + VideoExporter::rateName(settings.fps) + " fps"
                             + (settings.alpha ? "  /  alpha" : ""),
                             juce::dontSendNotification);
 }
@@ -935,6 +940,25 @@ void ExportPanel::setControlsEnabled(bool enabled)
     outputPath.setEnabled(enabled);
     browseButton.setEnabled(enabled);
     hardwareToggle.setEnabled(enabled && !transparentLook && hardwareKnown && VideoExporter::findHardwareEncoder().isNotEmpty());
+}
+
+double ExportPanel::getFrameRate() const
+{
+    const int id = fpsBox.getSelectedId();
+    if (id >= 1 && id <= (int)std::size(VideoExporter::frameRates)) return VideoExporter::frameRates[id - 1];
+    if (id == matchClipsId && clipFrameRate > 0.0) return VideoExporter::exactRate(clipFrameRate);
+    return VideoExporter::defaultFrameRate;
+}
+
+void ExportPanel::setClipFrameRate(double fps)
+{
+    if (fps == clipFrameRate) return;
+    clipFrameRate = fps;
+    // (A combo box reports no selection once its item's text changes: asked first.)
+    const bool matching = fpsBox.getSelectedId() == matchClipsId;
+    fpsBox.changeItemText(matchClipsId, fps > 0.0 ? "Match clips (" + VideoExporter::rateName(fps) + " fps)" : juce::String("Match clips (30 fps)"));
+    if (matching) fpsBox.setSelectedId(matchClipsId, juce::dontSendNotification); // (Shows the new text.)
+    updateSettingsSummary();
 }
 
 VideoExporter::ExportSettings ExportPanel::collectSettings() const

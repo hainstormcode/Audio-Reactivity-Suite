@@ -645,7 +645,10 @@ int main()
                 float* outs[] = { l.data(), r.data() };
                 auto* fpsMenu = find<juce::ComboBox>(editor, [](juce::ComboBox& c) { return c.getTitle() == "Video frame rate"; });
                 require(fpsMenu != nullptr, "the export page has its frame rate menu");
-                for (const auto& [menuId, fps] : { std::pair { 2, 30 }, std::pair { 1, 24 } })
+                // (Menu ids: VideoExporter::frameRates, from 1: 24 fps is 2, 30 fps is 5.)
+                require(VideoExporter::frameRates[1] == 24.0 && VideoExporter::frameRates[4] == 30.0, "the frame rate menu's order");
+                require(fpsMenu != nullptr && fpsMenu->getSelectedId() == 5, "30 fps is the default frame rate");
+                for (const auto& [menuId, fps] : { std::pair { 5, 30 }, std::pair { 2, 24 } })
                 {
                     fpsMenu->setSelectedId(menuId, juce::sendNotificationSync);
                     engine->setPlaying(true); // Played a little first, then stepped from there.

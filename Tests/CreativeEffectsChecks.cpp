@@ -1,6 +1,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/StartupDefaults.h"
 #include "../Source/FrameRenderer.h"
+#include "../Source/FontBrowser.h"
 #include "../Source/FontLibrary.h"
 #include "../Source/LookRenderer.h"
 #include "../Source/LyricPreview.h"
@@ -453,8 +454,8 @@ void checkBypass()
         { "Watercolor", [](LookParams& p) { p.effects.inkAmount = 1.0f; }, &CreativeEffects::bypInk },
         { "Cut-Paper", [](LookParams& p) { p.effects.cutAmount = 1.0f; }, &CreativeEffects::bypCut },
         { "Ransom", [](LookParams& p) { p.effects.ranChaos = 1.0f; }, &CreativeEffects::bypRan },
-        // (Hold 2: frame 330 of 30 fps is step 165, a bundled font, not the look's own Default Sans.)
-        { "Font spam", [](LookParams& p) { p.effects.fspAmount = 1.0f; p.effects.fspHold = 2.0f; }, &CreativeEffects::bypFsp },
+        // (15 fonts a second: frame 330 of 30 fps is step 165, a bundled font, not the look's own Default Sans.)
+        { "Font spam", [](LookParams& p) { p.effects.fspAmount = 1.0f; }, &CreativeEffects::bypFsp },
         { "CRT texture", [](LookParams& p) { p.scanlines = 0.8f; p.warp = 0.6f; }, &CreativeEffects::bypCrt },
         { "Prism & echo", [](LookParams& p) { p.effects.prismAmount = 0.6f; p.effects.echoAmount = 0.5f; }, &CreativeEffects::bypPrism },
     };
@@ -2572,7 +2573,7 @@ void checkFontsAndFontSpam()
     }
 
     // The page is in the Words stage, with its controls and bypass.
-    require(findControl("fsp_amount") != nullptr && findControl("fsp_hold") != nullptr && findControl("byp_fsp") != nullptr,
+    require(findControl("fsp_amount") != nullptr && findControl("fsp_rate") != nullptr && findControl("byp_fsp") != nullptr,
             "Font spam's controls exist");
     require(pageInfo(LookPage::fontSpam).page == LookPage::fontSpam && pageInfo(LookPage::fontSpam).stage == LookStage::words,
             "Font spam is a Words page");
@@ -2621,16 +2622,22 @@ void checkFontsAndFontSpam()
             c.frameRate = rate;
             return LookRenderer::frameFontChoice(look, c, 99.0);
         };
-        require(at(10.0, 24.0) == FontLibrary::spamChoice(240, false), "Font spam's font is the frame's (24 fps)");
+        // 15 fonts a second by default: at 24 fps, frame 240 is step 150.
+        require(closeEnough(findControl("fsp_rate")->defaultValue, 15.0f), "Font spam shows 15 fonts a second by default");
+        require(at(10.0, 24.0) == FontLibrary::spamChoice(150, false), "Font spam's font is its step of 15 a second (24 fps)");
+        require(at(10.0, 30.0) == at(10.0 + 1.0 / 30.0, 30.0) && at(10.0 + 2.0 / 30.0, 30.0) != at(10.0 + 1.0 / 30.0, 30.0),
+                "15 fonts a second at 30 fps: each font for two frames");
+        look.effects.fspRate = 60.0f;
+        require(at(10.0, 24.0) == FontLibrary::spamChoice(240, false) && at(10.0 + 1.0 / 24.0, 24.0) != at(10.0, 24.0),
+                "more fonts a second than frames: a new font on every frame, never two frames alike");
         require(at(10.0 + 0.5 / 24.0, 24.0) == at(10.0, 24.0), "within one frame the font stays");
-        require(at(10.0 + 1.0 / 24.0, 24.0) != at(10.0, 24.0), "the next frame has another font");
-        require(at(10.0, 60.0) == FontLibrary::spamChoice(600, false), "the frame number follows the frame rate");
+        require(at(10.0, 60.0) == FontLibrary::spamChoice(600, false), "60 a second at 60 fps: the frame's own font");
+        look.effects.fspRate = 30.0f;
         // An export at frame 25 of 30 fps (time 25 / 30, a little under in floating point) is frame 25.
         require(at(25.0 / 30.0 - 1.0e-9, 30.0) == FontLibrary::spamChoice(25, false), "an export frame's time is its own frame");
-        look.effects.fspHold = 3.0f;
-        require(at(0.0, 30.0) == at(2.0 / 30.0, 30.0) && at(3.0 / 30.0, 30.0) != at(2.0 / 30.0, 30.0),
-                "Hold keeps each font for that many frames");
-        look.effects.fspHold = 1.0f;
+        look.effects.fspRate = 1.0f;
+        require(at(0.0, 30.0) == at(29.0 / 30.0, 30.0) && at(1.0, 30.0) != at(29.0 / 30.0, 30.0), "1 font a second holds it a second");
+        look.effects.fspRate = 15.0f;
         auto bypassed = look;
         bypassed.effects.bypFsp = 1.0f;
         applyBypass(bypassed);
@@ -2638,7 +2645,7 @@ void checkFontsAndFontSpam()
         auto untimed = cue;
         untimed.timed = false;
         untimed.frameRate = 0.0; // Unknown: 30 fps.
-        require(LookRenderer::frameFontChoice(look, untimed, 2.0) == FontLibrary::spamChoice(60, false),
+        require(LookRenderer::frameFontChoice(look, untimed, 2.0) == FontLibrary::spamChoice(30, false),
                 "untimed text follows the render time at 30 fps");
     }
 
@@ -2658,14 +2665,117 @@ void checkFontsAndFontSpam()
             FrameRenderer::render(g, frameWidth, frameHeight, c.timelineTime, "FONT SPAM", look, 0.0f, 0.0f, 0.0f, 1.0f, 2, true, c);
             return image;
         };
-        const auto first = frameAt(0), again = frameAt(0), next = frameAt(1);
+        const auto first = frameAt(0), again = frameAt(0), held = frameAt(1), next = frameAt(2);
         require(differentPixels(first, again) == 0, "a Font spam frame renders the same every time (and through the text cache)");
-        require(differentPixels(first, next) > 200, "consecutive Font spam frames show different fonts");
+        require(differentPixels(first, held) == 0, "at 15 fonts a second, a 30 fps frame's font holds for the next frame");
+        require(differentPixels(first, next) > 200, "the next of 15 steps a second shows a different font");
         auto off = look;
         off.effects.fspAmount = 0.0f;
         look = off;
         require(differentPixels(frameAt(0), frameAt(1)) == 0, "without Font spam the frames match");
     }
+}
+
+// The font browser's still: the current look if its words can be read,
+// otherwise Tuff.
+void checkFontBrowser()
+{
+    const auto still = [](const LookParams& look, bool withWords)
+    {
+        juce::Image image(juce::Image::RGB, 320, 180, true, juce::SoftwareImageType());
+        juce::Graphics g(image);
+        FrameRenderer::render(g, 320, 180, 2.0, withWords ? juce::String("Words in motion") : juce::String(), look,
+                              0.0f, 0.0f, 0.0f, 1.0f, 2, false, {});
+        return image;
+    };
+    auto readable = cleanParams();
+    readable.textSize = 90.0f;
+    require(FontBrowser::legible(still(readable, true), still(readable, false)), "plain words are legible");
+    auto hidden = readable;
+    hidden.opacity = 0.0f;
+    require(!FontBrowser::legible(still(hidden, true), still(hidden, false)), "words at no opacity are not legible");
+    auto dark = readable;
+    dark.textBrightness = 0.0f;
+    dark.glow = 0.0f;
+    require(!FontBrowser::legible(still(dark, true), still(dark, false)), "black words on black are not legible");
+
+    const auto browse = [&](const LookParams& look)
+    {
+        FontBrowser::Setup setup;
+        setup.current = FontLibrary::firstBundled + 5;
+        setup.look = look;
+        setup.fallback = readable;
+        setup.fallback.textHue = 200.0f; // (Tells the fallback's still apart.)
+        setup.renderStill = still;
+        return std::make_unique<FontBrowser>(setup);
+    };
+    {
+        auto browser = browse(readable);
+        require(browser->selectedChoice() == FontLibrary::firstBundled + 5, "the font browser opens on the font in use");
+        require(!browser->showsFallback(), "a legible look previews fonts in itself");
+        const auto expected = still(FontBrowser::withFont(readable, FontLibrary::firstBundled + 5), true);
+        require(differentPixels(browser->getStill(), expected) == 0, "the still is the current look in the selected font");
+        browser->selectChoice(FontLibrary::lastChoice);
+        require(differentPixels(browser->getStill(), expected) > 50, "another font, another still");
+        if (const auto dir = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); dir.isNotEmpty())
+        {
+            browser->setBounds(0, 0, 1100, 720);
+            const juce::File file(dir + "/font-browser.png");
+            file.deleteFile();
+            juce::FileOutputStream out(file);
+            juce::PNGImageFormat().writeImageToStream(browser->createComponentSnapshot(browser->getLocalBounds()), out);
+        }
+    }
+    {
+        auto browser = browse(hidden);
+        require(browser->showsFallback(), "a look that hides the words previews fonts in Tuff");
+        require(FontBrowser::legible(browser->getStill(), still(readable, false)), "the fallback still shows the words");
+    }
+    {
+        auto spam = readable;
+        spam.effects.fspAmount = 1.0f;
+        require(FontBrowser::withFont(spam, 9).fontChoice == 9 && FontBrowser::withFont(spam, 9).effects.fspAmount == 0.0f,
+                "a still shows the chosen font, with Font spam off");
+    }
+    {
+        // Using a font, and the custom slot listed only when there is a custom font.
+        FontBrowser::Setup setup;
+        setup.look = readable;
+        setup.fallback = readable;
+        setup.renderStill = still;
+        int chosen = -1;
+        setup.onChoose = [&chosen](int choice) { chosen = choice; };
+        FontBrowser browser(setup);
+        browser.selectChoice(FontLibrary::customChoice);
+        require(browser.selectedChoice() != FontLibrary::customChoice, "without a custom font, the browser lists none");
+        browser.selectChoice(FontLibrary::firstBundled);
+        browser.chooseSelected();
+        require(chosen == FontLibrary::firstBundled, "Use font passes the selected font");
+        setup.customFontName = "Mine";
+        FontBrowser withCustom(setup);
+        withCustom.selectChoice(FontLibrary::customChoice);
+        require(withCustom.selectedChoice() == FontLibrary::customChoice, "with a custom font, the browser lists it");
+    }
+}
+
+// Export frame rates: whole and NTSC, as ffmpeg reads them and as the app shows them.
+void checkFrameRates()
+{
+    require(VideoExporter::exactRate(29.97) == 30000.0 / 1001.0 && VideoExporter::exactRate(29.97002997) == 30000.0 / 1001.0,
+            "29.97 is exactly 30000 / 1001");
+    require(VideoExporter::exactRate(23.976) == 24000.0 / 1001.0 && VideoExporter::exactRate(59.94) == 60000.0 / 1001.0,
+            "23.976 and 59.94 are the NTSC rates");
+    require(VideoExporter::exactRate(30.0) == 30.0 && VideoExporter::exactRate(25.0) == 25.0 && VideoExporter::exactRate(0.0) == 30.0,
+            "whole rates stay whole; none is 30");
+    require(VideoExporter::rateForFfmpeg(30.0) == "30" && VideoExporter::rateForFfmpeg(29.97) == "30000/1001"
+                && VideoExporter::rateForFfmpeg(60000.0 / 1001.0) == "60000/1001",
+            "ffmpeg reads NTSC rates as fractions");
+    require(VideoExporter::rateName(30000.0 / 1001.0) == "29.97" && VideoExporter::rateName(24000.0 / 1001.0) == "23.976"
+                && VideoExporter::rateName(60.0) == "60",
+            "the app names rates as people do");
+    for (const double rate : VideoExporter::frameRates)
+        require(VideoExporter::exactRate(rate) == rate, "every offered rate is exact");
+    require(VideoExporter::defaultFrameRate == 30.0, "exports are 30 fps by default");
 }
 
 int main(int argc, char* argv[])
@@ -2702,6 +2812,8 @@ int main(int argc, char* argv[])
     checkAudioVisualization();
     checkTransparentBackground();
     checkFontsAndFontSpam();
+    checkFontBrowser();
+    checkFrameRates();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

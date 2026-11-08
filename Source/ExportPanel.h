@@ -58,7 +58,7 @@ public:
     void setFrameFormat(FrameFormat format);
     VideoExporter::ExportSettings getSettings() const { return collectSettings(); }
     // The export's frames a second (the app's arrow keys step one frame).
-    int getFrameRate() const { return fpsBox.getSelectedId() == 1 ? 24 : fpsBox.getSelectedId() == 3 ? 60 : 30; }
+    double getFrameRate() const;
 
     // What to check before bouncing (lines timed, readable, frame, length,
     // render estimate, Blend source), shown beside the settings.

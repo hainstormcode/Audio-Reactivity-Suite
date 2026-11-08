@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FrameRenderer.h"
+#include "FontBrowser.h"
+#include "FontLibrary.h"
 #include "Transparency.h"
 #include "AboutNotices.h"
 #include "LyricTextEditor.h"
@@ -272,6 +274,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     {
         processor.setCustomFontPath(fontFile.getFullPathName());
     };
+    inspector.onBrowseFonts = [this](int) { openFontBrowser(); };
     inspector.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
     inspector.onDifferentPerSection = [this] { makeSnapshotPerSection(); };
     inspector.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
@@ -1151,6 +1154,67 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
     addAndMakeVisible(dialog);
     dialog->toFront(true);
     dialog->focusInitialControl();
+}
+
+void LyricVSTAudioProcessorEditor::openFontBrowser()
+{
+    setTimingArmed(false);
+    // The font for the look being edited: its still shows the project's own
+    // lyric in that look, or in Tuff if the look hides the words.
+    FontBrowser::Setup setup;
+    setup.look = processor.getRawLook();
+    setup.current = (int)std::lround(inspector.valueOf("font_choice"));
+    setup.fallback = setup.look;
+    PresetBlend::applyPreset(setup.fallback, presetManager.getPresetByName("Tuff"));
+    if (const auto custom = processor.getCustomFont(); custom != nullptr && custom->typeface != nullptr)
+        setup.customFontName = custom->file.getFileNameWithoutExtension();
+    setup.subtitle = "The typeface of the lyric, for the snapshot you are editing.";
+    juce::String lyric = lastLyricText;
+    if (lyric.isEmpty() && !processor.getLyricManager().getEvents().empty())
+        lyric = processor.getLyricManager().getEvents().front().text;
+    if (lyric.isEmpty()) lyric = "Words in motion";
+    setup.renderStill = [lyric](const LookParams& look, bool withWords)
+    {
+        juce::Image image(juce::Image::RGB, 640, 360, true, juce::SoftwareImageType());
+        juce::Graphics g(image);
+        if (PresetBlend::usesTransparency(look)) Transparency::drawCheckerboard(g, image.getBounds().toFloat());
+        LyricRenderContext context;
+        context.audio = AudioVisual::demoFrame();
+        FrameRenderer::render(g, 640, 360, 2.0, withWords ? lyric : juce::String(), look, 0.45f, 0.3f, 0.2f, 1.0f, 2, false, context);
+        return image;
+    };
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    setup.onChoose = [safe](int choice)
+    {
+        if (safe == nullptr) return;
+        safe->inspector.chooseFont(choice);
+        safe->hoverHelp.showNotice("Typeface: " + FontLibrary::menuName(choice));
+    };
+    setup.onChooseFile = [safe](const juce::File& file)
+    {
+        if (safe == nullptr) return;
+        safe->inspector.chooseFontFile(file);
+        safe->hoverHelp.showNotice("Typeface: " + file.getFileNameWithoutExtension());
+    };
+    auto owner = std::make_unique<FontBrowser>(std::move(setup));
+    auto* browser = owner.get();
+    browser->onClose = [safe, browser]
+    {
+        juce::MessageManager::callAsync([safe, browser]
+        {
+            if (safe == nullptr || safe->presetOverlay.get() != browser) return;
+            safe->presetOverlay.reset();
+            safe->resized();
+            safe->repaint();
+            safe->grabKeyboardFocus();
+        });
+    };
+    presetOverlay = std::move(owner);
+    browser->setBounds(getLocalBounds());
+    updatePreviewVisibility();
+    addAndMakeVisible(browser);
+    browser->toFront(true);
+    browser->focusInitialControl();
 }
 
 void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
@@ -2734,7 +2798,7 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
 
     const auto settings = exportPanel.getSettings();
     items.push_back({ juce::String(FrameFormats::description(frameFormat())) + " at " + juce::String(settings.width) + " x "
-                      + juce::String(settings.height) + ", " + juce::String(settings.fps) + " fps", Level::info });
+                      + juce::String(settings.height) + ", " + VideoExporter::rateName(settings.fps) + " fps", Level::info });
     if (end > 0.0)
     {
         const int seconds = juce::roundToInt(end);

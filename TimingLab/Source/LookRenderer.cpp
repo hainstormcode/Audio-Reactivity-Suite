@@ -1547,8 +1547,11 @@ int frameFontChoice(const LookParams& params, const LyricRenderContext& context,
     const double time = context.timed ? context.timelineTime : timeSeconds;
     const double rate = context.frameRate > 0.0 ? context.frameRate : 30.0;
     const auto frame = (std::int64_t)std::floor(time * rate + 1.0e-4);
-    const auto hold = (std::int64_t)juce::jlimit(1, 12, juce::roundToInt(e.fspHold));
-    const auto step = frame >= 0 ? frame / hold : -((-frame - 1) / hold) - 1;
+    // Fonts a second, counted in whole frames (so each frame has one font,
+    // and a rate at or above the frame rate changes it on every frame: never
+    // the same font on two frames in a row).
+    const double perSecond = juce::jlimit(1.0, 60.0, (double)std::round(e.fspRate));
+    const auto step = perSecond >= rate ? frame : (std::int64_t)std::floor((double)frame * perSecond / rate + 1.0e-9);
     return FontLibrary::spamChoice(step, params.customFont != nullptr);
 }
 

@@ -1329,6 +1329,7 @@ ClipWindow::ClipWindow(TimingContext& c) : context(c)
     effects->design.onPickColour = [this](const ColourSpec& spec) { if (onPickColour) onPickColour(spec); };
     effects->design.onNotice = [this](const juce::String& text) { context.notice(text); };
     effects->design.onCustomFontSelected = [this](const juce::File& file) { context.processor.setCustomFontPath(file.getFullPathName()); };
+    effects->design.onBrowseFonts = [this](int) { if (onBrowseFonts) onBrowseFonts(effects->design); };
     context.project.addChangeListener(this);
     context.addChangeListener(this);
 }

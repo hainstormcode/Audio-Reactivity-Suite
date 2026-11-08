@@ -152,6 +152,13 @@ public:
     void setControl(const juce::String& id, float value);
 
     std::function<void(const juce::File&)> onCustomFontSelected;
+    // The Typeface row was clicked: open the font browser (FontBrowser.h) on
+    // the font in use, and pass its choice to chooseFont / chooseFontFile.
+    std::function<void(int currentChoice)> onBrowseFonts;
+    // Uses a font (a font_choice), as one edit.
+    void chooseFont(int choice);
+    // Loads a font file as the custom font (onCustomFontSelected) and uses it.
+    void chooseFontFile(const juce::File& file);
     std::function<void()> onLayoutChanged;   // Page changed: resize and scroll to the top.
     std::function<void()> onHeightChanged;   // Same page, different height.
     std::function<void()> onDifferentPerSection;
@@ -238,6 +245,7 @@ private:
     LookPage page() const { return (LookPage)(currentPage - 1); }
     void addControl(const LookControl* control);
     void addFontRow();
+    void showFont(ControlRow& row, int choice);
     ControlRow* rowFor(const juce::String& id) const;
     bool rowVisible(const ControlRow& row) const;
     void updateVisibility();

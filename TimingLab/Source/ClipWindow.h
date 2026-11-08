@@ -29,6 +29,8 @@ public:
     // The effects' controls (the window opens the colour picker, loads fonts).
     DesignPanel& getDesignPanel();
     std::function<void(const ColourSpec&)> onPickColour;
+    // The Typeface row was clicked: open the font browser for this panel.
+    std::function<void(DesignPanel&)> onBrowseFonts;
     // Typed control search (Command-F).
     void focusSearch();
     // The playhead moved: keyframed settings show their values there.

@@ -69,6 +69,9 @@ set(LYRICVST_SOURCES
     Source/LyricManager.h
     Source/AudioAnalyzer.cpp
     Source/AudioAnalyzer.h
+    Source/FontBrowser.cpp
+    Source/FontBrowser.h
+    Source/FontLibrary.h
     Source/FrameRenderer.cpp
     Source/Transitions.cpp
     Source/LookRenderer.cpp
@@ -425,6 +428,7 @@ if(LYRICVST_BUILD_TESTS)
     add_test(NAME LyricVSTChannelExportSmoke COMMAND LyricVSTExporterSmoke --blend-crt)
     add_test(NAME LyricVSTAlphaExportSmoke COMMAND LyricVSTExporterSmoke --alpha)
     add_test(NAME LyricVSTRateExportSmoke COMMAND LyricVSTExporterSmoke --rate)
+    add_test(NAME LyricVSTNtscExportSmoke COMMAND LyricVSTExporterSmoke --ntsc)
     add_test(NAME LyricVSTRenderFuzz COMMAND LyricVSTRenderFuzz 120 1)
     if(LYRICVST_BUILD_AUDIOLAB)
         add_test(NAME AudioLabRenderFuzz COMMAND AudioLabRenderFuzz 120 1)

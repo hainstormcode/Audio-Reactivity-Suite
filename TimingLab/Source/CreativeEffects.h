@@ -70,9 +70,9 @@ struct CreativeEffects
     // Ransom & Chaos
     float ranChaos = 0.0f, ranFonts = 0.8f, ranSize = 0.5f, ranBaseline = 0.4f, ranTilt = 0.4f;
     float ranCase = 0.3f, ranScraps = 0.6f, ranKnockout = 0.35f, ranShuffle = 0.0f;
-    // Font spam: a different typeface on every video frame (on at 50% and up,
-    // so a snapshot blend switches it at its middle), each held this many frames.
-    float fspAmount = 0.0f, fspHold = 1.0f;
+    // Font spam: the typeface changes this many times a second (at most once
+    // a video frame). On at 50% and up, so a snapshot blend switches it at its middle.
+    float fspAmount = 0.0f, fspRate = 15.0f;
     // Living Letters
     float livAmount = 0.0f, livTime = 2.0f, livTendrils = 0.5f, livReach = 0.5f, livCurl = 0.6f;
     float livBranch = 0.35f, livLeaves = 0.5f, livHue = 120.0f, livColour = 0.7f, livWilt = 0.5f;

@@ -263,6 +263,8 @@ private:
     void loadPreset(const VisualPreset& preset);
     // The Looks library over the editor; saveMode names and saves the edited look.
     void openLooksLibrary(bool saveMode);
+    // The font browser (FontBrowser.h), for the Typeface of the look being edited.
+    void openFontBrowser();
     void setTimingArmed(bool armed);
     void updatePreviewVisibility();
     static juce::String previewPlaceholder();

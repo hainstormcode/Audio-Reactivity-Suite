@@ -7,6 +7,7 @@
 #include "HoverHelp.h"
 #include "LayerTimeline.h"
 #include "LooksLibrary.h"
+#include "FontBrowser.h"
 #include "LyricLookAndFeel.h"
 #include "MediaService.h"
 #include "MonitorVolume.h"
@@ -107,6 +108,7 @@ public:
     bool canPaste() const { return !clipboard().empty(); }
     bool hasSelectedClips() const { return !context.getSelectedClips().isEmpty(); }
     ClipWindow& getClipWindow() { return clipWindow; }
+    ExportPanel& getExportPanel() { return exportPanel; }
     ProjectWindow& getProjectWindow() { return projectWindow; }
     TimingPreview& getPreview() { return preview; }
     // The preview's move tool, on or off (its icon at the preview's bottom left).
@@ -197,6 +199,7 @@ private:
     ExportPanel exportPanel;
     bool showExport = false;
     std::unique_ptr<LooksLibrary> looksOverlay;
+    std::unique_ptr<FontBrowser> fontsOverlay;
     std::unique_ptr<ColourPickerOverlay> colourPicker;
     std::unique_ptr<juce::FileChooser> chooser;
     bool fileDragOver = false;
@@ -274,6 +277,8 @@ private:
     void chooseLut();
     void showProjectMenu();
     void openLooks(bool save);
+    // The font browser (FontBrowser.h), for the Typeface the panel edits.
+    void openFontBrowser(DesignPanel& panel);
     void openColourPicker(const ColourSpec& spec);
     void startMasking(const juce::String& clipId);
     void setFocusMode(bool focus);

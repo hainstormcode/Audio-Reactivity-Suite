@@ -7,6 +7,7 @@
 #include "AudioVisual.h"
 #include "EncoderProcess.h"
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <limits>
@@ -24,7 +25,7 @@ public:
     {
         int width = 1920;
         int height = 1080;
-        int fps = 30;
+        double fps = 30.0; // Frames a second: whole, or an NTSC rate (exactRate).
         int bitrate = 20000000;
         int renderThreads = 0; // 0 = use all available cores
         juce::String outputPath;
@@ -120,6 +121,39 @@ public:
     // other. A development build without one (no LYRICVST_FFMPEG_EXE) runs the
     // ffmpeg installed on the machine instead.
     static juce::String ffmpegPath();
+
+    // The frame rates Export offers, the NTSC ones (23.976, 29.97, 59.94) as
+    // their exact N x 1000 / 1001.
+    static constexpr double frameRates[] { 24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 50.0, 60000.0 / 1001.0, 60.0 };
+    static constexpr double defaultFrameRate = 30.0;
+    // A rate as exactly as it is meant: whole, an NTSC rate (N x 1000 / 1001,
+    // from a rounded 29.97 or a file's 29.97002), or else as it is.
+    static double exactRate(double fps)
+    {
+        if (!(fps > 0.0)) return defaultFrameRate;
+        if (std::abs(fps - std::round(fps)) < 0.002) return std::round(fps);
+        const double ntsc = std::round(fps * 1.001);
+        if (std::abs(fps - ntsc * 1000.0 / 1001.0) < 0.01) return ntsc * 1000.0 / 1001.0;
+        return fps;
+    }
+    // As ffmpeg reads a rate: "30", "30000/1001".
+    static juce::String rateForFfmpeg(double fps)
+    {
+        fps = exactRate(fps);
+        if (fps == std::round(fps)) return juce::String((int)fps);
+        const double ntsc = std::round(fps * 1.001);
+        if (std::abs(fps - ntsc * 1000.0 / 1001.0) < 1.0e-9) return juce::String((int)ntsc * 1000) + "/1001";
+        return juce::String(fps, 6);
+    }
+    // As the app shows a rate: "30", "29.97", "23.976".
+    static juce::String rateName(double fps)
+    {
+        fps = exactRate(fps);
+        if (fps == std::round(fps)) return juce::String((int)fps);
+        auto text = juce::String(fps, 3);
+        while (text.endsWithChar('0')) text = text.dropLastCharacters(1);
+        return text;
+    }
     // The ffmpeg program and arguments that encode raw BGRA frames, read from
     // its standard input, with this encoder into `output` (for EncoderProcess).
     static std::vector<std::string> encoderArguments(const juce::String& encoder, const ExportSettings& settings,

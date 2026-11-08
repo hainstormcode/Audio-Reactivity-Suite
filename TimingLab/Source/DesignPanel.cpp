@@ -49,12 +49,13 @@ struct DesignPanel::ControlRow
     std::unique_ptr<juce::ToggleButton> toggle;
     std::unique_ptr<juce::ComboBox> combo;
     std::unique_ptr<ColourSwatchButton> swatch; // Colours: opens the picker.
+    std::unique_ptr<juce::TextButton> fontButton; // Typeface: opens the font browser.
     std::unique_ptr<KeyDiamond> key;             // Keyframes (when the panel has them).
     float swatchValue = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sliderAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachment;
     std::unique_ptr<juce::ParameterAttachment> comboAttachment;
-    int fontValue = 0; // Typeface row: a font_choice (FontLibrary.h); item ids are it plus one.
+    int fontValue = 0; // Typeface row: a font_choice (FontLibrary.h).
 
     juce::String id() const { return control != nullptr ? juce::String(control->id) : juce::String("font_choice"); }
     LookPage page() const { return control != nullptr ? control->page : LookPage::type; }
@@ -64,6 +65,7 @@ struct DesignPanel::ControlRow
         if (slider) return *slider;
         if (toggle) return *toggle;
         if (swatch) return *swatch;
+        if (fontButton) return *fontButton;
         return *combo;
     }
 };
@@ -362,8 +364,6 @@ DesignPanel::~DesignPanel()
 
 namespace
 {
-constexpr int fontChooserId = FontLibrary::choiceCount + 1;
-
 // Any system or bundled typeface (not the custom slot, which may be empty).
 int randomFontChoice(juce::Random& random)
 {
@@ -377,52 +377,34 @@ void DesignPanel::addFontRow()
     auto row = std::make_unique<ControlRow>();
     row->label = std::make_unique<juce::Label>();
     row->label->setText("Typeface", juce::dontSendNotification);
-    row->combo = std::make_unique<juce::ComboBox>();
-    // Each item's id is its font_choice plus one; the chooser comes after them all.
-    for (int choice = 0; choice < FontLibrary::systemCount; ++choice)
-        row->combo->addItem(FontLibrary::menuName(choice), choice + 1);
-    row->combo->addSectionHeading("Bundled fonts");
-    for (int choice = FontLibrary::firstBundled; choice <= FontLibrary::lastChoice; ++choice)
-        row->combo->addItem(FontLibrary::menuName(choice), choice + 1);
-    row->combo->addSeparator();
-    row->combo->addItem(FontLibrary::menuName(FontLibrary::customChoice), FontLibrary::customChoice + 1);
-    row->combo->addItem("Choose font file...", fontChooserId);
-    row->combo->setTitle("Lyric typeface");
-    row->combo->setTooltip("Choose a system or bundled typeface, or use Choose font file to load or replace a custom font.");
-    row->combo->onChange = [this, fontRow = row.get()]
+    // The font browser is the one way to pick a font (FontBrowser.h): the row
+    // shows the font in use and opens it.
+    row->fontButton = std::make_unique<juce::TextButton>(FontLibrary::menuName(0));
+    row->fontButton->setTitle("Lyric typeface");
+    row->fontButton->setTooltip("The typeface of the words. Click to browse the fonts, with a preview, or to load a font file.");
+    row->fontButton->onClick = [this, fontRow = row.get()]
     {
-        auto* combo = fontRow->combo.get();
-        const int selectedId = combo->getSelectedId();
-        if (selectedId != FontLibrary::customChoice + 1 && selectedId != fontChooserId)
-        {
-            if (selectedId >= 1 && selectedId <= FontLibrary::choiceCount && fontRow->comboAttachment != nullptr)
-            {
-                fontRow->comboAttachment->setValueAsCompleteGesture((float)(selectedId - 1));
-                if (onEdit) onEdit("font_choice", (float)(selectedId - 1));
-            }
-            return;
-        }
-        // The chooser is an action, not a value: restore the current item.
-        combo->setSelectedId(fontRow->fontValue + 1, juce::dontSendNotification);
-        if (!onCustomFontSelected || fontRow->comboAttachment == nullptr) return;
-        auto chooser = std::make_shared<juce::FileChooser>(
-            "Choose a font", juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.ttf;*.otf");
-        juce::Component::SafePointer<DesignPanel> safeThis(this);
-        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [chooser, safeThis, fontRow](const juce::FileChooser& fc)
-            {
-                const auto file = fc.getResult();
-                if (safeThis == nullptr || !file.existsAsFile() || !safeThis->onCustomFontSelected
-                    || fontRow->comboAttachment == nullptr)
-                    return;
-                safeThis->onCustomFontSelected(file);
-                if (safeThis == nullptr || fontRow->comboAttachment == nullptr) return;
-                fontRow->comboAttachment->setValueAsCompleteGesture((float)FontLibrary::customChoice);
-                if (safeThis->onEdit) safeThis->onEdit("font_choice", (float)FontLibrary::customChoice);
-                fontRow->combo->setSelectedId(FontLibrary::customChoice + 1, juce::dontSendNotification);
-            });
+        if (onBrowseFonts) onBrowseFonts(fontRow->fontValue);
     };
     rows.push_back(std::move(row));
+}
+
+void DesignPanel::showFont(ControlRow& row, int choice)
+{
+    row.fontValue = FontLibrary::clampChoice(choice);
+    if (row.fontButton != nullptr) row.fontButton->setButtonText(FontLibrary::menuName(row.fontValue));
+}
+
+void DesignPanel::chooseFont(int choice)
+{
+    setControl("font_choice", (float)FontLibrary::clampChoice(choice));
+}
+
+void DesignPanel::chooseFontFile(const juce::File& file)
+{
+    if (!file.existsAsFile()) return;
+    if (onCustomFontSelected) onCustomFontSelected(file);
+    chooseFont(FontLibrary::customChoice);
 }
 
 void DesignPanel::addControl(const LookControl* control)
@@ -528,18 +510,10 @@ void DesignPanel::attachToParameters(juce::AudioProcessorValueTreeState& apvts)
         addChildComponent(label);
         if (row->control == nullptr)
         {
-            row->combo->setColour(juce::ComboBox::backgroundColourId, LyricTheme::raised);
-            row->combo->setColour(juce::ComboBox::textColourId, LyricTheme::text);
-            row->combo->setColour(juce::ComboBox::arrowColourId, LyricTheme::muted);
-            row->combo->setColour(juce::ComboBox::outlineColourId, LyricTheme::border);
-            addChildComponent(*row->combo);
+            LyricTheme::setStyle(*row->fontButton, LyricTheme::ButtonStyle::secondary);
+            addChildComponent(*row->fontButton);
             row->comboAttachment = std::make_unique<juce::ParameterAttachment>(*parameter,
-                [fontRow = row.get()](float value)
-                {
-                    fontRow->fontValue = FontLibrary::clampChoice(juce::roundToInt(value));
-                    // Parameter restores and host automation must never launch a chooser.
-                    fontRow->combo->setSelectedId(fontRow->fontValue + 1, juce::dontSendNotification);
-                }, apvts.undoManager);
+                [this, fontRow = row.get()](float value) { showFont(*fontRow, juce::roundToInt(value)); }, apvts.undoManager);
             row->comboAttachment->sendInitialUpdate();
             continue;
         }
@@ -618,8 +592,7 @@ void DesignPanel::showValues(const std::function<float(const juce::String&)>& va
         if (!std::isfinite(value)) continue;
         if (row->control == nullptr)
         {
-            row->fontValue = FontLibrary::clampChoice(juce::roundToInt(value));
-            row->combo->setSelectedId(row->fontValue + 1, juce::dontSendNotification);
+            showFont(*row, juce::roundToInt(value));
         }
         else if (row->slider) row->slider->setValue(value, juce::dontSendNotification);
         else if (row->swatch) { row->swatchValue = value; row->swatch->repaint(); }

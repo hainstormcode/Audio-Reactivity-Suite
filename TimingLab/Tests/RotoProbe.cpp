@@ -9,6 +9,9 @@
 // cut as while painting and as tracked, side by side, with how much of each
 // stroke's middle each took in (strokes the cut left out are named):
 //   TimingLabRotoProbe --clip state.xml clipId outFolder
+// A correction (the painted frame at keyTime) replayed: the cut before it,
+// while painting, and tracked after, and how far each moved:
+//   TimingLabRotoProbe --edit state.xml clipId keyTime outFolder
 #include <juce_events/juce_events.h>
 #include <juce_graphics/juce_graphics.h>
 #include "../Source/SubjectModel.h"
@@ -202,6 +205,107 @@ int replayClip(const juce::File& stateFile, const juce::String& clipId, const ju
               << lostOn << " of " << carried << "\n";
     return 0;
 }
+
+// A correction replayed: a painted frame (at keyTime) left out, then painted
+// as in the app; the cut there before, while painting, and tracked after,
+// with how far each moved from the cut before (its middle, in grid pixels).
+int replayEdit(const juce::File& stateFile, const juce::String& clipId, double keyTime, const juce::File& outFolder)
+{
+    const auto state = juce::XmlDocument::parse(stateFile);
+    if (state == nullptr) return 1;
+    const juce::XmlElement* clipXml = nullptr;
+    const juce::XmlElement* mediaXml = nullptr;
+    std::function<void(const juce::XmlElement&)> find = [&](const juce::XmlElement& e)
+    {
+        if (e.hasTagName("Clip") && e.getStringAttribute("id") == clipId) clipXml = &e;
+        for (auto* child : e.getChildIterator()) find(*child);
+    };
+    find(*state);
+    if (clipXml == nullptr) return 1;
+    std::function<void(const juce::XmlElement&)> findMedia = [&](const juce::XmlElement& e)
+    {
+        if (e.hasTagName("Item") && e.getStringAttribute("id") == clipXml->getStringAttribute("media")) mediaXml = &e;
+        for (auto* child : e.getChildIterator()) findMedia(*child);
+    };
+    findMedia(*state);
+    if (mediaXml == nullptr) return 1;
+    const juce::File file(mediaXml->getStringAttribute("path"));
+    const auto clip = juce::ValueTree::fromXml(*clipXml);
+    const auto brush = TimingProject::clipBrush(clip);
+    const double in = clipXml->getDoubleAttribute("in"), length = clipXml->getDoubleAttribute("end") - clipXml->getDoubleAttribute("start");
+    const double speed = clipXml->getDoubleAttribute("speed", 1.0);
+    juce::String error;
+    auto reader = VideoReader::open(file, error);
+    if (reader == nullptr) return 1;
+    auto before = brush;
+    Roto::Key edit;
+    for (auto it = before.keys.begin(); it != before.keys.end(); ++it)
+        if (std::abs(it->time - keyTime) < 1.0e-4) { edit = *it; before.keys.erase(it); break; }
+    if (edit.strokes.empty()) { std::cout << "no key at " << keyTime << "\n"; return 1; }
+    const auto planA = Roto::makePlan(file, reader->getInfo(), before, in, in + length * speed + 0.05);
+    const auto planB = Roto::makePlan(file, reader->getInfo(), brush, in, in + length * speed + 0.05);
+    juce::SharedResourcePointer<Roto::Tracker> tracker;
+    tracker->track(planA, "a");
+    tracker->waitUntilIdle(3600000);
+    const auto& grid = planA->grid;
+    const auto frame = Roto::frameAt(keyTime, grid.fps);
+    const auto baseFrame = planA->keyFrames[(size_t)planA->base];
+    const auto beforeCut = tracker->matte(*planA, frame);
+    if (beforeCut == nullptr) return 1;
+    reader->setMaximumSize(Roto::readSizeFor(grid, true).x, Roto::readSizeFor(grid, true).y);
+    juce::Image image;
+    reader->readFrame(Roto::readTime(frame, grid.fps), image);
+    const auto picture = Roto::Picture::fromImage(image, grid.width, grid.height);
+    const auto encoded = Roto::encodeForModel(image);
+    if (encoded == nullptr) return 1;
+    // While painting (the frame's own cut arrived), and as the editor asks
+    // again once the stroke is in (the frame not tracked yet: the one before).
+    const auto live = Roto::modelCut(*encoded, picture, edit.strokes, beforeCut.get(), planA->spread);
+    const auto neighbour = tracker->matte(*planA, frame + (frame > baseFrame ? -1 : 1));
+    const auto again = neighbour != nullptr ? Roto::modelCut(*encoded, picture, edit.strokes, neighbour.get(), planA->spread) : live;
+    tracker->track(planB, "b");
+    tracker->waitUntilIdle(3600000);
+    const auto afterPtr = tracker->matte(*planB, frame);
+    const auto after = afterPtr != nullptr ? *afterPtr : Roto::Matte(live.size(), 0);
+    const auto middle = [&](const Roto::Matte& m)
+    {
+        double sx = 0, sy = 0, c = 0;
+        for (int y = 0; y < grid.height; ++y)
+            for (int x = 0; x < grid.width; ++x)
+                if (m[(size_t)y * (size_t)grid.width + (size_t)x] > 127) { sx += x; sy += y; ++c; }
+        return juce::Point<double>(sx / juce::jmax(1.0, c), sy / juce::jmax(1.0, c));
+    };
+    const auto iou = [&](const Roto::Matte& a, const Roto::Matte& b)
+    {
+        double i = 0, u = 0;
+        for (size_t k = 0; k < a.size(); ++k) { i += (a[k] > 127 && b[k] > 127); u += (a[k] > 127 || b[k] > 127); }
+        return u > 0 ? i / u : 1.0;
+    };
+    const auto m0 = middle(*beforeCut);
+    const auto say = [&](const char* name, const Roto::Matte& m)
+    {
+        const auto d = middle(m) - m0;
+        std::cout << "  " << name << ": moved " << juce::String(d.x, 1) << "," << juce::String(d.y, 1) << " px, IoU with before " << juce::String(iou(m, *beforeCut), 3) << "\n";
+    };
+    std::cout << "frame " << frame << " (grid " << grid.width << " x " << grid.height << ")\n";
+    say("while painting", live);
+    say("if the frame before arrived instead", again);
+    say("tracked after", after);
+    juce::Image sheet(juce::Image::ARGB, grid.width * 4 + 12, grid.height, true, juce::SoftwareImageType());
+    {
+        juce::Graphics g(sheet);
+        g.drawImageAt(sheetOf(picture, *beforeCut, {}), 0, 0);
+        g.drawImageAt(sheetOf(picture, live, edit.strokes), grid.width + 4, 0);
+        g.drawImageAt(sheetOf(picture, again, edit.strokes), grid.width * 2 + 8, 0);
+        g.drawImageAt(sheetOf(picture, after, edit.strokes), grid.width * 3 + 12, 0);
+    }
+    outFolder.createDirectory();
+    const auto out = outFolder.getChildFile("edit" + juce::String(frame) + ".png");
+    out.deleteFile();
+    juce::FileOutputStream stream(out);
+    juce::PNGImageFormat().writeImageToStream(sheet, stream);
+    return 0;
+}
 }
 
 int main(int argc, char** argv)
@@ -211,6 +315,13 @@ int main(int argc, char** argv)
     {
         Roto::Tracker::setCacheFolderForTesting(juce::File::createTempFile("roto-probe"));
         const int result = replayClip(juce::File(argv[2]), argv[3], juce::File(argv[4]));
+        Roto::Tracker::cacheFolder().deleteRecursively();
+        return result;
+    }
+    if (argc == 6 && juce::String(argv[1]) == "--edit")
+    {
+        Roto::Tracker::setCacheFolderForTesting(juce::File::createTempFile("roto-probe"));
+        const int result = replayEdit(juce::File(argv[2]), argv[3], juce::String(argv[4]).getDoubleValue(), juce::File(argv[5]));
         Roto::Tracker::cacheFolder().deleteRecursively();
         return result;
     }

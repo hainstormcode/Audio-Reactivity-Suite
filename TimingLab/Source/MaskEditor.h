@@ -114,6 +114,15 @@ private:
     std::vector<Roto::Stroke> liveStrokes; // What it was cut from (this frame's strokes then, and the one painted).
     juce::uint64 askedPlan = 0;            // A cut asked for the strokes as they are (after an undo, say).
     juce::int64 askedFrame = -1;
+    // The cut tracked to the frame shown, while it was not painted: once a
+    // stroke there makes it a painted frame, tracking has no cut for it until
+    // it gets there again, and a correction refines this (the frame's own,
+    // not the frame before's, which the subject has moved from). `heldHash`:
+    // what it was cut from (the stretch it was in), so it is used only while
+    // nothing before it changed.
+    std::shared_ptr<const Roto::Matte> heldMatte;
+    juce::int64 heldFrame = -1;
+    juce::uint64 heldHash = 0;
 
     Mapping mapping() const;
     juce::ValueTree subjectClip() const;
@@ -123,6 +132,9 @@ private:
     // This frame's strokes cut again now (they changed, and tracking has not
     // reached it yet: an undo, a stroke on another frame).
     void askCutHere(const Mapping& map);
+    // What a correction on this frame refines with the model: the cut tracked
+    // to it (or held from before it was painted), or null.
+    std::shared_ptr<const Roto::Matte> arrivedAt(const Mapping& map);
     // The strokes painted on the frame on show (by its number, not its time).
     static const Roto::Key* keyAt(const Roto::Brush& brush, const Mapping& map);
     void commitStroke(const Mapping& map, std::vector<juce::Point<float>> points, bool keep);

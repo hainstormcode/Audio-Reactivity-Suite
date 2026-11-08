@@ -370,6 +370,19 @@ void MaskEditor::showMatte(const Roto::Matte& matte, const Roto::Grid& grid)
         }
 }
 
+namespace
+{
+// The stretch a frame's cut came from (that of the frame before it, towards the base), or 0.
+juce::uint64 stretchOf(const Roto::Plan& plan, juce::int64 frame)
+{
+    if (plan.base < 0) return 0;
+    const auto baseFrame = plan.keyFrames[(size_t)plan.base];
+    if (frame == baseFrame) return 0;
+    const int index = plan.spanOf(frame + (frame > baseFrame ? -1 : 1));
+    return index >= 0 ? plan.spans[(size_t)index].hash : 0;
+}
+}
+
 void MaskEditor::updateCut(const Mapping& map)
 {
     const auto planId = map.clip.roto != nullptr ? map.clip.roto->id : 0;
@@ -380,6 +393,12 @@ void MaskEditor::updateCut(const Mapping& map)
     // another stroke added), this frame is cut again from what is there now.
     const auto brush = TimingProject::clipBrush(subjectClip());
     const auto* here = keyAt(brush, map);
+    if (tracked != nullptr && here == nullptr)
+    {
+        heldMatte = tracked;
+        heldFrame = map.frame;
+        heldHash = stretchOf(*map.clip.roto, map.frame);
+    }
     const bool liveCurrent = !painting.empty() || (here != nullptr ? here->strokes == liveStrokes : liveStrokes.empty());
     const bool useLive = liveMatte != nullptr && liveFrame == map.frame && liveCurrent
                       && (!painting.empty() || planId == livePlan || tracked == nullptr);
@@ -436,7 +455,7 @@ void MaskEditor::askLiveCut(const Mapping& map)
     job.model = map.clip.roto != nullptr ? map.clip.roto->model : Roto::Model::installed();
     if (job.model && job.beforeMatte != nullptr)
     {
-        job.arrived = tracker->matte(*map.clip.roto, map.frame);
+        job.arrived = arrivedAt(map);
         if (job.arrived == nullptr) job.arrived = job.beforeMatte;
     }
     job.serial = ++liveSerial;
@@ -444,6 +463,17 @@ void MaskEditor::askLiveCut(const Mapping& map)
     live->ask(std::move(job));
 }
 
+
+
+std::shared_ptr<const Roto::Matte> MaskEditor::arrivedAt(const Mapping& map)
+{
+    const auto& plan = map.clip.roto;
+    if (plan == nullptr) return nullptr;
+    if (auto own = tracker->matte(*plan, map.frame)) return own;
+    const auto hash = stretchOf(*plan, map.frame);
+    if (heldMatte != nullptr && heldFrame == map.frame && hash != 0 && hash == heldHash) return heldMatte;
+    return nullptr;
+}
 
 const Roto::Key* MaskEditor::keyAt(const Roto::Brush& brush, const Mapping& map)
 {
@@ -481,7 +511,7 @@ void MaskEditor::askCutHere(const Mapping& map)
     job.model = map.clip.roto != nullptr ? map.clip.roto->model : Roto::Model::installed();
     if (job.model && job.beforeMatte != nullptr)
     {
-        job.arrived = tracker->matte(*map.clip.roto, map.frame);
+        job.arrived = arrivedAt(map);
         if (job.arrived == nullptr) job.arrived = job.beforeMatte;
     }
     job.serial = ++liveSerial;

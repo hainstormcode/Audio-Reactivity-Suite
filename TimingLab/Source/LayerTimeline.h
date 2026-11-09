@@ -124,6 +124,8 @@ private:
     // Lyric chunks' ends pinned as shown when a drag begins (beginMove).
     struct Pin { juce::String clipId; double start = 0.0, end = 0.0; };
     std::vector<Pin> lyricPins;
+    // Clips buried under the ones dragged (beginMove): they move with them, out of sight.
+    std::vector<Pin> buried;
     int dragDrop = -1, layerTarget = -1;
     bool gestureOpen = false, dragMoved = false;
     bool wasPasteLayer = false; // The track's name clicked was the paste target already (a click clears it).

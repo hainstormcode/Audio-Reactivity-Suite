@@ -2461,6 +2461,56 @@ void checkAudioTracks()
                 "lyrics: undo takes each step back, the first chunk showing until the next again");
     }
 
+    // A clip buried under another (the same start, shown for less than a
+    // frame: overwritten) stays under it when that one's start is dragged
+    // back to meet the clip before it, or the clip is moved: it never
+    // surfaces where the clip was ("think fast", measure 21).
+    {
+        project.beginTransaction("Buried");
+        const auto track = project.addLayer(LayerKind::video);
+        const auto mediaId = project.findClip(videoClip)[TimingIds::media].toString();
+        const auto before = project.addVideoClip(track, mediaId, 0.0, 1.0);
+        project.setClipTiming(before, 10.0, 11.0);
+        const auto under = project.addVideoClip(track, mediaId, 0.0, 8.0);
+        project.setClipTiming(under, 12.0, 20.0);
+        const auto cover = project.addVideoClip(track, mediaId, 2.0, 4.0);
+        project.setClipTiming(cover, 12.0, 14.0);
+        const auto after = project.addVideoClip(track, mediaId, 0.0, 1.0);
+        project.setClipTiming(after, 14.0, 15.0);
+        dispatch();
+        const auto shown = [&](const juce::String& clipId)
+        {
+            for (const auto& layer : context.processor.getSnapshot()->layers)
+                if (const int index = layer.clipIndex(clipId); index >= 0)
+                    return juce::Range<double>(layer.clips[(size_t)index].start, layer.clips[(size_t)index].end);
+            return juce::Range<double>();
+        };
+        require(shown(under).getLength() < 0.02 && near(shown(cover).getStart(), 12.0), "buried: a clip under another shows for no time");
+        const auto edge = timeline.pointFor(track, 12.0).translated(2, 0);
+        drag(edge, edge.translated(-pixels(1.0), 0));
+        require(std::abs(shown(cover).getStart() - 11.0) < 0.05 && near(shown(cover).getEnd(), 14.0, 1.0e-6),
+                "buried: the start dragged back to meet the clip before it (" + juce::String(shown(cover).getStart(), 3) + " to "
+                    + juce::String(shown(cover).getEnd(), 3) + ")");
+        require(shown(under).getLength() < 0.02,
+                "buried: the clip under it does not surface where it was (" + juce::String(shown(under).getStart(), 3) + " to "
+                    + juce::String(shown(under).getEnd(), 3) + ")");
+        // Moved: it stays under it too.
+        const auto middle = timeline.pointFor(track, 11.5);
+        drag(middle, middle.translated(pixels(0.3), 0));
+        require(shown(under).getLength() < 0.02 && std::abs(shown(cover).getStart() - 11.3) < 0.05,
+                "buried: moved, the clip under it stays under it (cover " + juce::String(shown(cover).getStart(), 3) + " to "
+                    + juce::String(shown(cover).getEnd(), 3) + ", under " + juce::String(shown(under).getStart(), 3) + " to "
+                    + juce::String(shown(under).getEnd(), 3) + ")");
+        project.getUndoManager().undo();
+        project.getUndoManager().undo();
+        dispatch();
+        require(near(shown(cover).getStart(), 12.0) && near((double)project.findClip(under)[TimingIds::start], 12.0),
+                "buried: undo puts both back");
+        project.getUndoManager().undo(); // (And the track made for this check.)
+        dispatch();
+        require(!project.findLayer(track).isValid(), "buried: the check's track is gone again");
+    }
+
     // A start dragged earlier shows more of the file before it (the clip
     // does not move over its file), stopping at the file's beginning.
     {

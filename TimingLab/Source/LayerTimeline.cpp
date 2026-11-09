@@ -1888,6 +1888,24 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
     // gets its end as shown (so moving its start, or the chunk, leaves a
     // break rather than stretching it), and so does the chunk before each
     // (which would otherwise stretch into the gap). Set when the drag begins.
+    // A clip buried under one being moved or trimmed (it starts at the same
+    // moment and shows for less than a frame: overwritten) goes along with
+    // it, so it never surfaces where the clip was.
+    buried.clear();
+    if (lane.kind != LayerKind::text && (drag == Drag::move || drag == Drag::trimStart))
+        for (const auto& m : moving)
+        {
+            if (m.follower) continue;
+            for (const auto& other : view->clips)
+            {
+                if (std::abs(other.start - m.start) > 1.0e-6 || other.end - other.start >= 0.02) continue;
+                if (std::any_of(moving.begin(), moving.end(), [&](const Moving& x) { return x.clipId == other.id; })) continue;
+                if (std::any_of(buried.begin(), buried.end(), [&](const Pin& x) { return x.clipId == other.id; })) continue;
+                const auto stored = context.project.findClip(other.id);
+                const bool ends = (bool)stored[TimingIds::endSet];
+                buried.push_back({ other.id, other.start, ends ? (double)stored.getProperty(TimingIds::end, -1.0) : -1.0 });
+            }
+        }
     lyricPins.clear();
     if (lane.kind == LayerKind::text && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd))
     {
@@ -2274,6 +2292,7 @@ void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
             juce::StringArray going;
             for (const auto& m : moving)
                 if (!m.follower) going.add(m.clipId);
+            for (const auto& b : buried) going.add(b.clipId); // (Buried under them: they go too.)
             // Together, so the transitions between them go with them.
             if (context.project.moveClipsToLayer(going, lane.layerId)) dragLayer = lane.layerId;
             else if (const auto clip = context.project.findClip(dragClip); clip.isValid())
@@ -2292,6 +2311,8 @@ void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
     delta = juce::jmax(delta, -earliest); // None before 0.
     for (const auto& m : moving)
         context.project.setClipTiming(m.clipId, m.start + delta, m.endSet ? m.end + delta : -1.0);
+    // (A clip buried under them stays under them.)
+    for (const auto& b : buried) context.project.setClipTiming(b.clipId, juce::jmax(0.0, b.start + delta), b.end >= 0.0 ? b.end + delta : -1.0);
     repaint();
 }
 
@@ -2369,6 +2390,8 @@ void LayerTimeline::dragTrim(double mouseTime, bool snapping)
             if (m.media) context.project.setClipProperty(m.clipId, TimingIds::in, juce::jmax(0.0, m.in + delta * m.speed));
             context.project.setClipTiming(m.clipId, m.start + delta, m.endSet ? m.end : -1.0);
         }
+        // (A clip buried under it stays under it.)
+        for (const auto& b : buried) context.project.setClipTiming(b.clipId, juce::jmax(0.0, b.start + delta), b.end);
     }
     else
     {

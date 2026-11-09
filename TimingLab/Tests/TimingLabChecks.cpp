@@ -2494,6 +2494,8 @@ void checkAudioTracks()
         require(shown(under).getLength() < 0.02,
                 "buried: the clip under it does not surface where it was (" + juce::String(shown(under).getStart(), 3) + " to "
                     + juce::String(shown(under).getEnd(), 3) + ")");
+        require((double)project.findClip(under)[TimingIds::start] < 0.0 && project.findClip(under).isValid(),
+                "buried: overwritten, it leaves the timeline (still in its script)");
         // Moved: it stays under it too.
         const auto middle = timeline.pointFor(track, 11.5);
         drag(middle, middle.translated(pixels(0.3), 0));
@@ -2506,6 +2508,40 @@ void checkAudioTracks()
         dispatch();
         require(near(shown(cover).getStart(), 12.0) && near((double)project.findClip(under)[TimingIds::start], 12.0),
                 "buried: undo puts both back");
+        // Moved with snapping on, onto another clip's start: that one is overwritten.
+        {
+            project.beginTransaction("Overwrite");
+            const auto first = project.addVideoClip(track, mediaId, 0.0, 1.0);
+            project.setClipTiming(first, 6.0, 7.0);
+            const auto second = project.addVideoClip(track, mediaId, 2.0, 3.0);
+            project.setClipTiming(second, 8.0, 9.0);
+            dispatch();
+            context.clearSelection();
+            const auto from = timeline.pointFor(track, 8.3), to = timeline.pointFor(track, 6.3);
+            auto source = juce::Desktop::getInstance().getMainMouseSource();
+            const auto mods = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier); // (Snapping on.)
+            const auto now = juce::Time::getCurrentTime();
+            const auto event = [&](juce::Point<int> at, bool dragged)
+            {
+                return juce::MouseEvent(source, at.toFloat(), mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, now, from.toFloat(), now, 1, dragged);
+            };
+            timeline.mouseDown(event(from, false));
+            timeline.mouseDrag(event(from + (to - from) / 2, true));
+            timeline.mouseDrag(event(to, true));
+            timeline.mouseUp(event(to, true));
+            dispatch();
+            require(near((double)project.findClip(second)[TimingIds::start], 6.0, 1.0e-6),
+                    "overwrite: the moved clip snaps onto the other's start (" + juce::String((double)project.findClip(second)[TimingIds::start], 4) + ")");
+            require((double)project.findClip(first)[TimingIds::start] < 0.0 && project.findClip(first).isValid(),
+                    "overwrite: the clip it now starts on leaves the timeline (still in its script)");
+            require(near(shown(second).getStart(), 6.0), "overwrite: the moved clip shows there");
+            project.getUndoManager().undo();
+            dispatch();
+            require(near((double)project.findClip(first)[TimingIds::start], 6.0) && near((double)project.findClip(second)[TimingIds::start], 8.0),
+                    "overwrite: one undo brings it back and the moved clip back where it was");
+            project.getUndoManager().undo();
+            dispatch();
+        }
         project.getUndoManager().undo(); // (And the track made for this check.)
         dispatch();
         require(!project.findLayer(track).isValid(), "buried: the check's track is gone again");

@@ -321,6 +321,8 @@ private:
     // Removes the selected clips (a script's leave the timeline); `ripple`
     // (Shift-Delete): the clips after each on its track move back into its place.
     void removeSelected(bool ripple = false);
+    // After a move or a start trimmed: clips the dragged ones now start on are overwritten.
+    void overwriteCovered();
 public:
     // "Use its audio" on the selected video clips: their sound onto an audio track.
     void useSelectedClipsAudio();

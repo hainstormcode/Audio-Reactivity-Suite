@@ -2416,6 +2416,45 @@ void LayerTimeline::dragTrim(double mouseTime, bool snapping)
     repaint();
 }
 
+void LayerTimeline::overwriteCovered()
+{
+    // A clip dragged to start exactly where another on its track starts
+    // hides it (one of two clips starting together shows for no time), so
+    // that one is overwritten, as video editors do: a script's clip leaves
+    // the timeline (it stays in its script), any other goes. Then it can
+    // never surface again when the clip over it moves.
+    juce::StringArray dragged, covered;
+    for (const auto& m : moving) dragged.add(m.clipId);
+    for (const auto& m : moving)
+    {
+        const auto clip = context.project.findClip(m.clipId);
+        if (!clip.isValid()) continue;
+        const double start = (double)clip.getProperty(TimingIds::start, -1.0);
+        if (start < 0.0) continue;
+        for (const auto& other : clip.getParent())
+        {
+            const auto otherId = other[TimingIds::id].toString();
+            if (dragged.contains(otherId) || covered.contains(otherId)) continue;
+            if (std::abs((double)other.getProperty(TimingIds::start, -1.0) - start) < 1.0e-6) covered.add(otherId);
+        }
+    }
+    for (const auto& clipId : covered)
+    {
+        const auto clip = context.project.findClip(clipId);
+        if (!clip.isValid()) continue;
+        const auto kind = TimingProject::kindOf(clip.getParent());
+        if (kind == LayerKind::text || (kind == LayerKind::video && !TimingProject::isCutout(clip))) context.project.setClipTiming(clipId, -1.0);
+        else context.project.removeClip(clipId);
+    }
+    buried.clear();
+    if (!covered.isEmpty())
+    {
+        context.pruneSelection();
+        context.notice(covered.size() == 1 ? juce::String("Overwrote the clip it now starts on (still in its script; Undo brings it back)")
+                                           : "Overwrote " + juce::String(covered.size()) + " clips it now starts on (Undo brings them back)");
+    }
+}
+
 void LayerTimeline::endGesture()
 {
     if (!gestureOpen) return;
@@ -2481,6 +2520,9 @@ void LayerTimeline::mouseUp(const juce::MouseEvent& e)
         selectSong(true);
     marqueeFromSong = false;
     drag = Drag::none;
+    // Moved or trimmed onto another clip's start: that one is overwritten
+    // (in the same undo step).
+    if ((wasDrag == Drag::move || wasDrag == Drag::trimStart) && gestureOpen) overwriteCovered();
     endGesture();
     snappedTo = -1.0;
     if (wasDrag == Drag::layer && dragMoved && layerTarget >= 0)

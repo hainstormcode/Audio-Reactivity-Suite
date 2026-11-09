@@ -121,6 +121,9 @@ private:
     bool warping = false;
     juce::String warpLabel;            // Its speed as it is stretched, by the edge.
     std::vector<Moving> moving;
+    // Lyric chunks' ends pinned as shown when a drag begins (beginMove).
+    struct Pin { juce::String clipId; double start = 0.0, end = 0.0; };
+    std::vector<Pin> lyricPins;
     int dragDrop = -1, layerTarget = -1;
     bool gestureOpen = false, dragMoved = false;
     bool wasPasteLayer = false; // The track's name clicked was the paste target already (a click clears it).

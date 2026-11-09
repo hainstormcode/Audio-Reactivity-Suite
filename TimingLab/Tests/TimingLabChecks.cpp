@@ -2421,6 +2421,46 @@ void checkAudioTracks()
                 "and its start, its partner's start");
     }
 
+    // Lyric chunks keep their lengths when their edges move or they are
+    // moved: a break opens between them, instead of a chunk stretching to fill it.
+    {
+        const auto lyricLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+        project.beginTransaction("Lyrics");
+        juce::StringArray chunk;
+        for (int i = 0; i < 3; ++i)
+        {
+            chunk.add(project.addTextClip(lyricLayer, "chunk " + juce::String(i + 1)));
+            project.setClipTiming(chunk[i], 1.0 + 2.0 * i); // 1, 3, 5: each shows until the next.
+        }
+        dispatch();
+        require(near(endOf(chunk[0]), 3.0) && near(endOf(chunk[1]), 5.0), "lyrics: each shows until the next to begin with");
+        // The second's start, later: it starts later and ends where it did; the first does not stretch.
+        const auto startEdge = timeline.pointFor(lyricLayer, 3.0).translated(2, 0);
+        drag(startEdge, startEdge.translated(pixels(0.5), 0));
+        require(std::abs(startOf(chunk[1]) - 3.5) < 0.05 && near(endOf(chunk[1]), 5.0, 1.0e-6) && near(endOf(chunk[0]), 3.0, 1.0e-6),
+                "lyrics: a start moved later leaves a break before it (" + juce::String(endOf(chunk[0]), 3) + " | "
+                    + juce::String(startOf(chunk[1]), 3) + " to " + juce::String(endOf(chunk[1]), 3) + ")");
+        // The last one's end, earlier: it ends sooner, the one before it stays.
+        const double lastEnd = endOf(chunk[2]);
+        const auto endEdge = timeline.pointFor(lyricLayer, lastEnd).translated(-2, 0);
+        drag(endEdge, endEdge.translated(-pixels(0.5), 0));
+        require(std::abs(endOf(chunk[2]) - (lastEnd - 0.5)) < 0.05 && near(startOf(chunk[2]), 5.0) && near(endOf(chunk[1]), 5.0, 1.0e-6),
+                "lyrics: an end moved earlier shortens just that chunk (" + juce::String(lastEnd, 3) + " to " + juce::String(endOf(chunk[2]), 3) + ")");
+        // Moved: the same length, the chunk before it unchanged.
+        const double length = endOf(chunk[1]) - startOf(chunk[1]);
+        const auto middle = timeline.pointFor(lyricLayer, startOf(chunk[1]) + length * 0.5);
+        context.selectClips({ chunk[1] });
+        drag(middle, middle.translated(-pixels(0.2), 0)); // (Into the break before it.)
+        require(near(endOf(chunk[1]) - startOf(chunk[1]), length, 1.0e-6) && near(endOf(chunk[0]), 3.0, 1.0e-6),
+                "lyrics: a chunk moved keeps its length (" + juce::String(endOf(chunk[1]) - startOf(chunk[1]), 3) + ")");
+        // Undo, step by step: the move, then the end, then the start (with the first's end).
+        for (int i = 0; i < 3; ++i) project.getUndoManager().undo();
+        dispatch();
+        require(near(startOf(chunk[1]), 3.0) && near(endOf(chunk[0]), 3.0) && near(endOf(chunk[1]), 5.0)
+                    && !(bool)project.findClip(chunk[0])[TimingIds::endSet],
+                "lyrics: undo takes each step back, the first chunk showing until the next again");
+    }
+
     // A start dragged earlier shows more of the file before it (the clip
     // does not move over its file), stopping at the file's beginning.
     {

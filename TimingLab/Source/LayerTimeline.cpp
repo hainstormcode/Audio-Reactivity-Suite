@@ -1884,6 +1884,32 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
     for (const auto& other : view->clips)
         if (other.id == clip.id || (drag == Drag::move && context.isSelected(other.id)))
             moving.push_back(movingFrom(other, lane.kind == LayerKind::video || lane.kind == LayerKind::audio, false));
+    // Lyric chunks keep their lengths: one that shows until the next starts
+    // gets its end as shown (so moving its start, or the chunk, leaves a
+    // break rather than stretching it), and so does the chunk before each
+    // (which would otherwise stretch into the gap). Set when the drag begins.
+    lyricPins.clear();
+    if (lane.kind == LayerKind::text && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd))
+    {
+        const auto isMoving = [this](const juce::String& id)
+        {
+            return std::any_of(moving.begin(), moving.end(), [&](const Moving& m) { return m.clipId == id; });
+        };
+        for (auto& m : moving)
+        {
+            if (!m.endSet && m.end > m.start)
+            {
+                m.endSet = true;
+                lyricPins.push_back({ m.clipId, m.start, m.end });
+            }
+            const ClipView* before = nullptr;
+            for (const auto& other : view->clips)
+                if (other.start < m.start - 1.0e-9 && other.start >= 0.0 && !isMoving(other.id) && (before == nullptr || other.start > before->start))
+                    before = &other;
+            if (before != nullptr && !before->endSet && before->end > before->start)
+                lyricPins.push_back({ before->id, before->start, before->end });
+        }
+    }
     // Linked clips (an audio clip and its video) move, and trim, in time with them.
     const auto movingNow = moving;
     for (const auto& m : movingNow)
@@ -2186,6 +2212,9 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
             {
                 context.project.beginGesture(drag == Drag::move ? "Move clips" : warping ? "Stretch a clip" : "Trim a clip");
                 gestureOpen = true;
+                // (In the same undo step: the lyric ends as they showed.)
+                for (const auto& pin : lyricPins) context.project.setClipTiming(pin.clipId, pin.start, pin.end);
+                lyricPins.clear();
             }
             if (drag == Drag::move) dragMove(time, pos.y, !e.mods.isAltDown());
             else if (warping) dragWarp(time, !e.mods.isAltDown());

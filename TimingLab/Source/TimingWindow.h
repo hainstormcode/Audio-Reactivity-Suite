@@ -47,6 +47,9 @@ public:
     void clearSelection();
     // Lets go of what is gone (an undo took it away).
     void pruneSelection();
+    // Exactly these clips selected and chosen (no linked clips added): what
+    // is left selected after a delete, so Delete again takes it.
+    void selectExactly(const juce::StringArray& clipIds);
 
     // --- The layers the scripts show -----------------------------------------------------
     // The media script's video layer (the first video layer, when none is chosen).

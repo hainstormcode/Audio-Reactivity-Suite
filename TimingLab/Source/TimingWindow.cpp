@@ -82,6 +82,19 @@ void TimingContext::clearSelection()
     changed();
 }
 
+void TimingContext::selectExactly(const juce::StringArray& clipIds)
+{
+    juce::StringArray kept;
+    for (const auto& id : clipIds)
+        if (project.findClip(id).isValid()) kept.addIfNotAlreadyThere(id);
+    if (kept == selectedClips && kept == chosenClips && selectedTransition.isEmpty()) return;
+    selectedClips = kept;
+    chosenClips = kept;
+    selectedTransition.clear();
+    processor.setEditingClips(chosenClips);
+    changed();
+}
+
 void TimingContext::pruneSelection()
 {
     juce::StringArray kept;

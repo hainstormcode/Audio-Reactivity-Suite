@@ -34,7 +34,11 @@ public:
     // The Masking tab follows the selection: a cut-out selected (or a clip
     // with one cut out of it) is opened to paint, and the playhead goes into
     // it when it is elsewhere.
-    void followSelection();
+    // Masking follows the selection: a cut-out selected (or a clip with
+    // one) opens. Only when another clip is selected, or `always` (the tab
+    // opened): the same clip still selected after an edit (moved to another
+    // track) leaves a cut-out closed with Done closed.
+    void followSelection(bool always = false);
     // The cut-out being painted, shown whole (unless it is shown alone), or empty.
     juce::String getUnmaskedClip() const;
     // More frames were tracked.
@@ -58,6 +62,8 @@ public:
     static constexpr int headerHeight = 40;
 
 private:
+    juce::String followedClip; // The selection Masking last followed.
+
     class DesignPage;
     class MaskingPage;
     TimingContext& context;

@@ -359,10 +359,9 @@ LayerTimeline::Meeting LayerTimeline::meetingNear(juce::Point<int> point) const
     if (lane.kind == LayerKind::audio) return best; // Sound: no transitions.
     const auto* view = layerView(lane.layerId);
     if (view == nullptr || view->clips.empty()) return best;
-    float bestDistance = 30.0f;
-    const auto consider = [&](const juce::String& from, const juce::String& to, double time)
+    float bestDistance = 40.0f;
+    const auto consider = [&](const juce::String& from, const juce::String& to, double time, float distance)
     {
-        const float distance = std::abs(timeToX(time) - (float)point.x);
         if (distance < bestDistance)
         {
             bestDistance = distance;
@@ -375,9 +374,22 @@ LayerTimeline::Meeting LayerTimeline::meetingNear(juce::Point<int> point) const
         const auto& clip = clips[i];
         const bool touchesBefore = i > 0 && std::abs(clips[i - 1].end - clip.start) < 1.0e-3;
         const bool touchesAfter = i + 1 < clips.size() && std::abs(clip.end - clips[i + 1].start) < 1.0e-3;
-        if (touchesBefore) consider(clips[i - 1].id, clip.id, clip.start);
-        else consider({}, clip.id, clip.start);
-        if (!touchesAfter) consider(clip.id, {}, clip.end);
+        const float fromStart = (float)point.x - timeToX(clip.start), fromEnd = (float)point.x - timeToX(clip.end);
+        if (touchesBefore)
+        {
+            // At a cut between two clips that touch: on it, between them;
+            // further into either clip, that clip's own entrance or exit.
+            if (std::abs(fromStart) <= cutReach) consider(clips[i - 1].id, clip.id, clip.start, std::abs(fromStart));
+            else if (fromStart > 0.0f) consider({}, clip.id, clip.start, fromStart - cutReach);
+        }
+        else
+            consider({}, clip.id, clip.start, std::abs(fromStart));
+        if (touchesAfter)
+        {
+            if (fromEnd < -cutReach) consider(clip.id, {}, clip.end, -fromEnd - cutReach);
+        }
+        else
+            consider(clip.id, {}, clip.end, std::abs(fromEnd));
     }
     return best;
 }
@@ -1388,10 +1400,19 @@ void LayerTimeline::paintOverChildren(juce::Graphics& g)
             {
                 const auto area = laneBounds(lane).toFloat();
                 const float x = timeToX(transitionTarget.time);
+                // Between two clips: on the cut; a clip's entrance or exit: inside that clip.
+                const bool between = transitionTarget.from.isNotEmpty() && transitionTarget.to.isNotEmpty();
+                const bool entrance = transitionTarget.from.isEmpty();
+                auto glow = juce::Rectangle<float>(28.0f, area.getHeight() - 4.0f).withCentre({ x, area.getCentreY() });
+                if (!between) glow = glow.withX(entrance ? x : x - 28.0f);
                 g.setColour(LyricTheme::accent.withAlpha(0.25f));
-                g.fillRoundedRectangle(juce::Rectangle<float>(28.0f, area.getHeight() - 4.0f).withCentre({ x, area.getCentreY() }), 6.0f);
+                g.fillRoundedRectangle(glow, 6.0f);
                 g.setColour(LyricTheme::accent);
                 g.fillRect(x - 1.0f, area.getY() + 2.0f, 2.0f, area.getHeight() - 4.0f);
+                g.setFont(LyricTheme::Type::caption());
+                const juce::String label = between ? "Between" : entrance ? "In" : "Out";
+                g.drawText(label, juce::Rectangle<float>(60.0f, 14.0f).withCentre({ between ? x : entrance ? x + 34.0f : x - 34.0f, area.getY() + 10.0f }),
+                           juce::Justification::centred, false);
             }
     // A clip being dropped: where it starts.
     if (dropTime >= 0.0 && dropLayer.isNotEmpty())
@@ -2748,7 +2769,7 @@ void LayerTimeline::itemDropped(const SourceDetails& details)
     {
         if (!target.valid)
         {
-            context.notice("Drop a transition on the cut between two clips that touch, or on a clip's first or last moment");
+            context.notice("Drop a transition on the cut between two clips that touch, or on a clip's first or last moment (at a cut, a little into a clip: that clip's own)");
             return;
         }
         const auto kind = TimingNames::transitionKind(kindName);
@@ -2856,7 +2877,15 @@ void LayerTimeline::removeSelected(bool ripple)
     std::sort(gaps.begin(), gaps.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
     int closed = 0;
     for (const auto& [layerId, at] : gaps) closed += context.project.closeGap(layerId, at) > 0 ? 1 : 0;
-    context.pruneSelection();
+    // What still shows selected on the timeline (a linked clip that came
+    // along, a cut-out's source) is selected on its own now: Delete again
+    // takes it, without selecting it again first.
+    juce::StringArray left;
+    for (const auto& clipId : context.getSelectedClips())
+        if (!selected.contains(clipId))
+            if (const auto clip = context.project.findClip(clipId); clip.isValid() && (double)clip.getProperty(TimingIds::start, -1.0) >= 0.0)
+                left.add(clipId);
+    context.selectExactly(left);
     if (removed == 0)
         context.notice(untimed == 1 ? juce::String("Taken off the timeline: it is still in its script (drag it back, or time it again)")
                                     : "Took " + juce::String(untimed) + " clips off the timeline: they are still in their scripts");

@@ -261,6 +261,8 @@ private:
     // nothing keeps its clip's end where it is).
     const TransitionView* transitionEdgeAt(juce::Point<int> point, int& edge) const;
     int dropMarkerAt(juce::Point<int> point) const;
+    // Within this many pixels of a cut between touching clips, a transition goes between them; further in, onto that clip's edge.
+    static constexpr float cutReach = 10.0f;
     Meeting meetingNear(juce::Point<int> point) const;
     // Near the playhead, a clip's edge or a drop (within a few pixels), it
     // goes there; else, with the magnet on (Project's "beatSnap") and a

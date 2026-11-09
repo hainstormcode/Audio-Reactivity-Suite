@@ -8,6 +8,10 @@ TimingPreview::TimingPreview()
 {
     setOpaque(true);
     setTitle("Preview");
+    addChildComponent(recenterButton);
+    LyricTheme::setStyle(recenterButton, LyricTheme::ButtonStyle::secondary);
+    recenterButton.setTooltip("Back to the whole frame (the preview was zoomed or moved)");
+    recenterButton.onClick = [this] { recenterView(); };
     thread = std::thread([this] { run(); });
     startTimerHz(30);
 }
@@ -74,9 +78,78 @@ void TimingPreview::setPlaceholder(const juce::String& text)
     repaint();
 }
 
-juce::Rectangle<int> TimingPreview::getFrameArea() const
+juce::Rectangle<int> TimingPreview::getBaseFrameArea() const
 {
     return FrameFormats::fit(getLocalBounds().reduced(14), format);
+}
+
+juce::Rectangle<int> TimingPreview::getFrameArea() const
+{
+    const auto base = getBaseFrameArea().toFloat();
+    if (!isViewMoved()) return base.toNearestInt();
+    return base.withSizeKeepingCentre(base.getWidth() * viewZoom, base.getHeight() * viewZoom)
+        .translated(viewPan.x, viewPan.y)
+        .toNearestInt();
+}
+
+void TimingPreview::zoomView(float factor, juce::Point<float> around)
+{
+    if (!std::isfinite(factor) || factor <= 0.0f) return;
+    const float next = juce::jlimit(0.25f, 8.0f, viewZoom * factor);
+    if (std::abs(next - viewZoom) < 1.0e-5f) return;
+    // The point under the pointer stays where it is.
+    const auto centre = getBaseFrameArea().toFloat().getCentre() + viewPan;
+    const float k = next / viewZoom;
+    viewPan += (around - centre) * (1.0f - k);
+    viewZoom = std::abs(next - 1.0f) < 0.01f ? 1.0f : next;
+    viewChanged();
+}
+
+void TimingPreview::panView(juce::Point<float> by)
+{
+    if (by == juce::Point<float>()) return;
+    viewPan += by;
+    viewChanged();
+}
+
+void TimingPreview::recenterView()
+{
+    viewZoom = 1.0f;
+    viewPan = {};
+    viewChanged();
+}
+
+void TimingPreview::viewChanged()
+{
+    // Some of the frame always shows.
+    const auto base = getBaseFrameArea().toFloat();
+    const float limitX = base.getWidth() * (viewZoom + 1.0f) * 0.5f - 40.0f, limitY = base.getHeight() * (viewZoom + 1.0f) * 0.5f - 40.0f;
+    viewPan = { juce::jlimit(-juce::jmax(0.0f, limitX), juce::jmax(0.0f, limitX), viewPan.x),
+                juce::jlimit(-juce::jmax(0.0f, limitY), juce::jmax(0.0f, limitY), viewPan.y) };
+    if (std::abs(viewPan.x) < 0.5f && std::abs(viewPan.y) < 0.5f && viewZoom == 1.0f) viewPan = {};
+    resized();
+    repaint();
+    if (onViewChanged) onViewChanged();
+}
+
+void TimingPreview::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    const auto at = e.getEventRelativeTo(this).position;
+    // A trackpad's two-finger scroll moves the frame; a mouse's wheel (or
+    // Command with either) zooms around the pointer.
+    if (wheel.isSmooth && !e.mods.isCommandDown())
+    {
+        const float sign = wheel.isReversed ? -1.0f : 1.0f;
+        panView({ wheel.deltaX * 300.0f * sign, wheel.deltaY * 300.0f * sign });
+        return;
+    }
+    const float delta = std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX;
+    zoomView(std::exp(delta * (wheel.isReversed ? -1.0f : 1.0f) * 1.2f), at);
+}
+
+void TimingPreview::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
+{
+    zoomView(scaleFactor, e.getEventRelativeTo(this).position);
 }
 
 void TimingPreview::setOverlay(juce::Component* component, bool wholePreview)
@@ -95,10 +168,19 @@ void TimingPreview::setOverlay(juce::Component* component, bool wholePreview)
 void TimingPreview::resized()
 {
     const auto area = getFrameArea();
-    frameWidth.store(area.getWidth());
-    frameHeight.store(area.getHeight());
+    // Rendered at the frame's size on screen (zoomed in, up to twice the
+    // fitted size: sharper, not much slower), drawn to fit it.
+    const auto base = getBaseFrameArea();
+    const float renderScale = juce::jlimit(0.25f, 2.0f, viewZoom);
+    const int width = juce::roundToInt((float)base.getWidth() * renderScale), height = juce::roundToInt((float)base.getHeight() * renderScale);
+    const bool sizeChanged = frameWidth.exchange(width) != width;
+    frameHeight.store(height);
     if (overlay != nullptr) overlay->setBounds(overlayWhole ? getLocalBounds() : area);
-    requestFrame();
+    // Recenter, once zoomed or moved: over the middle of the frame's top.
+    recenterButton.setVisible(isViewMoved());
+    recenterButton.setBounds(juce::Rectangle<int>(96, 24).withCentre({ base.getCentreX(), juce::jmax(14, base.getY() - 16) }));
+    recenterButton.toFront(false);
+    if (sizeChanged || !isViewMoved()) requestFrame();
 }
 
 void TimingPreview::requestFrame()

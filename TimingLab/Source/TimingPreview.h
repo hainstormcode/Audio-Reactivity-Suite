@@ -51,8 +51,24 @@ public:
 
     // Where the frame is drawn, and a component laid over exactly it (or,
     // `wholePreview`, over all of the preview: one that draws past the frame's edges).
+    // (Zoomed and moved by the view: see below.)
     juce::Rectangle<int> getFrameArea() const;
     void setOverlay(juce::Component* overlay, bool wholePreview = false);
+
+    // --- The view: zoomed in (pinch, the scroll wheel, Command-scroll) and
+    // moved around (two-finger scroll), the frame drawn larger; Recenter,
+    // over the frame's top, puts it back. Nothing in the project changes.
+    juce::Rectangle<int> getBaseFrameArea() const; // The frame fitted in the preview (no zoom).
+    float getViewZoom() const { return viewZoom; }
+    juce::Point<float> getViewPan() const { return viewPan; }
+    bool isViewMoved() const { return viewZoom != 1.0f || viewPan != juce::Point<float>(); }
+    void zoomView(float factor, juce::Point<float> around);
+    void panView(juce::Point<float> by);
+    void recenterView();
+    juce::TextButton& getRecenterButton() { return recenterButton; }
+    std::function<void()> onViewChanged;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseMagnify(const juce::MouseEvent& e, float scaleFactor) override;
 
     // The frame of its file a cut-out shows in the frame on show, when that
     // frame is of the timeline's moment `time` (Masking paints on it).
@@ -76,6 +92,10 @@ private:
     juce::String placeholder;
     juce::Component::SafePointer<juce::Component> overlay;
     bool overlayWhole = false;
+    float viewZoom = 1.0f;
+    juce::Point<float> viewPan; // The frame's centre from its fitted centre, in pixels.
+    juce::TextButton recenterButton { "Recenter" };
+    void viewChanged();
 
     // The render thread, and the frame it finished last.
     std::thread thread;

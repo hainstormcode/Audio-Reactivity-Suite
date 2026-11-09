@@ -616,13 +616,16 @@ void ProjectWindow::showTab(int tab)
     tabs.setCurrent(tab);
     design->setVisible(tab == designTab);
     masking->setVisible(tab == maskingTab);
-    if (tab == maskingTab) followSelection();
+    if (tab == maskingTab) followSelection(true);
     masking->refresh();
 }
 
-void ProjectWindow::followSelection()
+void ProjectWindow::followSelection(bool always)
 {
-    const auto primary = context.project.findClip(context.getPrimaryClip());
+    const auto primaryId = context.getPrimaryClip();
+    if (!always && primaryId == followedClip) return;
+    followedClip = primaryId;
+    const auto primary = context.project.findClip(primaryId);
     if (!primary.isValid() || TimingProject::kindOf(primary.getParent()) != LayerKind::video) return;
     juce::String cutout;
     if (TimingProject::isCutout(primary))

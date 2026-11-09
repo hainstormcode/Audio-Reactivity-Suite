@@ -545,7 +545,7 @@ void TimingEditor::resized()
     preview.setBounds(r.preview);
     {
         // The move tool's icon, in the bottom left corner of the frame.
-        const auto frame = preview.getFrameArea() + preview.getPosition();
+        const auto frame = preview.getBaseFrameArea() + preview.getPosition(); // (Not zoomed: it stays in its corner.)
         moveButton.setBounds(frame.getX() + 6, frame.getBottom() - 34, 28, 28);
         moveButton.toFront(false);
     }
@@ -913,7 +913,7 @@ void TimingEditor::feedPreview()
     preview.setFormat(frameFormat());
     {
         // (The frame's shape may have changed: the move tool's icon stays in its corner.)
-        const auto frame = preview.getFrameArea() + preview.getPosition();
+        const auto frame = preview.getBaseFrameArea() + preview.getPosition(); // (Not zoomed: it stays in its corner.)
         moveButton.setBounds(frame.getX() + 6, frame.getBottom() - 34, 28, 28);
     }
     preview.setSafeAreas((bool)processor.getProject().getSetting("safeAreas", false));

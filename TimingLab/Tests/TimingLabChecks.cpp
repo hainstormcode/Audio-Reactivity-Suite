@@ -2461,6 +2461,27 @@ void checkAudioTracks()
                 "lyrics: undo takes each step back, the first chunk showing until the next again");
     }
 
+    // Delete with a video and its linked sound selected: the video goes (its
+    // sound stays, as Delete leaves linked clips), and the sound is then
+    // selected on its own, so Delete again takes it.
+    {
+        context.selectClips({ videoClip });
+        require(context.getSelectedClips().contains(audioClip) && context.getChosenClips() == juce::StringArray { videoClip },
+                "delete: the video chosen, its sound selected with it");
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        dispatch();
+        require(startOf(videoClip) < 0.0 && project.findClip(audioClip).isValid(), "delete: the video leaves the timeline, its sound stays");
+        require(context.getSelectedClips() == juce::StringArray { audioClip } && context.getChosenClips() == juce::StringArray { audioClip },
+                "delete: what is left selected is chosen now");
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        dispatch();
+        require(!project.findClip(audioClip).isValid(), "delete: Delete again takes the sound, without selecting it again");
+        project.getUndoManager().undo();
+        project.getUndoManager().undo();
+        dispatch();
+        require(project.findClip(audioClip).isValid() && startOf(videoClip) >= 0.0, "delete: undo brings both back");
+    }
+
     // A clip buried under another (the same start, shown for less than a
     // frame: overwritten) stays under it when that one's start is dragged
     // back to meet the clip before it, or the clip is moved: it never
@@ -2985,6 +3006,17 @@ void checkEditor(const juce::File& video)
         require(atCut.isValid() && atCut[TimingIds::kind].toString() == "watercolor",
                 "a transition dragged onto the cut between two clips goes there");
         dispatch();
+        // At that cut, a little into either clip: that clip's own entrance or exit.
+        timeline.itemDropped(Source(TimingUI::transitionDrag(TransitionKind::dissolve), nullptr, timeline.pointFor(mediaLayer, 1.5).translated(20, 0)));
+        require(project.findTransitionAt(mediaLayer, {}, clips[1]).isValid(),
+                "a transition dragged a little into the second of two touching clips is its entrance");
+        timeline.itemDropped(Source(TimingUI::transitionDrag(TransitionKind::dissolve), nullptr, timeline.pointFor(mediaLayer, 1.5).translated(-20, 0)));
+        require(project.findTransitionAt(mediaLayer, clips[0], {}).isValid(),
+                "a little into the first, its exit");
+        require(project.findTransitionAt(mediaLayer, clips[0], clips[1]).isValid(), "and the one between them stays");
+        project.removeTransition(project.findTransitionAt(mediaLayer, {}, clips[1])[TimingIds::id].toString());
+        project.removeTransition(project.findTransitionAt(mediaLayer, clips[0], {})[TimingIds::id].toString());
+        dispatch();
         timeline.itemDropped(Source(TimingUI::transitionDrag(TransitionKind::dissolve), nullptr, timeline.pointFor(mediaLayer, 4.5)));
         require(project.findTransitionAt(mediaLayer, clips[1], {}).isValid(), "one dragged onto a clip's last moment takes it out to nothing");
         const auto dropAt = timeline.pointFor(mediaLayer, 7.0);
@@ -3231,6 +3263,26 @@ void checkEditor(const juce::File& video)
                             + context.getSelectedClips().joinIntoString(",") + ", the cut-out: " + subject + ")");
             }
             engine.setPlayPosition(before);
+            context.selectClips({ subject });
+            dispatch(150);
+            // Done, then the cut-out moved to another track (the selection the
+            // same clip): Masking stays closed.
+            require(brush.getSubject() == subject, "masking: the selected cut-out is open");
+            brush.edit({});
+            project.beginTransaction("Another track");
+            const auto otherTrack = project.addLayer(LayerKind::video);
+            project.moveClipToLayer(subject, otherTrack);
+            context.selectClips({ subject, clips[0] }); // (A selection change, the cut-out still first.)
+            dispatch(100);
+            require(brush.getSubject().isEmpty(), "masking: closed with Done, it stays closed when the cut-out moves to another track");
+            context.selectClips({ subject });
+            dispatch(100);
+            require(brush.getSubject().isEmpty(), "masking: and when the same cut-out is selected again");
+            context.selectClips({ clips[0] });
+            dispatch(100);
+            require(brush.getSubject() == subject, "masking: another clip selected (its source): it follows again");
+            project.getUndoManager().undo();
+            dispatch(100);
             context.selectClips({ subject });
             dispatch(150);
         }
@@ -4044,6 +4096,38 @@ void checkFontBrowser()
     require(project.clipLook(project.findClip(line)).fontChoice == FontLibrary::lastChoice, "a font used in the browser is the chunk's");
     require(find(*editor, [](juce::Component& c) { return dynamic_cast<FontBrowser*>(&c) != nullptr; }) == nullptr,
             "using a font closes the browser");
+    {
+        // The preview zooms (the scroll wheel, a pinch) and moves (two-finger
+        // scroll); Recenter, shown only then, puts it back.
+        auto& preview = editor->getPreview();
+        const auto base = preview.getBaseFrameArea();
+        require(preview.getFrameArea() == base && !preview.getRecenterButton().isVisible(), "preview: the whole frame, no Recenter");
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const auto at = base.getCentre().toFloat();
+        const juce::MouseEvent event(source, at, juce::ModifierKeys(), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &preview, &preview, now, at, now, 1, false);
+        juce::MouseWheelDetails wheel {};
+        wheel.deltaY = 0.5f;
+        preview.mouseWheelMove(event, wheel);
+        require(preview.getViewZoom() > 1.2f && preview.getFrameArea().getWidth() > base.getWidth() && preview.getRecenterButton().isVisible(),
+                "preview: the scroll wheel zooms in, and Recenter shows");
+        require(std::abs(preview.getFrameArea().getCentreX() - base.getCentreX()) <= 2, "preview: zoomed around the pointer (the middle here)");
+        const auto zoomed = preview.getFrameArea();
+        juce::MouseWheelDetails swipe {};
+        swipe.deltaX = 0.1f;
+        swipe.isSmooth = true;
+        preview.mouseWheelMove(event, swipe);
+        require(preview.getFrameArea().getWidth() == zoomed.getWidth() && preview.getFrameArea().getX() != zoomed.getX(),
+                "preview: a two-finger scroll moves it, the same size");
+        preview.mouseMagnify(event, 1.5f);
+        require(preview.getFrameArea().getWidth() > zoomed.getWidth(), "preview: a pinch zooms too");
+        const auto recenterBounds = preview.getRecenterButton().getBounds();
+        require(std::abs(recenterBounds.getCentreX() - base.getCentreX()) <= 1 && recenterBounds.getCentreY() <= base.getY() + 2,
+                "preview: Recenter sits over the middle of the frame's top");
+        preview.getRecenterButton().onClick();
+        require(preview.getFrameArea() == base && !preview.getRecenterButton().isVisible() && !preview.isViewMoved(),
+                "preview: Recenter brings back the whole frame, and goes");
+    }
     std::cout << "Passed: the clip window's Typeface opens the font browser, and its font is the chunk's\n";
 }
 

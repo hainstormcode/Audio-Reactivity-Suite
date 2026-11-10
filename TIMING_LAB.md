@@ -679,9 +679,8 @@ Still to do or to know:
 
 ## Automatic subtitles
 
-Edit > Generate Subtitles for Selected Clip(s) (and the song's menu on the
-timeline) listens to the sound of every selected video or audio clip, or, with
-none selected, to the song, and adds the words heard as timed lyric chunks on
+Edit > Generate Subtitles for Selected Clip(s) listens to the sound of every
+selected video or audio clip and adds the words heard as timed lyric chunks on
 a new lyric track called Subtitles (one undo step). Each file is listened to
 once however many clips play it; each clip keeps its own part, at its speed,
 where it is on the timeline. Lines from clips that play at the same time go on
@@ -692,4 +691,12 @@ build (`TIMINGLAB_SUBTITLES`, on by default) and built in statically, Metal on
 the Mac; Whisper's base model (148 MB, MIT) ships as `Whisper/ggml-base.bin`
 in the app's Resources (Mac) or beside the app (Windows). Lines break at a
 silence, after a sentence, and before they would have too many words or last too long.
+A run of words Whisper hears at one moment (it does that over music) is
+spread over the time up to the next word, and no line starts before the one
+before it ends, so they make one track.
+
+The song is not offered: Whisper is made for speech, and does poorly with
+singing over music. It can still be had, deliberately unadvertised, by
+selecting the song's waveform (nothing else selected) and choosing Edit >
+Generate Subtitles for Selected Clip(s).
 

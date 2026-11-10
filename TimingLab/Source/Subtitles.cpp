@@ -8,8 +8,43 @@
 
 namespace Subtitles
 {
-std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& options)
+std::vector<Line> linesFromWords(const std::vector<Word>& heardWords, const Options& options)
 {
+    // Over music Whisper often gives a run of words one moment (each starting
+    // and ending at the same time). Lines made from them all began at once and
+    // overlapped, so they went on a track each (8 tracks of flickering
+    // 0.05 s chunks on "think fast"). Such a run is spread evenly over the
+    // time up to the next word (at most 0.4 s a word).
+    std::vector<Word> words;
+    for (const auto& word : heardWords)
+        if (word.text.trim().isNotEmpty() && std::isfinite(word.start) && std::isfinite(word.end)) words.push_back(word);
+    for (size_t first = 0; first < words.size();)
+    {
+        size_t last = first;
+        while (last + 1 < words.size() && words[last + 1].start < words[first].start + 0.02) ++last;
+        const size_t count = last - first + 1;
+        if (count > 1)
+        {
+            const double from = words[first].start;
+            const double next = last + 1 < words.size() ? words[last + 1].start : from + 0.3 * (double)count;
+            double span = juce::jmin(next - from, 0.4 * (double)count);
+            if (span < 0.05 * (double)count) span = 0.15 * (double)count; // (No room: a little past the next word, which moves up below.)
+            for (size_t k = 0; k < count; ++k)
+            {
+                auto& word = words[first + k];
+                word.start = from + span * (double)k / (double)count;
+                word.end = juce::jmax(word.start + 0.05, k + 1 == count ? juce::jmin(word.end, from + span) : from + span * (double)(k + 1) / (double)count);
+            }
+        }
+        first = last + 1;
+    }
+    // Every word a moment after the one before (catching up its own time again where there is room).
+    for (size_t i = 1; i < words.size(); ++i)
+        if (words[i].start < words[i - 1].start + 0.12)
+        {
+            words[i].start = words[i - 1].start + 0.12;
+            words[i].end = juce::jmax(words[i].end, words[i].start + 0.05);
+        }
     std::vector<Line> lines;
     const int maximumWords = juce::jmax(1, options.maximumWords);
     int wordsInLine = 0;
@@ -44,17 +79,23 @@ std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& 
         else
             line.text << " " << text;
         ++wordsInLine;
-        line.end = end;
+        line.end = juce::jmax(line.end, end);
         lastEnd = end;
         sentenceEnded = text.endsWithChar('.') || text.endsWithChar('?') || text.endsWithChar('!');
     }
     close();
-    // Each line holds a moment after its last word, never into the next line.
+    // Each line holds a moment after its last word, never into the next line
+    // (which starts no sooner than this one ends: one track, never overlapping).
     for (size_t i = 0; i < lines.size(); ++i)
     {
         double end = lines[i].end + juce::jmax(0.0, options.holdSeconds);
         if (i + 1 < lines.size()) end = juce::jmin(end, lines[i + 1].start);
         lines[i].end = juce::jmax(lines[i].start + 0.05, end);
+        if (i + 1 < lines.size() && lines[i + 1].start < lines[i].end)
+        {
+            lines[i + 1].start = lines[i].end;
+            lines[i + 1].end = juce::jmax(lines[i + 1].end, lines[i + 1].start + 0.05);
+        }
     }
     return lines;
 }

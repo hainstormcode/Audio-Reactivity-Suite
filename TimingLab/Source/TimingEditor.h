@@ -216,6 +216,7 @@ private:
     std::atomic<bool> subtitlesBusy { false }, stopSubtitles { false };
     std::shared_ptr<bool> subtitleAlive = std::make_shared<bool>(true);
     void startSubtitles(const Subtitles::Options& options);
+    bool hasSubtitleSource() const;
     void stopSubtitleThread();
     std::unique_ptr<ColourPickerOverlay> colourPicker;
     std::unique_ptr<juce::FileChooser> chooser;

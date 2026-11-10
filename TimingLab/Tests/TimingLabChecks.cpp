@@ -4205,6 +4205,24 @@ void checkSubtitles()
                     && tracks[1].size() == 1 && tracks[1][0].text == "late",
                 "subtitles: overlapping lines go on a second track, each in order");
     }
+    {
+        // Over music Whisper gives runs of words one moment ("think fast": eight
+        // words at 96.70 s, each 0 s long). Their lines are spread out in order
+        // on one track, never stacked on a track each.
+        std::vector<Word> collapsed { { "lay", 89.0, 89.3 } };
+        for (const char* text : { "I", "will", "find", "out,", "wake", "up,", "find", "out,", "and", "again", "and", "again", "we", "go", "on", "now" })
+            collapsed.push_back({ text, 96.7, 96.7 });
+        collapsed.push_back({ "I'll", 96.82, 97.57 });
+        collapsed.push_back({ "go", 97.62, 98.04 });
+        Subtitles::Options short3;
+        short3.maximumWords = 3;
+        const auto spread = Subtitles::linesFromWords(collapsed, short3);
+        bool apart = spread.size() >= 6;
+        for (size_t i = 1; i < spread.size(); ++i) apart = apart && spread[i].start >= spread[i - 1].end - 1.0e-9 && spread[i - 1].end - spread[i - 1].start >= 0.05 - 1.0e-9;
+        require(apart && Subtitles::intoTracks(spread).size() == 1,
+                "subtitles: words heard at one moment are spread out, their lines one after another on one track ("
+                    + juce::String((int)Subtitles::intoTracks(spread).size()) + " tracks)");
+    }
 
     // Whisper, end to end: a sentence spoken by the Mac's voice is heard, word by word, at its time.
     {

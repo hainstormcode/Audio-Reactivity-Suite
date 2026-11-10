@@ -164,7 +164,6 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     scripts.onTabChanged = [this](int) { updateTiming(); };
     addAndMakeVisible(preview);
     timeline.onChooseSong = [this] { chooseSong(); };
-    timeline.onGenerateSubtitles = [this] { generateSubtitles(); };
     context.editClips = [this](const juce::String& command)
     {
         if (command == "cut") copyClips(true);
@@ -1912,8 +1911,13 @@ void TimingEditor::generateSubtitles()
         context.notice(why);
         return;
     }
+    if (!hasSubtitleSource())
+    {
+        context.notice("Select the video or audio clips to make subtitles from");
+        return;
+    }
     auto* window = new juce::AlertWindow("Generate subtitles",
-                                         "Listens to the sound of each selected video or audio clip (or, with none selected, the song) "
+                                         "Listens to the sound of each selected video or audio clip "
                                          "on this computer with Whisper, and adds the words it hears as lyric chunks on a new lyric track "
                                          "(a second one where selected clips play at the same time). "
                                          "A song takes about a tenth of its length or less.",
@@ -1940,6 +1944,23 @@ void TimingEditor::generateSubtitles()
     }), true);
 }
 
+// What subtitles can be made from: the selected video or audio clips, or
+// the song while its waveform is selected. (The song works poorly, Whisper
+// being made for speech, not singing over music: it is reached only that
+// way, and nothing points to it.)
+bool TimingEditor::hasSubtitleSource() const
+{
+    const auto snapshot = processor.getSnapshot();
+    const auto selected = context.getSelectedClips();
+    if (snapshot != nullptr && !selected.isEmpty())
+        for (const auto& layer : snapshot->layers)
+            if (layer.kind == LayerKind::video || layer.kind == LayerKind::audio)
+                for (const auto& clip : layer.clips)
+                    if (selected.contains(clip.id) && snapshot->mediaOf(clip) != nullptr) return true;
+    auto* app = processor.getAppHost();
+    return selected.isEmpty() && timeline.isSongSelected() && app != nullptr && app->hasAudio();
+}
+
 void TimingEditor::startSubtitles(const Subtitles::Options& options)
 {
     stopSubtitleThread();
@@ -1958,10 +1979,11 @@ void TimingEditor::startSubtitles(const Subtitles::Options& options)
                             sources.push_back({ file->file, { clip.start, clip.end, clip.in, clip.speed > 1.0e-3 ? clip.speed : 1.0 } });
     if (sources.empty())
     {
-        if (auto* app = processor.getAppHost(); app != nullptr && app->hasAudio()) song = app->getAudioFile();
+        if (auto* app = processor.getAppHost(); app != nullptr && app->hasAudio() && selected.isEmpty() && timeline.isSongSelected())
+            song = app->getAudioFile();
         if (!song.existsAsFile())
         {
-            context.notice("Choose a song, or select video or audio clips, to make subtitles from");
+            context.notice("Select the video or audio clips to make subtitles from");
             return;
         }
     }

@@ -16,6 +16,8 @@ struct Info
     int audioSampleRate = 0;
     bool alpha = false;      // The video's pixel format has an alpha channel.
     double frameRate = 0.0;  // The video's (r_frame_rate: 30000/1001 is 29.97).
+    // How the video's colours are labelled: "bt709", "tv" (empty: not labelled).
+    juce::String colourMatrix, colourPrimaries, colourTransfer, colourRange;
 };
 
 inline juce::String tool(const juce::String& name)
@@ -58,7 +60,7 @@ inline Info read(const juce::File& file)
     Info info;
     juce::ChildProcess process;
     if (!process.start(juce::StringArray { tool("ffprobe"), "-v", "error", "-show_entries",
-                                           "stream=codec_type,codec_name,width,height,pix_fmt,sample_rate,r_frame_rate:format=duration",
+                                           "stream=codec_type,codec_name,width,height,pix_fmt,sample_rate,r_frame_rate,color_space,color_primaries,color_transfer,color_range:format=duration",
                                            "-of", "json", file.getFullPathName() },
                        juce::ChildProcess::wantStdOut))
         return info;
@@ -81,6 +83,15 @@ inline Info read(const juce::File& file)
             const auto rate = stream["r_frame_rate"].toString();
             const double over = rate.fromFirstOccurrenceOf("/", false, false).getDoubleValue();
             info.frameRate = rate.upToFirstOccurrenceOf("/", false, false).getDoubleValue() / (over > 0.0 ? over : 1.0);
+            const auto label = [&](const char* name)
+            {
+                const auto text = stream[name].toString();
+                return text == "unknown" ? juce::String() : text;
+            };
+            info.colourMatrix = label("color_space");
+            info.colourPrimaries = label("color_primaries");
+            info.colourTransfer = label("color_transfer");
+            info.colourRange = label("color_range");
             const auto format = stream["pix_fmt"].toString();
             info.alpha = format.startsWith("yuva") || format.startsWith("gbrap") || format.startsWith("ya")
                       || format.contains("rgba") || format.contains("argb") || format.contains("bgra") || format.contains("abgr");

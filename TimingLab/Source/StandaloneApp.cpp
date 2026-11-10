@@ -34,6 +34,7 @@ enum CommandIds
     duplicateClips,
     quantizeClips,
     splitClipsCommand,
+    generateSubtitlesCommand,
     playPause,
     goToStart,
     showAbout
@@ -621,6 +622,8 @@ private:
             menu.addSeparator();
             menu.addCommandItem(&commandManager, quantizeClips);
             menu.addCommandItem(&commandManager, splitClipsCommand);
+            menu.addSeparator();
+            menu.addCommandItem(&commandManager, generateSubtitlesCommand);
         }
         else if (index == 2)
         {
@@ -644,7 +647,7 @@ private:
     {
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, importMedia, exportVideo,
-                            audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, quantizeClips, splitClipsCommand,
+                            audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, quantizeClips, splitClipsCommand, generateSubtitlesCommand,
                             playPause, goToStart, showAbout });
     }
 
@@ -747,6 +750,10 @@ private:
                 info.addDefaultKeypress('e', command);
                 info.setActive(idle);
                 break;
+            case generateSubtitlesCommand:
+                info.setInfo("Generate Subtitles...", "Listen to the selected clip (or the song) and add the words heard as timed lyric chunks", "Edit", 0);
+                info.setActive(idle);
+                break;
             case playPause:
                 info.setInfo(session != nullptr && session->engine->isPlaying() ? "Pause" : "Play",
                              "Play or pause (Space)", "Transport", 0);
@@ -806,6 +813,7 @@ private:
             case duplicateClips: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->duplicateClips(); return true;
             case quantizeClips: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->quantizeClips(); return true;
             case splitClipsCommand: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->splitClips(); return true;
+            case generateSubtitlesCommand: if (auto* editor = currentEditor()) editor->generateSubtitles(); return true;
             case playPause:
                 if (session != nullptr) session->engine->setPlaying(!session->engine->isPlaying());
                 return true;

@@ -106,7 +106,12 @@ void LyricPreview::renderThreadEntry()
             continue;
 
         auto nowMs = juce::Time::getMillisecondCounterHiRes();
-        float t = (float)(nowMs * 0.001);
+        // Seconds since this preview was made, not since the computer started:
+        // the look's clock is a float, and after days awake the time since
+        // then moves in steps of a frame or more (static, grain and shake
+        // then stutter).
+        static const double clockStart = juce::Time::getMillisecondCounterHiRes();
+        const double t = (nowMs - clockStart) * 0.001;
 
         int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
         if (previewThreads < 1) previewThreads = 1;

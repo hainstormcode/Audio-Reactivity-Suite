@@ -25,6 +25,12 @@ public:
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    // As many channels out as in (the sound passes through), mono or stereo.
+    bool isBusesLayoutSupported(const BusesLayout& layouts) const override
+    {
+        const auto in = layouts.getMainInputChannelSet(), out = layouts.getMainOutputChannelSet();
+        return in == out && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+    }
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -46,6 +52,17 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     LyricManager& getLyricManager() { return lyricManager; }
+    // The export page's settings (frame rate, size, bitrate, format, colour),
+    // kept with the project: in the plug-in's state (the DAW's session, and
+    // project files). Absent: the fallback.
+    juce::var getExportSetting(const juce::String& name, const juce::var& fallback) const
+    {
+        return parameters.state.getProperty("export_" + name, fallback);
+    }
+    void setExportSetting(const juce::String& name, const juce::var& value)
+    {
+        if (parameters.state.getProperty("export_" + name) != value) parameters.state.setProperty("export_" + name, value, nullptr);
+    }
     AudioAnalyzer& getAnalyzer() { return analyzer; }
     // Live audio for visualizations in the preview.
     std::shared_ptr<const AudioVisualFrame> getAudioVisualFrame() const { return visualFeed.snapshot(); }
@@ -151,6 +168,7 @@ public:
     // Non-numeric content is represented to the host by an append-only edit
     // revision. Its snapshots travel with the project, including redo branches.
     static constexpr int maximumContentRevision = 1000000;
+    static constexpr size_t maximumKeptRevisions = 400;
     void applyPendingContentEdit();
     void setCustomFontPath(const juce::String& path);
 
@@ -197,6 +215,9 @@ private:
     float blendAtEnter = 0.0f;
     void restoreBlendBank(const juce::ValueTree& state);
     juce::CriticalSection contentLock;
+    // State given off the message thread, until the message thread restores it.
+    juce::MemoryBlock deferredState;
+    std::shared_ptr<int> aliveToken = std::make_shared<int>(0);
     // Undo snapshots hold references to immutable trees: the lyric state and
     // the published snapshot bank are replaced on edit, never mutated in place,
     // so unchanged parts are shared between revisions rather than copied.

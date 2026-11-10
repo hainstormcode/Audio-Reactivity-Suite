@@ -2501,6 +2501,8 @@ void LayerTimeline::showSongMenu(bool onWave)
     menu.addSeparator();
     menu.addItem(3, "Find the tempo again", hasSong && !app->isDetectingTempo());
     if (onWave) menu.addItem(4, "Bar 1 starts at the playhead", hasSong && app->getTempo() > 0.0);
+    menu.addSeparator();
+    menu.addItem(5, "Generate subtitles from the song...", hasSong && onGenerateSubtitles != nullptr);
     juce::Component::SafePointer<LayerTimeline> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe](int choice)
     {
@@ -2515,6 +2517,12 @@ void LayerTimeline::songMenuChosen(int choice)
     {
         selectSong(false);
         onRemoveSong();
+    }
+    if (choice == 5 && onGenerateSubtitles)
+    {
+        context.clearSelection(); // (The song, not a selected clip's sound.)
+        onGenerateSubtitles();
+        return;
     }
     auto* host = context.host();
     if (host == nullptr) return;

@@ -41,6 +41,18 @@ Both products also build as applications (JUCE's `Standalone` format, `LyricVST_
 
 ## Project Structure
 
+**`Core/` (November 2026):** every source file the three products share lives
+in `Core/` and is compiled into each (the root `CMakeLists.txt` lists them for
+Lyric Video Maker and Audio Playground; `TimingLab/CMakeLists.txt` globs
+them). That includes the look renderer, transitions, the lyric model, the
+look controls, the Design panel, the export panel and the exporter
+(`VideoExporter`, which draws through a `FrameSource` each product supplies),
+the colour grade and its curves (`ColourGrade.h`, `CurveEditor.h`) and the
+guards for files from elsewhere (`SafeFiles.h`). `Source/` is what only Lyric
+Video Maker and Audio Playground have; `TimingLab/Source/` what only Timing
+Lab has. Paths below that say `Source/X` for a shared file mean `Core/X`.
+`SUITE_REVIEW.md` ends with what has and has not been done from the review.
+
 ```
 lyric_vst_opus/
 ├── CMakeLists.txt, HANDOFF.md, DESIGN.md (UI layout and look), plan.md, UX_PLAN.md

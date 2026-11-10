@@ -5,7 +5,7 @@
 #include "../Source/PluginEditor.h"
 #include "../Source/FrameRenderer.h"
 #include "../Source/LookLibrary.h"
-#include "../Source/LyricLineEditor.h"
+#include "../Core/LyricLineEditor.h"
 #include "../Source/TimelineComponent.h"
 #include <cmath>
 #include <iostream>

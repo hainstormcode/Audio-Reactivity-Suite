@@ -37,26 +37,10 @@ struct FrameRequest
     bool opaque = false;           // No alpha, whatever Project Design says (an export to MP4).
     juce::String unmaskedClip;     // A cut-out shown whole (Masking paints on it).
     bool waitForTracking = false;  // A cut-out's frame not tracked yet: wait for it (the export).
+    // Counts the cut-out frames drawn without their subject (never tracked,
+    // or still not tracked when the wait ran out), when given.
+    std::atomic<int>* untrackedFrames = nullptr;
 };
-
-// Renders frames of a project's snapshot. It keeps its own video readers,
-// so each user of it (the preview, the export) has a renderer of its own,
-// used by one thread. Readers are pooled by file, as video editors pool
-// their decoders: however many clips use a file (copies pasted along the
-// timeline), a reader of it is shared by the clips that take turns, and a
-// second one opens only for two clips of it in one frame (a transition
-// between them). A clip keeps the reader it last read with (it reads on
-// from where it was), else takes the idle one of its file nearest in time.
-// A lyric chunk's Input gain (Macros): the sound its effects hear, that
-// many decibels louder or quieter. The band levels are scaled (and held to
-// 0-1, as levels are); the visualizers' sound is a scaled copy (its LUFS
-// moved by the gain). 0 dB: the same sound, not copied.
-struct HeardSound
-{
-    float bass = 0.0f, mid = 0.0f, treble = 0.0f;
-    std::shared_ptr<const AudioVisualFrame> audio;
-};
-HeardSound withInputGain(float decibels, float bass, float mid, float treble, std::shared_ptr<const AudioVisualFrame> audio);
 
 class Renderer
 {

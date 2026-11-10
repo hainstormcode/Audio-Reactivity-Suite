@@ -271,8 +271,7 @@ private:
             else
             {
                 g.setFont(LyricTheme::ui(11.0f, true));
-                g.drawText(mode == PresetTransition::swipe ? ">" : mode == PresetTransition::tear ? "=" : "~",
-                           circle, juce::Justification::centred);
+                g.drawText(PresetBlend::transitionMark(mode), circle, juce::Justification::centred);
             }
         }
         PresetTransition mode;
@@ -426,12 +425,12 @@ private:
             menu.addItem(i + 1, PresetBlend::transitionName((PresetTransition)i), true,
                          bank->slots[index].transition == (PresetTransition)i);
         const auto mode = bank->slots[index].transition;
-        if (mode == PresetTransition::crt || mode == PresetTransition::tear)
+        if (PresetBlend::transitionAmountName(mode) != nullptr)
         {
             menu.addSeparator();
             const juce::Component::SafePointer<PresetBlendBar> self(this);
             menu.addCustomItem(-1, std::make_unique<AmountItem>(
-                mode == PresetTransition::crt ? "Static opacity" : "Tear strength",
+                PresetBlend::transitionAmountName(mode),
                 bank->slots[index].transitionAmount,
                 [self, index](float value)
                 {

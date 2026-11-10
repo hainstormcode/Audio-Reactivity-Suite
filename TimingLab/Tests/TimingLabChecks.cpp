@@ -22,13 +22,14 @@
 #include "../Source/SubjectEntrances.h"
 #include "../Source/TempoDetection.h"
 #include "../Source/ClipAudio.h"
-#include "../Source/SongDecoder.h"
-#include "../Source/PresetManager.h"
-#include "../Source/ExportPanel.h"
-#include "../Source/FontBrowser.h"
-#include "../Source/FontLibrary.h"
+#include "../../Core/SongDecoder.h"
+#include "../../Core/PresetManager.h"
+#include "../../Core/ExportPanel.h"
+#include "../Source/Subtitles.h"
+#include "../../Core/FontBrowser.h"
+#include "../../Core/FontLibrary.h"
 #include "../Source/TimingLooks.h"
-#include "../Source/LyricLineEditor.h"
+#include "../../Core/LyricLineEditor.h"
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
@@ -4038,6 +4039,54 @@ void checkFontSpam()
 
 // The clip window's Typeface opens the font browser, and a font used there
 // is the selected chunk's.
+// Automatic subtitles: timed words into lines, and lines into lyric chunks on a track of their own.
+void checkSubtitles()
+{
+    using Subtitles::Word;
+    Subtitles::Options options;
+    options.maximumCharacters = 20;
+    const std::vector<Word> words {
+        { "Hello", 1.0, 1.4 }, { "there", 1.5, 1.9 }, { "my", 2.0, 2.2 }, { "old", 2.3, 2.6 }, { "friend.", 2.7, 3.2 },
+        { "", 3.3, 3.4 }, { "How", 3.3, 3.5 }, { "are", 3.6, 3.8 }, { "you", 3.9, 4.2 },
+        { "Fine", 9.0, 9.5 } };
+    const auto lines = Subtitles::linesFromWords(words, options);
+    require(lines.size() == 4, "subtitles: lines break at the length, after a sentence, and at a silence (" + juce::String((int)lines.size()) + ")");
+    if (lines.size() == 4)
+    {
+        require(lines[0].text == "Hello there my old" && lines[1].text == "friend." && lines[2].text == "How are you" && lines[3].text == "Fine",
+                "subtitles: the words of each line, in order");
+        require(near(lines[0].start, 1.0) && near(lines[2].start, 3.3) && near(lines[3].start, 9.0), "subtitles: a line starts with its first word");
+        require(lines[0].end <= lines[1].start + 1.0e-9 && lines[1].end <= lines[2].start + 1.0e-9, "subtitles: a line never runs into the next");
+        require(near(lines[2].end, 4.2 + options.holdSeconds), "subtitles: a line holds a moment after its last word");
+    }
+    bool fits = true;
+    for (const auto& line : lines) fits = fits && line.text.length() <= 20 && line.end > line.start;
+    require(fits, "subtitles: no line is longer than asked");
+    require(Subtitles::linesFromWords({}, options).empty(), "subtitles: no words, no lines");
+    require(Subtitles::toSubRip(lines).startsWith("1\n00:00:01,000 --> 00:00:02,700\nHello there my old\n\n2\n"), "subtitles: SubRip text");
+
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    require(editor != nullptr, "subtitles: the window is Timing Lab's");
+    if (editor == nullptr) return;
+    auto& project = processor->getProject();
+    const int layersBefore = (int)processor->getSnapshot()->layers.size();
+    require(editor->addSubtitleLines(lines) == 4, "subtitles: every line becomes a lyric chunk");
+    dispatch();
+    const auto snapshot = processor->getSnapshot();
+    require((int)snapshot->layers.size() == layersBefore + 1, "subtitles: on a lyric track of their own");
+    bool found = false;
+    for (const auto& layer : snapshot->layers)
+        if (layer.name == "Subtitles" && layer.kind == LayerKind::text && layer.clips.size() == 4)
+            found = near(layer.clips[0].start, 1.0) && near(layer.clips[3].start, 9.0) && near(layer.clips[2].end, 4.2 + options.holdSeconds);
+    require(found, "subtitles: the chunks are timed as the lines were heard");
+    project.getUndoManager().undo();
+    dispatch();
+    require((int)processor->getSnapshot()->layers.size() == layersBefore, "subtitles: one Undo takes them all away");
+    std::cout << "Passed: subtitles (lines from timed words, SubRip, chunks on their own track, one undo)\n";
+}
+
 void checkFontBrowser()
 {
     auto processor = LyricVSTAudioProcessor::createForApp();
@@ -4077,16 +4126,35 @@ void checkFontBrowser()
     review(browser->getStill(), "font-browser-still");
     require(browser->getStill().isValid(), "the browser shows a still");
     require(!browser->showsFallback(), "the browser shows the chunk's words in its own look");
-    // Font spam's checkboxes go into the chunk's look; the arrow keys step over the headings.
-    browser->setInSpam(2, false);
-    browser->setInSpam(FontLibrary::lastChoice, false);
+    // Font spam's checkboxes are on Font spam's page (its "Fonts in the cycle"), and go into the chunk's look.
+    browser->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
     dispatch();
     {
+        auto& design = editor->getClipWindow().getDesignPanel();
+        require(design.onBrowseSpamFonts != nullptr, "Font spam's page opens its list of fonts");
+        if (design.onBrowseSpamFonts) design.onBrowseSpamFonts();
+        dispatch();
+        auto* spam = dynamic_cast<FontBrowser*>(find(*editor, [](juce::Component& c) { return dynamic_cast<FontBrowser*>(&c) != nullptr && c.isVisible(); }));
+        require(spam != nullptr, "Fonts in the cycle opens the font browser as Font spam's list");
+        if (spam == nullptr) return;
+        paintWindow(*editor, "Font spam's list of fonts");
+        spam->setInSpam(2, false);
+        spam->selectChoice(FontLibrary::lastChoice);
+        spam->chooseSelected(); // (Return: in or out, never the Typeface.)
+        dispatch();
         const auto& e = project.clipLook(project.findClip(line)).effects;
         const auto leftOut = FontLibrary::spamMask(e.fspSkipA, e.fspSkipB, e.fspSkipC);
         require(leftOut == (((std::uint64_t)1 << 2) | ((std::uint64_t)1 << FontLibrary::lastChoice)),
                 "the fonts unticked are left out of the chunk's Font spam");
+        require(project.clipLook(project.findClip(line)).fontChoice != FontLibrary::lastChoice, "Font spam's list does not change the Typeface");
+        spam->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        dispatch();
     }
+    button->onClick();
+    dispatch();
+    browser = dynamic_cast<FontBrowser*>(find(*editor, [](juce::Component& c) { return dynamic_cast<FontBrowser*>(&c) != nullptr && c.isVisible(); }));
+    require(browser != nullptr, "the Typeface button opens the font browser again");
+    if (browser == nullptr) return;
     browser->selectChoice(FontLibrary::systemCount - 1);
     browser->getList().keyPressed(juce::KeyPress(juce::KeyPress::downKey));
     require(browser->selectedChoice() == FontLibrary::firstBundled, "Down over the Bundled heading: the first bundled font");
@@ -4429,16 +4497,16 @@ void checkLyricMacros()
     // The gain: levels and the visualizers' sound, that many dB louder or quieter.
     const auto demo = AudioVisual::demoFrame();
     {
-        const auto same = TimingRender::withInputGain(0.0f, 0.2f, 0.3f, 0.4f, demo);
+        const auto same = withInputGain(0.0f, 0.2f, 0.3f, 0.4f, demo);
         require(same.audio == demo && near(same.bass, 0.2) && near(same.treble, 0.4), "gain: 0 dB is the same sound (not copied)");
-        const auto louder = TimingRender::withInputGain(6.0206f, 0.2f, 0.3f, 0.7f, demo);
+        const auto louder = withInputGain(6.0206f, 0.2f, 0.3f, 0.7f, demo);
         require(near(louder.bass, 0.4, 1.0e-3) && near(louder.mid, 0.6, 1.0e-3) && near(louder.treble, 1.0),
                 "gain: +6 dB doubles the levels (held to 1)");
         require(louder.audio != nullptr && louder.audio != demo && !demo->columns.empty()
                     && near(louder.audio->columns.back().low, juce::jmin(1.0f, demo->columns.back().low * 2.0f), 1.0e-3)
                     && (demo->momentary <= -69.9f || near(louder.audio->momentary, juce::jmin(0.0f, demo->momentary + 6.0206f), 1.0e-3)),
                 "gain: the visualizers hear it louder too (bands, and loudness in LUFS)");
-        const auto quieter = TimingRender::withInputGain(-24.0f, 0.5f, 0.5f, 0.5f, nullptr);
+        const auto quieter = withInputGain(-24.0f, 0.5f, 0.5f, 0.5f, nullptr);
         require(quieter.bass < 0.04f && quieter.audio == nullptr, "gain: -24 dB nearly silences what the effects hear");
     }
 
@@ -4656,6 +4724,7 @@ int main(int argc, char** argv)
         if (want("checkSubjectStages")) checkSubjectStages();
         if (want("checkTextWatercolor")) checkTextWatercolor();
         if (want("checkFontSpam")) checkFontSpam();
+        if (want("checkSubtitles")) checkSubtitles();
         if (want("checkFontBrowser")) checkFontBrowser();
         if (want("checkExportFrameRate")) checkExportFrameRate();
         if (want("checkSubjectEntrances")) checkSubjectEntrances();

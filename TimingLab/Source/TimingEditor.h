@@ -8,6 +8,8 @@
 #include "LayerTimeline.h"
 #include "LooksLibrary.h"
 #include "FontBrowser.h"
+#include "Subtitles.h"
+#include <thread>
 #include "LyricLookAndFeel.h"
 #include "MediaService.h"
 #include "MonitorVolume.h"
@@ -55,6 +57,15 @@ class TimingEditor final : public juce::AudioProcessorEditor,
 public:
     explicit TimingEditor(LyricVSTAudioProcessor& processor);
     ~TimingEditor() override;
+
+    // Automatic subtitles (Subtitles.h): asks for the language and the line
+    // length, listens to the selected clip's sound (or, with no such clip
+    // selected, the song) in the background, and adds the lines heard as
+    // lyric chunks on a new lyric track (one undo step).
+    void generateSubtitles();
+    bool isGeneratingSubtitles() const { return subtitlesBusy.load(); }
+    // The lines, as chunks on a new lyric track. Returns how many were added.
+    int addSubtitleLines(const std::vector<Subtitles::Line>& lines);
 
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;
@@ -200,6 +211,12 @@ private:
     bool showExport = false;
     std::unique_ptr<LooksLibrary> looksOverlay;
     std::unique_ptr<FontBrowser> fontsOverlay;
+    // Subtitles being listened for (a thread of its own; stopped with the window).
+    std::thread subtitleThread;
+    std::atomic<bool> subtitlesBusy { false }, stopSubtitles { false };
+    std::shared_ptr<bool> subtitleAlive = std::make_shared<bool>(true);
+    void startSubtitles(const Subtitles::Options& options);
+    void stopSubtitleThread();
     std::unique_ptr<ColourPickerOverlay> colourPicker;
     std::unique_ptr<juce::FileChooser> chooser;
     bool fileDragOver = false;
@@ -278,7 +295,8 @@ private:
     void showProjectMenu();
     void openLooks(bool save);
     // The font browser (FontBrowser.h), for the Typeface the panel edits.
-    void openFontBrowser(DesignPanel& panel);
+    // (`spamList`: as Font spam's list of fonts, from that effect's page.)
+    void openFontBrowser(DesignPanel& panel, bool spamList = false);
     void openColourPicker(const ColourSpec& spec);
     void startMasking(const juce::String& clipId);
     void setFocusMode(bool focus);

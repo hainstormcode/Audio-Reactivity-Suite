@@ -4,14 +4,14 @@
 // Built for both editions (LyricVSTAppChecks, AudioLabAppChecks).
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
-#include "../Source/LyricLineEditor.h"
-#include "../Source/ExportPanel.h"
+#include "../Core/LyricLineEditor.h"
+#include "../Core/ExportPanel.h"
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
 #include "../Source/AppUndo.h"
 #include "../Source/AboutNotices.h"
 #include "../Source/PresetBlendBar.h"
-#include "../Source/SongDecoder.h"
+#include "../Core/SongDecoder.h"
 #include <atomic>
 #include <cmath>
 #include <iostream>
@@ -362,6 +362,10 @@ int main()
         engine->setMonitorVolume(1.0f);
         require(info.video && info.audio && info.width == 320 && std::abs(info.seconds - 3.0) < 0.15,
                 "the exported video has the whole song, with its audio (" + juce::String(info.seconds) + " s)");
+        // Its colours are Rec. 709's and say so (unlabelled, players guess; Rec. 601's matrix shifts an HD video's colours).
+        require(info.colourMatrix == "bt709" && info.colourPrimaries == "bt709" && info.colourTransfer == "bt709" && info.colourRange == "tv",
+                "the exported video is labelled Rec. 709, video range (" + info.colourMatrix + " " + info.colourPrimaries + " "
+                    + info.colourTransfer + " " + info.colourRange + ")");
         require(cpu.encoder.isEmpty() || cpu.encoder == VideoExporter::describeEncoder(VideoExporter::systemEncoderName()),
                 "without hardware acceleration the system's encoder is used: " + cpu.encoder);
         require(info.codec == "h264" && info.audioCodec == "aac", "the video is H.264 with AAC audio: " + info.codec + ", " + info.audioCodec);

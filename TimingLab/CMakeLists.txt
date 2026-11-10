@@ -27,12 +27,18 @@ juce_add_plugin(TimingLab
     PRODUCT_NAME "Timing Lab"
     # Its project files open in it (Finder / Explorer double-click).
     DOCUMENT_EXTENSIONS timinglab
+    # Automatic subtitles (Source/Subtitles.h) use the Mac's speech recogniser,
+    # on the computer: the system asks the user with these words, once.
+    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>NSSpeechRecognitionUsageDescription</key><string>Timing Lab listens to your song or clip on this Mac to write its subtitles. Nothing is sent anywhere.</string></dict></plist>"
     ICON_BIG "${TIMINGLAB_ICON}"
 )
 
 file(GLOB TIMINGLAB_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.h")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.h"
+    # The engine every product shares (Core/, at the root).
+    "${CMAKE_SOURCE_DIR}/Core/*.cpp"
+    "${CMAKE_SOURCE_DIR}/Core/*.h")
 if(APPLE)
     # The Mac's video reader (AVFoundation) is Objective-C++.
     file(GLOB TIMINGLAB_MAC_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Source/*.mm")
@@ -46,6 +52,7 @@ lyricvst_generate_factory_looks("${CMAKE_CURRENT_BINARY_DIR}/FactoryLooksData.cp
 list(APPEND TIMINGLAB_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/FactoryLooksData.cpp")
 
 target_sources(TimingLab PRIVATE ${TIMINGLAB_SOURCES})
+target_include_directories(TimingLab PUBLIC "${CMAKE_SOURCE_DIR}/Core" "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 
 # The masking brush's model: SAM 2.1 base plus (Meta, Apache-2.0), exported to
 # ONNX in Models/SubjectModel (Models/README.md), run by ONNX Runtime
@@ -199,7 +206,7 @@ if(WIN32)
     target_link_libraries(TimingLab PRIVATE mfuuid ole32)
 endif()
 if(APPLE)
-    target_link_libraries(TimingLab PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
+    target_link_libraries(TimingLab PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Speech")
 endif()
 target_link_libraries(TimingLab PRIVATE
     juce::juce_audio_utils

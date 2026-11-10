@@ -36,6 +36,8 @@ public:
 
     // The song lane: choose a song (clicked without one), remove it.
     std::function<void()> onChooseSong, onRemoveSong;
+    // The song's menu: Generate subtitles (TimingEditor::generateSubtitles).
+    std::function<void()> onGenerateSubtitles;
 
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;

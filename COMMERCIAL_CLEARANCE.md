@@ -11,7 +11,7 @@ counsel (see `THIRD_PARTY_NOTICES.md` and `installer/EULA.txt`).
 |---|---|---|
 | 1 | JUCE | **Yours to do:** register for the JUCE Starter licence (free under $20,000 a year), one seat per developer. The code now uses JUCE 8.0.15. |
 | 2 | x264 | **Done.** Removed from both build scripts; nothing links or ships it. |
-| 3 | FFmpeg | **Done on the Mac, written but untested on Windows.** Built under the LGPL and never linked in: the products run the `ffmpeg` program and pipe frames to it (`Source/EncoderProcess.h`). The build scripts refuse to ship a GPL ffmpeg. The LGPL's text is in the About box. |
+| 3 | FFmpeg | **Done on the Mac and on Windows.** Built under the LGPL and never linked in: the products run the `ffmpeg` program and pipe frames to it (`Source/EncoderProcess.h`). The build scripts refuse to ship a GPL ffmpeg. The LGPL's text is in the About box. |
 | 4 | VST3 SDK | **Done.** JUCE 8.0.15 bundles SDK 3.8 (MIT). `JUCE_ASIO` stays off. |
 | 5 | "lyricVST" | **Done.** Renamed Lyric Video Maker (shown as LVM). |
 | 6 | H.264 patents | **Done** by item 2: Apple VideoToolbox, Windows Media Foundation, or the GPU. |
@@ -27,8 +27,9 @@ counsel (see `THIRD_PARTY_NOTICES.md` and `installer/EULA.txt`).
 
 Still open after this branch:
 
-- **Windows has not been built or run.** `EncoderProcess`'s Windows half, the
-  Media Foundation encoders and the installer changes are untested.
+- **Windows:** all three products have since been built and run on Windows
+  (the owner's report, November 2026). Changes made on the Mac after that are
+  compiled on Windows only when the next Windows build is made.
 - **The Windows `ffmpeg.exe`** is vcpkg's full FFmpeg (LGPL, but it contains
   FFmpeg's own H.264 / AAC / ProRes code, which the products never call). A
   minimal build like the Mac one would remove that.

@@ -14,6 +14,8 @@
 namespace Edition
 {
 inline constexpr bool audioLab = LYRICVST_AUDIOLAB != 0;
+// Timing Lab (the video app) is another edition, built from TimingLab/Source.
+inline constexpr bool timingLab = false;
 inline constexpr bool lyrics = !audioLab;
 // Either product's name, which is also its library folder under Hainstorm/
 // (looks in Presets/): preset banks carry both products' looks.

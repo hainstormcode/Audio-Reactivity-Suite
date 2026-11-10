@@ -73,6 +73,14 @@ juce::String transitionBlurb(TransitionKind kind)
         case TransitionKind::filmBurn: return "A hole burns open in the celluloid from deep inside it, the edge glowing: old film, memories";
         case TransitionKind::polaroid: return "It develops on an instant photo, murky to cold to warm colour, then the card goes: flashbacks";
         case TransitionKind::crossStitch: return "Embroidered in cross-stitches row by row up from its feet, then real: cosy, handmade";
+        case TransitionKind::luma: return "The next clip arrives in its bright areas first";
+        case TransitionKind::whip: return "A fast push in any direction, streaked with motion blur";
+        case TransitionKind::flash: return "The picture overexposes to white and resolves as the next clip";
+        case TransitionKind::stagger: return "Red, green and blue change one after another";
+        case TransitionKind::gate: return "The picture rolls up like film slipping in the gate, a frame line between";
+        case TransitionKind::halftone: return "Dots of the next clip grow until they merge";
+        case TransitionKind::slit: return "The change sweeps across the frame, smeared along its direction";
+        case TransitionKind::zoom: return "The picture pushes in and blurs outwards; the next arrives from small";
         case TransitionKind::dissolve:
         default: return "The next clip fades in over the last";
     }
@@ -82,7 +90,7 @@ bool usesDirection(TransitionKind kind)
 {
     return kind == TransitionKind::watercolor
         || kind == TransitionKind::silkscreen || kind == TransitionKind::stainedGlass
-        || kind == TransitionKind::chrono;
+        || kind == TransitionKind::chrono || kind == TransitionKind::whip || kind == TransitionKind::slit;
 }
 
 juce::String strengthName(TransitionKind kind)
@@ -106,6 +114,14 @@ juce::String strengthName(TransitionKind kind)
         case TransitionKind::filmBurn: return "Burn";
         case TransitionKind::polaroid: return "Chemicals";
         case TransitionKind::crossStitch: return "Stitch size";
+        case TransitionKind::luma: return "Edge hardness";
+        case TransitionKind::whip: return "Motion blur";
+        case TransitionKind::flash: return "Flash";
+        case TransitionKind::stagger: return "Spacing";
+        case TransitionKind::gate: return "Frame line";
+        case TransitionKind::halftone: return "Dot size";
+        case TransitionKind::slit: return "Sweep width";
+        case TransitionKind::zoom: return "Blur";
         default: return "Strength";
     }
 }
@@ -1331,6 +1347,7 @@ ClipWindow::ClipWindow(TimingContext& c) : context(c)
     effects->design.onNotice = [this](const juce::String& text) { context.notice(text); };
     effects->design.onCustomFontSelected = [this](const juce::File& file) { context.processor.setCustomFontPath(file.getFullPathName()); };
     effects->design.onBrowseFonts = [this](int) { if (onBrowseFonts) onBrowseFonts(effects->design); };
+    effects->design.onBrowseSpamFonts = [this] { if (onBrowseSpamFonts) onBrowseSpamFonts(effects->design); };
     context.project.addChangeListener(this);
     context.addChangeListener(this);
 }

@@ -6,7 +6,8 @@
 // Objective-C++ with ARC, which JUCE's headers are not written for.
 //
 // A decoder is used by one thread at a time. Frames come out in presentation
-// order, as 32-bit BGRA (B, G, R, A bytes: JUCE's ARGB layout), in the file's
+// order, as 32-bit BGRA (B, G, R, A bytes: JUCE's ARGB layout, premultiplied;
+// A is 255 throughout unless Facts::hasAlpha), in the file's
 // stored orientation (VideoReader turns them upright), unless the frame says
 // the system has already turned it (Frame::upright).
 
@@ -28,6 +29,8 @@ struct Facts
     int rotation = 0;
     std::string codec;       // "H.264", "HEVC", "ProRes 422", ... ("" unknown).
     bool hasAudio = false;
+    bool hasAlpha = false;   // Its frames carry an alpha channel (premultiplied in Frame::bgra).
+    bool wideColour = false; // HDR or wide gamut: converted to Rec. 709 while decoding.
 };
 
 struct Frame

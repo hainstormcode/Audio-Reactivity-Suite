@@ -11,7 +11,7 @@
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
 #include "../Source/TimingRender.h"
-#include "../Source/RenderCost.h"
+#include "../../Core/RenderCost.h"
 #include <iostream>
 
 int main(int argc, char** argv)

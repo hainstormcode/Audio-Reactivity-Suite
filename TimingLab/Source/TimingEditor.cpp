@@ -1,3 +1,4 @@
+#include "ClipAudio.h"
 #include "TimingEditor.h"
 #include "AboutNotices.h"
 #include "AppHost.h"
@@ -162,6 +163,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     scripts.onTabChanged = [this](int) { updateTiming(); };
     addAndMakeVisible(preview);
     timeline.onChooseSong = [this] { chooseSong(); };
+    timeline.onGenerateSubtitles = [this] { generateSubtitles(); };
     context.editClips = [this](const juce::String& command)
     {
         if (command == "cut") copyClips(true);
@@ -181,6 +183,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     projectWindow.setTabsShown(false);
     clipWindow.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
     clipWindow.onBrowseFonts = [this](DesignPanel& panel) { openFontBrowser(panel); };
+    clipWindow.onBrowseSpamFonts = [this](DesignPanel& panel) { openFontBrowser(panel, true); };
     projectWindow.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
     projectWindow.onChooseLut = [this] { chooseLut(); };
     addAndMakeVisible(clipWindow);
@@ -335,6 +338,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
 
 TimingEditor::~TimingEditor()
 {
+    stopSubtitleThread();
     stopTimer();
     removeMouseListener(this);
     processor.getProject().removeChangeListener(this);
@@ -1651,7 +1655,7 @@ void TimingEditor::openLooks(bool save)
     looksOverlay->focusInitialControl();
 }
 
-void TimingEditor::openFontBrowser(DesignPanel& panel)
+void TimingEditor::openFontBrowser(DesignPanel& panel, bool spamList)
 {
     setTimingArmed(false);
     // The font for the selected chunks. The still is the chunk on the
@@ -1672,7 +1676,9 @@ void TimingEditor::openFontBrowser(DesignPanel& panel)
     setup.fallback.customFont = setup.look.customFont;
     if (setup.look.customFont != nullptr && setup.look.customFont->typeface != nullptr)
         setup.customFontName = setup.look.customFont->file.getFileNameWithoutExtension();
-    setup.subtitle = "The typeface of the selected lyric chunks.";
+    setup.spamList = spamList;
+    setup.subtitle = spamList ? "The typefaces Font spam cycles through, for the selected lyric chunks."
+                              : "The typeface of the selected lyric chunks.";
     const auto snapshot = processor.getSnapshot();
     const double playhead = context.getPlayhead();
     setup.renderStill = [snapshot, clipId, playhead, project = &context.project](const LookParams& look, bool withWords)
@@ -1727,6 +1733,7 @@ void TimingEditor::openFontBrowser(DesignPanel& panel)
         const auto count = FontLibrary::spamFonts(leftOut, safe->processor.getCustomFont() != nullptr).size();
         safe->context.notice("Font spam: " + juce::String((int)count) + (count == 1 ? " font" : " fonts")
                              + (count == 0 ? " (it keeps the Typeface)" : ""));
+        target->showSpamFontCount();
     };
     fontsOverlay = std::make_unique<FontBrowser>(std::move(setup));
     fontsOverlay->onClose = [safe]
@@ -1880,4 +1887,152 @@ void TimingEditor::updateExportChecklist()
                                     + Edition::productName + " is missing",
                           VideoExporter::alphaEncoderAvailable() ? Level::info : Level::warning });
     exportPanel.setChecklist(std::move(items));
+}
+
+// --- Automatic subtitles (Subtitles.h) ----------------------------------------------------------
+
+void TimingEditor::stopSubtitleThread()
+{
+    stopSubtitles.store(true);
+    if (subtitleThread.joinable()) subtitleThread.join();
+    subtitlesBusy.store(false);
+}
+
+void TimingEditor::generateSubtitles()
+{
+    if (subtitlesBusy.load())
+    {
+        context.notice("Still listening for subtitles...");
+        return;
+    }
+    juce::String why;
+    if (!Subtitles::available(why))
+    {
+        context.notice(why);
+        return;
+    }
+    auto* window = new juce::AlertWindow("Generate subtitles",
+                                         "Listens to the selected clip's sound (or, with no video or audio clip selected, the song) "
+                                         "on this computer, and adds the words it hears as lyric chunks on a new lyric track.",
+                                         juce::MessageBoxIconType::NoIcon, this);
+    auto languages = Subtitles::languages();
+    languages.insert(0, "The system's language");
+    window->addComboBox("language", languages, "Language");
+    const auto stored = processor.getProject().getSetting("subtitleLanguage", juce::String()).toString();
+    if (auto* box = window->getComboBoxComponent("language"))
+        box->setSelectedItemIndex(juce::jmax(0, languages.indexOf(stored)), juce::dontSendNotification);
+    window->addTextEditor("length", juce::String((int)processor.getProject().getSetting("subtitleLength", 36)), "Longest line (characters)");
+    window->addButton("Generate", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int chosen)
+    {
+        if (safe == nullptr || chosen != 1) return;
+        Subtitles::Options options;
+        if (auto* box = window->getComboBoxComponent("language"); box != nullptr && box->getSelectedItemIndex() > 0) options.language = box->getText();
+        options.maximumCharacters = juce::jlimit(8, 120, window->getTextEditorContents("length").getIntValue());
+        safe->processor.getProject().setSetting("subtitleLanguage", options.language, false);
+        safe->processor.getProject().setSetting("subtitleLength", options.maximumCharacters, false);
+        safe->startSubtitles(options);
+    }), true);
+}
+
+void TimingEditor::startSubtitles(const Subtitles::Options& options)
+{
+    stopSubtitleThread();
+    // What to listen to: the selected clip's own sound, else the song.
+    juce::File media, song;
+    double clipStart = 0.0, clipEnd = 0.0, in = 0.0, speed = 1.0;
+    const auto snapshot = processor.getSnapshot();
+    const auto selected = context.getSelectedClips();
+    if (snapshot != nullptr && !selected.isEmpty())
+        for (const auto& layer : snapshot->layers)
+            for (const auto& clip : layer.clips)
+                if (clip.id == selected[0] && (layer.kind == LayerKind::video || layer.kind == LayerKind::audio))
+                    if (const auto* file = snapshot->mediaOf(clip))
+                    {
+                        media = file->file;
+                        clipStart = clip.start;
+                        clipEnd = clip.end;
+                        in = clip.in;
+                        speed = clip.speed > 1.0e-3 ? clip.speed : 1.0;
+                    }
+    if (media == juce::File())
+    {
+        if (auto* app = processor.getAppHost(); app != nullptr && app->hasAudio()) song = app->getAudioFile();
+        if (!song.existsAsFile())
+        {
+            context.notice("Choose a song, or select a video or audio clip, to make subtitles from");
+            return;
+        }
+    }
+    context.notice(media != juce::File() ? "Listening to the clip for subtitles..." : "Listening to the song for subtitles...");
+    stopSubtitles.store(false);
+    subtitlesBusy.store(true);
+    juce::Component::SafePointer<TimingEditor> safe(this);
+    subtitleThread = std::thread([this, safe, options, media, song, clipStart, clipEnd, in, speed, token = std::weak_ptr<bool>(subtitleAlive)]
+    {
+        const auto keepGoing = [this] { return !stopSubtitles.load(); };
+        Subtitles::Result result;
+        juce::File sound = song;
+        if (media != juce::File())
+        {
+            // A video's sound, as the audio tracks use it (extracted once, kept in the cache).
+            sound = ClipAudio::cachedWavFor(media);
+            if (!sound.existsAsFile())
+                if (const auto extracted = ClipAudio::extractToWav(media, sound); extracted.failed()) result.error = extracted.getErrorMessage();
+        }
+        if (result.error.isEmpty()) result = Subtitles::transcribe(sound, options, keepGoing);
+        if (media != juce::File())
+        {
+            // The clip's part of its file, at the clip's speed, where the clip is on the timeline.
+            std::vector<Subtitles::Word> shown;
+            for (auto word : result.words)
+            {
+                word.start = clipStart + (word.start - in) / speed;
+                word.end = clipStart + (word.end - in) / speed;
+                if (word.end > clipStart && word.start < clipEnd)
+                {
+                    word.start = juce::jmax(word.start, clipStart);
+                    word.end = juce::jmin(word.end, clipEnd);
+                    shown.push_back(word);
+                }
+            }
+            if (shown.empty() && result.error.isEmpty()) result.error = "No words were heard in the clip.";
+            result.words = std::move(shown);
+        }
+        if (stopSubtitles.load()) return;
+        auto lines = Subtitles::linesFromWords(result.words, options);
+        juce::MessageManager::callAsync([safe, token, lines = std::move(lines), error = result.error]
+        {
+            if (token.lock() == nullptr || safe == nullptr) return;
+            if (safe->subtitleThread.joinable()) safe->subtitleThread.join();
+            safe->subtitlesBusy.store(false);
+            if (lines.empty())
+            {
+                safe->context.notice(error.isNotEmpty() ? "Subtitles: " + error : juce::String("Subtitles: no words were heard"));
+                return;
+            }
+            const int added = safe->addSubtitleLines(lines);
+            safe->context.notice("Added " + juce::String(added) + (added == 1 ? " subtitle" : " subtitles") + " on a new lyric track (Undo takes them away)");
+        });
+    });
+}
+
+int TimingEditor::addSubtitleLines(const std::vector<Subtitles::Line>& lines)
+{
+    if (lines.empty()) return 0;
+    auto& project = processor.getProject();
+    project.beginTransaction("Generate subtitles");
+    const auto layer = project.addLayer(LayerKind::text, "Subtitles");
+    juce::StringArray added;
+    for (const auto& line : lines)
+    {
+        const auto clip = project.addTextClip(layer, line.text);
+        if (clip.isEmpty()) continue;
+        project.setClipTiming(clip, line.start, line.end);
+        added.add(clip);
+    }
+    context.selectClips(added);
+    return added.size();
 }

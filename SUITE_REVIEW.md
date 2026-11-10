@@ -2,6 +2,8 @@
 
 November 2026, at commit `fec4cd9` (branch `commercial`). A review only: nothing in the code was changed.
 
+> **Status, 10 November 2026.** Work on these findings has started; see "What has been done since" at the end. H1 below is wrong: all three products have been built and run on Windows.
+
 Scope: `Source/` (Lyric Video Maker and Audio Playground, LVM and AP below), `TimingLab/Source/` (Timing Lab, TL), the CMake files, the build scripts and the existing documents. It looks for bugs, security problems, inefficiency, and features that are half done or poorly done, then lists where the apps have drifted apart, and ends with suggestions.
 
 ## How to read this
@@ -403,3 +405,52 @@ Ordered by how much each protects a sale or prevents a refund.
 5. E1, E2, B7, B8: Timing Lab's video path.
 6. S1, B4, B6: the hardening items.
 7. Then features, starting with F-L1, F-L2, F-L4 and F-R3.
+
+---
+
+## What has been done since (10 November 2026)
+
+Built and tested on the Mac only. The Windows code paths touched (the shared sources, `VideoDecoder.h`) have not been compiled on Windows since.
+
+**Done**
+
+| Finding | What changed |
+|---|---|
+| D0 | `Core/` holds every file the three products share (70 files, including `LookRenderer`, `Transitions`, `LyricManager`, `LookControls`, `DesignPanel`, `ExportPanel`, `VideoExporter`). `Source/` and `TimingLab/Source/` keep only what is each product's own. |
+| D (export) | One `VideoExporter` and one `ExportPanel`. A product gives the exporter a `VideoExporter::FrameSource` (`LyricFrameSource`, `TimelineFrameSource`). |
+| D (grade) | One colour grade (`Core/ColourGrade.h`) for lyric looks and Timing Lab's Project Design. |
+| D (design panel) | One `DesignPanel`; the Macros page (Input gain, Energy, Grit, Chaos) is on the look stack in Lyric Video Maker and Timing Lab. Input gain is applied by the renderer itself. |
+| D1 (part), B12 | One `Transitions.cpp` (Timing Lab's corrected CRT channel). Eight new transitions are shared by all three. |
+| B1 | Exports are Rec. 709 and tagged. Colour space is an export setting: Rec. 709, Rec. 709 full range, sRGB, Rec. 601. |
+| B2 | The preview clock counts from when the preview was made. |
+| B3 (part) | The analyser sums both channels, leaves out DC, and resets on `prepare`. Levels still depend on sample rate (changing that would change how every look reacts). |
+| B4 | The end-of-bounce wait is 4 s, and a bounce that carries on afterwards is reported ("ends early"). |
+| B6 | State given off the message thread is kept and restored on the message thread; an undo still pending is applied on the message thread only. |
+| B7 | An export that drew cut-out frames without their subject says how many. |
+| B8 | Imported video keeps its alpha on the Mac (ProRes 4444). |
+| B9 | HDR and wide-gamut clips are converted to Rec. 709 while decoding on the Mac. Not tested with a real HDR clip. |
+| B10 | Opaque output is rounded and dithered. |
+| B11, B13, B14, B15 | Durations checked; history capped at 400 revisions; ffmpeg's encoder list is asked for again after a failure; in and out layouts must match. |
+| S1 | Projects, looks, banks and plug-in state with a DTD are refused, and files are size-limited before parsing (`Core/SafeFiles.h`). |
+| H2 | Every export setting is saved with the project. |
+| H4 (part) | `+faststart` on the muxed file. |
+| H10 | Looks and banks are written atomically. |
+| E5 | The exporter takes the renderer's image directly; alpha is unpremultiplied on the row pool. |
+| E11 (part) | The tone grade skips its `pow` when Midtones is at rest. |
+
+**New features**
+
+- **Colour curves** on the Colour grade page of all three: a master curve (five points) and red, green and blue curves (three points each), as a graph to drag and as sliders (automatable, keyframable in Timing Lab).
+- **Font spam's list of fonts** is on the Font spam page ("Fonts in the cycle"); the Typeface's font browser no longer has the checkboxes.
+- **Automatic subtitles in Timing Lab** (Edit > Generate Subtitles, and the song's menu): listens to the selected clip's sound or the song and adds timed lyric chunks on a new lyric track. Mac only: it uses the Mac's on-device speech recogniser. The recogniser itself has not been run here (it needs the user's permission in the app); the line-making and the project side are tested.
+- **Transitions** (all three products): Luma dissolve, Whip pan, Flash through, Channel stagger, Gate slip, Halftone dissolve, Slit scan, Zoom through.
+
+**Not done**
+
+- B5 (levels once per block), the rest of B3.
+- S2 (network paths), S3, S4 (Timing Lab project fuzz), S5.
+- E1, E2, E3, E4, E6, E7, E8, E9, E10, E12, E13, E14, E15.
+- H3 (autosave), H4 (formats), H5, H6, H7, H8, H9, H11, H12, H13.
+- D2 to D14 beyond what is listed above: undo, project files and relinking, keyframes, tempo detection and the preview are still each product's own (`PluginProcessor`, `AppEngine`, `AppProject`, `LookLibrary`, `StandaloneApp`).
+- Suggestions: Type window, Waveform wipe, Beat stutter, Datamosh and Brush stroke transitions; direction and length per transition in Lyric Video Maker; the user matte; every subject entrance and subject effect in section 7; every animation system in section 8; every product feature in section 9.
+- Subtitles on Windows. A bundled recogniser (whisper.cpp, MIT) would serve both systems and is likely better on sung vocals; it means fetching and building third-party code.

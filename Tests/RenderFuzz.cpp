@@ -5,12 +5,12 @@
 //
 //   LyricVSTRenderFuzz [frames] [seed] [only this frame]
 //   RENDER_FUZZ_VERBOSE=1 names each frame before it is rendered.
-#include "../Source/FontLibrary.h"
+#include "../Core/FontLibrary.h"
 #include "../Source/FrameRenderer.h"
-#include "../Source/PresetBlend.h"
-#include "../Source/LookControls.h"
-#include "../Source/AudioVisual.h"
-#include "../Source/ColourLut.h"
+#include "../Core/PresetBlend.h"
+#include "../Core/LookControls.h"
+#include "../Core/AudioVisual.h"
+#include "../Core/ColourLut.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
 #include <iostream>

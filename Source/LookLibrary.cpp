@@ -1,3 +1,4 @@
+#include "SafeFiles.h"
 #include "LookLibrary.h"
 #include "PluginProcessor.h"
 
@@ -66,7 +67,7 @@ ImportCount importInto(bool audioLabEdition, const std::vector<const juce::XmlEl
         // its name or a copy imported before under a new one ("Mine (2)").
         const auto isCopyAt = [&](const juce::String& candidate)
         {
-            const auto existing = juce::XmlDocument::parse(presetDirectory.getChildFile(candidate + lookExtension));
+            const auto existing = SafeFiles::parseXml(presetDirectory.getChildFile(candidate + lookExtension), SafeFiles::maximumLookBytes);
             if (existing == nullptr) return false;
             juce::XmlElement renamed(look);
             renamed.setAttribute("name", candidate);
@@ -91,7 +92,7 @@ ImportCount importInto(bool audioLabEdition, const std::vector<const juce::XmlEl
         });
         look.setAttribute("name", name);
         presetDirectory.createDirectory();
-        if (!look.writeTo(presetDirectory.getChildFile(name + lookExtension))) continue;
+        if (!SafeFiles::writeXmlAtomically(presetDirectory.getChildFile(name + lookExtension), look)) continue;
         count.renamed += name != clean ? 1 : 0;
         ++count.added;
         count.names.add(name);
@@ -115,24 +116,29 @@ bool exportBank(const juce::File& file)
         auto lookFiles = library.getChildFile("Presets").findChildFiles(juce::File::findFiles, false, juce::String("*") + lookExtension);
         lookFiles.sort();
         for (const auto& lookFile : lookFiles)
-            if (auto xml = juce::XmlDocument::parse(lookFile); xml != nullptr && xml->hasTagName("VisualPreset"))
+            if (auto xml = SafeFiles::parseXml(lookFile, SafeFiles::maximumLookBytes); xml != nullptr && xml->hasTagName("VisualPreset"))
                 lookList->addChildElement(xml.release());
     }
 
     juce::MemoryOutputStream text;
     root.writeTo(text);
-    file.deleteFile();
-    juce::FileOutputStream out(file);
-    if (out.failedToOpen()) return false;
-    out.write(bankMagic, bankMagicLength);
-    out.writeInt(bankVersion);
+    // Written beside the bank and swapped in: a failed write leaves a bank
+    // that was already there as it was.
+    juce::TemporaryFile temporary(file);
     {
-        juce::GZIPCompressorOutputStream compressed(out, 9);
-        compressed.write(text.getData(), text.getDataSize());
-        compressed.flush();
+        juce::FileOutputStream out(temporary.getFile());
+        if (out.failedToOpen()) return false;
+        out.write(bankMagic, bankMagicLength);
+        out.writeInt(bankVersion);
+        {
+            juce::GZIPCompressorOutputStream compressed(out, 9);
+            compressed.write(text.getData(), text.getDataSize());
+            compressed.flush();
+        }
+        out.flush();
+        if (!out.getStatus().wasOk()) return false;
     }
-    out.flush();
-    return out.getStatus().wasOk();
+    return temporary.overwriteTargetFileWithTemporary();
 }
 
 juce::String importBank(const juce::File& file, PresetManager& presets)
@@ -147,7 +153,7 @@ juce::String importBank(const juce::File& file, PresetManager& presets)
     juce::MemoryOutputStream text;
     if (text.writeFromInputStream(decompressed, maximumBankBytes + 1) > maximumBankBytes)
         return "That preset bank is too large to be a bank of looks";
-    const auto xml = juce::XmlDocument::parse(text.toString());
+    const auto xml = SafeFiles::parseXml(text.toString());
     if (xml == nullptr || !xml->hasTagName("LyricVSTBank")) return "That preset bank is damaged";
 
     // Each product's looks: [0] Lyric Video Maker, [1] Audio Playground.
@@ -193,7 +199,7 @@ juce::String importLookFiles(const juce::Array<juce::File>& files, PresetManager
     for (const auto& file : files)
     {
         std::unique_ptr<juce::XmlElement> xml;
-        if (file.existsAsFile() && file.getSize() <= maximumLookFileBytes) xml = juce::XmlDocument::parse(file);
+        if (file.existsAsFile() && file.getSize() <= maximumLookFileBytes) xml = SafeFiles::parseXml(file, maximumLookFileBytes);
         if (xml == nullptr || !xml->hasTagName("VisualPreset"))
         {
             notLooks.add(file.getFileName());

@@ -1,3 +1,4 @@
+#include "SafeFiles.h"
 #include "AppProject.h"
 #include "PluginProcessor.h"
 
@@ -10,7 +11,7 @@ const juce::Identifier rootTag { "HainstormProject" };
 // The project's XML and its plug-in state, or why it cannot be read.
 std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::MemoryBlock& state, juce::String& error)
 {
-    auto root = juce::XmlDocument::parse(file);
+    auto root = SafeFiles::parseXml(file);
     if (root == nullptr || !root->hasTagName(rootTag.toString()))
     {
         error = file.getFileName() + " is not a " + Edition::productName + " project.";
@@ -37,6 +38,7 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
     const auto readable = [&]
     {
         if (stateXml == nullptr || !state.fromBase64Encoding(stateXml->getAllSubText().trim())) return false;
+        if (SafeFiles::stateHasDocumentType(state.getData(), state.getSize())) return false;
         const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
         return wrapper != nullptr && (wrapper->hasTagName("LyricVSTWrapper") || wrapper->hasTagName("PARAMETERS"));
     };

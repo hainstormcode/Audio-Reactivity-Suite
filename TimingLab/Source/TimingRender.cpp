@@ -1,3 +1,4 @@
+#include "ColourGrade.h"
 #include "TimingRender.h"
 #include "AudioVisual.h"
 #include "ClipEffects.h"
@@ -434,7 +435,10 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
             if (matte != nullptr)
                 cover = matteCover(*matte, clip.roto->grid, toOutput, frame.getWidth(), frame.getHeight(), picture, clip.mask, width, height);
             else
+            {
                 cover.assign((size_t)width * (size_t)height, clip.mask.invert ? 1.0f : 0.0f);
+                if (request.untrackedFrames != nullptr) request.untrackedFrames->fetch_add(1);
+            }
         }
         else
             cover = maskCover(clip.mask, sourceTime, toOutput, frame.getWidth(), frame.getHeight(), width, height);
@@ -493,41 +497,10 @@ juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& 
         context.wordsTransform = placement(clip, request.width, request.height, request.width, request.height);
         *placedInside = true;
     }
-    // The chunk's Input gain: what its effects hear.
-    const auto heard = withInputGain(look.effects.inputGain, request.bass, request.mid, request.treble,
-                                     AudioVisual::active(look.effects) ? request.audio : nullptr);
-    if (heard.audio != nullptr) context.audio = heard.audio;
-    return LookRenderer::render(request.width, request.height, time, clip.text, look, heard.bass, heard.mid, heard.treble,
+    // (The chunk's Input gain, what its effects hear, is applied by LookRenderer::render.)
+    if (AudioVisual::active(look.effects) && request.audio != nullptr) context.audio = request.audio;
+    return LookRenderer::render(request.width, request.height, time, clip.text, look, request.bass, request.mid, request.treble,
                                 request.quality, request.threads, false, context);
-}
-
-HeardSound withInputGain(float decibels, float bass, float mid, float treble, std::shared_ptr<const AudioVisualFrame> audio)
-{
-    HeardSound heard { bass, mid, treble, std::move(audio) };
-    if (!std::isfinite(decibels) || std::abs(decibels) < 1.0e-3f) return heard;
-    decibels = juce::jlimit(-24.0f, 24.0f, decibels);
-    const float gain = juce::Decibels::decibelsToGain(decibels);
-    const auto level = [gain](float v) { return juce::jlimit(0.0f, 1.0f, v * gain); };
-    heard.bass = level(bass);
-    heard.mid = level(mid);
-    heard.treble = level(treble);
-    if (heard.audio != nullptr)
-    {
-        auto louder = std::make_shared<AudioVisualFrame>(*heard.audio);
-        for (auto* samples : { &louder->left, &louder->right })
-            for (auto& s : *samples) s = juce::jlimit(-1.0f, 1.0f, s * gain);
-        for (auto& c : louder->columns)
-            for (auto* v : { &c.peak, &c.low, &c.mid, &c.high, &c.peakL, &c.peakR, &c.rmsL, &c.rmsR })
-                *v = juce::jlimit(0.0f, 1.0f, *v * gain);
-        // (Silence stays silence: LUFS at the floor are not moved.)
-        const auto lufs = [decibels](float v) { return v <= -69.9f ? v : juce::jlimit(-70.0f, 0.0f, v + decibels); };
-        louder->momentary = lufs(louder->momentary);
-        louder->shortTerm = lufs(louder->shortTerm);
-        louder->integrated = lufs(louder->integrated);
-        for (auto& v : louder->history) v = lufs(v);
-        heard.audio = std::move(louder);
-    }
-    return heard;
 }
 
 juce::Image Renderer::textWatercolor(const TimingSnapshot& snapshot, const LayerView& layer, const TransitionView& transition,
@@ -726,20 +699,8 @@ juce::Image projectPass(const juce::Image& layers, const LookParams& design, boo
     const float tR = 1.0f + (0.68f - 1.0f) * design.colorTint, tG = 0.87f + (0.85f - 0.87f) * design.colorTint;
     const float tB = 0.68f + (1.0f - 0.68f) * design.colorTint;
     // Grade, as the lyric's (LookRenderer::finish).
-    const float exposureGain = std::exp2(e.gradeExposure);
-    const bool toneGrade = e.gradeTint != 0.0f || e.gradeVibrance != 0.0f || e.gradeShadows != 0.0f || e.gradeMidtones != 0.0f
-                        || e.gradeHighlights != 0.0f || e.gradeFade > 0.0f || e.gradeShadowAmount > 0.0f || e.gradeHighlightAmount > 0.0f
-                        || (design.lut != nullptr && e.gradeLutAmount > 0.0f);
-    const bool grade = e.gradeExposure != 0.0f || e.gradeContrast != 1.0f || e.gradeSaturation != 1.0f || e.gradeWarmth != 0.0f || toneGrade;
-    const float midtoneGamma = std::exp2(-e.gradeMidtones);
-    const auto chroma = [](float hue)
-    {
-        const auto colour = juce::Colour::fromHSV(hue / 360.0f, 1.0f, 1.0f, 1.0f);
-        const float r = colour.getFloatRed(), g = colour.getFloatGreen(), b = colour.getFloatBlue();
-        const float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-        return std::array<float, 3> { r - luma, g - luma, b - luma };
-    };
-    const auto shadowChroma = chroma(e.gradeShadowHue), highlightChroma = chroma(e.gradeHighlightHue);
+    ColourGrade::Grade grade;
+    grade.prepare(e, design.lut.get());
     const int letterbox = juce::roundToInt(e.letterboxAmount * (float)height);
 
     juce::Image result(juce::Image::ARGB, width, height, !transparent ? false : true, RenderKit::LayerImageType());
@@ -839,65 +800,12 @@ juce::Image projectPass(const juce::Image& layers, const LookParams& design, boo
                     b = bgB + (b - bgB) * shading;
                 }
             }
-            if (grade)
+            if (grade.active)
             {
                 // (Graded unpremultiplied, so a see-through pixel keeps its colour.)
                 const float unpremultiply = transparent && a > 1.0e-4f ? 1.0f / a : 1.0f;
                 r *= unpremultiply; g *= unpremultiply; b *= unpremultiply;
-                r *= exposureGain * (1.0f + e.gradeWarmth * 0.25f);
-                g *= exposureGain;
-                b *= exposureGain * (1.0f - e.gradeWarmth * 0.25f);
-                float luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                const auto contrast = [&](float channel)
-                {
-                    const float saturated = luma + (channel - luma) * e.gradeSaturation;
-                    return (saturated - 0.18f) * e.gradeContrast + 0.18f;
-                };
-                r = contrast(r); g = contrast(g); b = contrast(b);
-                if (toneGrade)
-                {
-                    r *= 1.0f + e.gradeTint * 0.1f;
-                    g *= 1.0f - e.gradeTint * 0.2f;
-                    b *= 1.0f + e.gradeTint * 0.1f;
-                    const auto tone = [&](float value)
-                    {
-                        value = juce::jmax(0.0f, value);
-                        const float dark = 1.0f - juce::jmin(1.0f, value);
-                        value = juce::jmax(0.0f, value + e.gradeShadows * 0.25f * dark * dark);
-                        value = std::pow(value, midtoneGamma);
-                        value *= 1.0f + e.gradeHighlights * 0.35f * juce::jmin(1.0f, value);
-                        return value;
-                    };
-                    r = tone(r); g = tone(g); b = tone(b);
-                    if (e.gradeVibrance != 0.0f)
-                    {
-                        luma = r * 0.2126f + g * 0.7152f + b * 0.0722f;
-                        const float saturation = juce::jmax(r, g, b) - juce::jmin(r, g, b);
-                        const float boost = 1.0f + e.gradeVibrance * (1.0f - juce::jlimit(0.0f, 1.0f, saturation * 1.5f));
-                        r = luma + (r - luma) * boost; g = luma + (g - luma) * boost; b = luma + (b - luma) * boost;
-                    }
-                    if (e.gradeShadowAmount > 0.0f || e.gradeHighlightAmount > 0.0f)
-                    {
-                        luma = juce::jlimit(0.0f, 1.0f, r * 0.2126f + g * 0.7152f + b * 0.0722f);
-                        const float pivot = juce::jlimit(0.1f, 0.9f, 0.5f + e.gradeBalance * 0.35f);
-                        const float shadowWeight = (1.0f - juce::jlimit(0.0f, 1.0f, luma / pivot)) * e.gradeShadowAmount * 0.45f;
-                        const float highlightWeight = juce::jlimit(0.0f, 1.0f, (luma - pivot) / (1.0f - pivot)) * e.gradeHighlightAmount * 0.45f;
-                        r += shadowChroma[0] * shadowWeight + highlightChroma[0] * highlightWeight;
-                        g += shadowChroma[1] * shadowWeight + highlightChroma[1] * highlightWeight;
-                        b += shadowChroma[2] * shadowWeight + highlightChroma[2] * highlightWeight;
-                    }
-                    if (e.gradeFade > 0.0f)
-                    {
-                        const float keep = 1.0f - e.gradeFade * 0.22f, lift = e.gradeFade * 0.12f;
-                        r = r * keep + lift; g = g * keep + lift; b = b * keep + lift;
-                    }
-                    if (design.lut != nullptr && e.gradeLutAmount > 0.0f)
-                    {
-                        const auto mapped = design.lut->apply(juce::jlimit(0.0f, 1.0f, r), juce::jlimit(0.0f, 1.0f, g), juce::jlimit(0.0f, 1.0f, b));
-                        const float amount = juce::jlimit(0.0f, 1.0f, e.gradeLutAmount);
-                        r += (mapped[0] - r) * amount; g += (mapped[1] - g) * amount; b += (mapped[2] - b) * amount;
-                    }
-                }
+                grade.apply(r, g, b);
                 r /= unpremultiply; g /= unpremultiply; b /= unpremultiply;
             }
             a = juce::jlimit(0.0f, 1.0f, a);

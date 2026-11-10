@@ -1,21 +1,23 @@
 #include "../Source/PluginProcessor.h"
-#include "../Source/StartupDefaults.h"
+#include "../Core/StartupDefaults.h"
 #include "../Source/FrameRenderer.h"
-#include "../Source/FontBrowser.h"
-#include "../Source/FontLibrary.h"
-#include "../Source/LookRenderer.h"
+#include "../Core/ColourGrade.h"
+#include "../Core/Transitions.h"
+#include "../Core/FontBrowser.h"
+#include "../Core/FontLibrary.h"
+#include "../Core/LookRenderer.h"
 #include "../Source/LyricPreview.h"
-#include "../Source/LyricText.h"
-#include "../Source/PresetBlend.h"
-#include "../Source/MaterialGlyphField.h"
-#include "../Source/LookModifiers.h"
-#include "../Source/LookAdvice.h"
-#include "../Source/RenderCost.h"
-#include "../Source/RenderKit.h"
-#include "../Source/PaletteTools.h"
-#include "../Source/FrameFormats.h"
-#include "../Source/AudioVisual.h"
-#include "../Source/Watercolor.h"
+#include "../Core/LyricText.h"
+#include "../Core/PresetBlend.h"
+#include "../Core/MaterialGlyphField.h"
+#include "../Core/LookModifiers.h"
+#include "../Core/LookAdvice.h"
+#include "../Core/RenderCost.h"
+#include "../Core/RenderKit.h"
+#include "../Core/PaletteTools.h"
+#include "../Core/FrameFormats.h"
+#include "../Core/AudioVisual.h"
+#include "../Core/Watercolor.h"
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -2763,6 +2765,156 @@ void checkFontsAndFontSpam()
 
 // The font browser's still: the current look if its words can be read,
 // otherwise Tuff.
+// The later transitions (Transitions::Styled): each starts as the first picture, ends as the
+// second, differs from both on the way, and gives the same frame every time.
+void checkStyledTransitions()
+{
+    const int w = 192, h = 108;
+    juce::Image first(juce::Image::ARGB, w, h, true, juce::SoftwareImageType()), second(juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+    {
+        juce::Graphics a(first), b(second);
+        a.setGradientFill(juce::ColourGradient(juce::Colours::darkblue, 0, 0, juce::Colours::orange, (float)w, (float)h, false));
+        a.fillAll();
+        a.setColour(juce::Colours::white);
+        a.fillEllipse(30, 20, 60, 60);
+        b.setGradientFill(juce::ColourGradient(juce::Colours::black, 0, (float)h, juce::Colours::hotpink, (float)w, 0, false));
+        b.fillAll();
+        b.setColour(juce::Colours::yellow);
+        b.fillRect(100, 40, 70, 50);
+    }
+    const auto far = [](const juce::Image& x, const juce::Image& y)
+    {
+        // Pixels more than a rounding step apart.
+        int count = 0;
+        juce::Image::BitmapData a(x, juce::Image::BitmapData::readOnly), b(y, juce::Image::BitmapData::readOnly);
+        for (int py = 0; py < x.getHeight(); ++py)
+            for (int px = 0; px < x.getWidth(); ++px)
+            {
+                const auto p = a.getPixelColour(px, py), q = b.getPixelColour(px, py);
+                if (std::abs(p.getRed() - q.getRed()) > 2 || std::abs(p.getGreen() - q.getGreen()) > 2 || std::abs(p.getBlue() - q.getBlue()) > 2
+                    || std::abs(p.getAlpha() - q.getAlpha()) > 2) ++count;
+            }
+        return count;
+    };
+    const char* names[] { "Luma dissolve", "Whip pan", "Flash through", "Channel stagger", "Gate slip", "Halftone dissolve", "Slit scan", "Zoom through" };
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto kind = (Transitions::Styled)i;
+        const std::string name = names[i];
+        for (const float direction : { 0.0f, 90.0f, 215.0f })
+        {
+            require(far(Transitions::styled(kind, first, second, 0.0f, 1.0f, direction, 2), first) == 0, name + " starts as the first picture");
+            require(far(Transitions::styled(kind, first, second, 1.0f, 1.0f, direction, 2), second) == 0, name + " ends as the second picture");
+        }
+        const auto middle = Transitions::styled(kind, first, second, 0.5f, 0.8f, 0.0f, 2);
+        require(far(middle, first) > w * h / 20 && far(middle, second) > w * h / 20, name + " is neither picture half way");
+        require(far(middle, Transitions::styled(kind, first, second, 0.5f, 0.8f, 0.0f, 4)) == 0, name + " gives the same frame every time, on any number of threads");
+        require(juce::String(PresetBlend::transitionName((PresetTransition)((int)PresetTransition::luma + i))) == juce::String(names[i]),
+                name + " is a snapshot transition under that name");
+    }
+    require(lastTransition == (int)PresetTransition::zoom, "the snapshot transitions end with Zoom through");
+    // A sheet of them to look at (a row each: 20%, 40%, 60%, 80%), when REVIEW_DIR is set.
+    if (const auto dir = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); dir.isNotEmpty())
+    {
+        juce::Image sheet(juce::Image::RGB, w * 4, h * 8, true, juce::SoftwareImageType());
+        juce::Graphics g(sheet);
+        for (int i = 0; i < 8; ++i)
+            for (int step = 0; step < 4; ++step)
+                g.drawImageAt(Transitions::styled((Transitions::Styled)i, first, second, 0.2f + 0.2f * (float)step, 0.8f, 0.0f, 2), step * w, i * h);
+        juce::FileOutputStream out(juce::File(dir).getChildFile("styled-transitions.png"));
+        if (out.openedOk()) { out.setPosition(0); out.truncate(); juce::PNGImageFormat().writeImageToStream(sheet, out); }
+    }
+    // Between two snapshots, through the frame renderer.
+    LookParams one, two;
+    two.textSize = one.textSize * 0.6f;
+    PresetBlendBank bank;
+    bank.slots[0].look = one;
+    bank.slots[1].look = two;
+    bank.slots[0].pendingDefault = bank.slots[1].pendingDefault = false;
+    bank.slots[0].transition = PresetTransition::halftone;
+    LookParams live = one;
+    live.blendBank = std::make_shared<const PresetBlendBank>(bank);
+    live.blendPosition = 0.5f;
+    juce::Image frame(juce::Image::ARGB, 160, 90, true, juce::SoftwareImageType()), plain(juce::Image::ARGB, 160, 90, true, juce::SoftwareImageType());
+    {
+        juce::Graphics g(frame), q(plain);
+        FrameRenderer::render(g, 160, 90, 1.0, "TRANSITION", live, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
+        FrameRenderer::render(q, 160, 90, 1.0, "TRANSITION", one, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
+    }
+    require(differentPixels(frame, plain) > 0, "a Halftone dissolve between two snapshots draws");
+    std::cout << "Passed: the later transitions (ends, middle, repeatable, between snapshots)\n";
+}
+
+// Colour grade: the curves (ColourGrade.h), one implementation for every renderer.
+void checkColourCurves()
+{
+    CreativeEffects flat;
+    ColourGrade::Grade none;
+    none.prepare(flat, nullptr);
+    require(!none.active && !ColourGrade::curvesActive(flat), "curves at rest: no grade to do");
+    for (const char* id : { "curve_black", "curve_shadows", "curve_mids", "curve_highlights", "curve_white",
+                            "curve_red_shadows", "curve_red_mids", "curve_red_highlights", "curve_green_shadows", "curve_green_mids",
+                            "curve_green_highlights", "curve_blue_shadows", "curve_blue_mids", "curve_blue_highlights" })
+    {
+        const auto* control = findControl(id);
+        require(control != nullptr && control->page == LookPage::grade && closeEnough(control->defaultValue, 0.0f), (juce::String("curves: ") + id + " is a Colour grade control, 0 at rest").toStdString());
+    }
+    // The straight line stays straight.
+    const auto straight = ColourGrade::masterCurve(flat);
+    bool identity = true;
+    for (int i = 0; i <= 100; ++i) identity = identity && std::abs(ColourGrade::curveAt(straight, (float)i / 100.0f) - (float)i / 100.0f) < 1.0e-4f;
+    require(identity, "curves: every point on the line is the line");
+
+    // An S-curve: shadows down, highlights up, the middle and the ends where they were; never doubling back.
+    CreativeEffects s;
+    s.curveShadows = -0.3f;
+    s.curveHighlights = 0.3f;
+    ColourGrade::Grade grade;
+    grade.prepare(s, nullptr);
+    require(grade.active, "curves: a moved point is a grade");
+    const auto through = [&](float value)
+    {
+        float r = value, g = value, b = value;
+        grade.apply(r, g, b);
+        return r;
+    };
+    require(through(0.25f) < 0.2f && through(0.75f) > 0.8f && std::abs(through(0.5f) - 0.5f) < 0.01f
+                && std::abs(through(0.0f)) < 0.005f && std::abs(through(1.0f) - 1.0f) < 0.005f,
+            "curves: an S-curve deepens the shadows and lifts the highlights around a fixed middle");
+    bool rising = true;
+    for (int i = 1; i <= 200; ++i) rising = rising && through((float)i / 200.0f) >= through((float)(i - 1) / 200.0f) - 1.0e-5f;
+    require(rising, "curves: the curve never doubles back");
+    // Extreme points: still monotone, still in range.
+    CreativeEffects wild;
+    wild.curveBlack = 1.0f; wild.curveShadows = -1.0f; wild.curveMids = 1.0f; wild.curveHighlights = -1.0f; wild.curveWhite = -1.0f;
+    const auto heights = ColourGrade::masterCurve(wild);
+    bool bounded = true;
+    for (int i = 0; i <= 200; ++i)
+    {
+        const float value = ColourGrade::curveAt(heights, (float)i / 200.0f);
+        bounded = bounded && value >= -1.0e-4f && value <= 1.0001f;
+    }
+    require(bounded, "curves: no setting takes the curve out of range");
+    // A channel's curve moves that channel only.
+    CreativeEffects red;
+    red.curveRedMids = 0.4f;
+    grade.prepare(red, nullptr);
+    float r = 0.5f, g = 0.5f, b = 0.5f;
+    grade.apply(r, g, b);
+    require(r > 0.6f && std::abs(g - 0.5f) < 0.005f && std::abs(b - 0.5f) < 0.005f, "curves: the red curve moves red alone");
+    // In a rendered frame.
+    LookParams look;
+    juce::Image plain(juce::Image::ARGB, 160, 90, true, juce::SoftwareImageType()), curved(juce::Image::ARGB, 160, 90, true, juce::SoftwareImageType());
+    {
+        juce::Graphics a(plain), c(curved);
+        FrameRenderer::render(a, 160, 90, 1.0, "CURVES", look, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
+        look.effects.curveMids = 0.6f;
+        FrameRenderer::render(c, 160, 90, 1.0, "CURVES", look, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
+    }
+    require(differentPixels(plain, curved) > 0, "curves: the midtones point changes the rendered frame");
+    std::cout << "Passed: colour curves (monotone, bounded, per channel, in the frame)\n";
+}
+
 void checkFontBrowser()
 {
     const auto still = [](const LookParams& look, bool withWords)
@@ -2897,6 +3049,8 @@ int main(int argc, char* argv[])
     checkAudioVisualization();
     checkTransparentBackground();
     checkFontsAndFontSpam();
+    checkColourCurves();
+    checkStyledTransitions();
     checkFontBrowser();
     checkFrameRates();
     if (failures != 0)

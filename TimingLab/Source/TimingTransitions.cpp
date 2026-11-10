@@ -191,6 +191,9 @@ juce::Image combineFreely(TransitionKind kind, const Inputs& in)
         case TransitionKind::watercolor: return watercolor(filled);
         default: break;
     }
+    if (TimingNames::isStyled(kind))
+        return Transitions::styled((Transitions::Styled)((int)kind - (int)TransitionKind::luma), filled.first, filled.second, eased(p),
+                                   juce::jlimit(0.0f, 1.0f, in.amount), in.direction, threads);
     auto result = blank(width, height);
     juce::Graphics g(result);
     switch (kind)

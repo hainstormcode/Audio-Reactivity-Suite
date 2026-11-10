@@ -65,6 +65,20 @@ public:
 
     TimingProject& getProject() { return project; }
     const TimingProject& getProject() const { return project; }
+    // The export page's settings, kept with the project's settings (the
+    // frame rate under the name it has always had; 0: Match clips).
+    static juce::String exportSettingName(const juce::String& name)
+    {
+        return name == "fps" ? juce::String("exportFrameRate") : "export_" + name;
+    }
+    juce::var getExportSetting(const juce::String& name, const juce::var& fallback) const
+    {
+        return project.getSetting(exportSettingName(name), fallback);
+    }
+    void setExportSetting(const juce::String& name, const juce::var& value)
+    {
+        if (project.getSetting(exportSettingName(name), juce::var()) != value) project.setSetting(exportSettingName(name), value);
+    }
 
     // --- The lyric script on show -------------------------------------------------------
     LyricManager& getLyricManager() { return lyrics; }

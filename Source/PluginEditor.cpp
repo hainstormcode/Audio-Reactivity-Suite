@@ -275,6 +275,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         processor.setCustomFontPath(fontFile.getFullPathName());
     };
     inspector.onBrowseFonts = [this](int) { openFontBrowser(); };
+    inspector.onBrowseSpamFonts = [this] { openFontBrowser(true); };
     inspector.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
     inspector.onDifferentPerSection = [this] { makeSnapshotPerSection(); };
     inspector.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
@@ -1156,7 +1157,7 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
     dialog->focusInitialControl();
 }
 
-void LyricVSTAudioProcessorEditor::openFontBrowser()
+void LyricVSTAudioProcessorEditor::openFontBrowser(bool spamList)
 {
     setTimingArmed(false);
     // The font for the look being edited: its still shows the project's own
@@ -1168,7 +1169,9 @@ void LyricVSTAudioProcessorEditor::openFontBrowser()
     PresetBlend::applyPreset(setup.fallback, presetManager.getPresetByName("Tuff"));
     if (const auto custom = processor.getCustomFont(); custom != nullptr && custom->typeface != nullptr)
         setup.customFontName = custom->file.getFileNameWithoutExtension();
-    setup.subtitle = "The typeface of the lyric, for the snapshot you are editing.";
+    setup.spamList = spamList;
+    setup.subtitle = spamList ? "The typefaces Font spam cycles through, for the snapshot you are editing."
+                              : "The typeface of the lyric, for the snapshot you are editing.";
     juce::String lyric = lastLyricText;
     if (lyric.isEmpty() && !processor.getLyricManager().getEvents().empty())
         lyric = processor.getLyricManager().getEvents().front().text;
@@ -1208,6 +1211,7 @@ void LyricVSTAudioProcessorEditor::openFontBrowser()
         const auto count = FontLibrary::spamFonts(leftOut, safe->processor.getCustomFont() != nullptr).size();
         safe->hoverHelp.showNotice("Font spam: " + juce::String((int)count) + (count == 1 ? " font" : " fonts")
                                    + (count == 0 ? " (it keeps the Typeface)" : ""));
+        safe->inspector.showSpamFontCount();
     };
     auto owner = std::make_unique<FontBrowser>(std::move(setup));
     auto* browser = owner.get();

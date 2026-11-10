@@ -65,81 +65,81 @@ set(LYRICVST_SOURCES
     Source/PluginProcessor.h
     Source/PluginEditor.cpp
     Source/PluginEditor.h
-    Source/LyricManager.cpp
-    Source/LyricManager.h
-    Source/AudioAnalyzer.cpp
-    Source/AudioAnalyzer.h
-    Source/FontBrowser.cpp
-    Source/FontBrowser.h
-    Source/FontLibrary.h
+    Core/LyricManager.cpp
+    Core/LyricManager.h
+    Core/AudioAnalyzer.cpp
+    Core/AudioAnalyzer.h
+    Core/FontBrowser.cpp
+    Core/FontBrowser.h
+    Core/FontLibrary.h
     Source/FrameRenderer.cpp
-    Source/Transitions.cpp
-    Source/LookRenderer.cpp
+    Core/Transitions.cpp
+    Core/LookRenderer.cpp
     Source/LyricPreview.cpp
-    Source/LyricText.cpp
-    Source/LookParams.h
-    Source/RenderKit.h
+    Core/LyricText.cpp
+    Core/LookParams.h
+    Core/RenderKit.h
     Source/FrameRenderer.h
-    Source/Transitions.h
-    Source/LookRenderer.h
+    Core/Transitions.h
+    Core/LookRenderer.h
     Source/LyricPreview.h
-    Source/LyricText.h
+    Core/LyricText.h
     Source/TimelineComponent.cpp
     Source/TimelineComponent.h
-    Source/DesignPanel.cpp
-    Source/DesignPanel.h
-    Source/VideoExporter.cpp
-    Source/VideoExporter.h
-    Source/EncoderProcess.cpp
-    Source/EncoderProcess.h
-    Source/ExportPanel.cpp
-    Source/ExportPanel.h
-    Source/PresetManager.cpp
-    Source/PresetManager.h
-    Source/LyricLineEditor.cpp
-    Source/LyricLineEditor.h
-    Source/LyricLookAndFeel.h
-    Source/LyricTextEditor.h
-    Source/QuickMacros.h
-    Source/CreativeEffects.h
-    Source/LyricRenderContext.h
-    Source/Watercolor.cpp
-    Source/Watercolor.h
-    Source/CutPaperStage.cpp
-    Source/CutPaperStage.h
-    Source/PosedLayout.cpp
-    Source/PosedLayout.h
-    Source/LetterStyle.cpp
-    Source/LetterStyle.h
-    Source/AudioVisual.cpp
-    Source/AudioVisual.h
+    Core/DesignPanel.cpp
+    Core/DesignPanel.h
+    Core/VideoExporter.cpp
+    Core/VideoExporter.h
+    Core/EncoderProcess.cpp
+    Core/EncoderProcess.h
+    Core/ExportPanel.cpp
+    Core/ExportPanel.h
+    Core/PresetManager.cpp
+    Core/PresetManager.h
+    Core/LyricLineEditor.cpp
+    Core/LyricLineEditor.h
+    Core/LyricLookAndFeel.h
+    Core/LyricTextEditor.h
+    Core/QuickMacros.h
+    Core/CreativeEffects.h
+    Core/LyricRenderContext.h
+    Core/Watercolor.cpp
+    Core/Watercolor.h
+    Core/CutPaperStage.cpp
+    Core/CutPaperStage.h
+    Core/PosedLayout.cpp
+    Core/PosedLayout.h
+    Core/LetterStyle.cpp
+    Core/LetterStyle.h
+    Core/AudioVisual.cpp
+    Core/AudioVisual.h
     Source/LookLibrary.cpp
     Source/LookLibrary.h
     Source/NewcomerTour.h
-    Source/LookModifiers.h
-    Source/MaterialPalette.h
-    Source/MaterialMath.h
-    Source/MaterialGlyphField.h
-    Source/PresetBlend.h
+    Core/LookModifiers.h
+    Core/MaterialPalette.h
+    Core/MaterialMath.h
+    Core/MaterialGlyphField.h
+    Core/PresetBlend.h
     Source/PresetBlendBar.h
-    Source/LookControls.h
-    Source/LookAdvice.h
-    Source/RenderCost.h
-    Source/Transparency.h
-    Source/ColourPicker.cpp
-    Source/ColourPicker.h
-    Source/ColourLut.h
-    Source/AudioRoutes.h
-    Source/HoverHelp.h
-    Source/AppMode.h
-    Source/AppHost.h
+    Core/LookControls.h
+    Core/LookAdvice.h
+    Core/RenderCost.h
+    Core/Transparency.h
+    Core/ColourPicker.cpp
+    Core/ColourPicker.h
+    Core/ColourLut.h
+    Core/AudioRoutes.h
+    Core/HoverHelp.h
+    Core/AppMode.h
+    Core/AppHost.h
     Source/AppEngine.cpp
     Source/AppEngine.h
-    Source/SongTransport.cpp
-    Source/SongTransport.h
-    Source/SongDecoder.cpp
-    Source/SongDecoder.h
-    Source/MonitorVolume.h
+    Core/SongTransport.cpp
+    Core/SongTransport.h
+    Core/SongDecoder.cpp
+    Core/SongDecoder.h
+    Core/MonitorVolume.h
     Source/AppUndo.h
     Source/AppProject.cpp
     Source/AppProject.h
@@ -153,7 +153,7 @@ list(APPEND LYRICVST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/FactoryLooksData.cpp")
 
 # FFmpeg is a separate program (built under the LGPL) and is never linked in:
 # the products run the `ffmpeg` beside them and send it the frames
-# (Source/EncoderProcess.h). LYRICVST_FFMPEG_EXE is the one to ship:
+# (Core/EncoderProcess.h). LYRICVST_FFMPEG_EXE is the one to ship:
 # build-mac.sh and build-windows.ps1 build it and pass it here. Without it, a
 # development build runs the ffmpeg installed on this machine.
 set(LYRICVST_FFMPEG_EXE "" CACHE FILEPATH "The ffmpeg program to ship inside the products")
@@ -170,7 +170,7 @@ set_target_properties(LyricLegalData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The fonts bundled in every product (Resources/Fonts, each under the SIL Open
 # Font License or Apache-2.0, listed in THIRD_PARTY_NOTICES.md), offered in the
-# Typeface menu and cycled by Font spam (Source/FontLibrary.h).
+# Typeface menu and cycled by Font spam (Core/FontLibrary.h).
 file(GLOB LYRICVST_FONT_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts/*.ttf")
 juce_add_binary_data(LyricFontData
     HEADER_NAME LyricFontsData.h
@@ -182,6 +182,8 @@ set_target_properties(LyricFontData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # encodes its exports, shipped with each binary (LYRICVST_FFMPEG_EXE).
 function(lyricvst_setup_plugin target)
     target_sources(${target} PRIVATE ${LYRICVST_SOURCES})
+    # Core/: the engine every product shares (Timing Lab too). Source/: this product's own.
+    target_include_directories(${target} PUBLIC "${CMAKE_SOURCE_DIR}/Core" "${CMAKE_SOURCE_DIR}/Source")
     # The ffmpeg program travels with each binary: ffmpeg.exe beside the plug-in
     # and the app on Windows; on the Mac in each bundle's Contents/Helpers.
     foreach(format_target ${target}_VST3 ${target}_Standalone ${target}_AU)
@@ -208,7 +210,7 @@ function(lyricvst_setup_plugin target)
         JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1
         # Songs in MP3 everywhere, and WMA through Windows Media on Windows.
         # M4A / AAC: Core Audio reads them on the Mac; on Windows the app
-        # decodes them with Media Foundation (Source/SongDecoder.cpp).
+        # decodes them with Media Foundation (Core/SongDecoder.cpp).
         JUCE_USE_MP3AUDIOFORMAT=1
         JUCE_USE_WINDOWS_MEDIA_FORMAT=1
     )
@@ -257,7 +259,7 @@ endif()
 
 if(LYRICVST_BUILD_TESTS)
     add_executable(LyricVSTAudioAnalyzerChecks
-        Tests/AudioAnalyzerChecks.cpp Source/AudioAnalyzer.cpp)
+        Tests/AudioAnalyzerChecks.cpp Core/AudioAnalyzer.cpp)
     target_link_libraries(LyricVSTAudioAnalyzerChecks PRIVATE juce::juce_dsp)
     target_compile_definitions(LyricVSTAudioAnalyzerChecks PRIVATE
         JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)

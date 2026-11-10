@@ -88,6 +88,13 @@ public:
                 settings[(id)kCVPixelBufferWidthKey] = @(outputWidth);
                 settings[(id)kCVPixelBufferHeightKey] = @(outputHeight);
             }
+            // HDR and wide-gamut video (HLG and Dolby Vision from phones, P3,
+            // Rec. 2020) is brought to Rec. 709, the colour the project is
+            // drawn and exported in: unconverted it shows flat or blown out.
+            if (convertColour && !colourRefused)
+                settings[AVVideoColorPropertiesKey] = @{ AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                                                         AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                                                         AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2 };
             AVAssetReaderTrackOutput* newOutput = nil;
             @try
             {
@@ -100,6 +107,13 @@ public:
             {
                 // Settings this system will not scale with: decode at the
                 // file's own size (VideoReader scales the frames then).
+                // (The colour conversion first: a system that will not do
+                // it shows the video as it decodes.)
+                if (convertColour && !colourRefused)
+                {
+                    colourRefused = true;
+                    return start(seconds);
+                }
                 if (scalingRefused || outputWidth == 0) return false;
                 scalingRefused = true;
                 return start(seconds);
@@ -109,7 +123,15 @@ public:
             const double from = std::max(0.0, seconds - std::max(0.1, 2.0 * frame));
             const int32_t scale = track.naturalTimeScale > 0 ? track.naturalTimeScale : 600;
             newReader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(from, scale), kCMTimePositiveInfinity);
-            if (![newReader startReading]) return false;
+            if (![newReader startReading])
+            {
+                if (convertColour && !colourRefused)
+                {
+                    colourRefused = true;
+                    return start(seconds);
+                }
+                return false;
+            }
             reader = newReader;
             output = newOutput;
             return true;
@@ -136,7 +158,7 @@ public:
                 const CMTime duration = CMSampleBufferGetDuration(sample);
                 frame.time = CMTIME_IS_NUMERIC(time) ? CMTimeGetSeconds(time) : 0.0;
                 frame.duration = CMTIME_IS_NUMERIC(duration) ? CMTimeGetSeconds(duration) : 0.0;
-                const bool copied = copyPixels((CVPixelBufferRef)image, frame);
+                const bool copied = copyPixels((CVPixelBufferRef)image, frame, info.hasAlpha);
                 CFRelease(sample);
                 return copied;
             }
@@ -152,6 +174,12 @@ private:
     Facts info;
     int outputWidth = 0, outputHeight = 0;
     bool scalingRefused = false;
+    bool colourRefused = false;
+
+public:
+    bool convertColour = false; // The file is HDR or wide gamut.
+
+private:
 
     void stop()
     {
@@ -160,7 +188,7 @@ private:
         output = nil;
     }
 
-    static bool copyPixels(CVPixelBufferRef buffer, Frame& frame)
+    static bool copyPixels(CVPixelBufferRef buffer, Frame& frame, bool keepAlpha)
     {
         if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return false;
         const auto* base = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(buffer));
@@ -174,12 +202,47 @@ private:
             frame.height = height;
             frame.bgra.resize((size_t)width * (size_t)height * 4);
             const size_t row = (size_t)width * 4;
+            // Video with an alpha channel (ProRes 4444, as the other apps
+            // export for overlays) keeps it, premultiplied as the renderer
+            // draws it. The decoder gives straight alpha unless it says otherwise.
+            bool premultiplied = false;
+            if (keepAlpha)
+                if (CFTypeRef mode = CVBufferCopyAttachment(buffer, kCVImageBufferAlphaChannelModeKey, nullptr))
+                {
+                    premultiplied = CFEqual(mode, kCVImageBufferAlphaChannelMode_PremultipliedAlpha);
+                    CFRelease(mode);
+                }
             for (int y = 0; y < height; ++y)
             {
                 auto* destination = frame.bgra.data() + (size_t)y * row;
                 std::memcpy(destination, base + (size_t)y * stride, row);
-                // Video is opaque: make sure every alpha byte says so.
-                for (size_t x = 3; x < row; x += 4) destination[x] = 255;
+                if (!keepAlpha)
+                {
+                    // Video is opaque: make sure every alpha byte says so.
+                    for (size_t x = 3; x < row; x += 4) destination[x] = 255;
+                }
+                else if (!premultiplied)
+                {
+                    for (size_t x = 0; x < row; x += 4)
+                    {
+                        const unsigned alpha = destination[x + 3];
+                        if (alpha == 255) continue;
+                        destination[x] = (uint8_t)((destination[x] * alpha + 127) / 255);
+                        destination[x + 1] = (uint8_t)((destination[x + 1] * alpha + 127) / 255);
+                        destination[x + 2] = (uint8_t)((destination[x + 2] * alpha + 127) / 255);
+                    }
+                }
+                else
+                {
+                    // (A colour above its alpha is not a premultiplied pixel.)
+                    for (size_t x = 0; x < row; x += 4)
+                    {
+                        const uint8_t alpha = destination[x + 3];
+                        destination[x] = std::min(destination[x], alpha);
+                        destination[x + 1] = std::min(destination[x + 1], alpha);
+                        destination[x + 2] = std::min(destination[x + 2], alpha);
+                    }
+                }
             }
         }
         CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
@@ -220,6 +283,24 @@ std::unique_ptr<Decoder> Decoder::open(const std::string& utf8Path, std::string&
         {
             auto description = (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
             facts.codec = codecName(CMFormatDescriptionGetMediaSubType(description));
+            if (CFTypeRef alpha = CMFormatDescriptionGetExtension(description, kCMFormatDescriptionExtension_ContainsAlphaChannel))
+                facts.hasAlpha = CFGetTypeID(alpha) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)alpha);
+            else if (CFTypeRef depth = CMFormatDescriptionGetExtension(description, kCMFormatDescriptionExtension_Depth))
+            {
+                // (Older files say it by their depth: 32 bits is colour and alpha.)
+                int bits = 0;
+                if (CFGetTypeID(depth) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)depth, kCFNumberIntType, &bits))
+                    facts.hasAlpha = bits == 32;
+            }
+            const auto says = [&](CFStringRef key, CFStringRef value)
+            {
+                CFTypeRef found = CMFormatDescriptionGetExtension(description, key);
+                return found != nullptr && CFGetTypeID(found) == CFStringGetTypeID() && CFEqual(found, value);
+            };
+            facts.wideColour = says(kCMFormatDescriptionExtension_TransferFunction, kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG)
+                            || says(kCMFormatDescriptionExtension_TransferFunction, kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ)
+                            || says(kCMFormatDescriptionExtension_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_2020)
+                            || says(kCMFormatDescriptionExtension_ColorPrimaries, kCMFormatDescriptionColorPrimaries_P3_D65);
         }
         facts.hasAudio = [asset tracksWithMediaType:AVMediaTypeAudio].count > 0;
         if (facts.storedWidth <= 0 || facts.storedHeight <= 0)
@@ -228,6 +309,7 @@ std::unique_ptr<Decoder> Decoder::open(const std::string& utf8Path, std::string&
             return nullptr;
         }
         auto decoder = std::make_unique<MacDecoder>(asset, track, facts);
+        decoder->convertColour = facts.wideColour;
         // A first frame, so a file the Mac lists but cannot decode is refused here.
         decoder->setOutputSize(std::max(2, facts.storedWidth / 8 / 2 * 2), std::max(2, facts.storedHeight / 8 / 2 * 2));
         Frame probe;

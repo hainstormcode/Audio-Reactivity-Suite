@@ -7,7 +7,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/AppEngine.h"
 #include "../Source/AppProject.h"
-#include "../Source/AppMode.h"
+#include "../Core/AppMode.h"
 #include <iostream>
 
 int main(int argc, char* argv[])

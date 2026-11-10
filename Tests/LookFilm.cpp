@@ -4,9 +4,9 @@
 // 4) at `fps` (default 12), with the demo music for the visualizers and a
 // previous cue, as in a song. Not a test: it only writes PNGs.
 #include "../Source/FrameRenderer.h"
-#include "../Source/PresetManager.h"
-#include "../Source/PresetBlend.h"
-#include "../Source/AudioVisual.h"
+#include "../Core/PresetManager.h"
+#include "../Core/PresetBlend.h"
+#include "../Core/AudioVisual.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <iostream>
 

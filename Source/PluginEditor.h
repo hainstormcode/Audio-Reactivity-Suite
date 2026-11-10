@@ -264,7 +264,8 @@ private:
     // The Looks library over the editor; saveMode names and saves the edited look.
     void openLooksLibrary(bool saveMode);
     // The font browser (FontBrowser.h), for the Typeface of the look being edited.
-    void openFontBrowser();
+    // (`spamList`: as Font spam's list of fonts, from that effect's page.)
+    void openFontBrowser(bool spamList = false);
     void setTimingArmed(bool armed);
     void updatePreviewVisibility();
     static juce::String previewPlaceholder();

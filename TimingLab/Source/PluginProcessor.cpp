@@ -1,4 +1,6 @@
+#include "SafeFiles.h"
 #include "PluginProcessor.h"
+#include "TimelineFrameSource.h"
 #include "LookControls.h"
 #include "FontLibrary.h"
 #include "LyricText.h"
@@ -156,6 +158,7 @@ void LyricVSTAudioProcessor::getStateForProjectFile(juce::MemoryBlock& destData,
 
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    if (SafeFiles::stateHasDocumentType(data, (size_t)juce::jmax(0, sizeInBytes))) return;
     const auto xml = getXmlFromBinary(data, sizeInBytes);
     if (xml == nullptr) return;
     if (xml->hasTagName("TimingLabState"))
@@ -557,7 +560,9 @@ std::shared_ptr<const TimingSnapshot> LyricVSTAudioProcessor::getSnapshot()
 
 bool LyricVSTAudioProcessor::armDawExport(const VideoExporter::ExportSettings& settings, const LookParams&)
 {
-    return exporter.armExport(settings, getSnapshot(), getSampleRate());
+    auto snapshot = getSnapshot();
+    if (snapshot == nullptr) return false;
+    return exporter.armExport(settings, std::make_unique<TimelineFrameSource>(std::move(snapshot)), getSampleRate());
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

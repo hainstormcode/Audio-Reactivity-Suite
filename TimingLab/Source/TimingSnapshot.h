@@ -23,7 +23,9 @@ enum class LayerKind { video, text, subject, audio };
 enum class TransitionKind { dissolve, channel, tear, watercolor,
                             // For subjects entering (SubjectEntrances.h).
                             chalk, silkscreen, rotoscope, smoke, pixelSort, neon, stainedGlass, chrono,
-                            hologram, rorschach, terminal, filmBurn, polaroid, crossStitch };
+                            hologram, rorschach, terminal, filmBurn, polaroid, crossStitch,
+                            // The later transitions (Transitions::Styled in Core/, as in the other apps), in its order.
+                            luma, whip, flash, stagger, gate, halftone, slit, zoom };
 enum class ClipFit { fill, fit, stretch };
 
 namespace TimingNames
@@ -38,6 +40,9 @@ inline LayerKind layerKind(const juce::String& name)
 }
 inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::channel,
                                                    TransitionKind::tear, TransitionKind::watercolor,
+                                                   TransitionKind::luma, TransitionKind::whip, TransitionKind::flash,
+                                                   TransitionKind::stagger, TransitionKind::gate, TransitionKind::halftone,
+                                                   TransitionKind::slit, TransitionKind::zoom,
                                                    TransitionKind::chalk, TransitionKind::silkscreen, TransitionKind::rotoscope,
                                                    TransitionKind::smoke, TransitionKind::pixelSort, TransitionKind::neon,
                                                    TransitionKind::stainedGlass, TransitionKind::chrono,
@@ -45,7 +50,9 @@ inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, Tra
                                                    TransitionKind::filmBurn, TransitionKind::polaroid, TransitionKind::crossStitch };
 inline constexpr int transitionCount = (int)(sizeof(allTransitions) / sizeof(allTransitions[0]));
 // The first of those made for subjects entering.
-inline bool isEntrance(TransitionKind kind) { return (int)kind >= (int)TransitionKind::chalk; }
+inline bool isEntrance(TransitionKind kind) { return (int)kind >= (int)TransitionKind::chalk && (int)kind <= (int)TransitionKind::crossStitch; }
+// The later transitions (Transitions::Styled).
+inline bool isStyled(TransitionKind kind) { return (int)kind >= (int)TransitionKind::luma && (int)kind <= (int)TransitionKind::zoom; }
 inline juce::String transitionKind(TransitionKind kind)
 {
     switch (kind)
@@ -67,6 +74,14 @@ inline juce::String transitionKind(TransitionKind kind)
         case TransitionKind::filmBurn: return "filmburn";
         case TransitionKind::polaroid: return "polaroid";
         case TransitionKind::crossStitch: return "crossstitch";
+        case TransitionKind::luma: return "luma";
+        case TransitionKind::whip: return "whip";
+        case TransitionKind::flash: return "flash";
+        case TransitionKind::stagger: return "stagger";
+        case TransitionKind::gate: return "gate";
+        case TransitionKind::halftone: return "halftone";
+        case TransitionKind::slit: return "slit";
+        case TransitionKind::zoom: return "zoom";
         default: return "dissolve";
     }
 }
@@ -98,6 +113,14 @@ inline juce::String transitionTitle(TransitionKind kind)
         case TransitionKind::filmBurn: return "Film burn";
         case TransitionKind::polaroid: return "Polaroid develop";
         case TransitionKind::crossStitch: return "Cross-stitch";
+        case TransitionKind::luma: return "Luma dissolve";
+        case TransitionKind::whip: return "Whip pan";
+        case TransitionKind::flash: return "Flash through";
+        case TransitionKind::stagger: return "Channel stagger";
+        case TransitionKind::gate: return "Gate slip";
+        case TransitionKind::halftone: return "Halftone dissolve";
+        case TransitionKind::slit: return "Slit scan";
+        case TransitionKind::zoom: return "Zoom through";
         default: return "Dissolve";
     }
 }

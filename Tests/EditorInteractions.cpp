@@ -1,11 +1,11 @@
-#include "../Source/FontBrowser.h"
-#include "../Source/FontLibrary.h"
+#include "../Core/FontBrowser.h"
+#include "../Core/FontLibrary.h"
 #include "../Source/PluginEditor.h"
-#include "../Source/LookRenderer.h"
+#include "../Core/LookRenderer.h"
 #include "../Source/PresetBlendBar.h"
 #include "../Source/NewcomerTour.h"
 #include "../Source/QuickStart.h"
-#include "../Source/StartupDefaults.h"
+#include "../Core/StartupDefaults.h"
 
 #include <array>
 #include <cmath>
@@ -1035,7 +1035,27 @@ private:
             press(juce::KeyPress::endKey);
             require(browser->selectedChoice() == FontLibrary::lastChoice, "End: the last font");
 
+            // Font spam's list is not here (it is on Font spam's page): Space ticks nothing.
+            browser->selectChoice(FontLibrary::lastChoice);
+            browser->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+            require(browser->inSpam(FontLibrary::lastChoice), "the Typeface's font browser has no Font spam checkboxes");
+            browser->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        }
+        else
+            require(false, "The Typeface button opens the font browser again");
+        auto* spamInspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        require(spamInspector != nullptr && spamInspector->onBrowseSpamFonts != nullptr, "Font spam's page opens its list of fonts");
+        if (spamInspector != nullptr && spamInspector->onBrowseSpamFonts) spamInspector->onBrowseSpamFonts();
+        if (auto* browser = findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); }))
+        {
             // Font spam's checkboxes: every font at first; each box, Space, and a heading's box for its section.
+            const int fontBefore = juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load());
+            browser->selectChoice(0);
+            browser->chooseSelected();
+            require(browser->isVisible() && !browser->inSpam(0)
+                        && juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load()) == fontBefore,
+                    "in Font spam's list Return leaves a font out: it does not change the Typeface or close the list");
+            browser->chooseSelected();
             const auto leftOut = [this]
             {
                 const auto raw = [this](const char* id) { return processor.getAPVTS().getRawParameterValue(id)->load(); };
@@ -1073,7 +1093,7 @@ private:
             browser->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
         }
         else
-            require(false, "The Typeface button opens the font browser again");
+            require(false, "Font spam's page opens the font browser as its list");
         std::cout << "Passed: font mapping, silent restoration, choosing fonts, arrow keys over headings, and Font spam's checkboxes\n";
 
         auto* addRow = findComponent<juce::TextEditor>(*editor, [](auto& textEditor)

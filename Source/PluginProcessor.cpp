@@ -1,4 +1,6 @@
+#include "SafeFiles.h"
 #include "PluginProcessor.h"
+#include "LyricFrameSource.h"
 #include "LyricText.h"
 #include "FontLibrary.h"
 #include "PluginEditor.h"
@@ -119,6 +121,10 @@ void LyricVSTAudioProcessor::endContentEdit()
     {
         currentContentRevision = nextContentRevision++;
         contentHistory.emplace(currentContentRevision, captureContent());
+        // The last few hundred edits can be undone; older ones go, so a
+        // session's saved state stops growing (each revision is saved with it).
+        while (contentHistory.size() > maximumKeptRevisions && contentHistory.begin()->first != currentContentRevision)
+            contentHistory.erase(contentHistory.begin());
         parameter->setValueNotifyingHost(parameter->convertTo0to1((float)currentContentRevision));
     }
     parameter->endChangeGesture();
@@ -534,8 +540,20 @@ juce::AudioProcessorEditor* LyricVSTAudioProcessor::createEditor()
 
 void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    applyPendingContentEdit();
+    // Some hosts save from a thread of their own. An undo still to be applied
+    // changes the script and the snapshots the editor is showing, so it is
+    // applied on the message thread only (the timer does, within a tick).
+    if (const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+        messages == nullptr || messages->isThisTheMessageThread())
+        applyPendingContentEdit();
     const juce::ScopedLock lock(contentLock);
+    // State the host gave from a thread of its own, still waiting for the
+    // message thread: that is the state to save.
+    if (deferredState.getSize() > 0)
+    {
+        destData = deferredState;
+        return;
+    }
     auto wrapper = std::make_unique<juce::XmlElement>("LyricVSTWrapper");
 
     auto apvtsTree = parameters.copyState();
@@ -584,13 +602,38 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    // The script, the snapshots and the parameters' tree belong to the message
+    // thread (the editor reads and edits them with no lock). Some hosts (AU
+    // hosts, autosave and session-restore threads) call this from another
+    // thread: the state is then kept and restored on the message thread.
+    if (const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+        messages != nullptr && !messages->isThisTheMessageThread() && data != nullptr && sizeInBytes > 0)
+    {
+        {
+            const juce::ScopedLock lock(contentLock);
+            deferredState.replaceAll(data, (size_t)sizeInBytes);
+        }
+        juce::MessageManager::callAsync([alive = std::weak_ptr<int>(aliveToken), this]
+        {
+            if (alive.expired()) return;
+            juce::MemoryBlock state;
+            {
+                const juce::ScopedLock lock(contentLock);
+                state.swapWith(deferredState);
+            }
+            if (state.getSize() > 0) setStateInformation(state.getData(), (int)state.getSize());
+        });
+        return;
+    }
     const juce::ScopedLock lock(contentLock);
+    deferredState.reset(); // Newer state replaces any still waiting.
     struct RestoreScope
     {
         std::atomic<bool>& flag;
         explicit RestoreScope(std::atomic<bool>& value) : flag(value) { flag.store(true); }
         ~RestoreScope() { flag.store(false); }
     } restoreScope(publishingContent);
+    if (SafeFiles::stateHasDocumentType(data, (size_t)juce::jmax(0, sizeInBytes))) return;
     std::unique_ptr<juce::XmlElement> wrapper(getXmlFromBinary(data, sizeInBytes));
     if (wrapper == nullptr || !wrapper->hasTagName("LyricVSTWrapper"))
     {
@@ -665,7 +708,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
             juce::ParameterID { control.id, 1 }, name,
             juce::NormalisableRange<float> { control.minimum, control.maximum, control.stepped() ? 1.0f : 0.0f },
             startupDefaultValue(control.id, control.defaultValue),
-            // Font spam's list is ticked in the font browser, not automated.
+            // Font spam's list is ticked on its page (Fonts in the cycle), not automated.
             juce::AudioParameterFloatAttributes().withAutomatable(!id.startsWith("fsp_skip_"))));
     }
 
@@ -682,7 +725,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
 bool LyricVSTAudioProcessor::armDawExport(const VideoExporter::ExportSettings& settings,
                                          const LookParams& crtParams)
 {
-    return exporter.armExport(settings, lyricManager, crtParams, getSampleRate());
+    return exporter.armExport(settings, std::make_unique<LyricFrameSource>(lyricManager, crtParams), getSampleRate());
 }
 
 LookParams LyricVSTAudioProcessor::getCurrentLook() const

@@ -104,6 +104,14 @@ void render(juce::Graphics& g, int width, int height, double timeSeconds, const 
                                         context.timed ? context.timelineTime : timeSeconds, threads, alpha);
                 break;
             case PresetTransition::blend: Transitions::dissolve(g, first, second, eased, alpha, threads); break;
+            default:
+            {
+                // The later transitions (Transitions::Styled, shared with Timing Lab), in the same order.
+                const auto kind = (Transitions::Styled)((int)segment.transition - (int)PresetTransition::luma);
+                g.setOpacity(1.0f);
+                g.drawImageAt(Transitions::styled(kind, first, second, eased, segment.amount, 0.0f, threads), 0, 0);
+                break;
+            }
         }
         return;
     }
@@ -112,5 +120,25 @@ void render(juce::Graphics& g, int width, int height, double timeSeconds, const 
     g.drawImage(LookRenderer::render(width, height, timeSeconds, text, params, bass, mid, treble,
                                 previewQuality, maxThreads, useTextCache, context),
                 bounds.toFloat());
+}
+
+juce::Image renderImage(int width, int height, double timeSeconds, const juce::String& text,
+                        const LookParams& params, float bass, float mid, float treble, float previewQuality,
+                        int maxThreads, bool useTextCache, const LyricRenderContext& context)
+{
+    if (width <= 0 || height <= 0) return {};
+    // One look, numbers a frame can be drawn from: the look's own image.
+    if (params.blendBank == nullptr && usable(timeSeconds) && usable(bass) && usable(mid) && usable(treble) && usable(previewQuality)
+        && usable(context.elapsed) && usable(context.timelineTime) && usable(context.duration)
+        && usable(context.previousDuration) && usable(context.beat) && usable(context.sinceDrop))
+        return LookRenderer::render(width, height, timeSeconds, text, params, bass, mid, treble,
+                                    previewQuality, maxThreads, useTextCache, context);
+    // Snapshots and their transitions are composed into a frame.
+    auto image = RenderKit::layerImage(juce::Image::ARGB, width, height, true);
+    {
+        juce::Graphics g(image);
+        render(g, width, height, timeSeconds, text, params, bass, mid, treble, previewQuality, maxThreads, useTextCache, context);
+    }
+    return image;
 }
 }

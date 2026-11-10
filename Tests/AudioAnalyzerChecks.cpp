@@ -1,4 +1,4 @@
-#include "../Source/AudioAnalyzer.h"
+#include "../Core/AudioAnalyzer.h"
 #include <array>
 #include <cmath>
 #include <iostream>

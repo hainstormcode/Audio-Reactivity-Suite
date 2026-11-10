@@ -31,6 +31,8 @@ public:
     std::function<void(const ColourSpec&)> onPickColour;
     // The Typeface row was clicked: open the font browser for this panel.
     std::function<void(DesignPanel&)> onBrowseFonts;
+    // Font spam's "Fonts in the cycle" was clicked: the font browser, as its list.
+    std::function<void(DesignPanel&)> onBrowseSpamFonts;
     // Typed control search (Command-F).
     void focusSearch();
     // The playhead moved: keyframed settings show their values there.

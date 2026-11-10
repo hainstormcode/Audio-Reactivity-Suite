@@ -1,6 +1,7 @@
 #include "Subtitles.h"
 #include "SongDecoder.h"
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <algorithm>
 #if TIMINGLAB_HAS_WHISPER
  #include <whisper.h>
 #endif
@@ -53,6 +54,38 @@ std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& 
         lines[i].end = juce::jmax(lines[i].start + 0.05, end);
     }
     return lines;
+}
+
+std::vector<Word> wordsInClip(const std::vector<Word>& words, const ClipPlacement& clip)
+{
+    const double speed = clip.speed > 1.0e-3 ? clip.speed : 1.0;
+    std::vector<Word> shown;
+    for (auto word : words)
+    {
+        word.start = clip.start + (word.start - clip.in) / speed;
+        word.end = clip.start + (word.end - clip.in) / speed;
+        if (word.end > clip.start && word.start < clip.end)
+        {
+            word.start = juce::jmax(word.start, clip.start);
+            word.end = juce::jmin(word.end, clip.end);
+            shown.push_back(word);
+        }
+    }
+    return shown;
+}
+
+std::vector<std::vector<Line>> intoTracks(std::vector<Line> lines)
+{
+    std::stable_sort(lines.begin(), lines.end(), [](const Line& a, const Line& b) { return a.start < b.start; });
+    std::vector<std::vector<Line>> tracks;
+    for (auto& line : lines)
+    {
+        auto room = std::find_if(tracks.begin(), tracks.end(),
+                                 [&line](const std::vector<Line>& track) { return track.back().end <= line.start + 1.0e-9; });
+        if (room == tracks.end()) tracks.push_back({ std::move(line) });
+        else room->push_back(std::move(line));
+    }
+    return tracks;
 }
 
 juce::String toSubRip(const std::vector<Line>& lines)

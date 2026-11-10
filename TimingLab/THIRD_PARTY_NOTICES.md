@@ -37,7 +37,7 @@ in Help > Third-Party Notices, and installed beside the app).
 
 ## whisper.cpp 1.9.5 and OpenAI's Whisper "base" model
 
-- **What:** automatic subtitles (Edit > Generate Subtitles). whisper.cpp and
+- **What:** automatic subtitles (Edit > Generate Subtitles for Selected Clip(s)). whisper.cpp and
   the ggml library it is built on are compiled into the app, unmodified; the
   model, OpenAI's Whisper "base" (multilingual) in whisper.cpp's file format,
   ships as `Whisper/ggml-base.bin` (in the Mac app's Resources, beside the

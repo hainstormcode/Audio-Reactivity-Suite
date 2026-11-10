@@ -13,6 +13,7 @@
 #include "LookLibrary.h"
 #include "VideoReader.h"
 #include <cmath>
+#include <map>
 
 using namespace TimingIds;
 
@@ -1912,8 +1913,9 @@ void TimingEditor::generateSubtitles()
         return;
     }
     auto* window = new juce::AlertWindow("Generate subtitles",
-                                         "Listens to the selected clip's sound (or, with no video or audio clip selected, the song) "
-                                         "on this computer with Whisper, and adds the words it hears as lyric chunks on a new lyric track. "
+                                         "Listens to the sound of each selected video or audio clip (or, with none selected, the song) "
+                                         "on this computer with Whisper, and adds the words it hears as lyric chunks on a new lyric track "
+                                         "(a second one where selected clips play at the same time). "
                                          "A song takes about a tenth of its length or less.",
                                          juce::MessageBoxIconType::NoIcon, this);
     auto languages = Subtitles::languages();
@@ -1941,70 +1943,72 @@ void TimingEditor::generateSubtitles()
 void TimingEditor::startSubtitles(const Subtitles::Options& options)
 {
     stopSubtitleThread();
-    // What to listen to: the selected clip's own sound, else the song.
-    juce::File media, song;
-    double clipStart = 0.0, clipEnd = 0.0, in = 0.0, speed = 1.0;
+    // What to listen to: every selected video or audio clip's own sound, else the song.
+    struct Source { juce::File media; Subtitles::ClipPlacement placement; };
+    std::vector<Source> sources;
+    juce::File song;
     const auto snapshot = processor.getSnapshot();
     const auto selected = context.getSelectedClips();
     if (snapshot != nullptr && !selected.isEmpty())
         for (const auto& layer : snapshot->layers)
-            for (const auto& clip : layer.clips)
-                if (clip.id == selected[0] && (layer.kind == LayerKind::video || layer.kind == LayerKind::audio))
-                    if (const auto* file = snapshot->mediaOf(clip))
-                    {
-                        media = file->file;
-                        clipStart = clip.start;
-                        clipEnd = clip.end;
-                        in = clip.in;
-                        speed = clip.speed > 1.0e-3 ? clip.speed : 1.0;
-                    }
-    if (media == juce::File())
+            if (layer.kind == LayerKind::video || layer.kind == LayerKind::audio)
+                for (const auto& clip : layer.clips)
+                    if (selected.contains(clip.id))
+                        if (const auto* file = snapshot->mediaOf(clip))
+                            sources.push_back({ file->file, { clip.start, clip.end, clip.in, clip.speed > 1.0e-3 ? clip.speed : 1.0 } });
+    if (sources.empty())
     {
         if (auto* app = processor.getAppHost(); app != nullptr && app->hasAudio()) song = app->getAudioFile();
         if (!song.existsAsFile())
         {
-            context.notice("Choose a song, or select a video or audio clip, to make subtitles from");
+            context.notice("Choose a song, or select video or audio clips, to make subtitles from");
             return;
         }
     }
-    context.notice(media != juce::File() ? "Listening to the clip for subtitles..." : "Listening to the song for subtitles...");
+    const int clipCount = (int)sources.size();
+    context.notice(clipCount > 1 ? "Listening to " + juce::String(clipCount) + " clips for subtitles..."
+                   : clipCount == 1 ? juce::String("Listening to the clip for subtitles...") : juce::String("Listening to the song for subtitles..."));
     stopSubtitles.store(false);
     subtitlesBusy.store(true);
     juce::Component::SafePointer<TimingEditor> safe(this);
-    subtitleThread = std::thread([this, safe, options, media, song, clipStart, clipEnd, in, speed, token = std::weak_ptr<bool>(subtitleAlive)]
+    subtitleThread = std::thread([this, safe, options, sources, song, token = std::weak_ptr<bool>(subtitleAlive)]
     {
         const auto keepGoing = [this] { return !stopSubtitles.load(); };
-        Subtitles::Result result;
-        juce::File sound = song;
-        if (media != juce::File())
+        std::vector<Subtitles::Line> lines;
+        juce::String error;
+        if (sources.empty())
         {
-            // A video's sound, as the audio tracks use it (extracted once, kept in the cache).
-            sound = ClipAudio::cachedWavFor(media);
-            if (!sound.existsAsFile())
-                if (const auto extracted = ClipAudio::extractToWav(media, sound); extracted.failed()) result.error = extracted.getErrorMessage();
+            const auto result = Subtitles::transcribe(song, options, keepGoing);
+            error = result.error;
+            lines = Subtitles::linesFromWords(result.words, options);
         }
-        if (result.error.isEmpty()) result = Subtitles::transcribe(sound, options, keepGoing);
-        if (media != juce::File())
+        else
         {
-            // The clip's part of its file, at the clip's speed, where the clip is on the timeline.
-            std::vector<Subtitles::Word> shown;
-            for (auto word : result.words)
+            // Each file is listened to once, however many clips play it; each
+            // clip keeps its part, at its speed, where it is on the timeline.
+            std::map<juce::String, Subtitles::Result> heard;
+            for (const auto& source : sources)
             {
-                word.start = clipStart + (word.start - in) / speed;
-                word.end = clipStart + (word.end - in) / speed;
-                if (word.end > clipStart && word.start < clipEnd)
+                if (stopSubtitles.load()) return;
+                auto found = heard.find(source.media.getFullPathName());
+                if (found == heard.end())
                 {
-                    word.start = juce::jmax(word.start, clipStart);
-                    word.end = juce::jmin(word.end, clipEnd);
-                    shown.push_back(word);
+                    Subtitles::Result result;
+                    // A video's sound, as the audio tracks use it (extracted once, kept in the cache).
+                    const auto sound = ClipAudio::cachedWavFor(source.media);
+                    if (!sound.existsAsFile())
+                        if (const auto extracted = ClipAudio::extractToWav(source.media, sound); extracted.failed()) result.error = extracted.getErrorMessage();
+                    if (result.error.isEmpty()) result = Subtitles::transcribe(sound, options, keepGoing);
+                    found = heard.emplace(source.media.getFullPathName(), std::move(result)).first;
                 }
+                if (found->second.error.isNotEmpty() && error.isEmpty()) error = found->second.error;
+                const auto clipLines = Subtitles::linesFromWords(Subtitles::wordsInClip(found->second.words, source.placement), options);
+                lines.insert(lines.end(), clipLines.begin(), clipLines.end());
             }
-            if (shown.empty() && result.error.isEmpty()) result.error = "No words were heard in the clip.";
-            result.words = std::move(shown);
+            if (lines.empty() && error.isEmpty()) error = sources.size() > 1 ? "No words were heard in the clips." : "No words were heard in the clip.";
         }
         if (stopSubtitles.load()) return;
-        auto lines = Subtitles::linesFromWords(result.words, options);
-        juce::MessageManager::callAsync([safe, token, lines = std::move(lines), error = result.error]
+        juce::MessageManager::callAsync([safe, token, lines = std::move(lines), error]
         {
             if (token.lock() == nullptr || safe == nullptr) return;
             if (safe->subtitleThread.joinable()) safe->subtitleThread.join();
@@ -2014,8 +2018,11 @@ void TimingEditor::startSubtitles(const Subtitles::Options& options)
                 safe->context.notice(error.isNotEmpty() ? "Subtitles: " + error : juce::String("Subtitles: no words were heard"));
                 return;
             }
+            const auto tracks = Subtitles::intoTracks(lines);
             const int added = safe->addSubtitleLines(lines);
-            safe->context.notice("Added " + juce::String(added) + (added == 1 ? " subtitle" : " subtitles") + " on a new lyric track (Undo takes them away)");
+            safe->context.notice("Added " + juce::String(added) + (added == 1 ? " subtitle" : " subtitles")
+                                 + (tracks.size() > 1 ? " on " + juce::String((int)tracks.size()) + " new lyric tracks" : juce::String(" on a new lyric track"))
+                                 + " (Undo takes them away)");
         });
     });
 }
@@ -2025,14 +2032,20 @@ int TimingEditor::addSubtitleLines(const std::vector<Subtitles::Line>& lines)
     if (lines.empty()) return 0;
     auto& project = processor.getProject();
     project.beginTransaction("Generate subtitles");
-    const auto layer = project.addLayer(LayerKind::text, "Subtitles");
+    // Lines that overlap (from clips that play at the same time) go on a
+    // track of their own: "Subtitles", "Subtitles 2"...
+    const auto tracks = Subtitles::intoTracks(lines);
     juce::StringArray added;
-    for (const auto& line : lines)
+    for (size_t t = 0; t < tracks.size(); ++t)
     {
-        const auto clip = project.addTextClip(layer, line.text);
-        if (clip.isEmpty()) continue;
-        project.setClipTiming(clip, line.start, line.end);
-        added.add(clip);
+        const auto layer = project.addLayer(LayerKind::text, t == 0 ? juce::String("Subtitles") : "Subtitles " + juce::String((int)t + 1));
+        for (const auto& line : tracks[t])
+        {
+            const auto clip = project.addTextClip(layer, line.text);
+            if (clip.isEmpty()) continue;
+            project.setClipTiming(clip, line.start, line.end);
+            added.add(clip);
+        }
     }
     context.selectClips(added);
     return added.size();

@@ -798,7 +798,7 @@ private:
                 info.setActive(idle);
                 break;
             case generateSubtitlesCommand:
-                info.setInfo("Generate Subtitles...", "Listen to the selected clip (or the song) and add the words heard as timed lyric chunks", "Edit", 0);
+                info.setInfo("Generate Subtitles for Selected Clip(s)...", "Listen to each selected video or audio clip (or the song) and add the words heard as timed lyric chunks", "Edit", 0);
                 info.setActive(idle);
                 break;
             case playPause:

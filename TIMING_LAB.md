@@ -666,10 +666,13 @@ Still to do or to know:
 
 ## Automatic subtitles
 
-Edit > Generate Subtitles (and the song's menu on the timeline) listens to
-the selected video or audio clip's sound, or to the song, and adds the words
-heard as timed lyric chunks on a new lyric track called Subtitles (one undo
-step). It asks for the language (or lets the sound tell it) and the longest
+Edit > Generate Subtitles for Selected Clip(s) (and the song's menu on the
+timeline) listens to the sound of every selected video or audio clip, or, with
+none selected, to the song, and adds the words heard as timed lyric chunks on
+a new lyric track called Subtitles (one undo step). Each file is listened to
+once however many clips play it; each clip keeps its own part, at its speed,
+where it is on the timeline. Lines from clips that play at the same time go on
+a second track (Subtitles 2, ...) so none overlaps another. It asks for the language (or lets the sound tell it) and the longest
 line. `TimingLab/Source/Subtitles.*`: whisper.cpp 1.9.5 (MIT), fetched by the
 build (`TIMINGLAB_SUBTITLES`, on by default) and built in statically, Metal on
 the Mac; Whisper's base model (148 MB, MIT) ships as `Whisper/ggml-base.bin`

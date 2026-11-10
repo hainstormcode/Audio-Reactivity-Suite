@@ -40,6 +40,20 @@ struct Options
 // order; ones with no text are passed over, and times are kept in order.
 std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& options);
 
+// Where a clip plays part of a sound on the timeline: from `start` to `end`,
+// beginning `in` seconds into the sound, at `speed`.
+struct ClipPlacement
+{
+    double start = 0.0, end = 0.0, in = 0.0, speed = 1.0;
+};
+// The sound's words that the clip plays, at their times on the timeline
+// (trimmed to the clip's bounds), in order.
+std::vector<Word> wordsInClip(const std::vector<Word>& words, const ClipPlacement& clip);
+// Lines into tracks so that none overlaps another on its track: each line
+// goes on the first track with room, in order of start. One track when no
+// lines overlap (as from one clip, or clips side by side).
+std::vector<std::vector<Line>> intoTracks(std::vector<Line> lines);
+
 // As SubRip text (.srt), for other apps.
 juce::String toSubRip(const std::vector<Line>& lines);
 

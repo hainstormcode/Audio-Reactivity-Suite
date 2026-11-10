@@ -4189,6 +4189,22 @@ void checkSubtitles()
     require(fits, "subtitles: no line is longer than asked");
     require(Subtitles::linesFromWords({}, options).empty(), "subtitles: no words, no lines");
     require(Subtitles::toSubRip(lines).startsWith("1\n00:00:01,000 --> 00:00:02,700\nHello there my old\n\n2\n"), "subtitles: SubRip text");
+    {
+        // A clip's words: its part of the sound, at its speed, where it is on the timeline.
+        const std::vector<Word> heard { { "one", 1.0, 1.5 }, { "two", 4.0, 4.6 }, { "three", 9.0, 9.5 } };
+        const auto inClip = Subtitles::wordsInClip(heard, { 10.0, 13.1, 3.0, 2.0 }); // 3 s in, at double speed.
+        require(inClip.size() == 2 && inClip[0].text == "two" && near(inClip[0].start, 10.5) && near(inClip[0].end, 10.8)
+                    && inClip[1].text == "three" && near(inClip[1].start, 13.0) && near(inClip[1].end, 13.1),
+                "subtitles: a clip keeps its own words, at its speed and place, trimmed to its end");
+        // Lines from clips side by side share a track; ones that play at the same time get another.
+        const std::vector<Subtitles::Line> sideBySide { { "a", 0.0, 2.0 }, { "b", 2.0, 3.0 }, { "c", 5.0, 6.0 } };
+        require(Subtitles::intoTracks(sideBySide).size() == 1, "subtitles: lines that do not overlap share one track");
+        const std::vector<Subtitles::Line> together { { "late", 1.0, 3.0 }, { "early", 0.0, 2.0 }, { "after", 2.5, 4.0 } };
+        const auto tracks = Subtitles::intoTracks(together);
+        require(tracks.size() == 2 && tracks[0].size() == 2 && tracks[0][0].text == "early" && tracks[0][1].text == "after"
+                    && tracks[1].size() == 1 && tracks[1][0].text == "late",
+                "subtitles: overlapping lines go on a second track, each in order");
+    }
 
     // Whisper, end to end: a sentence spoken by the Mac's voice is heard, word by word, at its time.
     {
@@ -4247,6 +4263,18 @@ void checkSubtitles()
     project.getUndoManager().undo();
     dispatch();
     require((int)processor->getSnapshot()->layers.size() == layersBefore, "subtitles: one Undo takes them all away");
+    // From clips that play at the same time: two tracks, one undo.
+    const std::vector<Subtitles::Line> overlapping { { "first clip", 1.0, 3.0 }, { "second clip", 2.0, 4.0 } };
+    require(editor->addSubtitleLines(overlapping) == 2, "subtitles: lines from several clips all become chunks");
+    dispatch();
+    int subtitleTracks = 0;
+    for (const auto& layer : processor->getSnapshot()->layers)
+        if (layer.kind == LayerKind::text && layer.name.startsWith("Subtitles") && layer.clips.size() == 1) ++subtitleTracks;
+    require(subtitleTracks == 2 && (int)processor->getSnapshot()->layers.size() == layersBefore + 2,
+            "subtitles: clips that play at the same time get a track each, so no chunk overlaps another");
+    project.getUndoManager().undo();
+    dispatch();
+    require((int)processor->getSnapshot()->layers.size() == layersBefore, "subtitles: one Undo takes both tracks away");
     std::cout << "Passed: subtitles (lines from timed words, SubRip, chunks on their own track, one undo)\n";
 }
 

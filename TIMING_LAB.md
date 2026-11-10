@@ -232,7 +232,10 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   touching clips (or lyric chunks), or onto the start or end of a clip to
   bring it in from nothing or take it out. They work on any layer, and on
   cut-outs too. Drag a transition's edge on the timeline to make it
-  longer or shorter (a cut's grows both ways from its middle). The CRT
+  longer or shorter (a cut's grows both ways from its middle); it stops at
+  its clips' bounds (between two clips, the shorter one). Selecting one shows
+  its settings in Transitions; its back arrow shows the list, where picking
+  another changes it to that one and goes back to its settings. The CRT
   channel's snow and static bars go only where the clips it changes between
   have picture: on a cut-out or a lyric, none past their edges (its rows
   jitter sideways, and what jitters past the frame's edge is gone, not

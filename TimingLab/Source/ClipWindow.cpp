@@ -1022,7 +1022,10 @@ public:
         }
         context.project.beginTransaction("Change a transition");
         context.project.setTransitionProperty(selected, TimingIds::kind, TimingNames::transitionKind(kind));
+        if (onPicked) onPicked();
     }
+
+    std::function<void()> onPicked; // Clicked with a transition selected: it changed to this one.
 
 private:
     TimingContext& context;
@@ -1123,6 +1126,33 @@ private:
     };
 };
 
+// Between the selected transition's settings and the list of transitions:
+// a back arrow (to the list) or a forward one (back to its settings).
+class TransitionNavButton final : public juce::Button
+{
+public:
+    TransitionNavButton() : juce::Button("Transitions") { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+    bool forward = false;
+
+    void paintButton(juce::Graphics& g, bool over, bool down) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced(0.0f, 2.0f);
+        if (over || down)
+        {
+            g.setColour(LyricTheme::elevated.withAlpha(down ? 1.0f : 0.7f));
+            g.fillRoundedRectangle(bounds, 6.0f);
+        }
+        auto content = bounds.reduced(6.0f, 0.0f);
+        const auto colour = over ? LyricTheme::text : LyricTheme::muted;
+        auto arrow = forward ? content.removeFromRight(14.0f) : content.removeFromLeft(14.0f);
+        LyricIcons::draw(g, forward ? "chevronRight" : "chevronLeft", arrow.withSizeKeepingCentre(14.0f, 14.0f), colour);
+        content.removeFromLeft(forward ? 0.0f : 4.0f);
+        g.setColour(colour);
+        g.setFont(LyricTheme::ui(12.0f, true));
+        g.drawText(getButtonText(), content, forward ? juce::Justification::centredRight : juce::Justification::centredLeft, true);
+    }
+};
+
 class ClipWindow::TransitionsPage final : public juce::Component
 {
 public:
@@ -1135,21 +1165,16 @@ public:
         for (const auto kind : TimingNames::allTransitions)
         {
             auto tile = std::make_unique<TransitionTile>(context, kind);
-            content.addAndMakeVisible(*tile);
+            // Picked from the list: it is that one now, and its settings show again.
+            tile->onPicked = [this] { showList(false); };
+            content.addChildComponent(*tile);
             tiles.push_back(std::move(tile));
         }
 
-        int item = 1;
-        for (const auto kind : TimingNames::allTransitions) kindBox.addItem(TimingNames::transitionTitle(kind), item++);
-        kindBox.setTitle("Transition kind");
-        kindBox.onChange = [this]
-        {
-            if (kindBox.getSelectedId() <= 0 || shown.isEmpty()) return;
-            const auto kind = TimingNames::allTransitions[(size_t)juce::jlimit(0, TimingNames::transitionCount - 1, kindBox.getSelectedId() - 1)];
-            context.project.beginTransaction("Change a transition");
-            context.project.setTransitionProperty(shown, TimingIds::kind, TimingNames::transitionKind(kind));
-        };
-        content.addChildComponent(kindBox);
+        // The selected one's settings and the list of transitions are apart:
+        // the arrow goes from one to the other.
+        navButton.onClick = [this] { showList(!listing); };
+        content.addChildComponent(navButton);
 
         // Timing: how it moves through its length (every transition).
         for (int i = 0; i < (int)std::size(TimingNames::transitionTimingNames); ++i) timingBox.addItem(TimingNames::transitionTimingNames[i], i + 1);
@@ -1180,7 +1205,7 @@ public:
         lengthSlider.textFromValueFunction = [](double value) { return juce::String(value, 2) + " s"; };
         lengthSlider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
         lengthSlider.setTooltip("How long it takes (never longer than the clips it joins allow)");
-        lengthSlider.onValueChange = [this] { set(TimingIds::duration, lengthSlider.getValue()); };
+        lengthSlider.onValueChange = [this] { set(TimingIds::duration, juce::jmin(lengthSlider.getValue(), longest())); };
         strengthSlider.setRange(0.0, 2.0, 0.01);
         strengthSlider.setDoubleClickReturnValue(true, 1.0);
         strengthSlider.textFromValueFunction = [](double value) { return percent(value); };
@@ -1223,21 +1248,39 @@ public:
     void refresh()
     {
         const auto transition = context.project.findTransition(context.getSelectedTransition());
+        const auto previous = shown;
         shown = transition.isValid() ? transition[id].toString() : juce::String();
+        // Another one selected: its settings (the list is a press of the arrow away).
+        if (shown != previous)
+        {
+            listing = false;
+            viewport.setViewPosition(0, 0);
+        }
         const bool any = shown.isNotEmpty();
-        for (auto* component : std::initializer_list<juce::Component*> { &kindBox, &lengthSlider, &strengthSlider, &playButton, &removeButton })
-            component->setVisible(any);
+        const bool settings = any && !listing;
+        for (auto* component : std::initializer_list<juce::Component*> { &lengthSlider, &strengthSlider, &playButton, &removeButton })
+            component->setVisible(settings);
+        for (auto& tile : tiles) tile->setVisible(!settings);
+        navButton.setVisible(any);
+        if (any)
+        {
+            const auto kind = TimingNames::transitionKind(transition[TimingIds::kind].toString());
+            shownTitle = TimingNames::transitionTitle(kind);
+            navButton.forward = listing;
+            navButton.setButtonText(listing ? "Back to " + shownTitle : juce::String("All transitions"));
+            navButton.setTitle(navButton.getButtonText());
+            navButton.setTooltip(listing ? "Back to this transition's settings"
+                                         : "The list of transitions: pick one to change this one to it");
+            navButton.repaint();
+        }
         if (any && !dragging)
         {
             const auto kind = TimingNames::transitionKind(transition[TimingIds::kind].toString());
-            int index = 0;
-            for (size_t i = 0; i < std::size(TimingNames::allTransitions); ++i)
-                if (TimingNames::allTransitions[i] == kind) index = (int)i;
-            kindBox.setSelectedId(index + 1, juce::dontSendNotification);
-            lengthSlider.setValue((double)transition.getProperty(TimingIds::duration, 0.6), juce::dontSendNotification);
+            // (Never longer than its clips allow, so the length shown is the one it has.)
+            lengthSlider.setValue(juce::jmin((double)transition.getProperty(TimingIds::duration, 0.6), longest()), juce::dontSendNotification);
             strengthSlider.setValue((double)transition.getProperty(TimingIds::amount, 1.0f), juce::dontSendNotification);
             directionSlider.setValue((double)transition.getProperty(TimingIds::direction, 0.0f), juce::dontSendNotification);
-            directionSlider.setVisible(usesDirection(kind));
+            directionSlider.setVisible(settings && usesDirection(kind));
             strengthTitle = strengthName(kind);
             timingBox.setSelectedId((int)transition.getProperty(TimingIds::timing, 0) + 1, juce::dontSendNotification);
             const auto own = TimingNames::transitionColours(kind);
@@ -1246,7 +1289,7 @@ public:
             for (size_t slot = 0; slot < swatches.size(); ++slot)
             {
                 auto& swatch = swatches[slot];
-                swatch.setVisible(slot < own.size());
+                swatch.setVisible(settings && slot < own.size());
                 if (slot >= own.size()) continue;
                 colourTitles.add(own[slot].name);
                 swatch.own = palette[slot].getAlpha() == 0;
@@ -1256,9 +1299,9 @@ public:
                 swatch.repaint();
             }
         }
-        else if (!any) directionSlider.setVisible(false);
-        timingBox.setVisible(any);
-        if (!any)
+        if (!settings) directionSlider.setVisible(false);
+        timingBox.setVisible(settings);
+        if (!settings)
         {
             for (auto& swatch : swatches) swatch.setVisible(false);
             colourTitles.clear();
@@ -1286,13 +1329,15 @@ private:
     juce::Viewport viewport;
     Content content;
     std::vector<std::unique_ptr<TransitionTile>> tiles;
-    juce::ComboBox kindBox, timingBox;
+    juce::ComboBox timingBox;
+    TransitionNavButton navButton;
     std::array<TransitionSwatch, 4> swatches;
     juce::StringArray colourTitles;
     NonScrollSlider lengthSlider, strengthSlider, directionSlider;
     juce::TextButton playButton { "Play it" }, removeButton { "Remove" };
-    juce::String shown, strengthTitle { "Strength" };
+    juce::String shown, shownTitle, strengthTitle { "Strength" };
     bool dragging = false;
+    bool listing = false; // A transition selected: the list of transitions instead of its settings.
     int settingsTop = 0, tilesTop = 0, hintTop = 0, entrancesTop = -1;
 
     // The shown transition as it plays (none when its clips no longer meet).
@@ -1302,6 +1347,26 @@ private:
         for (const auto& view : snapshot->transitions)
             if (view.id == shown) return view;
         return std::nullopt;
+    }
+
+    // The longest the shown one can be: its clips' bounds.
+    double longest() const
+    {
+        const auto snapshot = context.processor.getSnapshot();
+        const auto transition = context.project.findTransition(shown);
+        if (snapshot == nullptr || !transition.isValid()) return 8.0;
+        const int layer = snapshot->layerIndex(transition[TimingIds::layer].toString());
+        if (layer < 0) return 8.0;
+        const auto& view = snapshot->layers[(size_t)layer];
+        return juce::jmax(0.04, longestTransition(view, view.clipIndex(transition[TimingIds::from].toString()),
+                                                  view.clipIndex(transition[TimingIds::to].toString())));
+    }
+
+    void showList(bool shouldList)
+    {
+        listing = shouldList && shown.isNotEmpty();
+        viewport.setViewPosition(0, 0);
+        refresh();
     }
 
     static TimingNames::TransitionPalette paletteOf(const juce::ValueTree& transition)
@@ -1346,14 +1411,18 @@ private:
     {
         const int width = juce::jmax(120, viewport.getMaximumVisibleWidth());
         int y = 8;
-        // A transition selected: its settings first.
-        settingsTop = y;
+        // A transition selected: the arrow to the list (or back to its settings).
         if (shown.isNotEmpty())
+        {
+            navButton.setBounds(pad - 6, y, width - pad * 2 + 12, 30);
+            y += 36;
+        }
+        // Its settings, or the list.
+        settingsTop = y;
+        if (shown.isNotEmpty() && !listing)
         {
             y += sectionHeight + 24;
             const int controlX = pad + labelWidth, controlWidth = width - pad - controlX;
-            kindBox.setBounds(controlX, y + 4, controlWidth, rowHeight - 8);
-            y += rowHeight;
             lengthSlider.setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
             y += rowHeight;
             strengthSlider.setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
@@ -1375,8 +1444,14 @@ private:
             playButton.setBounds(buttons.removeFromLeft(110));
             removeButton.setBounds(buttons.removeFromRight(110));
             y += 50;
+            tilesTop = -1;
+            entrancesTop = -1;
+            hintTop = -1;
+            content.setSize(width, y);
+            content.painter = [this, width](juce::Graphics& g) { paintContent(g, width); };
+            return;
         }
-        // Then the transitions, to drag onto the timeline.
+        // The transitions, to drag onto the timeline (or pick one for the selected one).
         tilesTop = y;
         y += 58;
         const int columns = width >= 300 ? 2 : 1;
@@ -1407,10 +1482,10 @@ private:
 
     void paintContent(juce::Graphics& g, int width)
     {
-        if (shown.isNotEmpty())
+        if (shown.isNotEmpty() && !listing)
         {
             const int y = settingsTop;
-            drawSection(g, { pad, y, width - pad * 2, sectionHeight }, "SELECTED TRANSITION");
+            drawSection(g, { pad, y, width - pad * 2, sectionHeight }, "SELECTED: " + shownTitle.toUpperCase());
             const auto transition = context.project.findTransition(shown);
             const auto nameOf = [this](const juce::String& clipId)
             {
@@ -1428,7 +1503,7 @@ private:
             g.setFont(LyricTheme::Type::caption());
             g.drawFittedText(between, pad, y + sectionHeight, width - pad * 2, 22, juce::Justification::centredLeft, 1, 0.85f);
             int rowY = y + sectionHeight + 24;
-            for (const auto& title : juce::StringArray { "Kind", "Length", strengthTitle })
+            for (const auto& title : juce::StringArray { "Length", strengthTitle })
             {
                 drawRowLabel(g, { pad, rowY, width - pad * 2, rowHeight }, title);
                 rowY += rowHeight;
@@ -1446,11 +1521,14 @@ private:
                 rowY += rowHeight;
             }
         }
+        if (tilesTop < 0) return; // (Its settings: no list.)
         drawSection(g, { pad, tilesTop, width - pad * 2, sectionHeight }, "TRANSITIONS");
         g.setColour(LyricTheme::muted);
         g.setFont(LyricTheme::Type::caption());
-        g.drawFittedText("Drag one onto the timeline: onto the cut between two clips that touch (or two lyric lines), or onto a "
-                         "clip's first or last moment to bring it in from nothing or take it out.",
+        g.drawFittedText(shown.isNotEmpty()
+                             ? "Click one to change " + shownTitle + " to it, or drag one onto the timeline to add another."
+                             : juce::String("Drag one onto the timeline: onto the cut between two clips that touch (or two lyric lines), or onto a "
+                                            "clip's first or last moment to bring it in from nothing or take it out."),
                          pad, tilesTop + sectionHeight, width - pad * 2, 30, juce::Justification::topLeft, 2);
         if (entrancesTop >= 0)
         {

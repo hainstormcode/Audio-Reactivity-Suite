@@ -12,9 +12,10 @@
 // - Position: where the selected clips' pictures sit (any picture, a lyric
 //   chunk's too): fit, position, scale, width and height, rotation, opacity,
 //   flips and crop, each keyframed. The preview's move tool edits the same.
-// - Transitions: the six transitions as tiles, dragged onto the timeline
-//   (onto the cut between two clips that touch, or a clip's first or last
-//   moment), and the selected transition's settings.
+// - Transitions: the transitions as tiles, dragged onto the timeline (onto
+//   the cut between two clips that touch, or a clip's first or last moment).
+//   With one selected, its settings instead; a back arrow shows the list,
+//   where picking a tile changes it to that one and goes back to its settings.
 class ClipWindow final : public juce::Component, private juce::ChangeListener
 {
 public:

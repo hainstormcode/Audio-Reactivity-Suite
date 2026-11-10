@@ -1774,6 +1774,10 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         // ways), or the clip's first or last moment (from or to nothing).
         transitionAtCut = edged->fromClip >= 0 && edged->toClip >= 0;
         transitionAnchor = transitionAtCut ? (edged->begin + edged->finish) * 0.5 : edged->fromClip < 0 ? edged->begin : edged->finish;
+        transitionLimit = 8.0;
+        if (snapshot != nullptr)
+            if (const int layer = snapshot->layerIndex(edged->layer); layer >= 0)
+                transitionLimit = longestTransition(snapshot->layers[(size_t)layer], edged->fromClip, edged->toClip);
         drag = Drag::transitionEdge;
         context.selectTransition(dragTransition);
         if (context.showClipTab) context.showClipTab(2); // (Transitions.)
@@ -2240,7 +2244,14 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
             const double snappedEdge = snap(edgeTime, {}, !e.mods.isAltDown());
             if (snappedTo >= 0.0)
                 length = transitionAtCut ? 2.0 * std::abs(snappedEdge - transitionAnchor) : std::abs(snappedEdge - transitionAnchor);
-            context.project.setTransitionProperty(dragTransition, TimingIds::duration, juce::jlimit(0.04, 8.0, length));
+            // It stops at its clips' bounds (a snap past them does not count).
+            const double longest = juce::jmax(0.04, transitionLimit);
+            if (length > longest)
+            {
+                length = longest;
+                snappedTo = -1.0;
+            }
+            context.project.setTransitionProperty(dragTransition, TimingIds::duration, juce::jlimit(0.04, longest, length));
             repaint();
             break;
         }

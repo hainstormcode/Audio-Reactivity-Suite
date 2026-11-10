@@ -417,6 +417,20 @@ struct TransitionView
     }
 };
 
+// The longest a transition can be on a layer: never longer than the clips
+// it joins (between two: the shorter, so half of it fits in each), and no
+// more than 8 seconds. fromClip and toClip index the layer's clips (-1: from
+// or to nothing). The snapshot, the timeline's edge drag and the Length
+// setting all keep to this.
+inline double longestTransition(const LayerView& layer, int fromClip, int toClip)
+{
+    const auto lengthOf = [&layer](int clip)
+    {
+        return clip >= 0 && clip < (int)layer.clips.size() ? layer.clips[(size_t)clip].length() : 8.0;
+    };
+    return juce::jmax(0.0, juce::jmin(8.0, lengthOf(fromClip), lengthOf(toClip)));
+}
+
 struct TimingSnapshot
 {
     int version = 0;

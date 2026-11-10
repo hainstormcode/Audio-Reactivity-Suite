@@ -259,6 +259,25 @@ void checkProjectModel()
             require(t.toClip < 0 && near(t.finish, 7.5) && near(t.begin, 5.0), "a transition is never longer than its clip");
     }
     require(near(snapshot->transitions[0].progressAt(2.0), 0.5), "a transition's progress");
+    // The longest a transition can be (where the timeline's edge drag and
+    // the Length setting stop): the clips' bounds, the shorter of two.
+    {
+        const auto& video = snapshot->layers[(size_t)snapshot->layerIndex(videoLayer)];
+        const int last = (int)video.clips.size() - 1;
+        require(near(longestTransition(video, -1, 0), juce::jmin(8.0, video.clips[0].length()))
+                    && near(longestTransition(video, last, -1), juce::jmin(8.0, video.clips[(size_t)last].length()))
+                    && near(longestTransition(video, 0, 1), juce::jmin(video.clips[0].length(), video.clips[1].length()))
+                    && near(longestTransition(video, -1, -1), 8.0),
+                "a transition is never longer than its clips allow");
+        for (const auto& t : snapshot->transitions)
+        {
+            const double limit = longestTransition(video, t.fromClip, t.toClip);
+            require(t.finish - t.begin <= limit + 1.0e-6
+                        && (t.fromClip < 0 || t.begin >= video.clips[(size_t)t.fromClip].start - 1.0e-6)
+                        && (t.toClip < 0 || t.finish <= video.clips[(size_t)t.toClip].end + 1.0e-6),
+                    "a transition never passes the start or end of its clips");
+        }
+    }
     // (Ends follow the next clip's start, so clips meet until an end is set
     // short by hand.)
     project.setClipTiming(a, 0.0, 1.5);

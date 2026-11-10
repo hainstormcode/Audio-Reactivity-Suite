@@ -2,7 +2,8 @@
 //
 //   TimingLabEditorSnapshot out.png [width] [height] [scenario]
 //
-// Scenarios: editor (as it opens), effects, text, transitions, design,
+// Scenarios: editor (as it opens), effects, text, transitions (and
+// transitions-list: its back arrow pressed), design,
 // masking, lyric, media, export, looks.
 // SNAPSHOT_PROJECT=<.timinglab>: that project. SNAPSHOT_VIDEOS=<a.mp4,b.mov>:
 // a new project with those clips in the media script, timed one after
@@ -91,7 +92,7 @@ int main(int argc, char* argv[])
     const auto video = firstClip(LayerKind::video);
     if (scenario == "effects" && video.isNotEmpty()) context.selectClips({ video });
     else if (scenario == "text") context.selectClips({ firstClip(LayerKind::text) });
-    else if (scenario == "transitions")
+    else if (scenario == "transitions" || scenario == "transitions-list")
     {
         const auto layer = timing.findClip(video).getParent();
         if (layer.getNumChildren() >= 2)
@@ -101,6 +102,22 @@ int main(int argc, char* argv[])
             context.selectTransition(transition);
         }
         editor.showInspector(2);
+        if (scenario == "transitions-list")
+        {
+            // Its back arrow pressed: the list of transitions.
+            dispatch(200);
+            std::function<juce::Button*(juce::Component&)> find = [&find](juce::Component& parent) -> juce::Button*
+            {
+                for (auto* child : parent.getChildren())
+                {
+                    if (auto* button = dynamic_cast<juce::Button*>(child); button != nullptr && button->getTitle() == "All transitions")
+                        return button;
+                    if (auto* found = find(*child)) return found;
+                }
+                return nullptr;
+            };
+            if (auto* back = find(editor); back != nullptr && back->onClick) back->onClick();
+        }
     }
     else if (scenario == "design") editor.showInspector(3);
     else if (scenario == "masking" && video.isNotEmpty())

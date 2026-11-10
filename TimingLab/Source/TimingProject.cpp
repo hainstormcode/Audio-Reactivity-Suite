@@ -1573,27 +1573,25 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         view.toClip = layer.clipIndex(node[to].toString());
         const bool wantsFrom = node[from].toString().isNotEmpty(), wantsTo = node[to].toString().isNotEmpty();
         if ((wantsFrom && view.fromClip < 0) || (wantsTo && view.toClip < 0) || (!wantsFrom && !wantsTo)) continue;
-        double length = juce::jlimit(0.04, 8.0, timeOf(node, duration, 0.5));
+        const double length = juce::jmin(juce::jlimit(0.04, 8.0, timeOf(node, duration, 0.5)),
+                                         longestTransition(layer, view.fromClip, view.toClip));
         if (view.fromClip >= 0 && view.toClip >= 0)
         {
             const auto& a = layer.clips[(size_t)view.fromClip];
             const auto& b = layer.clips[(size_t)view.toClip];
             if (std::abs(a.end - b.start) > 1.0e-3) continue; // They no longer meet.
-            length = juce::jmin(length, a.length(), b.length());
             view.begin = b.start - length * 0.5;
             view.finish = b.start + length * 0.5;
         }
         else if (view.toClip >= 0)
         {
             const auto& b = layer.clips[(size_t)view.toClip];
-            length = juce::jmin(length, b.length());
             view.begin = b.start;
             view.finish = b.start + length;
         }
         else
         {
             const auto& a = layer.clips[(size_t)view.fromClip];
-            length = juce::jmin(length, a.length());
             view.begin = a.end - length;
             view.finish = a.end;
         }

@@ -195,6 +195,7 @@ private:
     juce::String dragTransition;
     int transitionEdge = 0;
     double transitionAnchor = 0.0;
+    double transitionLimit = 8.0; // The longest it can be: it stops at its clips' bounds.
     bool transitionAtCut = false;
     // A track's height being dragged (its name's top or bottom edge).
     juce::String resizeLayer;

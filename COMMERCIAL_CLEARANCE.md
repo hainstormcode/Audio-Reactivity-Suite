@@ -65,6 +65,7 @@ Still open after this branch:
 | 11 | NVIDIA nv-codec-headers, AMD AMF headers (Windows) | MIT |
 | 12 | OS components: VideoToolbox, AudioToolbox, Core Audio, Media Foundation, MSVC static runtime | covered by the Apple and Microsoft SDK terms |
 | 12a | Timing Lab only: its masking model, SAM 2.1 base plus (Meta's weights, converted to ONNX; `TimingLab/Models`), and ONNX Runtime 1.23.2, which runs it (Microsoft's library, unmodified, with its own bundled libraries: MIT, BSD, Apache-2.0, and Eigen under MPL-2.0, unmodified) | Apache-2.0 (code and checkpoints), MIT: notices and licence texts only (`TimingLab/THIRD_PARTY_NOTICES.md`, shown in Timing Lab's About box). No fee for selling |
+| 12b | Timing Lab only: automatic subtitles, whisper.cpp 1.9.5 and the ggml library under it (compiled into the app, static and unmodified; Metal on the Mac), with OpenAI's Whisper "base" model in whisper.cpp's format (`ggml-base.bin`, 148 MB, shipped in `Whisper/` beside the app; fetched by `TimingLab/CMakeLists.txt`). Runs on the computer; nothing is sent anywhere | MIT (whisper.cpp and ggml, the ggml authors; the model's weights, OpenAI): notices and licence text only (`TimingLab/THIRD_PARTY_NOTICES.md`, shown in Timing Lab's About box). No fee for selling |
 
 ### Brand and assets
 
@@ -215,5 +216,7 @@ item 16a.
 - OpenH264 binary licence: https://www.openh264.org/BINARY_LICENSE.txt
 - Apple ProRes authorised products: https://support.apple.com/118584
 - Visual Studio Community: https://visualstudio.microsoft.com/vs/community/
+- whisper.cpp (MIT): https://github.com/ggml-org/whisper.cpp
+- OpenAI Whisper code and weights (MIT): https://github.com/openai/whisper
 - SIL Open Font License 1.1 and FAQ: https://openfontlicense.org/
 - Google Fonts licences (OFL, Apache-2.0, UFL): https://github.com/google/fonts

@@ -3,10 +3,11 @@
 > **DRAFT FOR LEGAL REVIEW**, as the suite's notices above it are.
 
 Besides the software in the suite's notices, Timing Lab includes the software
-below, for its masking brush. Neither is part of Lyric Video Maker or Audio
-Playground. Both are free for commercial use: selling Timing Lab needs no
-licence fee for either, only these notices and the licence texts that follow
-them (shown in Help > Third-Party Notices, and installed beside the app).
+below: SAM 2 and ONNX Runtime for its masking brush, whisper.cpp and Whisper
+for automatic subtitles. None is part of Lyric Video Maker or Audio Playground.
+All are free for commercial use: selling Timing Lab needs no licence fee for
+any of them, only these notices and the licence texts that follow them (shown
+in Help > Third-Party Notices, and installed beside the app).
 
 ---
 
@@ -47,4 +48,11 @@ them (shown in Help > Third-Party Notices, and installed beside the app).
   Whisper's code and weights under the MIT licence.
 - **Source:** https://github.com/ggml-org/whisper.cpp and
   https://github.com/openai/whisper
+- **Code inside ggml from others** (compiled in, under its own notices):
+  - YaRN rotary-embedding scaling (`ggml-cpu/ops.cpp`, `ggml-metal`): "MIT
+    licensed. Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng." under the
+    same MIT terms as whisper.cpp's licence text that follows.
+  - Vector maths adapted from Arm Limited's optimized-routines
+    (`ggml-cpu/vec.h`, on Apple Silicon): (c) Arm Limited, MIT (that project
+    is offered under MIT or Apache-2.0 with the LLVM exception). **[VERIFY]**
 

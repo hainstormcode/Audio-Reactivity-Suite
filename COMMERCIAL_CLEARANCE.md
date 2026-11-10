@@ -18,8 +18,9 @@ counsel (see `THIRD_PARTY_NOTICES.md` and `installer/EULA.txt`).
 | 7 | AAC patents | **Done.** Apple AudioToolbox (`aac_at`), Windows Media Foundation (`aac_mf`); FFmpeg's own encoder is not in the Mac build. |
 | 8 | ProRes | **Done.** The Mac uses Apple's own encoder; Windows writes QuickTime Animation instead. FFmpeg's `prores_ks` and the `apl0` tag are gone. |
 | 9 | MP3 decoder | Unchanged (low risk: the patents have expired). |
-| 10 | Libraries inside JUCE | **Partly.** `juce_opengl` is no longer linked. Their licence texts still have to be added to the notices. |
-| 11, 12 | GPU headers, OS components | Nothing needed beyond the notices. |
+| 10 | Libraries inside JUCE | **Done.** `juce_opengl` is no longer linked. Their licence texts, copied from JUCE 8.0.15, are in `licenses/JUCE_components.txt`: in every About box and beside the Windows apps, with the IJG credit line. |
+| 11, 12 | GPU headers, OS components | **Done.** The Windows build copies the NVIDIA and AMD header licences (from vcpkg) beside each app, and the installers take them. |
+| 12a, 12b | Timing Lab: SAM 2, ONNX Runtime, whisper.cpp, Whisper | **Done.** Notices and licence texts in Timing Lab's About box and beside the Windows app. |
 | 13 | "audioLAB" | **Done.** Renamed Audio Playground (shown as AP). |
 | 14 | Icons | **Done.** Audio Playground has a new icon ("AP"); Lyric Video Maker keeps its own. |
 | 15 to 18 | Marks, fonts, NSIS, Visual Studio | Nothing needed. |
@@ -34,6 +35,10 @@ Still open after this branch:
   FFmpeg's own H.264 / AAC / ProRes code, which the products never call). A
   minimal build like the Mac one would remove that.
 - **Trademark searches** for "Lyric Video Maker" and "Audio Playground".
+- **FFmpeg source offer:** the notices need a real contact address for the
+  LGPL source offer (open decision 2 in `THIRD_PARTY_NOTICES.md`).
+- **Before release:** remove the DRAFT banner and the open-decisions section
+  from both notices files, and settle each **[VERIFY]** in them.
 - **Counsel:** the EULA, the notices and the patent position are drafts.
 
 ## List 1: what needs clearance
@@ -65,7 +70,7 @@ Still open after this branch:
 | 11 | NVIDIA nv-codec-headers, AMD AMF headers (Windows) | MIT |
 | 12 | OS components: VideoToolbox, AudioToolbox, Core Audio, Media Foundation, MSVC static runtime | covered by the Apple and Microsoft SDK terms |
 | 12a | Timing Lab only: its masking model, SAM 2.1 base plus (Meta's weights, converted to ONNX; `TimingLab/Models`), and ONNX Runtime 1.23.2, which runs it (Microsoft's library, unmodified, with its own bundled libraries: MIT, BSD, Apache-2.0, and Eigen under MPL-2.0, unmodified) | Apache-2.0 (code and checkpoints), MIT: notices and licence texts only (`TimingLab/THIRD_PARTY_NOTICES.md`, shown in Timing Lab's About box). No fee for selling |
-| 12b | Timing Lab only: automatic subtitles, whisper.cpp 1.9.5 and the ggml library under it (compiled into the app, static and unmodified; Metal on the Mac), with OpenAI's Whisper "base" model in whisper.cpp's format (`ggml-base.bin`, 148 MB, shipped in `Whisper/` beside the app; fetched by `TimingLab/CMakeLists.txt`). Runs on the computer; nothing is sent anywhere | MIT (whisper.cpp and ggml, the ggml authors; the model's weights, OpenAI): notices and licence text only (`TimingLab/THIRD_PARTY_NOTICES.md`, shown in Timing Lab's About box). No fee for selling |
+| 12b | Timing Lab only: automatic subtitles, whisper.cpp 1.9.5 and the ggml library under it (compiled into the app, static and unmodified; Metal on the Mac), with OpenAI's Whisper "base" model in whisper.cpp's format (`ggml-base.bin`, 148 MB, shipped in `Whisper/` beside the app; fetched by `TimingLab/CMakeLists.txt`). Runs on the computer; nothing is sent anywhere. ggml carries small pieces from others: YaRN (MIT, Quesnelle and Peng) and Arm's optimized-routines (MIT) | MIT (whisper.cpp and ggml, the ggml authors; the model's weights, OpenAI; the pieces above): notices and licence text only (`TimingLab/THIRD_PARTY_NOTICES.md`, shown in Timing Lab's About box). No fee for selling |
 
 ### Brand and assets
 

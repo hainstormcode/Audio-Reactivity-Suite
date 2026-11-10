@@ -139,6 +139,15 @@ if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
 cmake --build $build --config Release --target LyricVST_VST3 AudioLab_VST3 LyricVST_Standalone AudioLab_Standalone --parallel
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 
+# The NVIDIA and AMD headers built into ffmpeg.exe are MIT: their licences
+# (vcpkg keeps each port's) go beside every app, and the installers take them.
+function Copy-GpuHeaderLicences($folder) {
+    foreach ($port in @(@("ffnvcodec", "NVIDIA_nv-codec-headers_LICENSE.txt"), @("amd-amf", "AMD_AMF_LICENSE.txt"))) {
+        $licence = "$vcpkg\installed\$triplet\share\$($port[0])\copyright"
+        if (Test-Path $licence) { Copy-Item $licence "$folder\$($port[1])" }
+    }
+}
+
 # Collect the plug-ins and the apps.
 $dist = "$PSScriptRoot\dist\windows"
 New-Item -ItemType Directory -Force "$dist\VST3" | Out-Null
@@ -158,6 +167,7 @@ foreach ($product in "LyricVST", "AudioLab") {
     New-Item -ItemType Directory -Force $appFolder | Out-Null
     Copy-Item $app.FullName $appFolder
     Copy-Item $ffmpegExe "$appFolder\ffmpeg.exe"
+    Copy-GpuHeaderLicences $appFolder
     Write-Host "Built: $appFolder\$($app.Name)"
 
     if ($Install) {
@@ -183,6 +193,7 @@ Remove-Item $appFolder -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $appFolder | Out-Null
 Copy-Item $app.FullName $appFolder
 Copy-Item $ffmpegExe "$appFolder\ffmpeg.exe"
+Copy-GpuHeaderLicences $appFolder
 # Its masking model (TimingLab\Models) and the runtime that runs it, beside it.
 $builtFolder = $app.DirectoryName
 if ((Test-Path "$builtFolder\onnxruntime.dll") -and (Test-Path "$builtFolder\SubjectModel")) {

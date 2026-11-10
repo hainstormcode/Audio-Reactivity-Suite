@@ -12,7 +12,8 @@
 // CMakeLists.txt), so the apps and plug-ins always show the same text as the
 // files in the repository. The notices end with the full text of the LGPL
 // (licenses/FFmpeg_LGPL.txt), which must accompany the ffmpeg program, then the
-// licences of the bundled fonts (licenses/OFL-1.1.txt, licenses/Apache-2.0.txt).
+// licences of the bundled fonts (licenses/OFL-1.1.txt, licenses/Apache-2.0.txt),
+// then those of the libraries inside JUCE (licenses/JUCE_components.txt).
 // The same box serves the apps' Help > About and the plug-in's About button in the status bar.
 namespace AboutNotices
 {
@@ -39,7 +40,9 @@ inline juce::String textOf(Document document)
          + "\n\n---\n\n# The bundled fonts' licences\n\n## SIL Open Font License 1.1\n\n"
          + juce::String::fromUTF8(LegalNotices::OFL1_1_txt, LegalNotices::OFL1_1_txtSize)
          + "\n\n## Apache License 2.0\n\n"
-         + juce::String::fromUTF8(LegalNotices::Apache2_0_txt, LegalNotices::Apache2_0_txtSize);
+         + juce::String::fromUTF8(LegalNotices::Apache2_0_txt, LegalNotices::Apache2_0_txtSize)
+         + "\n\n---\n\n# The licences of the libraries inside JUCE\n\n"
+         + juce::String::fromUTF8(LegalNotices::JUCE_components_txt, LegalNotices::JUCE_components_txtSize);
 }
 
 // A scrolling, read-only copy of one document, in its own window.
@@ -93,10 +96,10 @@ public:
         title.setColour(juce::Label::textColourId, LyricTheme::text);
         const auto about = juce::String(Edition::lyrics ? "Lyric videos, rendered from your song."
                                                          : "Audio visualizer videos, rendered from your song.");
-        credits.setText("By Hainstorm.\n\n" + about + "\n\nAvailable as an app and as a VST3 and Audio Unit plug-in.\n\n"
-                        "Built with JUCE and FFmpeg. These and other open-source and third-party components are used "
-                        "under their own licences: see the notices below. VST is a registered trademark of Steinberg "
-                        "Media Technologies GmbH.\n\n(c) Hainstorm. All rights reserved.",
+        credits.setText("By Hainstorm.\n\n" + about + "\n\n"
+                        "Built with JUCE, FFmpeg, ONNX Runtime with Meta's SAM 2, and whisper.cpp with OpenAI's Whisper. "
+                        "These and other open-source and third-party components are used under their own licences: "
+                        "see the notices below.\n\n(c) Hainstorm. All rights reserved.",
                         juce::dontSendNotification);
         credits.setJustificationType(juce::Justification::topLeft);
         credits.setColour(juce::Label::textColourId, LyricTheme::muted);

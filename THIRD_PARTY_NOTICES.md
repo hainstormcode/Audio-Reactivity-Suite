@@ -28,7 +28,11 @@ here changes those licences.
 ### Components bundled inside JUCE
 
 JUCE carries its own copies of these libraries. Under the commercial JUCE
-licence they are still under their own terms, listed here:
+licence they are still under their own terms, listed here. Their licence texts,
+copied from the JUCE 8.0.15 source, follow these notices ("The licences of the
+libraries inside JUCE", and `JUCE_components.txt` beside the Windows apps).
+
+This software is based in part on the work of the Independent JPEG Group.
 
 | Component | Used for | Licence |
 |---|---|---|
@@ -42,9 +46,12 @@ licence they are still under their own terms, listed here:
 | MP3 decoder (JUCE's own) | reading MP3 songs | part of JUCE; the MP3 patents have expired **[VERIFY]**. JUCE's source disclaims responsibility for patent claims on this code |
 | Steinberg VST3 SDK 3.8 | the VST3 plug-in format | MIT licence (c) Steinberg Media Technologies GmbH |
 | Apple Audio Unit SDK | the Audio Unit format (macOS) | Apache-2.0 |
+| pslextensions (PreSonus) | plug-in extension headers | public domain |
 
-**[VERIFY]** The exact list and versions for the JUCE release in use from its
-`LICENSE.md` and SPDX file. JUCE also carries Steinberg's ASIO SDK (GPLv3)
+The list is the one in JUCE 8.0.15's `LICENSE.md`, less what these products do
+not compile: Oboe (Android), GLEW/Mesa/Khronos (`juce_opengl` is not linked),
+CHOC and QuickJS (`juce_javascript`), Box2D, the LV2 SDK and the AAX SDK.
+JUCE also carries Steinberg's ASIO SDK (GPLv3)
 from 8.0.11: it is not compiled into these products (`JUCE_ASIO` is off) and
 must stay off. The Windows build uses Windows Media Foundation and the Mac
 build Core Audio, VideoToolbox and AudioToolbox, which are operating-system
@@ -79,8 +86,10 @@ components, not bundled.
 ### Hardware-encoder headers (Windows) **[VERIFY]**
 
 The Windows FFmpeg build may include the NVIDIA `nv-codec-headers` (MIT) and the
-AMD Advanced Media Framework headers (MIT) to use NVENC and AMF. The NVIDIA and
-AMD drivers that run them are not shipped.
+AMD Advanced Media Framework headers (MIT) to use NVENC and AMF. Their licences
+are installed beside the Windows apps (`NVIDIA_nv-codec-headers_LICENSE.txt`,
+`AMD_AMF_LICENSE.txt`) when the `ffmpeg.exe` includes them. The NVIDIA and AMD
+drivers that run them are not shipped.
 
 ---
 
@@ -187,8 +196,10 @@ remain under the user's own licence.
 
 ## Build tools (not distributed)
 
-NASM (BSD-2-Clause), CMake (BSD-3-Clause), vcpkg (MIT) and NSIS (zlib licence)
-are used to build and package the product. None is included in it.
+NASM (BSD-2-Clause), CMake (BSD-3-Clause) and vcpkg (MIT) are used to build the
+product and are not included in it. The Windows setup program is made with NSIS
+(zlib licence, which asks for no notice); its small installer stub is part of
+that setup program, not of the installed product.
 
 ---
 
@@ -197,6 +208,4 @@ are used to build and package the product. None is included in it.
 1. **JUCE:** which tier, and a seat for every developer.
 2. **FFmpeg source offer:** the wording and the contact address.
 3. **Windows `ffmpeg.exe`:** a minimal build without FFmpeg's unused codecs.
-4. **Licence texts** of the components bundled inside JUCE: add them after
-   these notices, as the LGPL is, or install them in a `licenses/` folder.
-5. **Counsel:** the patent position above, and the licence agreement.
+4. **Counsel:** the patent position above, and the licence agreement.

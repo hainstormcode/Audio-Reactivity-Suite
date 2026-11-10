@@ -131,6 +131,14 @@ int main()
     require(AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices).contains("JUCE")
                 && AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices).contains("FFmpeg"),
             "the third-party notices are in the app");
+    {
+        // The licences of the libraries inside JUCE, with the IJG credit, follow the notices.
+        const auto notices = AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices);
+        require(notices.contains("based in part on the work of the Independent JPEG Group")
+                    && notices.contains("HarfBuzz is licensed") && notices.contains("Xiph.Org Foundation")
+                    && notices.contains("PNG Reference Library License") && notices.contains("Steinberg Media Technologies GmbH"),
+                "the notices carry the licences of the libraries inside JUCE");
+    }
     require(AboutNotices::textOf(AboutNotices::Document::licence).contains("LICENCE AGREEMENT"), "the licence agreement is in the app");
     {
         AboutNotices::AboutContent about;

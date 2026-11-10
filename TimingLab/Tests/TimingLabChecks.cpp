@@ -61,8 +61,9 @@ void checkIdentity()
     const auto notices = AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices);
     require(notices.contains("# Third-party notices") && notices.contains("SAM 2.1 (Segment Anything Model 2)")
                 && notices.contains("Apache License") && notices.contains("ONNX Runtime's licence") && notices.contains("MIT License")
-                && notices.contains("FFmpeg's licence"),
-            "its third-party notices name its masking model (SAM 2, Apache-2.0) and ONNX Runtime (MIT), with their licences");
+                && notices.contains("FFmpeg's licence") && notices.contains("whisper.cpp's licence (MIT)")
+                && notices.contains("Jeffrey Quesnelle and Bowen Peng") && notices.contains("HarfBuzz is licensed"),
+            "its third-party notices name SAM 2, ONNX Runtime and whisper.cpp, with their licences and JUCE's libraries'");
     std::cout << "Passed: Timing Lab's name, title, project files and third-party notices\n";
 }
 

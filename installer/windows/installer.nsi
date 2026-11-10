@@ -125,6 +125,9 @@ Section "${PRODUCT} app" SecApp
     File "${__FILEDIR__}\..\..\licenses\FFmpeg_LGPL.txt" ; The licence of the ffmpeg.exe beside the app.
     File "${__FILEDIR__}\..\..\licenses\OFL-1.1.txt" ; The bundled fonts' licences (THIRD_PARTY_NOTICES.md).
     File "${__FILEDIR__}\..\..\licenses\Apache-2.0.txt"
+    File "${__FILEDIR__}\..\..\licenses\JUCE_components.txt" ; The libraries inside JUCE (THIRD_PARTY_NOTICES.md).
+    File /nonfatal "${DIST}\${PRODUCT}\NVIDIA_nv-codec-headers_LICENSE.txt" ; Headers built into ffmpeg.exe, when it has them.
+    File /nonfatal "${DIST}\${PRODUCT}\AMD_AMF_LICENSE.txt"
     CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${PRODUCT}.exe"
 
     ; Projects open in the app on double-click.
@@ -250,6 +253,9 @@ Section "Uninstall"
     Delete "$INSTDIR\FFmpeg_LGPL.txt"
     Delete "$INSTDIR\OFL-1.1.txt"
     Delete "$INSTDIR\Apache-2.0.txt"
+    Delete "$INSTDIR\JUCE_components.txt"
+    Delete "$INSTDIR\NVIDIA_nv-codec-headers_LICENSE.txt"
+    Delete "$INSTDIR\AMD_AMF_LICENSE.txt"
     Delete "$INSTDIR\${UNINSTALLER}"
     RMDir "$INSTDIR"
     RMDir "$PROGRAMFILES64\Hainstorm" ; Only when empty (Audio Playground may be there too).

@@ -165,7 +165,7 @@ juce_add_binary_data(LyricLegalData
     HEADER_NAME LegalNoticesData.h
     NAMESPACE LegalNotices
     SOURCES THIRD_PARTY_NOTICES.md installer/EULA.txt licenses/FFmpeg_LGPL.txt
-            licenses/OFL-1.1.txt licenses/Apache-2.0.txt)
+            licenses/OFL-1.1.txt licenses/Apache-2.0.txt licenses/JUCE_components.txt)
 set_target_properties(LyricLegalData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The fonts bundled in every product (Resources/Fonts, each under the SIL Open

@@ -20,7 +20,7 @@
 #include "../Source/AboutNotices.h"
 #include "../Source/SubjectStages.h"
 #include "../Source/SubjectEntrances.h"
-#include "../Source/TempoDetection.h"
+#include "TempoDetection.h"
 #include "../Source/ClipAudio.h"
 #include "../../Core/SongDecoder.h"
 #include "../../Core/PresetManager.h"

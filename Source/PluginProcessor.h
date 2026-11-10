@@ -8,6 +8,7 @@
 #include "AudioVisual.h"
 #include "AppHost.h"
 #include "RenderKit.h"
+#include "BeatGrid.h"
 #include <array>
 #include <map>
 
@@ -93,6 +94,11 @@ public:
     // while stopped), for the Blend lane.
     void setPreviewTime(double seconds) { transportSeconds.store(seconds); }
     double getTransportSeconds() const { return transportSeconds.load(); }
+    // The beats the timeline draws and quantizes to: in the app, the song's
+    // (its tempo, found or typed, and bar 1); in a DAW, the project's tempo,
+    // time signature and bars as its play head last gave them (none when it
+    // gives no tempo).
+    BeatGrid getBeatGrid() const;
     // Drop markers and Blend lane, copied from the script for the audio thread.
     struct Arrangement
     {
@@ -192,6 +198,9 @@ private:
     int arrangementVersion = -1;
     void refreshArrangement();
     std::atomic<double> transportSeconds { 0.0 };
+    // The DAW's grid (processBlock writes it, the editor reads it).
+    std::atomic<double> hostBpm { 0.0 }, hostBeatOffset { 0.0 }, hostBeatUnit { 1.0 };
+    std::atomic<int> hostBeatsPerBar { 4 };
     juce::String loadedCustomFontPath;
     mutable juce::SpinLock snapshotLock;
     // Loads the custom font whenever the project's font path changes.

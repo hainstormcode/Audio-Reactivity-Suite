@@ -121,6 +121,190 @@ VideoExporter::ExportProgress exportSong(LyricVSTAudioProcessor& processor, AppE
     progress.encoder = lastRendering.encoder;
     return progress;
 }
+
+// A drum loop (Timing Lab's tempo checks' own): kick on 1 and 3 (the
+// downbeat strongest), snare on 2 and 4, hats on the eighths.
+juce::File writeBeatTrack(const juce::File& file, double bpm, double firstDownbeat, double seconds)
+{
+    constexpr double rate = 44100.0;
+    const int total = (int)(seconds * rate);
+    juce::AudioBuffer<float> song(2, total);
+    song.clear();
+    juce::Random random(int(bpm * 100.0));
+    const double beat = 60.0 / bpm;
+    const auto add = [&](double at, double length, const std::function<float(double)>& sound)
+    {
+        const int from = (int)(at * rate), count = (int)(length * rate);
+        for (int i = 0; i < count && from + i < total; ++i)
+        {
+            const float value = sound((double)i / rate);
+            song.addSample(0, from + i, value);
+            song.addSample(1, from + i, value);
+        }
+    };
+    for (int k = 0; firstDownbeat + k * beat * 0.5 < seconds; ++k)
+    {
+        const double at = firstDownbeat + k * beat * 0.5;
+        const int eighth = k % 8;
+        if (eighth == 0 || eighth == 4)
+        {
+            const float gain = eighth == 0 ? 0.9f : 0.5f;
+            double phase = 0.0;
+            add(at, 0.35, [&, gain](double t) mutable
+            {
+                phase += juce::MathConstants<double>::twoPi * (50.0 + 90.0 * std::exp(-t / 0.03)) / rate;
+                return gain * (float)(std::sin(phase) * std::exp(-t / 0.12));
+            });
+        }
+        if (eighth == 2 || eighth == 6)
+            add(at, 0.18, [&](double t) { return 0.3f * (random.nextFloat() * 2.0f - 1.0f) * (float)std::exp(-t / 0.05); });
+        float last = 0.0f;
+        add(at, 0.04, [&](double t) mutable
+        {
+            const float noise = random.nextFloat() * 2.0f - 1.0f, high = noise - last;
+            last = noise;
+            return 0.06f * high * (float)std::exp(-t / 0.012);
+        });
+    }
+    file.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(new juce::FileOutputStream(file), rate, 2, 16, {}, 0));
+    require(writer != nullptr, "a WAV for the tempo checks");
+    writer->writeFromAudioSampleBuffer(song, 0, total);
+    return file;
+}
+
+// A DAW's play head: a steady tempo and time signature, at a moment.
+struct FixedPlayHead final : juce::AudioPlayHead
+{
+    double bpm = 120.0, seconds = 0.0, ppq = 0.0, barStart = 0.0;
+    int numerator = 4, denominator = 4;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setBpm(bpm);
+        info.setTimeInSeconds(seconds);
+        info.setPpqPosition(ppq);
+        info.setPpqPositionOfLastBarStart(barStart);
+        info.setTimeSignature(TimeSignature { numerator, denominator });
+        return info;
+    }
+};
+
+// The beat grid, its quantize, the tempo found in the app and a DAW's
+// project tempo in a plug-in (Lyric Video Maker).
+void checkBeatGrid(const juce::File& scratch)
+{
+    const auto near = [](double a, double b, double within = 1.0e-6) { return std::abs(a - b) <= within; };
+    {
+        BeatGrid grid;
+        require(!grid.isValid() && grid.snap(1.23) == 1.23, "no tempo: no grid, nothing snaps");
+        grid.bpm = 120.0;
+        grid.offset = 0.1;
+        require(near(grid.beatLength(), 0.5) && near(grid.barLength(), 2.0), "a beat and a bar at 120 BPM");
+        require(near(grid.snap(0.34), 0.1) && near(grid.snap(0.36), 0.6) && near(grid.snap(0.0), 0.1), "times snap to the nearest beat");
+        require(grid.isBarLine(2.1) && !grid.isBarLine(2.6), "bar lines every four beats from bar 1");
+        require(near(grid.stepFor(100.0, 7.0), 0.5) && near(grid.stepFor(2.0, 7.0), 4.0), "zoomed out, the grid draws bars");
+    }
+    {
+        // A DAW at 90 BPM in 3/4, the playhead in bar 5 (ppq 13.5, the bar from 12): bars of three beats from 0.25 s.
+        FixedPlayHead host;
+        host.bpm = 90.0;
+        host.numerator = 3;
+        host.ppq = 13.5;
+        host.barStart = 12.0;
+        host.seconds = 0.25 + 13.5 * 60.0 / 90.0;
+        auto grid = BeatGrid::fromHost(*host.getPosition());
+        require(grid.isValid() && grid.bpm == 90.0 && grid.beatsPerBar == 3 && near(grid.offset, 0.25, 1.0e-9),
+                "the DAW's tempo, time signature and bars give the grid (offset " + juce::String(grid.offset, 6) + ")");
+        host.numerator = 6;
+        host.denominator = 8;
+        grid = BeatGrid::fromHost(*host.getPosition());
+        require(near(grid.beatLength(), 60.0 / 90.0 / 2.0) && grid.beatsPerBar == 6, "in 6/8 a beat is an eighth note");
+
+        // The plug-in hears it as it plays, and its editor's Command-U quantizes to it.
+        host.numerator = 4;
+        host.denominator = 4;
+        host.bpm = 120.0;
+        host.ppq = 8.0;
+        host.barStart = 8.0;
+        host.seconds = 4.0;
+        LyricVSTAudioProcessor plugin;
+        plugin.setPlayHead(&host);
+        plugin.prepareToPlay(48000.0, 512);
+        require(!plugin.getBeatGrid().isValid(), "before the DAW plays, no grid");
+        juce::AudioBuffer<float> block(2, 512);
+        block.clear();
+        juce::MidiBuffer midi;
+        plugin.processBlock(block, midi);
+        grid = plugin.getBeatGrid();
+        require(plugin.getAppHost() == nullptr && grid.isValid() && grid.bpm == 120.0 && near(grid.offset, 0.0, 1.0e-9),
+                "a DAW's plug-in takes the project's tempo and bars");
+        host.seconds += 1.0e-5; // A block's jitter: the grid holds still.
+        plugin.processBlock(block, midi);
+        require(plugin.getBeatGrid() == grid, "the DAW's grid holds still through a block's jitter");
+
+        auto& lyrics = plugin.getLyricManager();
+        lyrics.setLyrics("One\nTwo\nThree\nFour");
+        lyrics.setTimings({ 0.12, 1.07, 2.2, -1.0 });
+        LyricVSTAudioProcessorEditor editor(plugin);
+        editor.setSize(1280, 820);
+        auto* script = find<LyricLineEditorComponent>(editor);
+        require(script != nullptr, "the editor has its script");
+        script->selectRow(1, false);
+        require(editor.keyPressed(juce::KeyPress('u', juce::ModifierKeys::commandModifier, 0)), "Command-U is the editor's");
+        const auto& events = lyrics.getEvents();
+        require(near(events[0].startTime, 0.12) && near(events[1].startTime, 1.0) && near(events[2].startTime, 2.2),
+                "Command-U quantizes the selected line only (" + juce::String(events[1].startTime, 3) + ")");
+        require(near(events[0].duration, 1.0 - 0.12) && near(events[1].duration, 2.2 - 1.0),
+                "the lines either side still touch it (" + juce::String(events[0].duration, 3) + ", " + juce::String(events[1].duration, 3) + ")");
+        script->selectAllRows();
+        require(editor.quantizeCues(), "every line quantizes");
+        require(near(events[0].startTime, 0.0) && near(events[2].startTime, 2.0) && events[3].startTime < 0.0,
+                "the timed lines land on the beats; an untimed one stays untimed");
+        require(!editor.quantizeCues(), "on the beat already: nothing moves");
+        if (auto dump = juce::SystemStats::getEnvironmentVariable("APP_DUMP", {}); dump.isNotEmpty())
+        {
+            editor.resized();
+            const auto picture = editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f);
+            juce::File file(dump + "/beat-grid.png");
+            file.deleteFile();
+            juce::FileOutputStream out(file);
+            juce::PNGImageFormat().writeImageToStream(picture, out);
+        }
+        plugin.setPlayHead(nullptr);
+        plugin.releaseResources();
+    }
+    {
+        // The app: a song imported has its tempo and bar 1 found.
+        auto processor = LyricVSTAudioProcessor::createForApp();
+        AppEngine engine(*processor);
+        engine.prepare(48000.0, 512);
+        const auto song = writeBeatTrack(scratch.getChildFile("beats.wav"), 128.0, 0.37, 30.0);
+        require(engine.loadAudioFile(song), "the beat track loads");
+        require(engine.isDetectingTempo(), "its tempo is being found");
+        engine.waitForTempoDetection();
+        require(engine.getTempoDetections() == 1 && engine.lastTempoDetectionFound(), "its tempo is found");
+        require(near(engine.getTempo(), 128.0, 0.01), "the tempo found is the song's (" + juce::String(engine.getTempo(), 2) + ")");
+        require(near(engine.getBeatOffset(), 0.37, 0.03), "bar 1 is where the song's first downbeat is");
+        const auto grid = processor->getBeatGrid();
+        require(grid.isValid() && grid.bpm == engine.getTempo() && grid.offset == engine.getBeatOffset(), "the app's grid is the song's");
+        engine.setPlayPosition(engine.getBeatOffset());
+        require(near(*processor->getPlayHead()->getPosition()->getPpqPosition(), 0.0, 1.0e-6), "beat 0 is bar 1's downbeat");
+        // Saved and reopened: the project's tempo and bar 1, not found again.
+        engine.setTempo(100.0);
+        engine.setBeatOffset(0.5);
+        const auto session = engine.getSessionState({});
+        auto other = LyricVSTAudioProcessor::createForApp();
+        AppEngine reopened(*other);
+        reopened.setSessionState(session, {});
+        require(reopened.getTempo() == 100.0 && reopened.getBeatOffset() == 0.5 && !reopened.isDetectingTempo(),
+                "a project's song keeps the project's tempo and bar 1");
+        reopened.release();
+        engine.release();
+    }
+}
+
 }
 
 int main()
@@ -1051,6 +1235,7 @@ int main()
             }
             LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(0);
         }
+        if (Edition::lyrics) checkBeatGrid(scratch);
         scratch.deleteRecursively();
         std::cout << Edition::productName << " app: audio track, playback, export (CPU and GPU), projects, snapshot imports, undo and editor passed\n";
         return 0;

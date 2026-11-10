@@ -87,6 +87,11 @@ public:
 
     // The app: shows the export page (File > Export Video).
     void openExportPanel();
+    // Edit > Quantize to the Beat (Command-U, Ctrl-U on Windows): the selected
+    // lines' cues (every timed cue when none of them is) onto the beats: the
+    // song's in the app, the DAW project's in a plug-in. One undo.
+    bool quantizeCues();
+    bool keyPressed(const juce::KeyPress& key) override;
     // Project > Newcomer Demo: three example looks, demo lines in an empty
     // script, then the guided tour and the quick start.
     void startNewcomerDemo();
@@ -249,6 +254,11 @@ private:
     void setTransportVisible(bool visible);
     void updateTransportDisplay();
     void applyTempo();
+    // The tempo as the field last showed it, and the tempo detections seen.
+    double shownTempo = -1.0;
+    int seenTempoDetections = 0;
+    bool wasDetectingTempo = false;
+    void updateTempo();
     juce::TextButton scriptTabButton{"Script"};
     juce::TextButton designTabButton{"Design"};
     bool compactDesignPage = false;

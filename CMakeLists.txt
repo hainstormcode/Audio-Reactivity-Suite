@@ -139,6 +139,10 @@ set(LYRICVST_SOURCES
     Core/SongTransport.h
     Core/SongDecoder.cpp
     Core/SongDecoder.h
+    Core/TempoDetection.cpp
+    Core/TempoDetection.h
+    Core/TempoFinder.h
+    Core/BeatGrid.h
     Core/MonitorVolume.h
     Source/AppUndo.h
     Source/AppProject.cpp

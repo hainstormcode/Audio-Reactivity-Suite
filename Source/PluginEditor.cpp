@@ -230,6 +230,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         lyricEditor.selectRow(idx, false);
     };
     timeline.onEventMenu = [this](int idx) { lyricEditor.showLineMenu(idx); };
+    timeline.beatGrid = [this] { return processor.getBeatGrid(); };
     timeline.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
     timeline.onSnapshotPerSection = [this] { makeSnapshotPerSection(); };
     timeline.onTransitionHover = [this](int index)
@@ -553,7 +554,9 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         tempoLabel.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(tempoEditor);
         tempoEditor.setTitle("Tempo in beats per minute");
-        tempoEditor.setTooltip("The song's tempo, for beat effects. Empty: beat effects assume 120 BPM.");
+        tempoEditor.setTooltip(Edition::lyrics ? "The song's tempo: found when a song is added. The timeline shows its beats, Command-U (Ctrl-U) quantizes "
+                                                 "the selected lines to them, and beat effects follow it. Empty: beat effects assume 120 BPM."
+                                               : "The song's tempo, for beat effects. Empty: beat effects assume 120 BPM.");
         tempoEditor.setInputRestrictions(6, "0123456789.");
         tempoEditor.setTextToShowWhenEmpty("none", LyricTheme::subtle);
         tempoEditor.setJustification(juce::Justification::centred);
@@ -3004,6 +3007,78 @@ void LyricVSTAudioProcessorEditor::updateTransportDisplay()
                                       : juce::String("No song yet");
     if (transportTimeLabel.getText() != time) transportTimeLabel.setText(time, juce::dontSendNotification);
     if (monitorVolume != nullptr) monitorVolume->refresh();
+    updateTempo();
+}
+
+void LyricVSTAudioProcessorEditor::updateTempo()
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr || !Edition::lyrics) return;
+    const auto bpmText = [](double bpm) { return juce::String(bpm, 2).trimCharactersAtEnd("0").trimCharactersAtEnd("."); };
+    const bool detecting = app->isDetectingTempo();
+    if (detecting && !wasDetectingTempo) hoverHelp.showNotice("Finding the song's tempo...");
+    wasDetectingTempo = detecting;
+    // The field shows the tempo (found, or loaded with a project), unless it is being typed in.
+    const double tempo = app->getTempo();
+    if (tempo != shownTempo && !tempoEditor.hasKeyboardFocus(true))
+    {
+        shownTempo = tempo;
+        tempoEditor.setText(tempo > 0.0 ? bpmText(tempo) : juce::String(), false);
+    }
+    const int detections = app->getTempoDetections();
+    if (detections == seenTempoDetections) return;
+    seenTempoDetections = detections;
+    if (app->lastTempoDetectionFound())
+        hoverHelp.showNotice("Found the song's tempo: " + bpmText(tempo) + " BPM. The timeline shows its beats; "
+                             + juce::String(juce::KeyPress('u', juce::ModifierKeys::commandModifier, 0).getTextDescriptionWithIcons())
+                             + " quantizes the selected lines to them");
+    else
+        hoverHelp.showNotice("Could not find a steady beat in the song: type its BPM beside the timeline");
+}
+
+bool LyricVSTAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
+{
+    if (Edition::lyrics && key == juce::KeyPress('u', juce::ModifierKeys::commandModifier, 0))
+    {
+        quantizeCues();
+        return true;
+    }
+    return juce::AudioProcessorEditor::keyPressed(key);
+}
+
+bool LyricVSTAudioProcessorEditor::quantizeCues()
+{
+    if (!Edition::lyrics) return false;
+    const auto grid = processor.getBeatGrid();
+    if (!grid.isValid())
+    {
+        hoverHelp.showNotice(processor.getAppHost() != nullptr
+                                 ? "Quantize needs the song's tempo: add a song (its tempo is found) or type its BPM beside the timeline"
+                                 : "Quantize needs your DAW's tempo: play or move its playhead so LVM hears the project's tempo");
+        return false;
+    }
+    auto& lyrics = processor.getLyricManager();
+    const auto& events = lyrics.getEvents();
+    std::vector<int> lines;
+    for (const int row : lyricEditor.getSelectedRows())
+        if (row >= 0 && row < (int)events.size() && events[(size_t)row].startTime >= 0.0) lines.push_back(row);
+    const bool all = lines.empty();
+    if (all)
+        for (int i = 0; i < (int)events.size(); ++i)
+            if (events[(size_t)i].startTime >= 0.0) lines.push_back(i);
+    if (lines.empty())
+    {
+        hoverHelp.showNotice("Quantize: no line is timed yet");
+        return false;
+    }
+    const juce::String which = all ? "every timed line" : lines.size() == 1 ? "the selected line" : "the selected lines";
+    const int moved = lyrics.quantize(lines, grid);
+    timeline.refreshEvents();
+    hoverHelp.showNotice(moved == 0 ? "Quantize: " + which + (lines.size() == 1 ? " is" : " are") + " on the beat already"
+                                    : "Quantized " + juce::String(moved) + (moved == 1 ? " line" : " lines") + " of " + which
+                                          + " to the " + (processor.getAppHost() != nullptr ? "song's" : "project's")
+                                          + " beat (Undo puts them back)");
+    return moved > 0;
 }
 
 void LyricVSTAudioProcessorEditor::applyTempo()

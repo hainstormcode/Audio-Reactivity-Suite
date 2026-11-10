@@ -2,6 +2,7 @@
 
 #include "AppHost.h"
 #include "SongTransport.h"
+#include "TempoFinder.h"
 #include <atomic>
 #include <thread>
 
@@ -39,6 +40,16 @@ public:
     void setPlayPosition(double seconds) override;
     double getTempo() const override { return tempo.load(); }
     void setTempo(double bpm) override;
+    double getBeatOffset() const override { return beatOffset.load(); }
+    void setBeatOffset(double seconds) override;
+    // The song's tempo and bar 1 are found when a song is imported (not a
+    // saved project's song that has its tempo), in the background.
+    void detectTempo() override;
+    bool isDetectingTempo() const override { return tempoFinder.isRunning(); }
+    int getTempoDetections() const override { return tempoFinder.getFinishedRuns(); }
+    bool lastTempoDetectionFound() const override { return tempoFinder.lastFound(); }
+    // Waits for a tempo detection to finish and applies it (tests).
+    void waitForTempoDetection() { tempoFinder.waitUntilDone(); }
     float getMonitorVolume() const override { return monitorVolume.load(); }
     void setMonitorVolume(float volume) override;
     // The gain a monitor volume plays at: the slider's position squared, so
@@ -62,7 +73,7 @@ public:
     // relative to `projectFile` when saving into a project, the tempo and the
     // playhead. What a project keeps of the app's session.
     static juce::ValueTree makeSessionState(const juce::File& song, double tempo, double position,
-                                            const juce::File& projectFile = {});
+                                            const juce::File& projectFile = {}, double beatOffset = 0.0);
     // A saved session's song: beside the project first (a moved or copied
     // folder), then where it was. When it is missing, where it was (or none).
     static juce::File findSong(const juce::ValueTree& state, const juce::File& projectFile);
@@ -128,7 +139,12 @@ private:
     juce::String songWildcard() const;
     std::atomic<double> audioLength { 0.0 };
     std::atomic<int> audioVersion { 0 };
-    std::atomic<double> tempo { 0.0 };
+    std::atomic<double> tempo { 0.0 }, beatOffset { 0.0 };
+    // Tempo detection: a worker reading its own copy of the song (Core/TempoFinder.h).
+    TempoFinder tempoFinder;
+    void applyTempoDetection(const TempoDetection::Result& result);
+    // loadAudioFile, finding the song's tempo afterwards or not.
+    bool loadSong(const juce::File& file, bool findTempo);
     std::atomic<float> monitorVolume { 1.0f };
     float lastMonitorGain = 1.0f; // Audio thread: where the last block's gain ended.
     std::unique_ptr<juce::FileChooser> chooser;

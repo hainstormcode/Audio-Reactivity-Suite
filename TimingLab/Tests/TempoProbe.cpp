@@ -5,7 +5,7 @@
 // A file named "<bpm>_..." is checked against that tempo. Each is analysed
 // again from a quarter and from halfway in: the same tempo, and a bar 1 on
 // the same grid (the same bars, a whole number of them apart), or it says.
-#include "../Source/TempoDetection.h"
+#include "TempoDetection.h"
 #include <juce_events/juce_events.h>
 #include <iostream>
 

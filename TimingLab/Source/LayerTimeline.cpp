@@ -476,33 +476,29 @@ bool LayerTimeline::beatSnapOn() const
     return (bool)context.project.getSetting("beatSnap", true);
 }
 
+BeatGrid LayerTimeline::beatGrid() const
+{
+    BeatGrid grid;
+    if (auto* app = context.host(); app != nullptr && app->getTempo() > 0.0)
+    {
+        grid.bpm = app->getTempo();
+        grid.offset = app->getBeatOffset();
+    }
+    return grid;
+}
+
 double LayerTimeline::gridStep(double beatLength, double minimumPixels) const
 {
-    if (beatLength <= 0.0 || pixelsPerSecond <= 0.0) return 0.0;
-    double step = beatLength;
-    if (step * pixelsPerSecond >= minimumPixels) return step;
-    step *= 4.0; // Bars.
-    while (step * pixelsPerSecond < minimumPixels && step < 3600.0) step *= 2.0;
-    return step;
+    if (beatLength <= 0.0) return 0.0;
+    BeatGrid grid;
+    grid.bpm = 60.0 / beatLength;
+    return grid.stepFor(pixelsPerSecond, minimumPixels);
 }
 
 void LayerTimeline::paintBeatGrid(juce::Graphics& g, juce::Rectangle<int> area, float alpha)
 {
-    double offset = 0.0, beatLength = 0.0;
-    if (!beats(offset, beatLength)) return;
-    const double step = gridStep(beatLength, 7.0);
-    if (step <= 0.0) return;
-    const double barLength = beatLength * 4.0;
-    const double from = juce::jmax(0.0, xToTime((float)area.getX())), to = xToTime((float)area.getRight());
-    const double first = offset + std::ceil((from - offset) / step - 1.0e-9) * step;
-    const float top = (float)area.getY(), height = (float)area.getHeight();
-    for (double t = first; t <= to; t += step)
-    {
-        const double inBars = (t - offset) / barLength;
-        const bool bar = std::abs(inBars - std::round(inBars)) < 1.0e-6;
-        g.setColour(LyricTheme::text.withAlpha(alpha * (bar ? 0.13f : 0.055f)));
-        g.fillRect(timeToX(t) - 0.5f, top, 1.0f, height);
-    }
+    beatGrid().paint(g, area, xToTime((float)area.getX()), xToTime((float)area.getRight()), pixelsPerSecond,
+                     [this](double t) { return timeToX(t); }, LyricTheme::text, alpha);
 }
 
 juce::Point<int> LayerTimeline::pointFor(const juce::String& layerId, double seconds) const

@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "LyricManager.h"
 #include "AppHost.h"
+#include "BeatGrid.h"
 
 class TimelineComponent : public juce::Component,
                           public juce::SettableTooltipClient,
@@ -41,6 +42,9 @@ public:
     std::function<void(int eventIndex, double newStartTime)> onEventTimingChanged;
     std::function<void(int eventIndex)> onEventSelected;
     std::function<void(int eventIndex)> onEventMenu; // Right-click a cue.
+    // The beats drawn behind the cues (bars stronger): the song's in the
+    // app, the DAW project's in a plug-in; none while it gives no tempo.
+    std::function<BeatGrid()> beatGrid;
 
     // Arrangement lanes. Snapshot names give the Blend lane its rows.
     void setSnapshots(const juce::StringArray& names);
@@ -90,6 +94,8 @@ private:
     bool audioDropHighlight = false;
     bool scrubbing = false;
     int lastAudioVersion = -1;
+    BeatGrid lastGrid; // As last drawn.
+    BeatGrid currentGrid() const { return beatGrid && showsCues ? beatGrid() : BeatGrid {}; }
     double lastAudioLength = -1.0;
     juce::Rectangle<int> getAudioLaneArea() const;
     void paintAudioLane(juce::Graphics& g) const;

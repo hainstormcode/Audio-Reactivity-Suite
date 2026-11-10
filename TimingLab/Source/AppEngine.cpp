@@ -499,55 +499,25 @@ void AppEngine::detectTempo()
     stopTempoDetection();
     if (!hasAudio()) return;
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(decodedSong != juce::File() ? decodedSong : audioFile));
-    if (reader == nullptr) return;
-    stopDetecting.store(false);
-    detecting.store(true);
-    const int run = ++detectionRun;
-    tempoThread = std::thread([this, run, source = std::move(reader), token = std::weak_ptr<bool>(alive)]
-    {
-        const auto result = TempoDetection::analyse(*source, [this] { return !stopDetecting.load(); });
-        if (stopDetecting.load()) return;
-        juce::MessageManager::callAsync([this, run, token, result]
-        {
-            if (token.lock() != nullptr) applyTempoDetection(run, result.found, result.bpm, result.firstBeat);
-        });
-    });
+    tempoFinder.start(std::move(reader), [this](const TempoDetection::Result& result) { applyTempoDetection(result); });
 }
 
-void AppEngine::applyTempoDetection(int run, bool found, double bpm, double firstBeat)
+void AppEngine::applyTempoDetection(const TempoDetection::Result& result)
 {
-    if (run != detectionRun || !detecting.load()) return; // Stopped (another song) since.
-    if (tempoThread.joinable()) tempoThread.join();
-    detecting.store(false);
-    detectionFound.store(found);
-    if (found)
+    if (!result.found) return;
+    const double bpm = TempoFinder::rounded(result.bpm);
+    beatOffset.store(result.firstBeat); // One change for both (setTempo tells).
+    if (std::abs(juce::jlimit(20.0, 400.0, bpm) - tempo.load()) < 1.0e-6)
     {
-        // Rounded as a person would type it when it is that close.
-        const double whole = std::round(bpm);
-        bpm = std::abs(bpm - whole) < 0.15 ? whole : std::round(bpm * 100.0) / 100.0;
-        beatOffset.store(firstBeat); // One change for both (setTempo tells).
-        if (std::abs(juce::jlimit(20.0, 400.0, bpm) - tempo.load()) < 1.0e-6)
-        {
-            if (onSessionChanged) onSessionChanged();
-        }
-        else
-            setTempo(bpm);
+        if (onSessionChanged) onSessionChanged();
     }
-    ++tempoDetections;
-}
-
-void AppEngine::stopTempoDetection()
-{
-    stopDetecting.store(true);
-    if (tempoThread.joinable()) tempoThread.join();
-    detecting.store(false);
+    else
+        setTempo(bpm);
 }
 
 void AppEngine::waitForTempoDetection()
 {
-    // Its result arrives on the message thread.
-    for (int i = 0; i < 6000 && detecting.load(); ++i)
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+    tempoFinder.waitUntilDone();
 }
 
 juce::Optional<juce::AudioPlayHead::PositionInfo> AppEngine::PlayHead::getPosition() const

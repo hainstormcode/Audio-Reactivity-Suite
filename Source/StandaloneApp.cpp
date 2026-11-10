@@ -28,6 +28,7 @@ enum CommandIds
     audioSettings,
     undoCommand,
     redoCommand,
+    quantizeCues,
     playPause,
     goToStart,
     showAbout
@@ -642,6 +643,11 @@ private:
         {
             menu.addCommandItem(&commandManager, undoCommand);
             menu.addCommandItem(&commandManager, redoCommand);
+            if (Edition::lyrics)
+            {
+                menu.addSeparator();
+                menu.addCommandItem(&commandManager, quantizeCues);
+            }
         }
         else if (index == 2)
         {
@@ -666,6 +672,7 @@ private:
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, exportVideo,
                             audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout });
+        if (Edition::lyrics) commands.add(quantizeCues);
     }
 
     void getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info) override
@@ -731,6 +738,11 @@ private:
                #endif
                 info.setActive(session != nullptr);
                 break;
+            case quantizeCues:
+                info.setInfo("Quantize to the Beat", "Move the selected lines' cues (or every cue) onto the song's beats", "Edit", 0);
+                info.addDefaultKeypress('u', command);
+                info.setActive(session != nullptr && !isExporting());
+                break;
             case playPause:
                 info.setInfo(session != nullptr && session->engine->isPlaying() ? "Pause" : "Play",
                              "Play or pause the song (Space)", "Transport", 0);
@@ -773,6 +785,7 @@ private:
                 if (focusedText != nullptr) focusedText->redo();
                 else if (session != nullptr) session->undo->redo();
                 return true;
+            case quantizeCues: if (auto* editor = currentEditor()) editor->quantizeCues(); return true;
             case playPause:
                 if (session != nullptr) session->engine->setPlaying(!session->engine->isPlaying());
                 return true;

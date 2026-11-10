@@ -1,5 +1,7 @@
 #pragma once
 
+#include "BeatGrid.h"
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "AppMode.h"
 #include <atomic>
@@ -197,6 +199,12 @@ public:
     void setMarks(int index, const juce::String& marks);
     // Replaces every cue start (and recomputes durations) in one edit.
     void setTimings(const std::vector<double>& startTimes);
+    // Moves `lines`' timed cues onto the grid's nearest beats, their starts
+    // and ends (a cue that would end where it starts lasts a beat), as one
+    // edit. Lines that touched still touch: a neighbour left as it is ends
+    // where a quantized line now starts, and a quantized line ending where
+    // an unquantized one starts keeps that end. Returns how many moved.
+    int quantize(const std::vector<int>& lines, const BeatGrid& grid);
     // Splits a line in two at a word boundary; timing is shared in proportion.
     bool splitLine(int index, int wordsInFirst);
     // Several lines split at once ({ line, words in its first half }), as

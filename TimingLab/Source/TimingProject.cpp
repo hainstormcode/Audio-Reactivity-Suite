@@ -1,4 +1,5 @@
 #include "TimingProject.h"
+#include "BeatGrid.h"
 #include "FontLibrary.h"
 #include "PresetManager.h"
 #include <algorithm>
@@ -638,12 +639,10 @@ int TimingProject::closeGap(const juce::String& layerId, double at)
 int TimingProject::quantizeClips(const juce::StringArray& clipIds, double offset, double step)
 {
     if (!(step > 0.0) || !std::isfinite(offset)) return 0;
-    const auto toGrid = [&](double t)
-    {
-        double snapped = offset + std::round((t - offset) / step) * step;
-        while (snapped < -1.0e-9) snapped += step;
-        return juce::jmax(0.0, snapped);
-    };
+    BeatGrid grid; // Core/BeatGrid.h: the same snap as every product's.
+    grid.bpm = 60.0 / step;
+    grid.offset = offset;
+    const auto toGrid = [&](double t) { return grid.snap(t, step); };
     int moved = 0;
     std::set<juce::String> followed;
     for (const auto& clipId : clipIds)

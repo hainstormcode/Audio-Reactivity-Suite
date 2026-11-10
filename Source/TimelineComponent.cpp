@@ -61,6 +61,18 @@ void TimelineComponent::paint(juce::Graphics& g)
     g.setColour(LyricTheme::borderSoft);
     g.drawRoundedRectangle(laneArea.toFloat().reduced(0.5f), 6.0f, 1.0f);
 
+    // With a tempo, the track's lines are its beats (bars stronger) and the
+    // seconds keep to the ruler.
+    lastGrid = currentGrid();
+    if (lastGrid.isValid())
+    {
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(trackArea);
+        lastGrid.paint(g, trackArea, viewOffset, viewOffset + getVisibleDuration(), pixelsPerSecond,
+                       [this, trackArea](double t) { return (float)trackArea.getX() + (float)((t - viewOffset) * pixelsPerSecond); },
+                       LyricTheme::text, 1.4f);
+    }
+
     const double visibleStart = viewOffset;
     const double visibleEnd = viewOffset + getVisibleDuration();
     const double majorStep = getMajorGridStep();
@@ -80,7 +92,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         g.setColour(LyricTheme::border.withAlpha(isMajor ? 0.7f : 0.28f));
         g.drawVerticalLine(juce::roundToInt(x),
                            (float)rulerArea.getBottom() - (isMajor ? 9.0f : 5.0f),
-                           (float)trackArea.getBottom());
+                           lastGrid.isValid() ? (float)rulerArea.getBottom() : (float)trackArea.getBottom());
 
         if (isMajor)
         {
@@ -299,6 +311,8 @@ void TimelineComponent::timerCallback()
         }
     }
 
+    if (currentGrid() != lastGrid) // A tempo found or typed, or the DAW's changed.
+        needsRepaint = true;
     if (playheadMovedSinceLastTick)
         needsRepaint = true;
     playheadMovedSinceLastTick = false;

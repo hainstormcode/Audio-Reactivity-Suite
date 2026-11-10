@@ -6,6 +6,7 @@
 #include "TimelineVisuals.h"
 #include <atomic>
 #include <thread>
+#include "TempoFinder.h"
 
 class LyricVSTAudioProcessor;
 
@@ -52,9 +53,9 @@ public:
     double getBeatOffset() const override { return beatOffset.load(); }
     void setBeatOffset(double seconds) override;
     void detectTempo() override;
-    bool isDetectingTempo() const override { return detecting.load(); }
-    int getTempoDetections() const override { return tempoDetections.load(); }
-    bool lastTempoDetectionFound() const override { return detectionFound.load(); }
+    bool isDetectingTempo() const override { return tempoFinder.isRunning(); }
+    int getTempoDetections() const override { return tempoFinder.getFinishedRuns(); }
+    bool lastTempoDetectionFound() const override { return tempoFinder.lastFound(); }
     // Waits for a tempo detection to finish and applies it (tests).
     void waitForTempoDetection();
     float getMonitorVolume() const override { return monitorVolume.load(); }
@@ -168,15 +169,11 @@ private:
     // The audio tracks, mixed into the song's blocks (each thread its own scratch).
     ClipAudio::Mixer clipSound;
     juce::AudioBuffer<float> deviceScratch, exportScratch;
-    // Tempo detection: a worker reading its own copy of the song. Its result
-    // is applied on the message thread (if this engine still exists).
-    std::thread tempoThread;
-    std::atomic<bool> detecting { false }, stopDetecting { false }, detectionFound { false };
-    std::atomic<int> tempoDetections { 0 };
-    int detectionRun = 0; // Message thread: which run a result is from.
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-    void stopTempoDetection();
-    void applyTempoDetection(int run, bool found, double bpm, double firstBeat);
+    // Tempo detection: a worker reading its own copy of the song, its result
+    // applied on the message thread (Core/TempoFinder.h).
+    TempoFinder tempoFinder;
+    void stopTempoDetection() { tempoFinder.stop(); }
+    void applyTempoDetection(const TempoDetection::Result& result);
     std::atomic<float> monitorVolume { 1.0f };
     float lastMonitorGain = 1.0f; // Audio thread: where the last block's gain ended.
     std::unique_ptr<juce::FileChooser> chooser;

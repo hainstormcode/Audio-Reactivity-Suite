@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TimingWindow.h"
+#include "BeatGrid.h"
 
 // The timeline: every layer of the project, top layer first (the top one
 // is drawn over the others), each a lane of its timed clips, with the song
@@ -278,6 +279,7 @@ private:
     // The song's beats (with a tempo): bar 1's downbeat and a beat's length.
     bool beats(double& offset, double& beatLength) const;
     bool beatSnapOn() const;
+    BeatGrid beatGrid() const;
     // The beats' spacing drawn and snapped to at this zoom: a beat, or whole
     // bars when beats would crowd (0: none).
     double gridStep(double beatLength, double minimumPixels) const;

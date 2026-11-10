@@ -478,7 +478,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
     point (keyed, moving in straight lines between keys) until a stroke is
     painted.
 - **The song's tempo** is found when a song is imported (in the
-  background, `TempoDetection.cpp`): its BPM, and where bar 1's downbeat
+  background, `Core/TempoDetection.cpp`, shared with Lyric Video Maker): its BPM, and where bar 1's downbeat
   falls, so the beats line up with the song rather than with 0:00. The BPM
   field under the preview shows it (type another to change it), the
   timeline draws the beats (bar lines stronger, bar numbers on the ruler),
@@ -487,7 +487,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   or find the tempo again, or its waveform for those and **Bar 1 starts at
   the playhead**. A saved project
   keeps both, and is not analysed again when opened.
-  How (`TempoDetection.cpp`, tuned on real songs with `TimingLabTempoProbe`):
+  How (`Core/TempoDetection.cpp`, tuned on real songs with `TimingLabTempoProbe`):
   onset envelopes (spectral flux) at about 11 kHz; the strongest repeating
   periods (autocorrelation, preferring tempos near 120 BPM), of which the one
   whose bars come round best (a song repeats bar by bar), and between a tempo

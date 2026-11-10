@@ -517,6 +517,20 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             if (auto ppq = position->getPpqPosition(); ppq.hasValue()) ppqStart = *ppq;
             if (auto tempo = position->getBpm(); tempo.hasValue()) bpm = *tempo;
             if (std::isfinite(timelineStart)) transportSeconds.store(timelineStart);
+            // The project's grid, kept still against the jitter of each
+            // block's position (a tenth of a millisecond).
+            if (const auto grid = BeatGrid::fromHost(*position); grid.isValid())
+            {
+                hostBpm.store(grid.bpm);
+                hostBeatsPerBar.store(grid.beatsPerBar);
+                hostBeatUnit.store(grid.beatUnit);
+                const double bar = grid.barLength(), was = hostBeatOffset.load();
+                double moved = std::abs(grid.offset - was);
+                if (bar > 0.0) moved = juce::jmin(moved, bar - moved); // Wrapping round a bar.
+                if (moved > 1.0e-4) hostBeatOffset.store(grid.offset);
+            }
+            else
+                hostBpm.store(0.0);
         }
 
     // Hosts mark their accelerated bounce path as non-realtime. Once armed,
@@ -530,6 +544,25 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
                                    analyzer.getBassLevel(), analyzer.getMidLevel(),
                                    analyzer.getTrebleLevel(), renderParams, ppqStart, bpm, getSampleRate());
     }
+}
+
+BeatGrid LyricVSTAudioProcessor::getBeatGrid() const
+{
+    BeatGrid grid;
+    if (appHost != nullptr)
+    {
+        if (appHost->getTempo() > 0.0)
+        {
+            grid.bpm = appHost->getTempo();
+            grid.offset = appHost->getBeatOffset();
+        }
+        return grid;
+    }
+    grid.bpm = hostBpm.load();
+    grid.offset = hostBeatOffset.load();
+    grid.beatsPerBar = hostBeatsPerBar.load();
+    grid.beatUnit = hostBeatUnit.load();
+    return grid.isValid() ? grid : BeatGrid {};
 }
 
 juce::AudioProcessorEditor* LyricVSTAudioProcessor::createEditor()

@@ -373,6 +373,66 @@ void LyricManager::setTimings(const std::vector<double>& startTimes)
     syncToState();
 }
 
+int LyricManager::quantize(const std::vector<int>& lines, const BeatGrid& grid)
+{
+    const double beat = grid.beatLength();
+    if (!(beat > 0.0)) return 0;
+    if (onBeforeEdit) onBeforeEdit(); // A pending edit lands first.
+    const int count = (int)events.size();
+    std::vector<bool> chosen((size_t)count, false);
+    for (const int line : lines)
+        if (line >= 0 && line < count && events[(size_t)line].startTime >= 0.0) chosen[(size_t)line] = true;
+    const auto nextTimed = [&](int i)
+    {
+        for (int j = i + 1; j < count; ++j)
+            if (events[(size_t)j].startTime >= 0.0) return j;
+        return -1;
+    };
+    const auto touches = [](double end, double start) { return std::abs(end - start) < 1.0e-6; };
+    // Each cue's new start and duration.
+    std::vector<std::pair<double, double>> timings;
+    for (const auto& event : events) timings.emplace_back(event.startTime, event.duration);
+    for (int i = 0; i < count; ++i)
+    {
+        if (!chosen[(size_t)i]) continue;
+        const auto& event = events[(size_t)i];
+        const double start = grid.snap(event.startTime);
+        timings[(size_t)i].first = start;
+        if (event.duration > 0.0)
+        {
+            // Ending where the next line starts, it goes on doing so: snapped
+            // with it, or kept there when that line is not quantized.
+            const int next = nextTimed(i);
+            const double oldEnd = event.startTime + event.duration;
+            double end = grid.snap(oldEnd);
+            if (next >= 0 && !chosen[(size_t)next] && touches(oldEnd, events[(size_t)next].startTime)) end = oldEnd;
+            timings[(size_t)i].second = end > start + 1.0e-6 ? end - start : beat;
+        }
+    }
+    // A line not quantized that ended where a quantized one started ends where it starts now.
+    for (int i = 0; i < count; ++i)
+    {
+        if (chosen[(size_t)i] || events[(size_t)i].startTime < 0.0) continue;
+        const int next = nextTimed(i);
+        if (next < 0 || !chosen[(size_t)next] || !touches(events[(size_t)i].startTime + events[(size_t)i].duration, events[(size_t)next].startTime)) continue;
+        const double length = timings[(size_t)next].first - events[(size_t)i].startTime;
+        if (length > 1.0e-6) timings[(size_t)i].second = length;
+    }
+    int moved = 0;
+    for (int i = 0; i < count; ++i)
+        if (chosen[(size_t)i] && (std::abs(timings[(size_t)i].first - events[(size_t)i].startTime) > 1.0e-9
+                                  || std::abs(timings[(size_t)i].second - events[(size_t)i].duration) > 1.0e-9))
+            ++moved;
+    if (moved == 0) return 0;
+    for (int i = 0; i < count; ++i)
+    {
+        events[(size_t)i].startTime = timings[(size_t)i].first;
+        events[(size_t)i].duration = timings[(size_t)i].second;
+    }
+    syncToState();
+    return moved;
+}
+
 bool LyricManager::splitLine(int index, int wordsInFirst)
 {
     return splitLines({ { index, wordsInFirst } });

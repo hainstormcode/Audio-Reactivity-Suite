@@ -175,7 +175,7 @@ juce::Image combineFreely(TransitionKind kind, const Inputs& in)
         if (!in.fromNothing)
         {
             if (in.toNothing)
-                g.drawImageAt(SubjectEntrances::render(kind, filled.first, 1.0f - p, in.amount, in.direction, in.time, in.threads), 0, 0);
+                g.drawImageAt(SubjectEntrances::render(kind, filled.first, 1.0f - p, in.amount, in.direction, in.time, in.threads, in.colours), 0, 0);
             else
             {
                 g.setOpacity(1.0f - smoothstep(0.0f, 0.45f, p));
@@ -183,7 +183,7 @@ juce::Image combineFreely(TransitionKind kind, const Inputs& in)
                 g.setOpacity(1.0f);
             }
         }
-        if (!in.toNothing) g.drawImageAt(SubjectEntrances::render(kind, filled.second, p, in.amount, in.direction, in.time, in.threads), 0, 0);
+        if (!in.toNothing) g.drawImageAt(SubjectEntrances::render(kind, filled.second, p, in.amount, in.direction, in.time, in.threads, in.colours), 0, 0);
         return result;
     }
     switch (kind)
@@ -191,9 +191,6 @@ juce::Image combineFreely(TransitionKind kind, const Inputs& in)
         case TransitionKind::watercolor: return watercolor(filled);
         default: break;
     }
-    if (TimingNames::isStyled(kind))
-        return Transitions::styled((Transitions::Styled)((int)kind - (int)TransitionKind::luma), filled.first, filled.second, eased(p),
-                                   juce::jlimit(0.0f, 1.0f, in.amount), in.direction, threads);
     auto result = blank(width, height);
     juce::Graphics g(result);
     switch (kind)

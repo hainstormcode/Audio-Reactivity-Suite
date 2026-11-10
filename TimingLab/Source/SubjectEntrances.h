@@ -69,6 +69,8 @@ bool handles(TransitionKind kind);
 // cut-out (their edges boil, block or drip out of it: the subject's edge
 // spreading, not something added).
 bool drawsPastMask(TransitionKind kind);
+// `colours`: the transition's own (TimingNames::transitionColours: Silkscreen's
+// inks and paper, the chalk, the tube...); transparent slots keep the kind's.
 juce::Image render(TransitionKind kind, const juce::Image& subject, float progress, float amount, float direction, double time,
-                   int threads);
+                   int threads, const TimingNames::TransitionPalette& colours = {});
 }

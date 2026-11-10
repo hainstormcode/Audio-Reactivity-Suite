@@ -8,8 +8,8 @@
 #include <cmath>
 
 // (Saved by number: new ones go at the end.)
-enum class PresetTransition { blend, swipe, crt, tear, luma, whip, flash, stagger, gate, halftone, slit, zoom };
-inline constexpr int lastTransition = (int)PresetTransition::zoom;
+enum class PresetTransition { blend, swipe, crt, tear };
+inline constexpr int lastTransition = (int)PresetTransition::tear;
 
 struct PresetBlendSlot
 {
@@ -45,14 +45,6 @@ inline const char* transitionName(PresetTransition mode)
         case PresetTransition::swipe: return "Weighted swipe";
         case PresetTransition::crt: return "CRT channel";
         case PresetTransition::tear: return "Tape tear";
-        case PresetTransition::luma: return "Luma dissolve";
-        case PresetTransition::whip: return "Whip pan";
-        case PresetTransition::flash: return "Flash through";
-        case PresetTransition::stagger: return "Channel stagger";
-        case PresetTransition::gate: return "Gate slip";
-        case PresetTransition::halftone: return "Halftone dissolve";
-        case PresetTransition::slit: return "Slit scan";
-        case PresetTransition::zoom: return "Zoom through";
         default: return "Blend";
     }
 }
@@ -64,14 +56,6 @@ inline const char* transitionAmountName(PresetTransition mode)
     {
         case PresetTransition::crt: return "Static opacity";
         case PresetTransition::tear: return "Tear strength";
-        case PresetTransition::luma: return "Edge hardness";
-        case PresetTransition::whip: return "Motion blur";
-        case PresetTransition::flash: return "Flash";
-        case PresetTransition::stagger: return "Spacing";
-        case PresetTransition::gate: return "Frame line";
-        case PresetTransition::halftone: return "Dot size";
-        case PresetTransition::slit: return "Sweep width";
-        case PresetTransition::zoom: return "Blur";
         default: return nullptr;
     }
 }
@@ -84,14 +68,6 @@ inline const char* transitionMark(PresetTransition mode)
         case PresetTransition::swipe: return ">";
         case PresetTransition::tear: return "=";
         case PresetTransition::crt: return "~";
-        case PresetTransition::luma: return "L";
-        case PresetTransition::whip: return "W";
-        case PresetTransition::flash: return "F";
-        case PresetTransition::stagger: return "C";
-        case PresetTransition::gate: return "G";
-        case PresetTransition::halftone: return "H";
-        case PresetTransition::slit: return "S";
-        case PresetTransition::zoom: return "Z";
         default: return "";
     }
 }

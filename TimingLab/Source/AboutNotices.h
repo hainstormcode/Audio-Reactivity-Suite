@@ -23,7 +23,8 @@ inline juce::String textOf(Document document)
     if (document == Document::licence)
         return juce::String::fromUTF8(LegalNotices::EULA_txt, LegalNotices::EULA_txtSize);
     // The suite's notices, then Timing Lab's own (its masking model, SAM 2,
-    // and ONNX Runtime, which runs it: TimingLab/THIRD_PARTY_NOTICES.md) and
+    // ONNX Runtime, which runs it, and whisper.cpp for subtitles:
+    // TimingLab/THIRD_PARTY_NOTICES.md) and
     // their licences, then FFmpeg's.
     using namespace TimingLabNotices;
     return juce::String::fromUTF8(LegalNotices::THIRD_PARTY_NOTICES_md, LegalNotices::THIRD_PARTY_NOTICES_mdSize)
@@ -32,6 +33,7 @@ inline juce::String textOf(Document document)
          + "\n\n---\n\n# ONNX Runtime's licence\n\n" + juce::String::fromUTF8(ONNXRuntime_LICENSE_txt, ONNXRuntime_LICENSE_txtSize)
          + "\n\n---\n\n# ONNX Runtime's third-party notices\n\n"
          + juce::String::fromUTF8(ONNXRuntime_ThirdPartyNotices_txt, ONNXRuntime_ThirdPartyNotices_txtSize)
+         + "\n\n---\n\n# whisper.cpp's licence (MIT)\n\n" + juce::String::fromUTF8(Whisper_LICENSE_txt, Whisper_LICENSE_txtSize)
          + "\n\n---\n\n# FFmpeg's licence\n\n"
          + juce::String::fromUTF8(LegalNotices::FFmpeg_LGPL_txt, LegalNotices::FFmpeg_LGPL_txtSize)
          + "\n\n---\n\n# The bundled fonts' licences\n\n## SIL Open Font License 1.1\n\n"

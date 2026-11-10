@@ -402,6 +402,23 @@ void MaskEditor::updateCut(const Mapping& map)
     const bool liveCurrent = !painting.empty() || (here != nullptr ? here->strokes == liveStrokes : liveStrokes.empty());
     const bool useLive = liveMatte != nullptr && liveFrame == map.frame && liveCurrent
                       && (!painting.empty() || planId == livePlan || tracked == nullptr);
+    // The cut shown for this frame's strokes, once painting stops: kept with
+    // them, so tracking uses it as it is and the frame always comes back as
+    // it looked here (it is never cut again differently on the way back).
+    if (useLive && painting.empty() && here != nullptr && here->cut == nullptr && here->strokes == liveStrokes
+        && liveMatte->size() == (size_t)liveGrid.width * (size_t)liveGrid.height)
+    {
+        juce::Component::SafePointer<MaskEditor> safe(this);
+        juce::MessageManager::callAsync([safe, clip = subject, time = here->time, matte = liveMatte, grid = liveGrid, strokes = liveStrokes]
+        {
+            if (safe == nullptr || safe->subject != clip) return;
+            // (Still those strokes: not undone or added to meanwhile.)
+            const auto brush = TimingProject::clipBrush(safe->subjectClip());
+            for (const auto& key : brush.keys)
+                if (std::abs(key.time - time) < 1.0e-3 && key.cut == nullptr && key.strokes == strokes)
+                    safe->context.project.setRotoCut(clip, time, *matte, grid.width, grid.height);
+        });
+    }
     if (!useLive && tracked == nullptr && here != nullptr && painting.empty() && (askedPlan != planId || askedFrame != map.frame))
         askCutHere(map);
     const auto key = useLive ? ~(juce::uint64)liveSerial : planId;

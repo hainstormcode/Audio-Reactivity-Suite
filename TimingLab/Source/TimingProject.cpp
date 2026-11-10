@@ -279,8 +279,10 @@ void TimingProject::setLayerSolo(const juce::String& layerId, bool soloed)
 {
     auto layer = findLayer(layerId);
     if (!layer.isValid()) return;
-    if (soloed) layer.setProperty(solo, true, &undo);
-    else layer.removeProperty(solo, &undo);
+    // Not an undo step: solo is for listening and looking while working (as
+    // a track's height is), so Undo never turns a solo back on or off.
+    if (soloed) layer.setProperty(solo, true, nullptr);
+    else layer.removeProperty(solo, nullptr);
 }
 
 void TimingProject::setLayerLocked(const juce::String& layerId, bool isLocked)
@@ -1142,6 +1144,16 @@ Roto::Brush TimingProject::clipBrush(const juce::ValueTree& clip)
             stroke.radius = juce::jlimit(0.0005f, 0.5f, (float)strokeNode.getProperty(radius, 0.03f));
             if (!stroke.points.empty()) key.strokes.push_back(std::move(stroke));
         }
+        // Its cut as painted, while it is still these strokes' (and this spread's).
+        const int w = (int)keyNode.getProperty(cutWidth, 0), h = (int)keyNode.getProperty(cutHeight, 0);
+        if (keyNode.hasProperty(cut) && !key.strokes.empty()
+            && keyNode[cutFor].toString() == juce::String::toHexString((juce::int64)Roto::cutSignature(key.strokes, brush.spread, w, h)))
+            if (auto kept = Roto::cutFromString(keyNode[cut].toString(), w, h))
+            {
+                key.cut = kept;
+                key.cutWidth = w;
+                key.cutHeight = h;
+            }
         if (!key.strokes.empty()) brush.keys.push_back(std::move(key));
     }
     std::stable_sort(brush.keys.begin(), brush.keys.end(), [](const Roto::Key& a, const Roto::Key& b) { return a.time < b.time; });
@@ -1182,6 +1194,32 @@ void TimingProject::addRotoStroke(const juce::String& clipId, double keyTime, co
     keyNode.appendChild(strokeNode, &undo);
     // The first frame painted with the subject in it is where tracking starts.
     if (timeOf(node, base, -1.0) < 0.0 && stroke.keep) node.setProperty(base, keyTime, &undo);
+}
+
+void TimingProject::setRotoCut(const juce::String& clipId, double keyTime, const std::vector<juce::uint8>& matte, int width, int height)
+{
+    auto clip = findClip(clipId);
+    auto node = clip.getChildWithName(TimingIds::Roto);
+    if (!node.isValid() || width <= 0 || height <= 0 || matte.size() != (size_t)width * (size_t)height) return;
+    const float spreadNow = juce::jlimit(0.0f, 1.0f, (float)node.getProperty(spread, 0.5f));
+    for (auto keyNode : node)
+    {
+        if (!keyNode.hasType(Key) || std::abs(timeOf(keyNode, TimingIds::time, -1.0) - keyTime) >= 1.0e-3) continue;
+        std::vector<Roto::Stroke> strokes;
+        for (const auto& strokeNode : keyNode)
+        {
+            if (!strokeNode.hasType(Stroke)) continue;
+            auto stroke = Roto::Brush::strokeFromString(strokeNode[points].toString());
+            stroke.keep = (bool)strokeNode.getProperty(keep, true);
+            stroke.radius = juce::jlimit(0.0005f, 0.5f, (float)strokeNode.getProperty(radius, 0.03f));
+            if (!stroke.points.empty()) strokes.push_back(std::move(stroke));
+        }
+        keyNode.setProperty(cutWidth, width, nullptr);
+        keyNode.setProperty(cutHeight, height, nullptr);
+        keyNode.setProperty(cutFor, juce::String::toHexString((juce::int64)Roto::cutSignature(strokes, spreadNow, width, height)), nullptr);
+        keyNode.setProperty(cut, Roto::cutToString(matte), nullptr);
+        return;
+    }
 }
 
 void TimingProject::clearRotoKey(const juce::String& clipId, double keyTime)
@@ -1522,6 +1560,15 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         view.kind = TimingNames::transitionKind(node[kind].toString());
         view.amount = juce::jlimit(0.0f, 2.0f, (float)node.getProperty(amount, 1.0f));
         view.direction = (float)node.getProperty(direction, 0.0f);
+        // Its colours: "slot:AARRGGBB" pairs (the kind's own where none is set).
+        for (const auto& pair : juce::StringArray::fromTokens(node[colours].toString(), " ", ""))
+        {
+            const int slot = pair.upToFirstOccurrenceOf(":", false, false).getIntValue();
+            if (slot >= 0 && slot < (int)view.colours.size() && pair.containsChar(':'))
+                view.colours[(size_t)slot] = juce::Colour((juce::uint32)pair.fromFirstOccurrenceOf(":", false, false).getHexValue64());
+        }
+        view.timing = (TimingNames::TransitionTiming)juce::jlimit(0, (int)std::size(TimingNames::transitionTimingNames) - 1,
+                                                                 (int)node.getProperty(timing, 0));
         view.fromClip = layer.clipIndex(node[from].toString());
         view.toClip = layer.clipIndex(node[to].toString());
         const bool wantsFrom = node[from].toString().isNotEmpty(), wantsTo = node[to].toString().isNotEmpty();

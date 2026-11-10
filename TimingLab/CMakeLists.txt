@@ -27,9 +27,6 @@ juce_add_plugin(TimingLab
     PRODUCT_NAME "Timing Lab"
     # Its project files open in it (Finder / Explorer double-click).
     DOCUMENT_EXTENSIONS timinglab
-    # Automatic subtitles (Source/Subtitles.h) use the Mac's speech recogniser,
-    # on the computer: the system asks the user with these words, once.
-    PLIST_TO_MERGE "<plist version=\"1.0\"><dict><key>NSSpeechRecognitionUsageDescription</key><string>Timing Lab listens to your song or clip on this Mac to write its subtitles. Nothing is sent anywhere.</string></dict></plist>"
     ICON_BIG "${TIMINGLAB_ICON}"
 )
 
@@ -125,6 +122,56 @@ if(TIMINGLAB_SUBJECT_MODEL)
 endif()
 set(TIMINGLAB_MODEL_FILES decoder.onnx memory_attention.onnx memory_attention_fixed.onnx memory_encoder.onnx)
 
+# Automatic subtitles (Source/Subtitles.h): whisper.cpp (the ggml authors,
+# MIT) with OpenAI's Whisper "base" model (MIT), on the computer, on the Mac
+# and Windows alike. Fetched as released and checked by hash; built in
+# (static); the model ships beside the app (Resources/Whisper, or Whisper/
+# beside the program) and is loaded when subtitles are first made.
+option(TIMINGLAB_SUBTITLES "Timing Lab: automatic subtitles with whisper.cpp (fetches it and its model)" ON)
+set(TIMINGLAB_WHISPER_MODEL "")
+if(TIMINGLAB_SUBTITLES)
+    include(FetchContent)
+    set(whisper_version 1.9.5)
+    FetchContent_Declare(whisper
+        URL "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v${whisper_version}.tar.gz"
+        URL_HASH SHA256=ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    # Static, with nothing of its own but the library; the GPU on the Mac
+    # (Metal, its shaders built in), the CPU's common instructions elsewhere
+    # (the app runs on any x64 PC, not only the one it was built on).
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    set(WHISPER_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+    set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+    set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    if(APPLE)
+        set(GGML_METAL ON CACHE BOOL "" FORCE)
+        set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)
+    endif()
+    FetchContent_MakeAvailable(whisper)
+    target_link_libraries(TimingLab PRIVATE whisper)
+    target_compile_definitions(TimingLab PRIVATE TIMINGLAB_HAS_WHISPER=1)
+
+    set(whisper_model "${CMAKE_BINARY_DIR}/_deps/whisper-model/ggml-base.bin")
+    if(NOT EXISTS "${whisper_model}")
+        message(STATUS "Timing Lab: fetching Whisper's base model (148 MB)")
+        file(DOWNLOAD "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" "${whisper_model}"
+             EXPECTED_HASH SHA256=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe STATUS model_status)
+        list(GET model_status 0 model_code)
+        if(NOT model_code EQUAL 0)
+            file(REMOVE "${whisper_model}")
+            message(WARNING "Timing Lab: Whisper's model could not be fetched (${model_status}): subtitles will say it is missing")
+        endif()
+    endif()
+    if(EXISTS "${whisper_model}")
+        set(TIMINGLAB_WHISPER_MODEL "${whisper_model}")
+    endif()
+endif()
+
 # Timing Lab's own third-party notices (the model and its runtime), shown
 # after the suite's in its About box (Source/AboutNotices.h): its notices
 # file, SAM 2's licence, and ONNX Runtime's licence and notices, as fetched.
@@ -132,6 +179,11 @@ set(timinglab_notices "${CMAKE_CURRENT_BINARY_DIR}/Notices")
 file(MAKE_DIRECTORY "${timinglab_notices}")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${timinglab_notices}/TimingLabNotices.md" COPYONLY)
 configure_file("${TIMINGLAB_MODEL_DIR}/LICENSE" "${timinglab_notices}/SAM2_LICENSE.txt" COPYONLY)
+if(TIMINGLAB_SUBTITLES AND EXISTS "${whisper_SOURCE_DIR}/LICENSE")
+    configure_file("${whisper_SOURCE_DIR}/LICENSE" "${timinglab_notices}/Whisper_LICENSE.txt" COPYONLY)
+else()
+    file(WRITE "${timinglab_notices}/Whisper_LICENSE.txt" "(Not in this build: whisper.cpp was not fetched.)\n")
+endif()
 if(TIMINGLAB_ORT_LIBRARY)
     configure_file("${ort_root}/LICENSE" "${timinglab_notices}/ONNXRuntime_LICENSE.txt" COPYONLY)
     configure_file("${ort_root}/ThirdPartyNotices.txt" "${timinglab_notices}/ONNXRuntime_ThirdPartyNotices.txt" COPYONLY)
@@ -143,13 +195,25 @@ juce_add_binary_data(TimingLabLegalData
     HEADER_NAME TimingLabNoticesData.h
     NAMESPACE TimingLabNotices
     SOURCES "${timinglab_notices}/TimingLabNotices.md" "${timinglab_notices}/SAM2_LICENSE.txt"
-            "${timinglab_notices}/ONNXRuntime_LICENSE.txt" "${timinglab_notices}/ONNXRuntime_ThirdPartyNotices.txt")
+            "${timinglab_notices}/ONNXRuntime_LICENSE.txt" "${timinglab_notices}/ONNXRuntime_ThirdPartyNotices.txt"
+            "${timinglab_notices}/Whisper_LICENSE.txt")
 set_target_properties(TimingLabLegalData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(TimingLab PUBLIC TimingLabLegalData)
 
 # Copies the runtime and the model beside a program (`folder`: where the
 # program looks: the app's Contents on the Mac, its own folder elsewhere).
 function(timinglab_ship_model target)
+    # Whisper's model, for subtitles.
+    if(TIMINGLAB_WHISPER_MODEL)
+        if(APPLE AND ARGC GREATER 1 AND ARGV1 STREQUAL "bundle")
+            set(whisper_folder "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Resources/Whisper")
+        else()
+            set(whisper_folder "$<TARGET_FILE_DIR:${target}>/Whisper")
+        endif()
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${whisper_folder}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TIMINGLAB_WHISPER_MODEL}" "${whisper_folder}/ggml-base.bin")
+    endif()
     if(NOT TIMINGLAB_ORT_LIBRARY)
         return()
     endif()
@@ -206,7 +270,7 @@ if(WIN32)
     target_link_libraries(TimingLab PRIVATE mfuuid ole32)
 endif()
 if(APPLE)
-    target_link_libraries(TimingLab PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Speech")
+    target_link_libraries(TimingLab PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
 endif()
 target_link_libraries(TimingLab PRIVATE
     juce::juce_audio_utils

@@ -71,12 +71,27 @@ bool VideoReader::isVideoFile(const juce::File& file)
     return extension.isNotEmpty() && fileExtensions().contains(extension, true);
 }
 
-void VideoReader::setMaximumSize(int width, int height)
+void VideoReader::setMaximumSize(int width, int height, bool stepped)
 {
     int uprightWidth = info.width, uprightHeight = info.height;
     if (width > 0 && height > 0 && info.width > 0 && info.height > 0)
     {
-        const double scale = juce::jmin(1.0, juce::jmin((double)width / info.width, (double)height / info.height));
+        const double asked = juce::jmin(1.0, juce::jmin((double)width / info.width, (double)height / info.height));
+        // Decoded at one of a few sizes, not at every size asked for: a
+        // decoder restarts (and seeks) when its size changes, and a clip whose
+        // scale is keyframed or pulsed asks for another size nearly every
+        // frame. A size up to the next step; a smaller one only once it is
+        // well below the size decoded now (no flutter between two steps).
+        static constexpr double steps[] { 1.0 / 8.0, 1.0 / 6.0, 1.0 / 4.0, 1.0 / 3.0, 1.0 / 2.0, 2.0 / 3.0, 5.0 / 6.0, 1.0 };
+        double scale = asked;
+        if (stepped)
+        {
+            scale = 1.0;
+            for (const double step : steps)
+                if (step >= asked - 1.0e-6) { scale = step; break; }
+            if (scale < decodeScale && asked > decodeScale * 0.55) scale = decodeScale;
+        }
+        decodeScale = scale;
         if (scale < 1.0)
         {
             uprightWidth = even(info.width * scale);

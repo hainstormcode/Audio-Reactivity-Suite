@@ -1913,10 +1913,11 @@ void TimingEditor::generateSubtitles()
     }
     auto* window = new juce::AlertWindow("Generate subtitles",
                                          "Listens to the selected clip's sound (or, with no video or audio clip selected, the song) "
-                                         "on this computer, and adds the words it hears as lyric chunks on a new lyric track.",
+                                         "on this computer with Whisper, and adds the words it hears as lyric chunks on a new lyric track. "
+                                         "A song takes about a tenth of its length or less.",
                                          juce::MessageBoxIconType::NoIcon, this);
     auto languages = Subtitles::languages();
-    languages.insert(0, "The system's language");
+    languages.insert(0, "Told by the sound");
     window->addComboBox("language", languages, "Language");
     const auto stored = processor.getProject().getSetting("subtitleLanguage", juce::String()).toString();
     if (auto* box = window->getComboBoxComponent("language"))

@@ -2765,86 +2765,6 @@ void checkFontsAndFontSpam()
 
 // The font browser's still: the current look if its words can be read,
 // otherwise Tuff.
-// The later transitions (Transitions::Styled): each starts as the first picture, ends as the
-// second, differs from both on the way, and gives the same frame every time.
-void checkStyledTransitions()
-{
-    const int w = 192, h = 108;
-    juce::Image first(juce::Image::ARGB, w, h, true, juce::SoftwareImageType()), second(juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
-    {
-        juce::Graphics a(first), b(second);
-        a.setGradientFill(juce::ColourGradient(juce::Colours::darkblue, 0, 0, juce::Colours::orange, (float)w, (float)h, false));
-        a.fillAll();
-        a.setColour(juce::Colours::white);
-        a.fillEllipse(30, 20, 60, 60);
-        b.setGradientFill(juce::ColourGradient(juce::Colours::black, 0, (float)h, juce::Colours::hotpink, (float)w, 0, false));
-        b.fillAll();
-        b.setColour(juce::Colours::yellow);
-        b.fillRect(100, 40, 70, 50);
-    }
-    const auto far = [](const juce::Image& x, const juce::Image& y)
-    {
-        // Pixels more than a rounding step apart.
-        int count = 0;
-        juce::Image::BitmapData a(x, juce::Image::BitmapData::readOnly), b(y, juce::Image::BitmapData::readOnly);
-        for (int py = 0; py < x.getHeight(); ++py)
-            for (int px = 0; px < x.getWidth(); ++px)
-            {
-                const auto p = a.getPixelColour(px, py), q = b.getPixelColour(px, py);
-                if (std::abs(p.getRed() - q.getRed()) > 2 || std::abs(p.getGreen() - q.getGreen()) > 2 || std::abs(p.getBlue() - q.getBlue()) > 2
-                    || std::abs(p.getAlpha() - q.getAlpha()) > 2) ++count;
-            }
-        return count;
-    };
-    const char* names[] { "Luma dissolve", "Whip pan", "Flash through", "Channel stagger", "Gate slip", "Halftone dissolve", "Slit scan", "Zoom through" };
-    for (int i = 0; i < 8; ++i)
-    {
-        const auto kind = (Transitions::Styled)i;
-        const std::string name = names[i];
-        for (const float direction : { 0.0f, 90.0f, 215.0f })
-        {
-            require(far(Transitions::styled(kind, first, second, 0.0f, 1.0f, direction, 2), first) == 0, name + " starts as the first picture");
-            require(far(Transitions::styled(kind, first, second, 1.0f, 1.0f, direction, 2), second) == 0, name + " ends as the second picture");
-        }
-        const auto middle = Transitions::styled(kind, first, second, 0.5f, 0.8f, 0.0f, 2);
-        require(far(middle, first) > w * h / 20 && far(middle, second) > w * h / 20, name + " is neither picture half way");
-        require(far(middle, Transitions::styled(kind, first, second, 0.5f, 0.8f, 0.0f, 4)) == 0, name + " gives the same frame every time, on any number of threads");
-        require(juce::String(PresetBlend::transitionName((PresetTransition)((int)PresetTransition::luma + i))) == juce::String(names[i]),
-                name + " is a snapshot transition under that name");
-    }
-    require(lastTransition == (int)PresetTransition::zoom, "the snapshot transitions end with Zoom through");
-    // A sheet of them to look at (a row each: 20%, 40%, 60%, 80%), when REVIEW_DIR is set.
-    if (const auto dir = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); dir.isNotEmpty())
-    {
-        juce::Image sheet(juce::Image::RGB, w * 4, h * 8, true, juce::SoftwareImageType());
-        juce::Graphics g(sheet);
-        for (int i = 0; i < 8; ++i)
-            for (int step = 0; step < 4; ++step)
-                g.drawImageAt(Transitions::styled((Transitions::Styled)i, first, second, 0.2f + 0.2f * (float)step, 0.8f, 0.0f, 2), step * w, i * h);
-        juce::FileOutputStream out(juce::File(dir).getChildFile("styled-transitions.png"));
-        if (out.openedOk()) { out.setPosition(0); out.truncate(); juce::PNGImageFormat().writeImageToStream(sheet, out); }
-    }
-    // Between two snapshots, through the frame renderer.
-    LookParams one, two;
-    two.textSize = one.textSize * 0.6f;
-    PresetBlendBank bank;
-    bank.slots[0].look = one;
-    bank.slots[1].look = two;
-    bank.slots[0].pendingDefault = bank.slots[1].pendingDefault = false;
-    bank.slots[0].transition = PresetTransition::halftone;
-    LookParams live = one;
-    live.blendBank = std::make_shared<const PresetBlendBank>(bank);
-    live.blendPosition = 0.5f;
-    juce::Image frame(juce::Image::ARGB, 160, 90, true, juce::SoftwareImageType()), plain(juce::Image::ARGB, 160, 90, true, juce::SoftwareImageType());
-    {
-        juce::Graphics g(frame), q(plain);
-        FrameRenderer::render(g, 160, 90, 1.0, "TRANSITION", live, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
-        FrameRenderer::render(q, 160, 90, 1.0, "TRANSITION", one, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
-    }
-    require(differentPixels(frame, plain) > 0, "a Halftone dissolve between two snapshots draws");
-    std::cout << "Passed: the later transitions (ends, middle, repeatable, between snapshots)\n";
-}
-
 // Colour grade: the curves (ColourGrade.h), one implementation for every renderer.
 void checkColourCurves()
 {
@@ -3050,7 +2970,6 @@ int main(int argc, char* argv[])
     checkTransparentBackground();
     checkFontsAndFontSpam();
     checkColourCurves();
-    checkStyledTransitions();
     checkFontBrowser();
     checkFrameRates();
     if (failures != 0)

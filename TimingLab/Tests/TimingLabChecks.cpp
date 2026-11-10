@@ -25,6 +25,7 @@
 #include "../../Core/SongDecoder.h"
 #include "../../Core/PresetManager.h"
 #include "../../Core/ExportPanel.h"
+#include "../../Core/Autosave.h"
 #include "../Source/Subtitles.h"
 #include "../../Core/FontBrowser.h"
 #include "../../Core/FontLibrary.h"
@@ -224,6 +225,21 @@ void checkProjectModel()
 
     // Transitions at meeting points; one that no longer meets is unused.
     const auto ab = project.addTransition(videoLayer, a, b, TransitionKind::dissolve, 0.5);
+    // Its timing and colours are saved with it and reach the snapshot.
+    project.setTransitionProperty(ab, TimingIds::timing, 2);
+    project.setTransitionProperty(ab, TimingIds::colours, "1:ff102030 3:ffabcdef");
+    for (const auto& view : project.getSnapshot(0.0)->transitions)
+        if (view.id == ab)
+            require(view.timing == TimingNames::TransitionTiming::easeOut && view.colours[1] == juce::Colour(0xff102030)
+                        && view.colours[3] == juce::Colour(0xffabcdef) && view.colours[0].getAlpha() == 0,
+                    "a transition's timing and colours reach the render");
+    require(TimingNames::timedProgress(TimingNames::TransitionTiming::designed, 0.3f) == 0.3f
+                && TimingNames::timedProgress(TimingNames::TransitionTiming::easeIn, 0.5f) < 0.5f
+                && TimingNames::timedProgress(TimingNames::TransitionTiming::easeOut, 0.5f) > 0.5f
+                && TimingNames::timedProgress(TimingNames::TransitionTiming::snap, 1.0f) == 1.0f,
+            "transition timings: as designed leaves it, slow start and slow end bend it, all end at 1");
+    project.setTransitionProperty(ab, TimingIds::timing, 0);
+    project.setTransitionProperty(ab, TimingIds::colours, juce::String());
     require(project.addTransition(videoLayer, a, b, TransitionKind::watercolor, 0.8) == ab
                 && project.findTransitionAt(videoLayer, a, b)[TimingIds::kind] == "watercolor",
             "a transition dropped where one is replaces it");
@@ -2113,6 +2129,45 @@ void checkRoto()
         require(tracker->progress(*withCorrection) > 0.999f && corrected0 != nullptr
                     && overlap(*corrected0, truthAt(withCorrection->lastFrame)) > 0.85,
                 "a correction later on is tracked on from (" + juce::String(corrected0 != nullptr ? overlap(*corrected0, truthAt(withCorrection->lastFrame)) : 0.0, 3) + ")");
+        // The painted frame's cut as it was shown while painting is kept with its
+        // strokes: tracking uses it as it is (stepping away and back never shows
+        // another cut), and the frames on from it follow it.
+        if (atKey != nullptr)
+        {
+            const auto& grid = withCorrection->grid;
+            auto shown = std::make_shared<std::vector<juce::uint8>>(*atKey);
+            for (int y = 0; y < grid.height; ++y)
+                for (int x = 0; x < grid.width / 2; ++x) (*shown)[(size_t)y * (size_t)grid.width + (size_t)x] = 0; // (Unlike any cut it would make.)
+            auto kept = corrected;
+            kept.keys.back().cut = shown;
+            kept.keys.back().cutWidth = grid.width;
+            kept.keys.back().cutHeight = grid.height;
+            const auto keptPlan = Roto::makePlan(video, reader->getInfo(), kept, 0.0, 2.0);
+            require(keptPlan->spans[0].hash == withCorrection->spans[0].hash && keptPlan->spans[1].hash != withCorrection->spans[1].hash,
+                    "a kept cut changes only the frames from it on");
+            tracker->track(keptPlan, "disc");
+            tracker->waitUntilIdle();
+            const auto again = tracker->matte(*keptPlan, keyFrame);
+            require(again != nullptr && *again == *shown, "a painted frame's kept cut is the frame's cut, exactly as it was shown");
+            // Kept in the project with its strokes, and not used once they change.
+            TimingProject project;
+            const auto layer = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+            const auto clipId = project.addVideoClip(layer, project.addMedia(video, reader->getInfo()));
+            project.addRotoStroke(clipId, later.time, onIt);
+            project.setRotoCut(clipId, later.time, *shown, grid.width, grid.height);
+            auto stored = TimingProject::clipBrush(project.findClip(clipId));
+            require(stored.keys.size() == 1 && stored.keys[0].cut != nullptr && *stored.keys[0].cut == *shown,
+                    "a kept cut is saved with its strokes");
+            auto loaded = TimingProject();
+            require(loaded.fromXml(*project.toXml({})).wasOk(), "a project with a kept cut loads");
+            stored = TimingProject::clipBrush(loaded.findClip(clipId));
+            require(stored.keys.size() == 1 && stored.keys[0].cut != nullptr && *stored.keys[0].cut == *shown, "and the kept cut comes back");
+            auto another = onIt;
+            another.points = { { 0.3f, 0.3f } };
+            project.addRotoStroke(clipId, later.time, another);
+            require(TimingProject::clipBrush(project.findClip(clipId)).keys[0].cut == nullptr,
+                    "another stroke on the frame: the old kept cut is no longer used");
+        }
         auto again = Roto::makePlan(video, reader->getInfo(), brush, 0.0, 2.0);
         require(again->spans[0].hash == withCorrection->spans[0].hash && again->spans[0].length > withCorrection->spans[0].length,
                 "taken away, the base's stretch is the same, only longer");
@@ -2689,10 +2744,13 @@ void checkAudioTracks()
     // Solo: a track's button; only soloed tracks of its sort play.
     {
         const auto at = timeline.soloPoint(trackId);
+        dispatch();
+        project.getUndoManager().beginNewTransaction();
         drag(at, at);
         require((bool)project.findLayer(trackId)[TimingIds::solo] && processor->getSnapshot()->layers[0].solo, "a track's S solos it");
         drag(at, at);
         require(!(bool)project.findLayer(trackId)[TimingIds::solo], "clicked again, not");
+        require(project.getUndoManager().getNumActionsInCurrentTransaction() == 0, "solo is not an undo step");
         // The lock: on a picture's track, beside its S.
         juce::String pictureTrack;
         for (const auto& layer : project.getLayers())
@@ -3581,6 +3639,27 @@ void checkSubjectEntrances()
         require(differs(end, figure) == 0 && end.getPixelAt(240, 200) == figure.getPixelAt(240, 200), title + ": exactly the subject at its end");
         const auto half = SubjectEntrances::render(kind, figure, 0.5f, 1.0f, 0.0f, 0.5, 2);
         const auto again = SubjectEntrances::render(kind, figure, 0.5f, 1.0f, 0.0f, 0.5, 2);
+        // Its colours: each one chosen changes it on the way (and the ends stay what they are).
+        const auto own = TimingNames::transitionColours(kind);
+        for (size_t slot = 0; slot < own.size(); ++slot)
+        {
+            TimingNames::TransitionPalette palette {};
+            palette[slot] = juce::Colour(0xff10e0a0);
+            // (At some moment of it: Silkscreen's third ink is pulled late.)
+            int changed = 0;
+            for (const float at : { 0.3f, 0.5f, 0.72f })
+                changed += differs(SubjectEntrances::render(kind, figure, at, 1.0f, 0.0f, at, 2, palette),
+                                   SubjectEntrances::render(kind, figure, at, 1.0f, 0.0f, at, 2));
+            require(changed > 0, title + ": its " + own[slot].name + " colour changes it");
+            require(differs(SubjectEntrances::render(kind, figure, 1.0f, 1.0f, 0.0f, 1.0, 2, palette), figure) == 0,
+                    title + ": exactly the subject at its end, whatever its colours");
+        }
+        {
+            TimingNames::TransitionPalette same {};
+            for (size_t slot = 0; slot < own.size(); ++slot) if (own[slot].argb != 0) same[slot] = juce::Colour(own[slot].argb);
+            require(differs(SubjectEntrances::render(kind, figure, 0.5f, 1.0f, 0.0f, 0.5, 2, same), half) == 0,
+                    title + ": its own colours chosen are the same as none chosen");
+        }
         require(alphaSum(half) > full * 0.05 && differs(half, figure) > 40, title + ": halfway, something of it, and not yet it ("
                     + juce::String(alphaSum(half) / full, 2) + " of its coverage)");
         require(differs(half, again) == 0, title + ": the same picture for the same moment");
@@ -4039,6 +4118,32 @@ void checkFontSpam()
 
 // The clip window's Typeface opens the font browser, and a font used there
 // is the selected chunk's.
+// Autosave: a copy of a project with unsaved changes, kept until it is saved; what a crash leaves is found.
+void checkAutosave()
+{
+    const auto folder = scratchFolder().getChildFile("Recovery");
+    folder.deleteRecursively();
+    Autosave autosave(folder, ".timinglab");
+    autosave.intervalSeconds = 0.0;
+    int writes = 0;
+    const auto save = [&writes](const juce::File& file) { ++writes; return file.replaceWithText("<HainstormProject/>") ? juce::Result::ok() : juce::Result::fail("no"); };
+    const juce::File original = scratchFolder().getChildFile("Mine.timinglab");
+    autosave.tick(false, 1, false, "Mine", original, save);
+    require(writes == 0 && autosave.find().copy == juce::File(), "autosave: nothing while there is nothing unsaved");
+    autosave.tick(true, 1, true, "Mine", original, save);
+    require(writes == 0, "autosave: nothing during an export");
+    autosave.tick(true, 1, false, "Mine", original, save);
+    autosave.tick(true, 1, false, "Mine", original, save);
+    require(writes == 1, "autosave: a copy once there are changes, and not again for the same changes");
+    const auto found = Autosave(folder, ".timinglab").find();
+    require(found.copy.existsAsFile() && found.name == "Mine" && found.original == original, "autosave: a launch finds the copy, its name and its file");
+    autosave.tick(true, 2, false, "Mine", original, save);
+    require(writes == 2, "autosave: another copy after more changes");
+    autosave.tick(false, 2, false, "Mine", original, save);
+    require(autosave.find().copy == juce::File(), "autosave: saved, the copy goes");
+    std::cout << "Passed: autosave (a copy of unsaved changes, found after a crash, gone once saved)\n";
+}
+
 // Automatic subtitles: timed words into lines, and lines into lyric chunks on a track of their own.
 void checkSubtitles()
 {
@@ -4064,6 +4169,44 @@ void checkSubtitles()
     require(fits, "subtitles: no line is longer than asked");
     require(Subtitles::linesFromWords({}, options).empty(), "subtitles: no words, no lines");
     require(Subtitles::toSubRip(lines).startsWith("1\n00:00:01,000 --> 00:00:02,700\nHello there my old\n\n2\n"), "subtitles: SubRip text");
+
+    // Whisper, end to end: a sentence spoken by the Mac's voice is heard, word by word, at its time.
+    {
+        juce::String why;
+        require(Subtitles::available(why), "subtitles: Whisper and its model are here (" + why + ")");
+        require(Subtitles::languages().contains("English (en)") && Subtitles::languages().size() > 50, "subtitles: Whisper's languages are offered");
+       #if JUCE_MAC
+        const auto spoken = scratchFolder().getChildFile("spoken.aiff");
+        juce::ChildProcess say;
+        if (say.start(juce::StringArray { "/usr/bin/say", "-o", spoken.getFullPathName(),
+                                          "The quick brown fox jumps over the lazy dog. Then it runs away into the night." }))
+            say.waitForProcessToFinish(30000);
+        if (spoken.existsAsFile())
+        {
+            Subtitles::Options english;
+            english.language = "English (en)";
+            const auto started = juce::Time::getMillisecondCounterHiRes();
+            const auto heard = Subtitles::transcribe(spoken, english, [] { return true; });
+            const auto seconds = (juce::Time::getMillisecondCounterHiRes() - started) / 1000.0;
+            juce::StringArray texts;
+            for (const auto& word : heard.words) texts.add(word.text.toLowerCase().retainCharacters("abcdefghijklmnopqrstuvwxyz"));
+            std::cout << "  subtitles: Whisper heard \"" << texts.joinIntoString(" ") << "\" in " << juce::String(seconds, 1) << " s\n";
+            int known = 0;
+            for (const auto* word : { "quick", "brown", "fox", "jumps", "lazy", "dog", "runs", "night" }) known += texts.contains(word) ? 1 : 0;
+            require(heard.error.isEmpty() && known >= 6, "subtitles: Whisper hears the spoken words (" + juce::String(known) + " of 8) " + heard.error);
+            bool ordered = !heard.words.empty();
+            for (size_t i = 1; i < heard.words.size(); ++i) ordered = ordered && heard.words[i].start >= heard.words[i - 1].start;
+            const double last = heard.words.empty() ? 0.0 : heard.words.back().end;
+            require(ordered && heard.words.front().start < 1.0 && last > 3.0 && last < 9.0, "subtitles: each word at its time, in order");
+            const auto lines = Subtitles::linesFromWords(heard.words, english);
+            require(lines.size() >= 2, "subtitles: the two sentences are two lines at least");
+            int stopped = 0;
+            const auto none = Subtitles::transcribe(spoken, english, [&stopped] { return ++stopped < 3; });
+            require(none.words.empty(), "subtitles: stopped, nothing comes back");
+        }
+        else require(false, "subtitles: the Mac's voice made the test sound");
+       #endif
+    }
 
     auto processor = LyricVSTAudioProcessor::createForApp();
     std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
@@ -4725,6 +4868,7 @@ int main(int argc, char** argv)
         if (want("checkTextWatercolor")) checkTextWatercolor();
         if (want("checkFontSpam")) checkFontSpam();
         if (want("checkSubtitles")) checkSubtitles();
+        if (want("checkAutosave")) checkAutosave();
         if (want("checkFontBrowser")) checkFontBrowser();
         if (want("checkExportFrameRate")) checkExportFrameRate();
         if (want("checkSubjectEntrances")) checkSubjectEntrances();

@@ -56,7 +56,7 @@ function Sign-File($file) {
 }
 
 foreach ($path in "$dist\$product\$product.exe", "$dist\$product\ffmpeg.exe", "$dist\$product\onnxruntime.dll",
-                  "$dist\$product\SubjectModel\encoder.onnx") {
+                  "$dist\$product\SubjectModel\encoder.onnx", "$dist\$product\Whisper\ggml-base.bin") {
     if (-not (Test-Path $path)) { throw "Missing $path`: run build-windows.ps1 first" }
 }
 
@@ -65,6 +65,7 @@ Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$stage\$product", $out | Out-Null
 Copy-Item "$dist\$product\$product.exe", "$dist\$product\ffmpeg.exe", "$dist\$product\onnxruntime.dll" "$stage\$product"
 Copy-Item "$dist\$product\SubjectModel" "$stage\$product" -Recurse
+Copy-Item "$dist\$product\Whisper" "$stage\$product" -Recurse
 
 $nsisArgs = @("/V2", "/WX", "/DVERSION=$version", "/DDIST=$stage", "/DOUTDIR=$out")
 if ($Sign) {

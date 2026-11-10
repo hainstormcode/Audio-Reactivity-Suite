@@ -27,6 +27,7 @@ struct Inputs
     // transitions made to draw around a subject add (SubjectEntrances::drawsPastMask).
     bool subject = false;
     int threads = 0;
+    TimingNames::TransitionPalette colours {}; // Its colours (transparent: its kind's own).
 };
 
 juce::Image combine(TransitionKind kind, const Inputs& inputs);

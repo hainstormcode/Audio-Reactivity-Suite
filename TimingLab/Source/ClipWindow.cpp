@@ -73,14 +73,6 @@ juce::String transitionBlurb(TransitionKind kind)
         case TransitionKind::filmBurn: return "A hole burns open in the celluloid from deep inside it, the edge glowing: old film, memories";
         case TransitionKind::polaroid: return "It develops on an instant photo, murky to cold to warm colour, then the card goes: flashbacks";
         case TransitionKind::crossStitch: return "Embroidered in cross-stitches row by row up from its feet, then real: cosy, handmade";
-        case TransitionKind::luma: return "The next clip arrives in its bright areas first";
-        case TransitionKind::whip: return "A fast push in any direction, streaked with motion blur";
-        case TransitionKind::flash: return "The picture overexposes to white and resolves as the next clip";
-        case TransitionKind::stagger: return "Red, green and blue change one after another";
-        case TransitionKind::gate: return "The picture rolls up like film slipping in the gate, a frame line between";
-        case TransitionKind::halftone: return "Dots of the next clip grow until they merge";
-        case TransitionKind::slit: return "The change sweeps across the frame, smeared along its direction";
-        case TransitionKind::zoom: return "The picture pushes in and blurs outwards; the next arrives from small";
         case TransitionKind::dissolve:
         default: return "The next clip fades in over the last";
     }
@@ -90,7 +82,7 @@ bool usesDirection(TransitionKind kind)
 {
     return kind == TransitionKind::watercolor
         || kind == TransitionKind::silkscreen || kind == TransitionKind::stainedGlass
-        || kind == TransitionKind::chrono || kind == TransitionKind::whip || kind == TransitionKind::slit;
+        || kind == TransitionKind::chrono;
 }
 
 juce::String strengthName(TransitionKind kind)
@@ -114,14 +106,6 @@ juce::String strengthName(TransitionKind kind)
         case TransitionKind::filmBurn: return "Burn";
         case TransitionKind::polaroid: return "Chemicals";
         case TransitionKind::crossStitch: return "Stitch size";
-        case TransitionKind::luma: return "Edge hardness";
-        case TransitionKind::whip: return "Motion blur";
-        case TransitionKind::flash: return "Flash";
-        case TransitionKind::stagger: return "Spacing";
-        case TransitionKind::gate: return "Frame line";
-        case TransitionKind::halftone: return "Dot size";
-        case TransitionKind::slit: return "Sweep width";
-        case TransitionKind::zoom: return "Blur";
         default: return "Strength";
     }
 }
@@ -1074,6 +1058,71 @@ private:
     void timerCallback() override { repaint(); }
 };
 
+// A transition's colour: a swatch to click for a colour picker (right-click
+// or double-click: the kind's own colour again).
+class TransitionSwatch final : public juce::Button
+{
+public:
+    TransitionSwatch() : juce::Button("Colour") {}
+    juce::Colour colour;
+    bool own = true;                    // The kind's own colour (none chosen).
+    bool fromPicture = false;           // Its own colour comes from the picture.
+    std::function<void(juce::Colour)> onPick;
+    std::function<void()> onReset;
+
+    void paintButton(juce::Graphics& g, bool over, bool) override
+    {
+        auto box = getLocalBounds().toFloat().reduced(1.0f);
+        auto chip = box.removeFromLeft(box.getHeight() * 1.6f);
+        if (fromPicture && own)
+        {
+            juce::ColourGradient rainbow(juce::Colours::red, chip.getX(), 0, juce::Colours::blue, chip.getRight(), 0, false);
+            rainbow.addColour(0.5, juce::Colours::lime);
+            g.setGradientFill(rainbow);
+        }
+        else g.setColour(colour);
+        g.fillRoundedRectangle(chip, 4.0f);
+        g.setColour(over ? LyricTheme::borderStrong : LyricTheme::border);
+        g.drawRoundedRectangle(chip.reduced(0.5f), 4.0f, 1.0f);
+        g.setColour(own ? LyricTheme::muted : LyricTheme::text);
+        g.setFont(LyricTheme::ui(11.5f));
+        g.drawText(own ? (fromPicture ? juce::String("From the picture") : juce::String("Its own")) : "#" + colour.toDisplayString(false),
+                   box.withTrimmedLeft(8.0f), juce::Justification::centredLeft);
+    }
+
+    void clicked(const juce::ModifierKeys& modifiers) override
+    {
+        if (modifiers.isPopupMenu()) { if (onReset) onReset(); return; }
+        auto selector = std::make_unique<juce::ColourSelector>(juce::ColourSelector::showColourAtTop | juce::ColourSelector::showSliders
+                                                               | juce::ColourSelector::showColourspace);
+        selector->setCurrentColour(colour.getAlpha() > 0 ? colour : juce::Colours::white, juce::dontSendNotification);
+        selector->setSize(260, 280);
+        struct Listener final : juce::ChangeListener
+        {
+            juce::Component::SafePointer<TransitionSwatch> owner;
+            void changeListenerCallback(juce::ChangeBroadcaster* source) override
+            {
+                if (auto* s = dynamic_cast<juce::ColourSelector*>(source); s != nullptr && owner != nullptr && owner->onPick)
+                    owner->onPick(s->getCurrentColour().withAlpha(1.0f));
+            }
+        };
+        auto listener = std::make_shared<Listener>();
+        listener->owner = this;
+        selector->addChangeListener(listener.get());
+        selector->getProperties().set("listener", juce::var(new ListenerHolder(listener)));
+        juce::CallOutBox::launchAsynchronously(std::move(selector), getScreenBounds(), nullptr);
+    }
+    void mouseDoubleClick(const juce::MouseEvent&) override { if (onReset) onReset(); }
+
+private:
+    // Keeps the picker's listener alive as long as the picker.
+    struct ListenerHolder final : juce::ReferenceCountedObject
+    {
+        explicit ListenerHolder(std::shared_ptr<juce::ChangeListener> l) : listener(std::move(l)) {}
+        std::shared_ptr<juce::ChangeListener> listener;
+    };
+};
+
 class ClipWindow::TransitionsPage final : public juce::Component
 {
 public:
@@ -1101,6 +1150,22 @@ public:
             context.project.setTransitionProperty(shown, TimingIds::kind, TimingNames::transitionKind(kind));
         };
         content.addChildComponent(kindBox);
+
+        // Timing: how it moves through its length (every transition).
+        for (int i = 0; i < (int)std::size(TimingNames::transitionTimingNames); ++i) timingBox.addItem(TimingNames::transitionTimingNames[i], i + 1);
+        timingBox.setTitle("Transition timing");
+        timingBox.setTooltip("How it moves through its length: as designed, or starting or ending slowly, or both, or starting fast");
+        timingBox.onChange = [this] { if (timingBox.getSelectedId() > 0) set(TimingIds::timing, timingBox.getSelectedId() - 1); };
+        content.addChildComponent(timingBox);
+        // Colours: those its kind has (Silkscreen's inks and paper, the chalk, the tube...).
+        for (int slot = 0; slot < (int)swatches.size(); ++slot)
+        {
+            auto& swatch = swatches[(size_t)slot];
+            swatch.setTooltip("Click to choose this colour; right-click or double-click for the transition's own again");
+            swatch.onPick = [this, slot](juce::Colour colour) { setColour(slot, colour); };
+            swatch.onReset = [this, slot] { setColour(slot, juce::Colour()); };
+            content.addChildComponent(swatch);
+        }
 
         for (auto* slider : { &lengthSlider, &strengthSlider, &directionSlider })
         {
@@ -1174,8 +1239,30 @@ public:
             directionSlider.setValue((double)transition.getProperty(TimingIds::direction, 0.0f), juce::dontSendNotification);
             directionSlider.setVisible(usesDirection(kind));
             strengthTitle = strengthName(kind);
+            timingBox.setSelectedId((int)transition.getProperty(TimingIds::timing, 0) + 1, juce::dontSendNotification);
+            const auto own = TimingNames::transitionColours(kind);
+            const auto palette = paletteOf(transition);
+            colourTitles.clear();
+            for (size_t slot = 0; slot < swatches.size(); ++slot)
+            {
+                auto& swatch = swatches[slot];
+                swatch.setVisible(slot < own.size());
+                if (slot >= own.size()) continue;
+                colourTitles.add(own[slot].name);
+                swatch.own = palette[slot].getAlpha() == 0;
+                swatch.fromPicture = own[slot].argb == 0;
+                swatch.colour = TimingNames::transitionColour(palette, kind, (int)slot);
+                swatch.setTitle(juce::String(own[slot].name) + " colour");
+                swatch.repaint();
+            }
         }
         else if (!any) directionSlider.setVisible(false);
+        timingBox.setVisible(any);
+        if (!any)
+        {
+            for (auto& swatch : swatches) swatch.setVisible(false);
+            colourTitles.clear();
+        }
         for (auto& tile : tiles) tile->repaint();
         layOut();
         content.repaint();
@@ -1199,7 +1286,9 @@ private:
     juce::Viewport viewport;
     Content content;
     std::vector<std::unique_ptr<TransitionTile>> tiles;
-    juce::ComboBox kindBox;
+    juce::ComboBox kindBox, timingBox;
+    std::array<TransitionSwatch, 4> swatches;
+    juce::StringArray colourTitles;
     NonScrollSlider lengthSlider, strengthSlider, directionSlider;
     juce::TextButton playButton { "Play it" }, removeButton { "Remove" };
     juce::String shown, strengthTitle { "Strength" };
@@ -1214,6 +1303,37 @@ private:
             if (view.id == shown) return view;
         return std::nullopt;
     }
+
+    static TimingNames::TransitionPalette paletteOf(const juce::ValueTree& transition)
+    {
+        TimingNames::TransitionPalette palette {};
+        for (const auto& pair : juce::StringArray::fromTokens(transition[TimingIds::colours].toString(), " ", ""))
+        {
+            const int slot = pair.upToFirstOccurrenceOf(":", false, false).getIntValue();
+            if (slot >= 0 && slot < (int)palette.size() && pair.containsChar(':'))
+                palette[(size_t)slot] = juce::Colour((juce::uint32)pair.fromFirstOccurrenceOf(":", false, false).getHexValue64());
+        }
+        return palette;
+    }
+
+    // A colour chosen for a slot (transparent: the kind's own again).
+    void setColour(int slot, juce::Colour colour)
+    {
+        const auto transition = context.project.findTransition(shown);
+        if (!transition.isValid()) return;
+        auto palette = paletteOf(transition);
+        palette[(size_t)slot] = colour;
+        juce::StringArray pairs;
+        for (size_t i = 0; i < palette.size(); ++i)
+            if (palette[i].getAlpha() > 0) pairs.add(juce::String((int)i) + ":" + palette[i].toString());
+        // (A picker's drag is many changes: one undo step while it stays on this colour.)
+        if (lastColourSlot != slot || juce::Time::getMillisecondCounter() - lastColourMs > 1500) context.project.beginTransaction("Transition colour");
+        lastColourSlot = slot;
+        lastColourMs = juce::Time::getMillisecondCounter();
+        context.project.setTransitionProperty(shown, TimingIds::colours, pairs.joinIntoString(" "));
+    }
+    int lastColourSlot = -1;
+    juce::uint32 lastColourMs = 0;
 
     void set(const juce::Identifier& property, const juce::var& value)
     {
@@ -1243,6 +1363,14 @@ private:
                 directionSlider.setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
                 y += rowHeight;
             }
+            timingBox.setBounds(controlX, y + 4, controlWidth, rowHeight - 8);
+            y += rowHeight;
+            for (auto& swatch : swatches)
+                if (swatch.isVisible())
+                {
+                    swatch.setBounds(controlX, y + 5, controlWidth, rowHeight - 10);
+                    y += rowHeight;
+                }
             auto buttons = juce::Rectangle<int>(pad, y + 6, width - pad * 2, 30);
             playButton.setBounds(buttons.removeFromLeft(110));
             removeButton.setBounds(buttons.removeFromRight(110));
@@ -1305,7 +1433,18 @@ private:
                 drawRowLabel(g, { pad, rowY, width - pad * 2, rowHeight }, title);
                 rowY += rowHeight;
             }
-            if (directionSlider.isVisible()) drawRowLabel(g, { pad, rowY, width - pad * 2, rowHeight }, "Direction");
+            if (directionSlider.isVisible())
+            {
+                drawRowLabel(g, { pad, rowY, width - pad * 2, rowHeight }, "Direction");
+                rowY += rowHeight;
+            }
+            drawRowLabel(g, { pad, rowY, width - pad * 2, rowHeight }, "Timing");
+            rowY += rowHeight;
+            for (const auto& title : colourTitles)
+            {
+                drawRowLabel(g, { pad, rowY, width - pad * 2, rowHeight }, title);
+                rowY += rowHeight;
+            }
         }
         drawSection(g, { pad, tilesTop, width - pad * 2, sectionHeight }, "TRANSITIONS");
         g.setColour(LyricTheme::muted);
@@ -1324,7 +1463,7 @@ private:
         if (shown.isEmpty())
         {
             g.setColour(LyricTheme::subtle);
-            g.drawFittedText("Click a transition on the timeline to set its length, strength and direction.",
+            g.drawFittedText("Click a transition on the timeline to set its length, strength, direction, timing and colours.",
                              pad, hintTop + 8, width - pad * 2, 32, juce::Justification::topLeft, 2);
         }
     }

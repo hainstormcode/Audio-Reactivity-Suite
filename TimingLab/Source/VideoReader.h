@@ -38,7 +38,10 @@ public:
 
     // Frames come out fitting inside this size, keeping their shape, and
     // never larger than the file's own (0 x 0: the file's own size).
-    void setMaximumSize(int width, int height);
+    // `stepped`: decoded at one of a few sizes at least this large, so a size
+    // that keeps changing (a keyframed scale) does not restart the decoder
+    // each frame (the render). Exact (masking, which caches what it cuts).
+    void setMaximumSize(int width, int height, bool stepped = false);
     // The frame on show at `seconds` (the last one starting at or before it;
     // the first before the first, the last after the last), into `frame`.
     // False when the video cannot be decoded there.
@@ -56,6 +59,7 @@ private:
     // The upright size wanted (frames the decoder could not scale are scaled
     // to it here).
     int wantedWidth = 0, wantedHeight = 0;
+    double decodeScale = 1.0; // The step decoded at now (setMaximumSize).
     bool sizeChanged = true;
     VideoDecoding::Frame current, upcoming;
     bool started = false, haveCurrent = false, haveUpcoming = false, atEnd = false;

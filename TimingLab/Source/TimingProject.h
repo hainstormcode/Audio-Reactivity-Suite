@@ -55,7 +55,7 @@ TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID
 TIMING_ID(smooth) TIMING_ID(time) TIMING_ID(points) TIMING_ID(layer) TIMING_ID(from) TIMING_ID(to)
 TIMING_ID(amount) TIMING_ID(direction) TIMING_ID(relative) TIMING_ID(gain)
 TIMING_ID(partner) TIMING_ID(linked) TIMING_ID(Roto) TIMING_ID(Stroke) TIMING_ID(base) TIMING_ID(keep) TIMING_ID(radius)
-TIMING_ID(cutoutOf) TIMING_ID(spread) TIMING_ID(solo) TIMING_ID(locked) TIMING_ID(trackHeight) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
+TIMING_ID(colours) TIMING_ID(timing) TIMING_ID(cut) TIMING_ID(cutFor) TIMING_ID(cutWidth) TIMING_ID(cutHeight) TIMING_ID(cutoutOf) TIMING_ID(spread) TIMING_ID(solo) TIMING_ID(locked) TIMING_ID(trackHeight) TIMING_ID(Keys) TIMING_ID(Track) TIMING_ID(param) TIMING_ID(value)
 #undef TIMING_ID
 }
 
@@ -108,6 +108,7 @@ public:
     void setLayerOpacity(const juce::String& id, float opacity);
     // Soloed: only the soloed layers of its sort play (video and text: what
     // shows; audio, with the song's lane: what sounds).
+    // Saved with the project; not undone (a working setting).
     void setLayerSolo(const juce::String& id, bool solo);
     // Locked (its lock on the timeline): the preview's move tool passes over
     // its clips, and the Position page does not move them.
@@ -268,6 +269,10 @@ public:
     // A stroke on the frame at `keyTime` (seconds into the media; the frame's
     // middle): its key, made if there is none. The first key painted is the base.
     void addRotoStroke(const juce::String& id, double keyTime, const Roto::Stroke& stroke);
+    // A painted frame's cut as it was shown, kept with its key (Roto::Key::cut)
+    // for the strokes it has now. Not an undo step of its own: it goes with
+    // its strokes (undone, they no longer match it and it is not used).
+    void setRotoCut(const juce::String& id, double keyTime, const std::vector<juce::uint8>& matte, int width, int height);
     // The strokes of the key at `keyTime`, or all of them.
     void clearRotoKey(const juce::String& id, double keyTime);
     void clearRoto(const juce::String& id);

@@ -191,4 +191,10 @@ if ((Test-Path "$builtFolder\onnxruntime.dll") -and (Test-Path "$builtFolder\Sub
 } else {
     Write-Warning "Timing Lab was built without its masking model (ONNX Runtime was not fetched): its masking uses colours and motion only."
 }
+# Whisper's model, for automatic subtitles (whisper.cpp itself is built in).
+if (Test-Path "$builtFolder\Whisper") {
+    Copy-Item "$builtFolder\Whisper" $appFolder -Recurse
+} else {
+    Write-Warning "Timing Lab was built without Whisper's model: Generate Subtitles will say it is missing."
+}
 Write-Host "Built: $appFolder\$($app.Name)"

@@ -393,7 +393,7 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     const auto full = placement(clip, info.width, info.height, width, height);
     const float shown = std::sqrt(std::abs(full.getDeterminant()));
     reader->setMaximumSize(juce::roundToInt(info.width * juce::jmin(1.0f, shown) + 2.0f),
-                           juce::roundToInt(info.height * juce::jmin(1.0f, shown) + 2.0f));
+                           juce::roundToInt(info.height * juce::jmin(1.0f, shown) + 2.0f), true);
     const double sourceTime = clip.sourceTimeAt(request.time, info.duration);
     juce::Image frame;
     if (!reader->readFrame(sourceTime, frame) || !frame.isValid()) return {};
@@ -614,7 +614,8 @@ juce::Image Renderer::renderLayer(const TimingSnapshot& snapshot, const LayerVie
             if (transition.toClip >= 0) inputs.second = renderClip(snapshot, layer, layer.clips[(size_t)transition.toClip], request);
             inputs.fromNothing = transition.fromClip < 0;
             inputs.toNothing = transition.toClip < 0;
-            inputs.progress = transition.progressAt(request.time);
+            inputs.progress = TimingNames::timedProgress(transition.timing, transition.progressAt(request.time));
+            inputs.colours = transition.colours;
             inputs.amount = transition.amount;
             inputs.direction = transition.direction;
             inputs.time = request.time;

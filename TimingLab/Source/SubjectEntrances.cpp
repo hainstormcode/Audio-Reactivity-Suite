@@ -26,6 +26,16 @@ C mix(const C& x, const C& y, float t) { return x * (1.0f - t) + y * t; }
 C over(const C& top, const C& under) { return top + under * (1.0f - top.a); }
 // A straight colour at a coverage.
 C solid(float r, float g, float b, float a) { return { r * a, g * a, b * a, a }; }
+C solid(juce::Colour c, float a) { return solid(c.getFloatRed(), c.getFloatGreen(), c.getFloatBlue(), a); }
+
+// The transition's colours, for the one being drawn (set by render).
+thread_local const TimingNames::TransitionPalette* palette = nullptr;
+thread_local TransitionKind paletteKind = TransitionKind::dissolve;
+juce::Colour colourOf(int slot)
+{
+    static const TimingNames::TransitionPalette none {};
+    return TimingNames::transitionColour(palette != nullptr ? *palette : none, paletteKind, slot);
+}
 
 juce::Image blank(int w, int h)
 {
@@ -202,6 +212,7 @@ juce::Image perPixel(const Subject& sub, int threads, const Fn& pixel)
 
 juce::Image chalk(const Subject& sub, float p, float amount, int threads)
 {
+    const auto chalkColour = colourOf(0);
     const float s = sub.s;
     const float line = (2.4f + 2.6f * amount) * s;
     const float trace = smooth(0.0f, 0.45f, p) * 1.04f;
@@ -222,8 +233,8 @@ juce::Image chalk(const Subject& sub, float p, float amount, int threads)
         const float filled = 1.0f - smooth(front - 3.0f * s, front, d);
         const float dust = (1.0f - smooth(0.0f, band, std::abs(d - front))) * (1.0f - smooth(0.85f, 1.0f, p)) * 0.6f;
         C colour = src * filled;
-        colour = mix(colour, solid(0.93f, 0.93f, 0.9f, src.a * juce::jmax(filled, dust)), dust * grain);
-        const C chalkLine = solid(0.95f, 0.95f, 0.92f, juce::jlimit(0.0f, 1.0f, rim) * src.a);
+        colour = mix(colour, solid(chalkColour.withMultipliedBrightness(0.98f), src.a * juce::jmax(filled, dust)), dust * grain);
+        const C chalkLine = solid(chalkColour, juce::jlimit(0.0f, 1.0f, rim) * src.a);
         return over(chalkLine, colour);
     });
 }
@@ -238,14 +249,19 @@ juce::Image silkscreen(const Subject& sub, float p, float amount, float directio
     const float paperIn = smooth(0.0f, 0.14f, p);
     const float photo = smooth(0.8f, 0.98f, p);
     struct Ink { float r, g, b, angle, ox, oy; };
-    const Ink inks[3] { { 1.0f, 0.86f, 0.05f, 0.0f, 0.5f, 0.9f }, { 0.93f, 0.1f, 0.52f, 75.0f, 1.0f, -0.6f },
-                        { 0.05f, 0.62f, 0.86f, 15.0f, -0.8f, 0.5f } };
+    const auto ink = [](int slot, float angle, float ox, float oy)
+    {
+        const auto c = colourOf(slot);
+        return Ink { c.getFloatRed(), c.getFloatGreen(), c.getFloatBlue(), angle, ox, oy };
+    };
+    const Ink inks[3] { ink(0, 0.0f, 0.5f, 0.9f), ink(1, 75.0f, 1.0f, -0.6f), ink(2, 15.0f, -0.8f, 0.5f) };
+    const auto paper = colourOf(3);
     float pulled[3];
     for (int k = 0; k < 3; ++k) pulled[k] = smooth(0.12f + (float)k * 0.2f, 0.38f + (float)k * 0.2f, p);
     return perPixel(sub, threads, [&](int x, int y)
     {
         const C src = sub.at(x, y);
-        float r = 0.96f, g = 0.94f, b = 0.88f; // The paper.
+        float r = paper.getFloatRed(), g = paper.getFloatGreen(), b = paper.getFloatBlue(); // The paper.
         for (int k = 0; k < 3; ++k)
         {
             if (pulled[k] <= 0.0f) continue;
@@ -258,7 +274,10 @@ juce::Image silkscreen(const Subject& sub, float p, float amount, float directio
             if (under.a <= 0.0f) continue;
             float sr, sg, sb;
             Subject::straight(under, sr, sg, sb);
-            const float coverage = std::pow(juce::jlimit(0.0f, 1.0f, k == 0 ? 1.0f - sb : k == 1 ? 1.0f - sg : 1.0f - sr), 0.9f);
+            // As much of this ink as the picture takes in of what the ink takes in (yellow: its blue).
+            const float ar = 1.0f - inks[k].r, ag = 1.0f - inks[k].g, ab = 1.0f - inks[k].b;
+            const float absorbed = ((1.0f - sr) * ar + (1.0f - sg) * ag + (1.0f - sb) * ab) / juce::jmax(1.0e-3f, ar + ag + ab);
+            const float coverage = std::pow(juce::jlimit(0.0f, 1.0f, absorbed), 0.9f);
             // A halftone dot of it, on its own screen angle.
             const float angle = juce::degreesToRadians(inks[k].angle);
             const float rx = (float)x * std::cos(angle) + (float)y * std::sin(angle);
@@ -280,6 +299,7 @@ juce::Image silkscreen(const Subject& sub, float p, float amount, float directio
 
 juce::Image rotoscope(const Subject& sub, float p, float amount, double time, int threads)
 {
+    const auto pencil = colourOf(0), sketchPaper = colourOf(1);
     const float s = sub.s;
     const int step = (int)std::floor(time * 12.0); // On twos.
     const float boil = (0.6f + 2.4f * amount) * s * (1.0f - smooth(0.8f, 1.0f, p));
@@ -312,11 +332,11 @@ juce::Image rotoscope(const Subject& sub, float p, float amount, double time, in
         const float cross = 0.5f + 0.5f * std::sin(((float)(x - y) / hatchStep) * pi + jy * 0.3f);
         const float hatch = juce::jmax(smooth(1.0f - hatched * 1.1f, 1.05f - hatched * 1.1f, 1.0f - diagonal),
                                        smooth(0.5f, 1.0f, hatched) * smooth(1.0f - hatched, 1.05f - hatched, 1.0f - cross));
-        float pr = 0.97f, pg = 0.96f, pb = 0.93f;
+        float pr = sketchPaper.getFloatRed(), pg = sketchPaper.getFloatGreen(), pb = sketchPaper.getFloatBlue();
         pr += (poster(r) - pr) * hatch; pg += (poster(g) - pg) * hatch; pb += (poster(b) - pb) * hatch;
         C drawing = solid(pr, pg, pb, src.a * paperIn);
         drawing = mix(drawing, src, photo);
-        return over(solid(0.16f, 0.16f, 0.19f, juce::jlimit(0.0f, 1.0f, graphite)), drawing);
+        return over(solid(pencil, juce::jlimit(0.0f, 1.0f, graphite)), drawing);
     });
 }
 
@@ -329,7 +349,13 @@ juce::Image smoke(const Subject& sub, float p, float amount, double time, int th
     const float wisps = smooth(0.0f, 0.2f, p) * (1.0f - smooth(0.68f, 1.0f, p));
     const float settle = smooth(0.92f, 1.0f, p);
     const float reach = (40.0f + 60.0f * amount) * s;
-    const float greyR = sub.meanR * 0.3f + 0.55f, greyG = sub.meanG * 0.3f + 0.55f, greyB = sub.meanB * 0.3f + 0.58f;
+    float greyR = sub.meanR * 0.3f + 0.55f, greyG = sub.meanG * 0.3f + 0.55f, greyB = sub.meanB * 0.3f + 0.58f;
+    if (const auto chosen = colourOf(0); chosen.getAlpha() > 0) // (Else from the subject's colours.)
+    {
+        greyR = chosen.getFloatRed();
+        greyG = chosen.getFloatGreen();
+        greyB = chosen.getFloatBlue();
+    }
     const float top = (float)sub.bounds.getY(), tall = juce::jmax(1.0f, (float)sub.bounds.getHeight());
     const float t = (float)time;
     return perPixel(sub, threads, [&](int x, int y)
@@ -404,7 +430,8 @@ juce::Image pixelSort(const Subject& sub, float p, float amount, int threads)
 juce::Image neon(const Subject& sub, float p, float amount, int threads)
 {
     const float s = sub.s;
-    const auto tube = juce::Colour::fromHSV(sub.hue, 0.75f, 1.0f, 1.0f);
+    const auto chosenTube = colourOf(0);
+    const auto tube = chosenTube.getAlpha() > 0 ? chosenTube : juce::Colour::fromHSV(sub.hue, 0.75f, 1.0f, 1.0f);
     const float nr = tube.getFloatRed(), ng = tube.getFloatGreen(), nb = tube.getFloatBlue();
     const float width = (2.0f + 2.5f * amount) * s;
     constexpr int sections = 7;
@@ -448,6 +475,7 @@ juce::Image neon(const Subject& sub, float p, float amount, int threads)
 
 juce::Image stainedGlass(const Subject& sub, float p, float amount, float direction, double time, int threads)
 {
+    const auto leadColour = colourOf(0);
     const float s = sub.s;
     const float cellSize = juce::jmax(6.0f, (float)sub.h / (9.0f + 12.0f * amount));
     const auto area = sub.bounds.expanded(juce::roundToInt(cellSize));
@@ -519,7 +547,7 @@ juce::Image stainedGlass(const Subject& sub, float p, float amount, float direct
         const C glass = solid(cr, cg, cb, src.a * leadIn);
         // The lead between the panes and around its edge.
         const float came = juce::jmax(1.0f - smooth(lead * 0.5f, lead, d2 - d1), 1.0f - smooth(lead * 0.6f, lead * 1.2f, sub.insideAt(x, y)));
-        const C leadLine = solid(0.08f, 0.07f, 0.06f, came * src.a * leadIn * leadOut);
+        const C leadLine = solid(leadColour, came * src.a * leadIn * leadOut);
         return mix(over(leadLine, glass), src, smooth(0.97f, 1.0f, p));
     });
 }
@@ -528,14 +556,17 @@ juce::Image stainedGlass(const Subject& sub, float p, float amount, float direct
 
 juce::Image chrono(const Subject& sub, const juce::Image& subject, float p, float amount, float direction, double time, int threads)
 {
-    // The sepia print of it, grained.
+    // The sepia print of it (its tone), grained.
+    const auto toneColour = colourOf(0);
+    const float tone[3] { toneColour.getFloatRed(), toneColour.getFloatGreen(), toneColour.getFloatBlue() };
     const int grainStep = (int)std::floor(time * 24.0);
     const auto sepia = perPixel(sub, threads, [&](int x, int y)
     {
         const C c = sub.at(x, y);
         if (c.a <= 0.0f) return C {};
         const float l = Subject::luma(c) * (0.92f + 0.16f * hash(x + grainStep * 131, y));
-        return solid(juce::jmin(1.0f, l * 1.07f + 0.05f), juce::jmin(1.0f, l * 0.86f + 0.03f), juce::jmin(1.0f, l * 0.62f), c.a);
+        return solid(juce::jmin(1.0f, (l * 1.07f + 0.05f) * tone[0]), juce::jmin(1.0f, (l * 1.07f + 0.03f) * tone[1]),
+                     juce::jmin(1.0f, l * 1.07f * tone[2]), c.a);
     });
     const float ux = std::cos(juce::degreesToRadians(direction)), uy = std::sin(juce::degreesToRadians(direction));
     const float travel = (0.55f + 0.35f * amount) * (float)sub.w;
@@ -569,6 +600,9 @@ juce::Image chrono(const Subject& sub, const juce::Image& subject, float p, floa
 
 juce::Image hologram(const Subject& sub, float p, float amount, double time, int threads)
 {
+    // Its beam's colour, and the scanlines tinted from the cyan they were made in towards it.
+    const auto beamColour = colourOf(0);
+    const float tint[3] { beamColour.getFloatRed() / 0.4f, beamColour.getFloatGreen() / 0.9f, beamColour.getFloatBlue() / 1.0f };
     // Projected up from an emitter at its feet: a cone of light, the picture
     // scanned in from the bottom as cyan scanlines with a bright scan front,
     // flickering, rows glitching sideways, then solid.
@@ -596,12 +630,12 @@ juce::Image hologram(const Subject& sub, float p, float amount, double time, int
             const float l = Subject::luma(src);
             const float lines = 0.55f + 0.45f * (float)((int)((float)y / (3.0f * s)) % 2);
             const C red = sub.at(sx + juce::roundToInt(2.0f * s), y); // The red gun out of step.
-            const C holo = solid(juce::jmin(1.0f, 0.2f + 0.35f * Subject::luma(red)), juce::jmin(1.0f, 0.45f + 0.6f * l),
-                                 juce::jmin(1.0f, 0.6f + 0.5f * l), src.a * 0.78f * lines * flicker);
+            const C holo = solid(juce::jmin(1.0f, (0.2f + 0.35f * Subject::luma(red)) * tint[0]), juce::jmin(1.0f, (0.45f + 0.6f * l) * tint[1]),
+                                 juce::jmin(1.0f, (0.6f + 0.5f * l) * tint[2]), src.a * 0.78f * lines * flicker);
             colour = mix(holo, src, solidity);
             // The scan front, bright.
             const float atFront = 1.0f - smooth(0.0f, 3.0f * s, (float)y - frontY);
-            colour = over(solid(0.75f, 1.0f, 1.0f, atFront * src.a * (1.0f - solidity)), colour);
+            colour = over(solid(juce::jmin(1.0f, 0.75f * tint[0]), juce::jmin(1.0f, tint[1]), juce::jmin(1.0f, tint[2]), atFront * src.a * (1.0f - solidity)), colour);
         }
         // The cone of light up from the emitter.
         if (cone > 0.0f && (float)y < emitterY && (float)y > (float)sub.bounds.getY())
@@ -610,7 +644,7 @@ juce::Image hologram(const Subject& sub, float p, float amount, double time, int
             const float half = halfTop * rise + 2.0f * s;
             const float across = std::abs((float)x - emitterX) / half;
             const float beam = (1.0f - smooth(0.7f, 1.0f, across)) * 0.16f * cone * (1.0f - 0.5f * rise);
-            colour = over(colour, solid(0.4f, 0.9f, 1.0f, beam * (1.0f - colour.a)));
+            colour = over(colour, solid(beamColour, beam * (1.0f - colour.a)));
         }
         return colour;
     });
@@ -620,6 +654,7 @@ juce::Image hologram(const Subject& sub, float p, float amount, double time, int
 
 juce::Image rorschach(const Subject& sub, float p, float amount, int threads)
 {
+    const auto inkColour = colourOf(0);
     // An ink blot pressed in half: it spreads from the subject's middle line,
     // mirrored, pooling dark at its edges; then it resolves into the subject,
     // the mirrored half of the ink drawing back off it.
@@ -639,7 +674,7 @@ juce::Image rorschach(const Subject& sub, float p, float amount, int threads)
         const float threshold = 1.0f - 0.75f * spread + 0.6f * resolve * (1.0f - src.a);
         const float ink = smooth(threshold, threshold + 0.06f, shape);
         const float pooled = 1.0f - 0.55f * (1.0f - smooth(threshold + 0.06f, threshold + 0.22f, shape));
-        const C blot = solid(0.07f * pooled + 0.02f, 0.05f * pooled + 0.01f, 0.11f * pooled + 0.03f, ink * 0.95f);
+        const C blot = solid(inkColour.getFloatRed() * (0.78f * pooled + 0.22f), inkColour.getFloatGreen() * (0.78f * pooled + 0.22f), inkColour.getFloatBlue() * (0.78f * pooled + 0.22f), ink * 0.95f);
         // Resolving: the subject comes through the ink from its edge inward.
         const float through = src.a > 0.0f ? (1.0f - smooth(front - 6.0f * s, front, sub.insideAt(x, y))) : 0.0f;
         return mix(blot, src, through);
@@ -650,6 +685,7 @@ juce::Image rorschach(const Subject& sub, float p, float amount, int threads)
 
 juce::Image terminal(const Subject& sub, float p, float amount, double time, int threads)
 {
+    const auto phosphor = colourOf(0);
     // Typed in as green phosphor characters, row after row, a block cursor
     // where it is typing, darker to lighter characters for its shades; then
     // each character gives way to the picture.
@@ -678,7 +714,7 @@ juce::Image terminal(const Subject& sub, float p, float amount, double time, int
         if ((float)order >= typed)
         {
             const bool cursor = (int)typed == order && cursorOn && give <= 0.0f;
-            return cursor ? solid(0.35f, 1.0f, 0.45f, 0.9f) : C {};
+            return cursor ? solid(phosphor, 0.9f) : C {};
         }
         if (give > 0.0f && hash(i, j * 13 + 5) < give * 1.08f) return src;
         if (middle.a < 0.3f) return C {};
@@ -687,7 +723,8 @@ juce::Image terminal(const Subject& sub, float p, float amount, double time, int
         const int gy = juce::jlimit(0, 6, (int)(((float)y - (float)y0 - (float)j * chh) / chh * 8.0f) - 0);
         const bool lit = ((glyphs[shade][gy] >> (4 - gx)) & 1) != 0;
         const float scanline = 0.85f + 0.15f * (float)(y % 2);
-        return lit ? solid(0.35f * scanline, 1.0f * scanline, 0.45f * scanline, middle.a) : solid(0.0f, 0.06f, 0.02f, middle.a * 0.55f);
+        return lit ? solid(phosphor.getFloatRed() * scanline, phosphor.getFloatGreen() * scanline, phosphor.getFloatBlue() * scanline, middle.a)
+                   : solid(phosphor.getFloatRed() * 0.06f, phosphor.getFloatGreen() * 0.06f, phosphor.getFloatBlue() * 0.06f, middle.a * 0.55f);
     });
 }
 
@@ -695,6 +732,7 @@ juce::Image terminal(const Subject& sub, float p, float amount, double time, int
 
 juce::Image filmBurn(const Subject& sub, float p, float amount, double time, int threads)
 {
+    const auto edgeColour = colourOf(0);
     // A hole burns open in the celluloid from deep inside the subject, its
     // edge glowing white, orange, then charred; the subject shows through
     // the hole, warm and flickering, until the frame steadies.
@@ -730,7 +768,7 @@ juce::Image filmBurn(const Subject& sub, float p, float amount, double time, int
         if (into > -2.0f * s && into < rim * 1.6f && warmth > 0.0f)
         {
             const float t = juce::jlimit(0.0f, 1.0f, into / (rim * 1.6f));
-            const float er = 1.0f, eg = 0.95f - 0.6f * t, eb = 0.7f - 0.68f * t;
+            const float er = edgeColour.getFloatRed(), eg = edgeColour.getFloatGreen() - 0.6f * t, eb = edgeColour.getFloatBlue() - 0.68f * t;
             const float charred = smooth(0.5f, 1.0f, t);
             const float level = (1.0f - smooth(0.85f, 1.0f, t)) * warmth * near;
             colour = over(solid(er * (1.0f - charred) + 0.15f * charred, eg * (1.0f - charred) + 0.07f * charred,
@@ -744,6 +782,7 @@ juce::Image filmBurn(const Subject& sub, float p, float amount, double time, int
 
 juce::Image polaroid(const Subject& sub, float p, float amount, int threads)
 {
+    const auto cardColour = colourOf(0);
     // It is on an instant photo: the white card comes up, the picture in it
     // develops from a murky olive through a cold ghost to warm colour, the
     // chemicals spreading unevenly; then the card goes, leaving it.
@@ -775,7 +814,7 @@ juce::Image polaroid(const Subject& sub, float p, float amount, int threads)
         const float emulsion = inWindow ? (1.0f - dev) * cardOut * cardIn : 0.0f;
         C colour = over(developed, solid(0.13f, 0.14f, 0.1f, emulsion));
         if (src.a > 0.0f) colour = mix(colour, over(src, solid(0.13f, 0.14f, 0.1f, emulsion)), smooth(0.9f, 1.0f, p));
-        if (onCard && !inWindow) colour = over(colour, solid(0.96f, 0.95f, 0.92f, cardIn * cardOut));
+        if (onCard && !inWindow) colour = over(colour, solid(cardColour, cardIn * cardOut));
         return colour;
     });
 }
@@ -784,6 +823,7 @@ juce::Image polaroid(const Subject& sub, float p, float amount, int threads)
 
 juce::Image crossStitch(const Subject& sub, float p, float amount, int threads)
 {
+    const auto cloth = colourOf(0);
     // Embroidered on aida cloth: the cloth of its shape, then its colours as
     // cross-stitches, row by row up from its feet (each X's two legs one
     // after the other, a few stitches ahead here and there); then the
@@ -803,7 +843,7 @@ juce::Image crossStitch(const Subject& sub, float p, float amount, int threads)
         // The cloth: cream, with its holes at the cells' corners.
         const float hole = std::hypot(fx - std::round(fx), fy - std::round(fy));
         const float weave = 0.93f - 0.25f * (1.0f - smooth(0.06f, 0.16f, hole));
-        C colour = solid(weave, weave * 0.97f, weave * 0.88f, src.a * clothIn);
+        C colour = solid(weave * cloth.getFloatRed(), weave * cloth.getFloatGreen(), weave * cloth.getFloatBlue(), src.a * clothIn);
         // The cell's thread: its colour at the middle, a few shades only.
         const C middle = sub.at(juce::roundToInt((float)x0 + ((float)i + 0.5f) * cell), juce::roundToInt((float)y0 + ((float)j + 0.5f) * cell));
         if (middle.a > 0.35f)
@@ -858,8 +898,15 @@ bool drawsPastMask(TransitionKind kind)
     }
 }
 
-juce::Image render(TransitionKind kind, const juce::Image& subject, float progress, float amount, float direction, double time, int threads)
+juce::Image render(TransitionKind kind, const juce::Image& subject, float progress, float amount, float direction, double time, int threads,
+                   const TimingNames::TransitionPalette& colours)
 {
+    // (Read by colourOf on this thread; the per-pixel work runs elsewhere, so the colours are read before it.)
+    struct Using
+    {
+        Using(const TimingNames::TransitionPalette& c, TransitionKind k) { palette = &c; paletteKind = k; }
+        ~Using() { palette = nullptr; }
+    } using_(colours, kind);
     const int w = subject.getWidth(), h = subject.getHeight();
     if (!subject.isValid() || progress <= 0.0f) return blank(w, h);
     if (progress >= 1.0f) return subject.createCopy(); // Exactly itself at the end.

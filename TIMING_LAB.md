@@ -660,3 +660,16 @@ Still to do or to know:
 - A clip's sound plays only through an audio track (Use its audio); the
   Windows extraction (Media Foundation) has not been tried on .mov files.
 - The app's icon is a placeholder (`TimingLab/Resources/make-icon.swift`).
+
+## Automatic subtitles
+
+Edit > Generate Subtitles (and the song's menu on the timeline) listens to
+the selected video or audio clip's sound, or to the song, and adds the words
+heard as timed lyric chunks on a new lyric track called Subtitles (one undo
+step). It asks for the language (or lets the sound tell it) and the longest
+line. `TimingLab/Source/Subtitles.*`: whisper.cpp 1.9.5 (MIT), fetched by the
+build (`TIMINGLAB_SUBTITLES`, on by default) and built in statically, Metal on
+the Mac; Whisper's base model (148 MB, MIT) ships as `Whisper/ggml-base.bin`
+in the app's Resources (Mac) or beside the app (Windows). Lines break at a
+silence, after a sentence, and before they would be too long or last too long.
+

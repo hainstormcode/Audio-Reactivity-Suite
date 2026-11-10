@@ -420,7 +420,7 @@ Built and tested on the Mac only. The Windows code paths touched (the shared sou
 | D (export) | One `VideoExporter` and one `ExportPanel`. A product gives the exporter a `VideoExporter::FrameSource` (`LyricFrameSource`, `TimelineFrameSource`). |
 | D (grade) | One colour grade (`Core/ColourGrade.h`) for lyric looks and Timing Lab's Project Design. |
 | D (design panel) | One `DesignPanel`; the Macros page (Input gain, Energy, Grit, Chaos) is on the look stack in Lyric Video Maker and Timing Lab. Input gain is applied by the renderer itself. |
-| D1 (part), B12 | One `Transitions.cpp` (Timing Lab's corrected CRT channel). Eight new transitions are shared by all three. |
+| D1 (part), B12 | One `Transitions.cpp` (Timing Lab's corrected CRT channel). |
 | B1 | Exports are Rec. 709 and tagged. Colour space is an export setting: Rec. 709, Rec. 709 full range, sRGB, Rec. 601. |
 | B2 | The preview clock counts from when the preview was made. |
 | B3 (part) | The analyser sums both channels, leaves out DC, and resets on `prepare`. Levels still depend on sample rate (changing that would change how every look reacts). |
@@ -437,20 +437,26 @@ Built and tested on the Mac only. The Windows code paths touched (the shared sou
 | H10 | Looks and banks are written atomically. |
 | E5 | The exporter takes the renderer's image directly; alpha is unpremultiplied on the row pool. |
 | E11 (part) | The tone grade skips its `pow` when Midtones is at rest. |
+| E1 (part) | The render decodes video at a few size steps (with hysteresis), so a keyframed or pulsed scale no longer restarts the decoder every frame. Masking still reads at exact sizes (its caches depend on them). No frame cache yet. |
+| E8 | The blur keeps its horizontal tap table per thread between calls and allocates nothing per row. |
+| H3 (part) | The apps write a copy of a project with unsaved changes every minute (`Core/Autosave.h`) and offer it at the next launch after a crash. No backups of earlier saved versions. |
 
 **New features**
 
 - **Colour curves** on the Colour grade page of all three: a master curve (five points) and red, green and blue curves (three points each), as a graph to drag and as sliders (automatable, keyframable in Timing Lab).
 - **Font spam's list of fonts** is on the Font spam page ("Fonts in the cycle"); the Typeface's font browser no longer has the checkboxes.
-- **Automatic subtitles in Timing Lab** (Edit > Generate Subtitles, and the song's menu): listens to the selected clip's sound or the song and adds timed lyric chunks on a new lyric track. Mac only: it uses the Mac's on-device speech recogniser. The recogniser itself has not been run here (it needs the user's permission in the app); the line-making and the project side are tested.
-- **Transitions** (all three products): Luma dissolve, Whip pan, Flash through, Channel stagger, Gate slip, Halftone dissolve, Slit scan, Zoom through.
+- **Automatic subtitles in Timing Lab** (Edit > Generate Subtitles, and the song's menu): listens to the selected clip's sound or the song and adds timed lyric chunks on a new lyric track. whisper.cpp 1.9.5 with Whisper's base model, built in, on the Mac and Windows (Windows not built since). Tested end to end on the Mac with a spoken sentence.
+- **Transition settings in Timing Lab:** every transition has a Timing setting (as designed, slow start, slow end, both, fast start); the subject entrances have their colours (Silkscreen pull's three inks and paper, the chalk, the pencil and paper, the smoke, Neon's tube, the lead, the sepia tone, the beam, the ink, the phosphor, the burning edge, the card, the cloth).
+- **Masking:** a painted frame's cut is kept with its strokes as it was shown while painting, and tracking uses it as it is, so stepping away and back shows the same mask.
+- **Solo** is no longer an undo step in Timing Lab.
+- The eight transitions added on 10 November were removed at the owner's request; no new transitions are planned.
 
 **Not done**
 
 - B5 (levels once per block), the rest of B3.
 - S2 (network paths), S3, S4 (Timing Lab project fuzz), S5.
 - E1, E2, E3, E4, E6, E7, E8, E9, E10, E12, E13, E14, E15.
-- H3 (autosave), H4 (formats), H5, H6, H7, H8, H9, H11, H12, H13.
+- H3 (backups), H4 (formats), H5, H6, H7, H8, H9, H11, H12, H13.
 - D2 to D14 beyond what is listed above: undo, project files and relinking, keyframes, tempo detection and the preview are still each product's own (`PluginProcessor`, `AppEngine`, `AppProject`, `LookLibrary`, `StandaloneApp`).
-- Suggestions: Type window, Waveform wipe, Beat stutter, Datamosh and Brush stroke transitions; direction and length per transition in Lyric Video Maker; the user matte; every subject entrance and subject effect in section 7; every animation system in section 8; every product feature in section 9.
-- Subtitles on Windows. A bundled recogniser (whisper.cpp, MIT) would serve both systems and is likely better on sung vocals; it means fetching and building third-party code.
+- Suggestions: new transitions and subject entrances are declined (section 6, section 7's entrances); direction and length per transition in Lyric Video Maker; the user matte; the subject effects in section 7; every animation system in section 8; every product feature in section 9.
+- E9 (the audio thread's spin lock): skipping a block when the renderer holds the lock would change exports, which feed audio the same way; left as it is.

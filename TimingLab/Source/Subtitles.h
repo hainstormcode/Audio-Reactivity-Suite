@@ -7,11 +7,11 @@
 // Automatic subtitles: the words heard in a sound (the song, or a clip's own
 // sound), with when each is said, made into timed lines for a lyric track.
 //
-// The listening is the computer's own speech recogniser, on the computer
-// (nothing is sent anywhere): the Speech framework on the Mac
-// (SubtitlesMac.mm), which asks the user's leave the first time. Windows has
-// no recogniser the app may use on a file yet: `available` says so there.
-// The line-making (linesFromWords) is the app's own and the same everywhere.
+// The listening is whisper.cpp with OpenAI's Whisper "base" model (both MIT),
+// built into the app and run on the computer (nothing is sent anywhere), the
+// same on the Mac and Windows. The model ships beside the app; without it
+// (a build that could not fetch it) `available` says so. The line-making
+// (linesFromWords) is the app's own.
 namespace Subtitles
 {
 struct Word
@@ -28,7 +28,7 @@ struct Line
 
 struct Options
 {
-    juce::String language;      // "en-US", "fr-FR"... (empty: the system's language).
+    juce::String language;      // "en", "fr"... or "French (fr)" (empty: told by the sound).
     int maximumCharacters = 36; // A line breaks before it would be longer.
     double maximumSeconds = 6.0; // And before it would last longer.
     double gapSeconds = 0.7;    // A silence this long between two words starts a line.
@@ -51,10 +51,11 @@ struct Result
 
 // Whether this computer can listen (`why` when it cannot).
 bool available(juce::String& why);
-// The languages it can listen in on this computer, as locale codes ("en-US").
+// The languages it can listen in, as "English (en)".
 juce::StringArray languages();
-// Listens to `audio` (a sound file the system reads: WAV, M4A, MP3...). A
-// background thread: it waits for the recogniser (and, the first time, for
-// the user's answer to the system's question). `keepGoing` false stops it.
+// Where the model is looked for (the first that exists is used).
+juce::Array<juce::File> modelLocations();
+// Listens to `audio` (a sound file JUCE or the system reads: WAV, AIFF, MP3,
+// FLAC, M4A...). A background thread. `keepGoing` false stops it.
 Result transcribe(const juce::File& audio, const Options& options, const std::function<bool()>& keepGoing);
 }

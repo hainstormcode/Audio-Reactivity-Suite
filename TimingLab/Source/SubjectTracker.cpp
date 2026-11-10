@@ -1808,6 +1808,55 @@ const Key* Brush::keyNear(double time, double fps) const
     return nullptr;
 }
 
+juce::uint64 cutSignature(const std::vector<Stroke>& strokes, float spread, int width, int height)
+{
+    Hasher h;
+    h.add(strokes);
+    h.add(juce::jlimit(0.0f, 1.0f, spread));
+    h.add(width);
+    h.add(height);
+    return h.value;
+}
+
+juce::String cutToString(const std::vector<juce::uint8>& matte)
+{
+    juce::MemoryOutputStream packed;
+    {
+        juce::GZIPCompressorOutputStream gzip(packed, 6);
+        gzip.write(matte.data(), matte.size());
+        gzip.flush();
+    }
+    return juce::Base64::toBase64(packed.getData(), packed.getDataSize());
+}
+
+std::shared_ptr<const std::vector<juce::uint8>> cutFromString(const juce::String& text, int width, int height)
+{
+    if (text.isEmpty() || width <= 0 || height <= 0 || width > 4096 || height > 4096) return nullptr;
+    // (A project's snapshot is made again on every edit: the cuts read last are kept.)
+    static std::mutex lock;
+    static std::map<juce::uint64, std::shared_ptr<const std::vector<juce::uint8>>> recent;
+    Hasher h;
+    h.add(text);
+    h.add(width);
+    h.add(height);
+    {
+        const std::lock_guard<std::mutex> guard(lock);
+        if (const auto found = recent.find(h.value); found != recent.end()) return found->second;
+    }
+    juce::MemoryOutputStream packed;
+    if (!juce::Base64::convertFromBase64(packed, text)) return nullptr;
+    juce::MemoryInputStream in(packed.getData(), packed.getDataSize(), false);
+    juce::GZIPDecompressorInputStream gzip(in);
+    const size_t n = (size_t)width * (size_t)height;
+    auto matte = std::make_shared<std::vector<juce::uint8>>(n);
+    // (Exactly the grid's size: a damaged or foreign cut is not one.)
+    juce::uint8 extra = 0;
+    if (gzip.read(matte->data(), (int)n) != (int)n || gzip.read(&extra, 1) > 0) return nullptr;
+    const std::lock_guard<std::mutex> guard(lock);
+    if (recent.size() > 256) recent.clear();
+    return recent[h.value] = matte;
+}
+
 juce::String Brush::strokeToString(const Stroke& stroke)
 {
     juce::StringArray parts;
@@ -1874,13 +1923,21 @@ std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& i
         if (key.strokes.empty()) continue;
         const auto frame = frameAt(key.time, fps);
         if (!plan->keyFrames.empty() && plan->keyFrames.back() == frame)
+        {
             plan->keys.back().strokes.insert(plan->keys.back().strokes.end(), key.strokes.begin(), key.strokes.end());
+            plan->keys.back().cut = nullptr; // (Kept for one key's strokes, not the two together.)
+        }
         else
         {
             plan->keys.push_back(key);
             plan->keyFrames.push_back(frame);
         }
     }
+    // A kept cut is used only at this grid's size.
+    for (auto& key : plan->keys)
+        if (key.cut != nullptr && (key.cutWidth != plan->grid.width || key.cutHeight != plan->grid.height
+                                   || key.cut->size() != (size_t)plan->grid.width * (size_t)plan->grid.height))
+            key.cut = nullptr;
     // The base: the key painted first (else the first with the subject in it).
     const auto baseFrame = brush.baseTime >= 0.0 ? frameAt(brush.baseTime, fps) : (juce::int64)-1;
     for (size_t i = 0; i < plan->keys.size(); ++i)
@@ -1907,21 +1964,27 @@ std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& i
     media0.add(juce::jlimit(0.0f, 1.0f, brush.spread));
     media0.add(plan->model ? 1 : 0);
     const int n = (int)plan->keys.size(), b = plan->base;
-    const auto next = [](juce::uint64 previous, juce::int64 frame, const std::vector<Stroke>& strokes, int direction)
+    const auto next = [](juce::uint64 previous, juce::int64 frame, const Key& key, int direction)
     {
         Hasher h;
         h.add(previous);
         h.add(frame);
         h.add(direction);
-        h.add(strokes);
+        h.add(key.strokes);
+        // (A kept cut is what the frame is: the frames on from it depend on it.)
+        if (key.cut != nullptr)
+        {
+            h.add(juce::String("cut"));
+            h.bytes(key.cut->data(), key.cut->size());
+        }
         return h.value;
     };
     // On from the base, and the keys after it.
-    juce::uint64 hash = next(media0.value, plan->keyFrames[(size_t)b], plan->keys[(size_t)b].strokes, 0);
+    juce::uint64 hash = next(media0.value, plan->keyFrames[(size_t)b], plan->keys[(size_t)b], 0);
     const juce::uint64 baseHash = hash;
     for (int i = b; i < n; ++i)
     {
-        if (i > b) hash = next(hash, plan->keyFrames[(size_t)i], plan->keys[(size_t)i].strokes, 1);
+        if (i > b) hash = next(hash, plan->keyFrames[(size_t)i], plan->keys[(size_t)i], 1);
         Span span;
         span.hash = hash;
         span.start = plan->keyFrames[(size_t)i];
@@ -1945,7 +2008,7 @@ std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& i
         plan->spans.push_back(span);
         for (int i = b - 1; i >= 0; --i)
         {
-            hash = next(hash, plan->keyFrames[(size_t)i], plan->keys[(size_t)i].strokes, -1);
+            hash = next(hash, plan->keyFrames[(size_t)i], plan->keys[(size_t)i], -1);
             Span back;
             back.hash = hash;
             back.start = plan->keyFrames[(size_t)i];
@@ -2710,7 +2773,9 @@ void Tracker::run(const std::shared_ptr<Job>& job, bool forward)
         {
             auto picture = read(span.start, span.direction);
             Matte matte;
-            if (span.fromBase)
+            if (span.key >= 0 && plan.keys[(size_t)span.key].cut != nullptr)
+                matte = *plan.keys[(size_t)span.key].cut; // As it was shown when painted.
+            else if (span.fromBase)
                 matte = cutFromStrokes(picture, plan.keys[(size_t)span.key].strokes, 3, plan.spread);
             else
             {
@@ -2913,7 +2978,9 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
         return true;
     };
     // A painted frame.
-    const auto paint = [&](const Frame& f, juce::int64 frame, const std::vector<Stroke>& strokes, Matte& matte, std::vector<float>& record)
+    // (`given`: the frame's cut kept from when it was painted, used as it is.)
+    const auto paint = [&](const Frame& f, juce::int64 frame, const std::vector<Stroke>& strokes, const Matte* given, Matte& matte,
+                           std::vector<float>& record)
     {
         Model::Features features;
         if (!Model::encode(f.image, features)) return false;
@@ -2942,10 +3009,15 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
                 cut.ok = true;
             }
         }
-        if (!cut.ok) return false;
-        std::vector<juce::uint8> keep, remove;
-        rasterise(strokes, width, height, keep, remove);
-        matte = settle(f.picture, cut.grid, threshold, &keep, &remove);
+        if (!cut.ok && given == nullptr) return false;
+        if (given != nullptr)
+            matte = *given;
+        else
+        {
+            std::vector<juce::uint8> keep, remove;
+            rasterise(strokes, width, height, keep, remove);
+            matte = settle(f.picture, cut.grid, threshold, &keep, &remove);
+        }
         Recall memory;
         memory.frame = frame;
         memory.pointer = cut.pointer;
@@ -3064,7 +3136,7 @@ void Tracker::runModel(const std::shared_ptr<Job>& job, bool forward, VideoReade
             std::vector<float> kept;
             if (i == 0 && span.key >= 0)
             {
-                if (!paint(f, frame, plan.keys[(size_t)span.key].strokes, matte, kept)) return false;
+                if (!paint(f, frame, plan.keys[(size_t)span.key].strokes, plan.keys[(size_t)span.key].cut.get(), matte, kept)) return false;
             }
             else if (previousTime >= 0.0 && f.picture.time >= 0.0 && std::abs(f.picture.time - previousTime) < 1.0e-6
                      && previousRecord.size() == recordSize && previousMatte.size() == n)

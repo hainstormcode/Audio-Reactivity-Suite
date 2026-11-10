@@ -679,11 +679,30 @@ void separableBlur(const FloatRgb& src, FloatRgb& dst, float frameReachX, float 
 
     // Horizontal pass.
     const int nx = 2 * kx + 1;
-    std::vector<Tap> xTaps((size_t)sw * (size_t)nx);
-    for (int px = 0; px < sw; ++px)
-        for (int i = -kx; i <= kx; ++i)
-            xTaps[(size_t)px * nx + (size_t)(i + kx)] = makeTap((float)px / (float)sw + reachX * (float)i / (float)kx,
-                                                                sw, wx[(size_t)(i + kx)] / sumX);
+    // The horizontal taps depend only on the width, the reach and the
+    // weights: kept per calling thread and built again only when one of
+    // those changes (the same glow and bloom every frame of an export).
+    struct XTable { int width = -1, taps = 0; float reach = 0.0f; std::vector<float> weights; std::vector<Tap> taps_; };
+    static thread_local XTable table[2]; // (Glow and bloom alternate in one frame: two kept.)
+    static thread_local int nextTable = 0;
+    XTable* found = nullptr;
+    for (auto& t : table)
+        if (t.width == sw && t.taps == nx && t.reach == reachX && t.weights == wx) found = &t;
+    if (found == nullptr)
+    {
+        found = &table[nextTable];
+        nextTable = 1 - nextTable;
+        found->width = sw;
+        found->taps = nx;
+        found->reach = reachX;
+        found->weights = wx;
+        found->taps_.resize((size_t)sw * (size_t)nx);
+        for (int px = 0; px < sw; ++px)
+            for (int i = -kx; i <= kx; ++i)
+                found->taps_[(size_t)px * nx + (size_t)(i + kx)] = makeTap((float)px / (float)sw + reachX * (float)i / (float)kx,
+                                                                           sw, wx[(size_t)(i + kx)] / sumX);
+    }
+    const auto& xTaps = found->taps_;
     FloatRgb rows;
     rows.resizeForOverwrite(sw, sh);
     runRowsParallel([&](int y)
@@ -708,7 +727,8 @@ void separableBlur(const FloatRgb& src, FloatRgb& dst, float frameReachX, float 
     const int ny = 2 * ky + 1;
     runRowsParallel([&](int py)
     {
-        std::vector<Tap> yTaps((size_t)ny);
+        static thread_local std::vector<Tap> yTaps; // (Reused by each worker: no allocation per row.)
+        yTaps.resize((size_t)ny);
         for (int j = -ky; j <= ky; ++j)
             yTaps[(size_t)(j + ky)] = makeTap((float)py / (float)sh + reachY * (float)j / (float)ky,
                                               sh, wy[(size_t)(j + ky)] / sumY);

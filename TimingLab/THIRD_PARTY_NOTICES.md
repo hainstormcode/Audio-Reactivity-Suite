@@ -33,3 +33,18 @@ them (shown in Help > Third-Party Notices, and installed beside the app).
   Among them is Eigen, under the Mozilla Public License 2.0, unmodified: its
   source is at https://gitlab.com/libeigen/eigen. **[VERIFY]**
 - **Source:** https://github.com/microsoft/onnxruntime
+
+## whisper.cpp 1.9.5 and OpenAI's Whisper "base" model
+
+- **What:** automatic subtitles (Edit > Generate Subtitles). whisper.cpp and
+  the ggml library it is built on are compiled into the app, unmodified; the
+  model, OpenAI's Whisper "base" (multilingual) in whisper.cpp's file format,
+  ships as `Whisper/ggml-base.bin` (in the Mac app's Resources, beside the
+  Windows app). It runs on the computer: nothing is sent anywhere.
+- **Copyright:** whisper.cpp and ggml (c) 2023-2026 The ggml authors; the
+  Whisper model (c) 2022 OpenAI.
+- **Licence:** MIT, both; whisper.cpp's licence text follows. OpenAI released
+  Whisper's code and weights under the MIT licence.
+- **Source:** https://github.com/ggml-org/whisper.cpp and
+  https://github.com/openai/whisper
+

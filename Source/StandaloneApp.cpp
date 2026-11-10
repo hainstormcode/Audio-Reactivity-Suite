@@ -2,6 +2,7 @@
 // Standalone target, with JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP). It plays the
 // project's song through the plug-in, saves projects, keeps an undo history
 // and exports without a DAW.
+#include "Autosave.h"
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "AppEngine.h"
@@ -136,6 +137,8 @@ public:
         options.filenameSuffix = ".settings";
         options.osxLibrarySubFolder = "Application Support";
         properties.setStorageParameters(options);
+        autosave = std::make_unique<Autosave>(properties.getUserSettings()->getFile().getParentDirectory().getChildFile("Recovery"),
+                                              AppProject::fileExtension());
         recentFiles.restoreFromString(settings().getValue("recentProjects"));
         recentFiles.setMaxNumberOfItems(12);
 
@@ -168,12 +171,15 @@ public:
         window->setVisible(true);
 
         openFromCommandLine(commandLine);
+        offerRecovery();
         startTimerHz(4);
     }
 
     void shutdown() override
     {
         stopTimer();
+        // (A normal quit: its changes were saved, or the person chose not to.)
+        if (autosave != nullptr) autosave->clear();
         if (window != nullptr)
             settings().setValue("windowState", window->getWindowStateAsString());
         if (auto state = deviceManager.createStateXml())
@@ -239,7 +245,11 @@ public:
     {
         if (session == nullptr) return juce::Result::fail("Nothing to save.");
         const auto result = AppProject::save(file, *session->processor, *session->engine);
-        if (result.wasOk()) recentFiles.addFile(file);
+        if (result.wasOk())
+        {
+            recentFiles.addFile(file);
+            if (autosave != nullptr) autosave->clear();
+        }
         return result;
     }
 
@@ -313,6 +323,39 @@ private:
     bool followingOutput = false; // Moving to the system's output (not the user choosing one).
 
     juce::PropertiesFile& settings() { return *properties.getUserSettings(); }
+
+    // Autosave and crash recovery (Autosave.h).
+    std::unique_ptr<Autosave> autosave;
+    std::atomic<int> edits { 0 };
+    bool recovering = false; // Asking about a copy: none is written meanwhile.
+
+    // A copy a crash left: offered at launch.
+    void offerRecovery()
+    {
+        if (autosave == nullptr) return;
+        const auto found = autosave->find();
+        if (found.copy == juce::File()) return;
+        recovering = true;
+        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Recover your project?",
+            juce::String(Edition::productName) + " closed before the changes to \"" + found.name + "\" were saved. A copy from "
+                + found.saved.toString(true, true, false) + " was kept.",
+            "Open the copy", "Discard it", nullptr,
+            juce::ModalCallbackFunction::create([this, found](int result)
+            {
+                recovering = false;
+                if (result == 0)
+                {
+                    autosave->clear();
+                    return;
+                }
+                if (const auto loaded = document.loadFrom(found.copy, true); loaded.failed()) return;
+                recentFiles.removeFile(found.copy);
+                // Saving puts it where the project was (Save As where it never was saved).
+                document.setFile(found.original.existsAsFile() ? found.original : juce::File());
+                document.changed();
+                updateTitle();
+            }));
+    }
     bool isExporting() const { return session != nullptr && session->engine->isRenderingExport(); }
 
     void removeSession()
@@ -331,8 +374,8 @@ private:
         removeSession();
         session = std::move(next);
         session->undo->clear();
-        session->undo->onChange = [this] { sessionChanged.store(true); };
-        session->engine->onSessionChanged = [this] { sessionChanged.store(true); };
+        session->undo->onChange = [this] { sessionChanged.store(true); ++edits; };
+        session->engine->onSessionChanged = [this] { sessionChanged.store(true); ++edits; };
         // The monitor volume is the user's, kept across projects and launches.
         session->engine->setMonitorVolume((float)settings().getDoubleValue("monitorVolume", 1.0));
         session->engine->onMonitorVolumeChanged = [this](float volume) { settings().setValue("monitorVolume", (double)volume); };
@@ -424,6 +467,10 @@ private:
         // engine (the song, the tempo).
         if (sessionChanged.exchange(false) && !document.hasChangedSinceSaved())
             document.changed();
+        // A copy of a project with unsaved changes, every minute (Autosave.h).
+        if (autosave != nullptr && session != nullptr && !recovering)
+            autosave->tick(document.hasChangedSinceSaved(), edits.load(), isExporting(), document.getDocumentTitle(), document.getFile(),
+                           [this](const juce::File& file) { return AppProject::save(file, *session->processor, *session->engine); });
         // Menu items follow the song, playback and exports.
         const int menuState = session == nullptr ? 0
             : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0);

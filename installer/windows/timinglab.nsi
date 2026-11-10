@@ -7,7 +7,7 @@
 ;   /DSIGN_INCLUDE=<file>     (optional) !finalize / !uninstfinalize lines that
 ;                             sign the installer and its uninstaller
 ;
-; Installs C:\Program Files\Hainstorm\Timing Lab\Timing Lab.exe (+ ffmpeg.exe, onnxruntime.dll and SubjectModel\),
+; Installs C:\Program Files\Hainstorm\Timing Lab\Timing Lab.exe (+ ffmpeg.exe, onnxruntime.dll, SubjectModel\ and Whisper\),
 ; a Start menu entry, and double-click for .timinglab projects. Uninstalling
 ; leaves the user's looks, projects, settings and licence alone.
 ; (Lyric Video Maker and Audio Playground have installer.nsi: this script is
@@ -114,6 +114,8 @@ Section "${PRODUCT} app" SecApp
     SetOutPath "$INSTDIR\SubjectModel" ; The masking model (SAM 2.1 base plus, Apache-2.0).
     File "${DIST}\${PRODUCT}\SubjectModel\*.onnx"
     File "/oname=LICENSE.txt" "${__FILEDIR__}\..\..\TimingLab\Models\SubjectModel\LICENSE"
+    SetOutPath "$INSTDIR\Whisper" ; Automatic subtitles' model (OpenAI Whisper base, MIT; whisper.cpp is built into the app).
+    File "${DIST}\${PRODUCT}\Whisper\ggml-base.bin"
     SetOutPath "$INSTDIR"
     CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${PRODUCT}.exe"
 
@@ -190,6 +192,7 @@ Section "Uninstall"
     Delete "$INSTDIR\ffmpeg.exe"
     Delete "$INSTDIR\onnxruntime.dll"
     RMDir /r "$INSTDIR\SubjectModel"
+    RMDir /r "$INSTDIR\Whisper"
     Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
     Delete "$INSTDIR\TIMING_LAB_NOTICES.md"
     Delete "$INSTDIR\FFmpeg_LGPL.txt"

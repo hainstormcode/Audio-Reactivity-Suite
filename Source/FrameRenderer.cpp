@@ -104,14 +104,6 @@ void render(juce::Graphics& g, int width, int height, double timeSeconds, const 
                                         context.timed ? context.timelineTime : timeSeconds, threads, alpha);
                 break;
             case PresetTransition::blend: Transitions::dissolve(g, first, second, eased, alpha, threads); break;
-            default:
-            {
-                // The later transitions (Transitions::Styled, shared with Timing Lab), in the same order.
-                const auto kind = (Transitions::Styled)((int)segment.transition - (int)PresetTransition::luma);
-                g.setOpacity(1.0f);
-                g.drawImageAt(Transitions::styled(kind, first, second, eased, segment.amount, 0.0f, threads), 0, 0);
-                break;
-            }
         }
         return;
     }

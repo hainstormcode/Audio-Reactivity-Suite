@@ -59,8 +59,25 @@ struct Key
 {
     double time = 0.0;
     std::vector<Stroke> strokes;
-    bool operator==(const Key& other) const { return time == other.time && strokes == other.strokes; }
+    // The frame's cut as it was shown when its strokes were painted (grid-
+    // sized, 0..255), kept with the project: tracking uses it as it is for
+    // this frame instead of cutting the frame again, so a painted frame
+    // always comes back as it looked while it was painted. Null: cut from
+    // the strokes (projects from before, or strokes changed since).
+    std::shared_ptr<const std::vector<juce::uint8>> cut;
+    int cutWidth = 0, cutHeight = 0;
+    bool operator==(const Key& other) const
+    {
+        return time == other.time && strokes == other.strokes && cutWidth == other.cutWidth && cutHeight == other.cutHeight
+            && ((cut == nullptr) == (other.cut == nullptr)) && (cut == nullptr || *cut == *other.cut);
+    }
 };
+// What a kept cut was made from: its strokes, the spread and the grid's
+// size. A cut whose signature is no longer its key's is not used.
+juce::uint64 cutSignature(const std::vector<Stroke>& strokes, float spread, int width, int height);
+// A cut as text for the project file (compressed), and back (null unless it is `width` x `height`).
+juce::String cutToString(const std::vector<juce::uint8>& matte);
+std::shared_ptr<const std::vector<juce::uint8>> cutFromString(const juce::String& text, int width, int height);
 
 // A clip's strokes: the keys in time order, and the base (where tracking
 // starts from: the key painted first).

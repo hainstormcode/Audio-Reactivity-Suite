@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include "LookControls.h"
 #include "LookParams.h"
 #include "LyricManager.h"
@@ -23,9 +24,7 @@ enum class LayerKind { video, text, subject, audio };
 enum class TransitionKind { dissolve, channel, tear, watercolor,
                             // For subjects entering (SubjectEntrances.h).
                             chalk, silkscreen, rotoscope, smoke, pixelSort, neon, stainedGlass, chrono,
-                            hologram, rorschach, terminal, filmBurn, polaroid, crossStitch,
-                            // The later transitions (Transitions::Styled in Core/, as in the other apps), in its order.
-                            luma, whip, flash, stagger, gate, halftone, slit, zoom };
+                            hologram, rorschach, terminal, filmBurn, polaroid, crossStitch };
 enum class ClipFit { fill, fit, stretch };
 
 namespace TimingNames
@@ -40,9 +39,6 @@ inline LayerKind layerKind(const juce::String& name)
 }
 inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::channel,
                                                    TransitionKind::tear, TransitionKind::watercolor,
-                                                   TransitionKind::luma, TransitionKind::whip, TransitionKind::flash,
-                                                   TransitionKind::stagger, TransitionKind::gate, TransitionKind::halftone,
-                                                   TransitionKind::slit, TransitionKind::zoom,
                                                    TransitionKind::chalk, TransitionKind::silkscreen, TransitionKind::rotoscope,
                                                    TransitionKind::smoke, TransitionKind::pixelSort, TransitionKind::neon,
                                                    TransitionKind::stainedGlass, TransitionKind::chrono,
@@ -51,8 +47,6 @@ inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, Tra
 inline constexpr int transitionCount = (int)(sizeof(allTransitions) / sizeof(allTransitions[0]));
 // The first of those made for subjects entering.
 inline bool isEntrance(TransitionKind kind) { return (int)kind >= (int)TransitionKind::chalk && (int)kind <= (int)TransitionKind::crossStitch; }
-// The later transitions (Transitions::Styled).
-inline bool isStyled(TransitionKind kind) { return (int)kind >= (int)TransitionKind::luma && (int)kind <= (int)TransitionKind::zoom; }
 inline juce::String transitionKind(TransitionKind kind)
 {
     switch (kind)
@@ -74,14 +68,6 @@ inline juce::String transitionKind(TransitionKind kind)
         case TransitionKind::filmBurn: return "filmburn";
         case TransitionKind::polaroid: return "polaroid";
         case TransitionKind::crossStitch: return "crossstitch";
-        case TransitionKind::luma: return "luma";
-        case TransitionKind::whip: return "whip";
-        case TransitionKind::flash: return "flash";
-        case TransitionKind::stagger: return "stagger";
-        case TransitionKind::gate: return "gate";
-        case TransitionKind::halftone: return "halftone";
-        case TransitionKind::slit: return "slit";
-        case TransitionKind::zoom: return "zoom";
         default: return "dissolve";
     }
 }
@@ -113,17 +99,60 @@ inline juce::String transitionTitle(TransitionKind kind)
         case TransitionKind::filmBurn: return "Film burn";
         case TransitionKind::polaroid: return "Polaroid develop";
         case TransitionKind::crossStitch: return "Cross-stitch";
-        case TransitionKind::luma: return "Luma dissolve";
-        case TransitionKind::whip: return "Whip pan";
-        case TransitionKind::flash: return "Flash through";
-        case TransitionKind::stagger: return "Channel stagger";
-        case TransitionKind::gate: return "Gate slip";
-        case TransitionKind::halftone: return "Halftone dissolve";
-        case TransitionKind::slit: return "Slit scan";
-        case TransitionKind::zoom: return "Zoom through";
         default: return "Dissolve";
     }
 }
+// A transition's colours (the Transitions page shows those its kind has):
+// each slot transparent means the kind's own colour.
+using TransitionPalette = std::array<juce::Colour, 4>;
+struct TransitionColour
+{
+    const char* name;
+    juce::uint32 argb; // Its own colour; 0: taken from the picture (Neon's tube).
+};
+inline std::vector<TransitionColour> transitionColours(TransitionKind kind)
+{
+    switch (kind)
+    {
+        case TransitionKind::chalk: return { { "Chalk", 0xfff2f2eb } };
+        case TransitionKind::silkscreen: return { { "First ink", 0xffffdb0d }, { "Second ink", 0xffed1a85 }, { "Third ink", 0xff0d9edb }, { "Paper", 0xfff5f0e0 } };
+        case TransitionKind::rotoscope: return { { "Pencil", 0xff292930 }, { "Paper", 0xfff7f5ed } };
+        case TransitionKind::smoke: return { { "Smoke", 0 } };
+        case TransitionKind::neon: return { { "Tube", 0 } };
+        case TransitionKind::stainedGlass: return { { "Lead", 0xff14120f } };
+        case TransitionKind::chrono: return { { "Tone", 0xffffcc94 } };
+        case TransitionKind::hologram: return { { "Beam", 0xff66e6ff } };
+        case TransitionKind::rorschach: return { { "Ink", 0xff170f24 } };
+        case TransitionKind::terminal: return { { "Phosphor", 0xff59ff73 } };
+        case TransitionKind::filmBurn: return { { "Burning edge", 0xffffF2b3 } };
+        case TransitionKind::polaroid: return { { "Card", 0xfff5f2eb } };
+        case TransitionKind::crossStitch: return { { "Cloth", 0xfffff7e0 } };
+        default: return {};
+    }
+}
+// A slot's colour: the one chosen, else its kind's own (transparent: from the picture).
+inline juce::Colour transitionColour(const TransitionPalette& palette, TransitionKind kind, int slot)
+{
+    if (slot >= 0 && slot < (int)palette.size() && palette[(size_t)slot].getAlpha() > 0) return palette[(size_t)slot];
+    const auto own = transitionColours(kind);
+    return slot >= 0 && slot < (int)own.size() ? juce::Colour(own[(size_t)slot].argb) : juce::Colour();
+}
+// How a transition moves through its length (applied to its progress).
+enum class TransitionTiming { designed, easeIn, easeOut, easeInOut, snap };
+inline constexpr const char* transitionTimingNames[] { "As designed", "Slow start", "Slow end", "Slow start and end", "Fast start" };
+inline float timedProgress(TransitionTiming timing, float p)
+{
+    p = juce::jlimit(0.0f, 1.0f, p);
+    switch (timing)
+    {
+        case TransitionTiming::easeIn: return p * p;
+        case TransitionTiming::easeOut: return 1.0f - (1.0f - p) * (1.0f - p);
+        case TransitionTiming::easeInOut: return p * p * (3.0f - 2.0f * p);
+        case TransitionTiming::snap: return 1.0f - std::pow(1.0f - p, 3.0f);
+        default: return p;
+    }
+}
+
 inline juce::String fit(ClipFit fit) { return fit == ClipFit::fit ? "fit" : fit == ClipFit::stretch ? "stretch" : "fill"; }
 inline ClipFit fit(const juce::String& name) { return name == "fit" ? ClipFit::fit : name == "stretch" ? ClipFit::stretch : ClipFit::fill; }
 }
@@ -377,6 +406,8 @@ struct TransitionView
     double begin = 0.0, finish = 0.0;
     float amount = 1.0f;             // Its strength (static, tearing, bleed, scatter).
     float direction = 0.0f;          // Degrees: where the next clip comes from (watercolor and some subject entrances).
+    TimingNames::TransitionPalette colours {}; // Its colours (transparent: its kind's own).
+    TimingNames::TransitionTiming timing = TimingNames::TransitionTiming::designed;
 
     bool covers(double time) const { return time >= begin && time < finish; }
     // 0 at its beginning, 1 at its end.

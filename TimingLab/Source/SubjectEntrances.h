@@ -3,7 +3,7 @@
 #include <juce_graphics/juce_graphics.h>
 #include "TimingSnapshot.h"
 
-// Fifteen transitions for a subject (a cut-out: a masked subject, transparent
+// Twenty-four transitions for a subject (a cut-out: a masked subject, transparent
 // around it) entering the video, each for one kind of scene. Each works on
 // the subject's silhouette (its alpha): from nothing at its start to the
 // picture given, exactly, at its end.
@@ -50,6 +50,29 @@
 // - Cross-stitch: on aida cloth of its shape, stitched in its colours row by
 //   row up from its feet, each X's legs one after the other; then the
 //   stitches settle into the picture. Cosy, handmade.
+// - Ransom-note collage: scraps torn from magazines, each printed its own
+//   way, slap onto it at angles, some taped down, then flatten into it. Zines,
+//   punk, kidnap thrillers.
+// - Blueprint drafting: on blueprint paper, construction lines, compass arcs,
+//   dimension lines and a title block, its outline and section hatching; then
+//   the blue drains as the lines become its edges. Heists, engineering.
+// - Ferrofluid swarm: iron filings rush in along field lines round its
+//   outline, spike into a crown and melt into glossy fluid that thins into
+//   it. Sci-fi, horror, bass drops.
+// - Shatter reassembly: mirror shards spin in from every side, glinting and
+//   showing a wrong reflection, lock together, cracks glowing, then heal.
+// - VHS tape eat: warped, crinkled tape, colour bleeding, a tracking bar,
+//   head-switching smear, dropouts and snow, until it locks in. Found footage.
+// - Paper marbling: ink drops of its colours bloom on water and are combed,
+//   printed onto paper, then unwind into it. Art house, dreams.
+// - Lightning strike: arcs crawl over its edge, strikes flash it white and
+//   burn Lichtenberg figures into it. Power-ups, drops, superheroes.
+// - Frost bloom: ice crystals branch in from its edges to a frosted pane,
+//   then it thaws from inside, meltwater beads running. Winter, the cold.
+// - Liquid chrome: a pool of mercury rises up it, rippling and reflecting,
+//   then turns into its skin. Robots, futurism, cold glamour.
+// - Thermal bloom: through a heat camera, heat spreading from its core under
+//   sensor noise and a spot meter, then real. Surveillance, hunters.
 //
 // On a clip's end (to nothing) each plays in reverse: the subject leaves the
 // way it would have come.
@@ -64,7 +87,10 @@ bool handles(TransitionKind kind);
 // Whether it is made to draw past the subject's mask: what it adds around
 // the subject is its design (Chronophotograph's trailing exposures, the
 // Polaroid's card, Smoke's wisps, Neon's glow, the Hologram's beam and
-// glitches, Film burn's glowing rim, Rorschach's ink), while the subject's
+// glitches, Film burn's glowing rim, Rorschach's ink, the collage's scraps,
+// the blueprint's sheet, the ferrofluid's filings and spikes, the shards,
+// the lightning's arcs and bolts, the mercury's pool, the heat camera's
+// halo and marks), while the subject's
 // own picture stays where its mask is. The others are kept to the mask on a
 // cut-out (their edges boil, block or drip out of it: the subject's edge
 // spreading, not something added).

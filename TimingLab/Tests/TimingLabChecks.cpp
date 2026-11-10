@@ -3605,7 +3605,7 @@ void checkEditor(const juce::File& video)
 }
 }
 
-// The fourteen transitions for subjects entering: nothing at their start, the
+// The twenty-four transitions for subjects entering: nothing at their start, the
 // subject exactly at their end, something of it (and not just it) between.
 void checkSubjectEntrances()
 {
@@ -3645,7 +3645,7 @@ void checkSubjectEntrances()
     };
     const double full = alphaSum(figure);
     const float moments[] { 0.15f, 0.3f, 0.45f, 0.6f, 0.75f, 0.9f };
-    juce::Image sheet(juce::Image::ARGB, width * 6, height * 15, true);
+    juce::Image sheet(juce::Image::ARGB, width * 6, height * 24, true);
     juce::Graphics sheetGraphics(sheet);
     int row = 0;
     for (const auto kind : TimingNames::allTransitions)
@@ -3701,7 +3701,7 @@ void checkSubjectEntrances()
         }
         ++row;
     }
-    require(row == 14, "fourteen transitions for subjects entering");
+    require(row == 24, "twenty-four transitions for subjects entering");
     // How long each takes at 1080p (for the record).
     {
         const auto big = figure.rescaled(1920, 1080);
@@ -3715,7 +3715,7 @@ void checkSubjectEntrances()
         }
     }
     review(sheet, "subject-entrances");
-    std::cout << "Passed: the fourteen transitions for subjects entering (from nothing to exactly the subject)\n";
+    std::cout << "Passed: the twenty-four transitions for subjects entering (from nothing to exactly the subject)\n";
 }
 
 // Watercolor on a lyric chunk: Lyric Video Maker's own Watercolor stage.

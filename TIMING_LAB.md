@@ -240,7 +240,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   have picture: on a cut-out or a lyric, none past their edges (its rows
   jitter sideways, and what jitters past the frame's edge is gone, not
   wrapped round to the other side).
-- **For subjects entering** (`SubjectEntrances.cpp`): fourteen transitions
+- **For subjects entering** (`SubjectEntrances.cpp`): twenty-four transitions
   for a cut-out, each for one kind of scene, on its silhouette, from nothing
   to exactly the subject. Chalk outline (a crime-scene chalk line traces it,
   then it fills in from the line), Silkscreen pull (a pop-art print, yellow,
@@ -255,8 +255,21 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   up from an emitter in cyan scanlines), Rorschach blot (a mirrored ink blot
   resolving into it), Terminal type-in (green ASCII characters typed row by
   row), Film burn (a hole burns open from inside it, the edge glowing),
-  Polaroid develop (it develops on an instant photo's card) and Cross-stitch
-  (stitched row by row up from its feet). Dropped on a clip's first moment
+  Polaroid develop (it develops on an instant photo's card), Cross-stitch
+  (stitched row by row up from its feet), Ransom-note collage (magazine
+  scraps printed six ways slap on, taped, then flatten into it), Blueprint
+  drafting (construction lines, compass arcs, dimensions, title block and
+  hatching on blueprint paper, then the blue drains), Ferrofluid swarm
+  (filings along field lines, a spiky crown, glossy fluid that thins into
+  it), Shatter reassembly (mirror shards spin in and lock, cracks glow and
+  heal), VHS tape eat (crinkled tape, chroma bleed, tracking bar, head
+  switching, snow, a lock-in flash), Paper marbling (ink drops of its colours
+  combed into marbling, printed on paper, unwinding into it), Lightning
+  strike (arcs on its edge, bolts that flash it white and burn Lichtenberg
+  figures), Frost bloom (crystals branch in to a frosted pane, then it thaws,
+  beads running), Liquid chrome (mercury rises up it, rippling, then turns
+  into its skin) and Thermal bloom (a heat camera's iron palette, sensor
+  noise and spot meter, then real). Dropped on a clip's first moment
   it brings the subject in; on its last moment it takes it out, the same
   logic played in reverse. Between two clips the last fades under the next
   as it enters.

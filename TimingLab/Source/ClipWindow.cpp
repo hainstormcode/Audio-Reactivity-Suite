@@ -73,6 +73,16 @@ juce::String transitionBlurb(TransitionKind kind)
         case TransitionKind::filmBurn: return "A hole burns open in the celluloid from deep inside it, the edge glowing: old film, memories";
         case TransitionKind::polaroid: return "It develops on an instant photo, murky to cold to warm colour, then the card goes: flashbacks";
         case TransitionKind::crossStitch: return "Embroidered in cross-stitches row by row up from its feet, then real: cosy, handmade";
+        case TransitionKind::ransom: return "Scraps torn from magazines slap onto it, taped down, then flatten into it: zines, punk, kidnap thrillers";
+        case TransitionKind::blueprint: return "Drafted on blueprint paper, guide lines, dimensions and hatching, then the blue drains: heists, engineering";
+        case TransitionKind::ferrofluid: return "Iron filings swarm along field lines, spike into crowns and melt into glossy fluid: sci-fi, bass drops";
+        case TransitionKind::shatter: return "Mirror shards spin in from all sides and lock together, cracks glowing, then heal: action, mind games";
+        case TransitionKind::vhs: return "Warped, eaten tape: bleeding colour, tracking bars and static until the picture locks: found footage, the 90s";
+        case TransitionKind::marbling: return "Ink drops of its colours bloom on water and are combed into marbling, then settle into it: art house, dreams";
+        case TransitionKind::lightning: return "Arcs crawl over it, strikes flash it white and burn branching figures in it: power-ups, drops, heroes";
+        case TransitionKind::frost: return "Ice crystals branch in from its edges until it is frosted glass, then it thaws, beads running: winter, cold";
+        case TransitionKind::chrome: return "A pool of mercury rises up it, rippling and reflecting, then turns into its colour: robots, cold glamour";
+        case TransitionKind::thermal: return "Seen through a heat camera, heat spreading from its core under sensor noise, then real: surveillance, hunters";
         case TransitionKind::dissolve:
         default: return "The next clip fades in over the last";
     }
@@ -82,7 +92,8 @@ bool usesDirection(TransitionKind kind)
 {
     return kind == TransitionKind::watercolor
         || kind == TransitionKind::silkscreen || kind == TransitionKind::stainedGlass
-        || kind == TransitionKind::chrono;
+        || kind == TransitionKind::chrono
+        || kind == TransitionKind::blueprint || kind == TransitionKind::marbling;
 }
 
 juce::String strengthName(TransitionKind kind)
@@ -106,6 +117,16 @@ juce::String strengthName(TransitionKind kind)
         case TransitionKind::filmBurn: return "Burn";
         case TransitionKind::polaroid: return "Chemicals";
         case TransitionKind::crossStitch: return "Stitch size";
+        case TransitionKind::ransom: return "Scrap size";
+        case TransitionKind::blueprint: return "Detail";
+        case TransitionKind::ferrofluid: return "Spikes";
+        case TransitionKind::shatter: return "Shards";
+        case TransitionKind::vhs: return "Damage";
+        case TransitionKind::marbling: return "Combing";
+        case TransitionKind::lightning: return "Arcs";
+        case TransitionKind::frost: return "Crystals";
+        case TransitionKind::chrome: return "Ripples";
+        case TransitionKind::thermal: return "Noise";
         default: return "Strength";
     }
 }

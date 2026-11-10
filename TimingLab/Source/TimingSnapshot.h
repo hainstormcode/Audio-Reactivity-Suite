@@ -24,7 +24,8 @@ enum class LayerKind { video, text, subject, audio };
 enum class TransitionKind { dissolve, channel, tear, watercolor,
                             // For subjects entering (SubjectEntrances.h).
                             chalk, silkscreen, rotoscope, smoke, pixelSort, neon, stainedGlass, chrono,
-                            hologram, rorschach, terminal, filmBurn, polaroid, crossStitch };
+                            hologram, rorschach, terminal, filmBurn, polaroid, crossStitch,
+                            ransom, blueprint, ferrofluid, shatter, vhs, marbling, lightning, frost, chrome, thermal };
 enum class ClipFit { fill, fit, stretch };
 
 namespace TimingNames
@@ -43,10 +44,14 @@ inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, Tra
                                                    TransitionKind::smoke, TransitionKind::pixelSort, TransitionKind::neon,
                                                    TransitionKind::stainedGlass, TransitionKind::chrono,
                                                    TransitionKind::hologram, TransitionKind::rorschach, TransitionKind::terminal,
-                                                   TransitionKind::filmBurn, TransitionKind::polaroid, TransitionKind::crossStitch };
+                                                   TransitionKind::filmBurn, TransitionKind::polaroid, TransitionKind::crossStitch,
+                                                   TransitionKind::ransom, TransitionKind::blueprint, TransitionKind::ferrofluid,
+                                                   TransitionKind::shatter, TransitionKind::vhs, TransitionKind::marbling,
+                                                   TransitionKind::lightning, TransitionKind::frost, TransitionKind::chrome,
+                                                   TransitionKind::thermal };
 inline constexpr int transitionCount = (int)(sizeof(allTransitions) / sizeof(allTransitions[0]));
 // The first of those made for subjects entering.
-inline bool isEntrance(TransitionKind kind) { return (int)kind >= (int)TransitionKind::chalk && (int)kind <= (int)TransitionKind::crossStitch; }
+inline bool isEntrance(TransitionKind kind) { return (int)kind >= (int)TransitionKind::chalk && (int)kind <= (int)TransitionKind::thermal; }
 inline juce::String transitionKind(TransitionKind kind)
 {
     switch (kind)
@@ -68,6 +73,16 @@ inline juce::String transitionKind(TransitionKind kind)
         case TransitionKind::filmBurn: return "filmburn";
         case TransitionKind::polaroid: return "polaroid";
         case TransitionKind::crossStitch: return "crossstitch";
+        case TransitionKind::ransom: return "ransom";
+        case TransitionKind::blueprint: return "blueprint";
+        case TransitionKind::ferrofluid: return "ferrofluid";
+        case TransitionKind::shatter: return "shatter";
+        case TransitionKind::vhs: return "vhs";
+        case TransitionKind::marbling: return "marbling";
+        case TransitionKind::lightning: return "lightning";
+        case TransitionKind::frost: return "frost";
+        case TransitionKind::chrome: return "chrome";
+        case TransitionKind::thermal: return "thermal";
         default: return "dissolve";
     }
 }
@@ -99,6 +114,16 @@ inline juce::String transitionTitle(TransitionKind kind)
         case TransitionKind::filmBurn: return "Film burn";
         case TransitionKind::polaroid: return "Polaroid develop";
         case TransitionKind::crossStitch: return "Cross-stitch";
+        case TransitionKind::ransom: return "Ransom-note collage";
+        case TransitionKind::blueprint: return "Blueprint drafting";
+        case TransitionKind::ferrofluid: return "Ferrofluid swarm";
+        case TransitionKind::shatter: return "Shatter reassembly";
+        case TransitionKind::vhs: return "VHS tape eat";
+        case TransitionKind::marbling: return "Paper marbling";
+        case TransitionKind::lightning: return "Lightning strike";
+        case TransitionKind::frost: return "Frost bloom";
+        case TransitionKind::chrome: return "Liquid chrome";
+        case TransitionKind::thermal: return "Thermal bloom";
         default: return "Dissolve";
     }
 }
@@ -127,6 +152,16 @@ inline std::vector<TransitionColour> transitionColours(TransitionKind kind)
         case TransitionKind::filmBurn: return { { "Burning edge", 0xffffF2b3 } };
         case TransitionKind::polaroid: return { { "Card", 0xfff5f2eb } };
         case TransitionKind::crossStitch: return { { "Cloth", 0xfffff7e0 } };
+        case TransitionKind::ransom: return { { "Tape", 0xffe9e4c8 }, { "Paper", 0xfff6f1e4 } };
+        case TransitionKind::blueprint: return { { "Paper", 0xff17478f }, { "Lines", 0xffeaf3ff } };
+        case TransitionKind::ferrofluid: return { { "Fluid", 0xff0c0c12 } };
+        case TransitionKind::shatter: return { { "Cracks", 0xffbfe9ff } };
+        case TransitionKind::vhs: return { { "Static", 0xffeef2ff } };
+        case TransitionKind::marbling: return { { "Inks", 0 }, { "Paper", 0xfff1e8d2 } };
+        case TransitionKind::lightning: return { { "Arc", 0xffc4e4ff }, { "Burn", 0xffff8a2a } };
+        case TransitionKind::frost: return { { "Ice", 0xffdff3ff } };
+        case TransitionKind::chrome: return { { "Chrome", 0xffd9dee8 } };
+        case TransitionKind::thermal: return { { "Hottest", 0xfffffbe0 }, { "Coldest", 0xff0b0326 } };
         default: return {};
     }
 }

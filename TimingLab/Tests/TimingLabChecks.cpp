@@ -4169,7 +4169,7 @@ void checkSubtitles()
 {
     using Subtitles::Word;
     Subtitles::Options options;
-    options.maximumCharacters = 20;
+    options.maximumWords = 4;
     const std::vector<Word> words {
         { "Hello", 1.0, 1.4 }, { "there", 1.5, 1.9 }, { "my", 2.0, 2.2 }, { "old", 2.3, 2.6 }, { "friend.", 2.7, 3.2 },
         { "", 3.3, 3.4 }, { "How", 3.3, 3.5 }, { "are", 3.6, 3.8 }, { "you", 3.9, 4.2 },
@@ -4185,7 +4185,7 @@ void checkSubtitles()
         require(near(lines[2].end, 4.2 + options.holdSeconds), "subtitles: a line holds a moment after its last word");
     }
     bool fits = true;
-    for (const auto& line : lines) fits = fits && line.text.length() <= 20 && line.end > line.start;
+    for (const auto& line : lines) fits = fits && juce::StringArray::fromTokens(line.text, " ", "").size() <= 4 && line.end > line.start;
     require(fits, "subtitles: no line is longer than asked");
     require(Subtitles::linesFromWords({}, options).empty(), "subtitles: no words, no lines");
     require(Subtitles::toSubRip(lines).startsWith("1\n00:00:01,000 --> 00:00:02,700\nHello there my old\n\n2\n"), "subtitles: SubRip text");

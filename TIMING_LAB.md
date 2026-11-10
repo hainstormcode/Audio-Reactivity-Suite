@@ -672,10 +672,11 @@ none selected, to the song, and adds the words heard as timed lyric chunks on
 a new lyric track called Subtitles (one undo step). Each file is listened to
 once however many clips play it; each clip keeps its own part, at its speed,
 where it is on the timeline. Lines from clips that play at the same time go on
-a second track (Subtitles 2, ...) so none overlaps another. It asks for the language (or lets the sound tell it) and the longest
-line. `TimingLab/Source/Subtitles.*`: whisper.cpp 1.9.5 (MIT), fetched by the
+a second track (Subtitles 2, ...) so none overlaps another. It asks for the
+language (or lets the sound tell it) and the longest line, in words (7 by
+default). `TimingLab/Source/Subtitles.*`: whisper.cpp 1.9.5 (MIT), fetched by the
 build (`TIMINGLAB_SUBTITLES`, on by default) and built in statically, Metal on
 the Mac; Whisper's base model (148 MB, MIT) ships as `Whisper/ggml-base.bin`
 in the app's Resources (Mac) or beside the app (Windows). Lines break at a
-silence, after a sentence, and before they would be too long or last too long.
+silence, after a sentence, and before they would have too many words or last too long.
 

@@ -29,14 +29,14 @@ struct Line
 struct Options
 {
     juce::String language;      // "en", "fr"... or "French (fr)" (empty: told by the sound).
-    int maximumCharacters = 36; // A line breaks before it would be longer.
+    int maximumWords = 7;       // A line breaks before it would have more words.
     double maximumSeconds = 6.0; // And before it would last longer.
     double gapSeconds = 0.7;    // A silence this long between two words starts a line.
     double holdSeconds = 0.35;  // A line stays this long after its last word (never into the next line).
 };
 
 // Timed words into lines: a new line at a long silence, after a sentence's
-// end, and before a line would be too long or last too long. Words come in
+// end, and before a line would have too many words or last too long. Words come in
 // order; ones with no text are passed over, and times are kept in order.
 std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& options);
 

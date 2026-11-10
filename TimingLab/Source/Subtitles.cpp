@@ -11,7 +11,8 @@ namespace Subtitles
 std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& options)
 {
     std::vector<Line> lines;
-    const int maximumCharacters = juce::jmax(8, options.maximumCharacters);
+    const int maximumWords = juce::jmax(1, options.maximumWords);
+    int wordsInLine = 0;
     const double maximumSeconds = juce::jmax(1.0, options.maximumSeconds);
     Line line;
     bool open = false, sentenceEnded = false;
@@ -20,6 +21,7 @@ std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& 
     {
         if (open && line.text.isNotEmpty()) lines.push_back(line);
         line = {};
+        wordsInLine = 0;
         open = false;
         sentenceEnded = false;
     };
@@ -31,7 +33,7 @@ std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& 
         const double start = juce::jmax(0.0, heard.start, open ? line.start : 0.0);
         const double end = juce::jmax(start + 0.05, heard.end);
         if (open && (start - lastEnd >= options.gapSeconds || sentenceEnded
-                     || line.text.length() + 1 + text.length() > maximumCharacters || end - line.start > maximumSeconds))
+                     || wordsInLine >= maximumWords || end - line.start > maximumSeconds))
             close();
         if (!open)
         {
@@ -41,6 +43,7 @@ std::vector<Line> linesFromWords(const std::vector<Word>& words, const Options& 
         }
         else
             line.text << " " << text;
+        ++wordsInLine;
         line.end = end;
         lastEnd = end;
         sentenceEnded = text.endsWithChar('.') || text.endsWithChar('?') || text.endsWithChar('!');

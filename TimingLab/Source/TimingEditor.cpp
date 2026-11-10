@@ -1924,7 +1924,7 @@ void TimingEditor::generateSubtitles()
     const auto stored = processor.getProject().getSetting("subtitleLanguage", juce::String()).toString();
     if (auto* box = window->getComboBoxComponent("language"))
         box->setSelectedItemIndex(juce::jmax(0, languages.indexOf(stored)), juce::dontSendNotification);
-    window->addTextEditor("length", juce::String((int)processor.getProject().getSetting("subtitleLength", 36)), "Longest line (characters)");
+    window->addTextEditor("length", juce::String((int)processor.getProject().getSetting("subtitleWords", 7)), "Longest line (words)");
     window->addButton("Generate", 1, juce::KeyPress(juce::KeyPress::returnKey));
     window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<TimingEditor> safe(this);
@@ -1933,9 +1933,9 @@ void TimingEditor::generateSubtitles()
         if (safe == nullptr || chosen != 1) return;
         Subtitles::Options options;
         if (auto* box = window->getComboBoxComponent("language"); box != nullptr && box->getSelectedItemIndex() > 0) options.language = box->getText();
-        options.maximumCharacters = juce::jlimit(8, 120, window->getTextEditorContents("length").getIntValue());
+        options.maximumWords = juce::jlimit(1, 30, window->getTextEditorContents("length").getIntValue());
         safe->processor.getProject().setSetting("subtitleLanguage", options.language, false);
-        safe->processor.getProject().setSetting("subtitleLength", options.maximumCharacters, false);
+        safe->processor.getProject().setSetting("subtitleWords", options.maximumWords, false);
         safe->startSubtitles(options);
     }), true);
 }

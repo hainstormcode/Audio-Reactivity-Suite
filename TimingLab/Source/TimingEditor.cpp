@@ -797,8 +797,7 @@ void TimingEditor::timerCallback()
     if (app != nullptr)
     {
         // Playback and the export go to the end of the last clip (past the
-        // song's end), or to where the song was cut off. Timing without a
-        // song plays on as long as it is armed.
+        // song's end). Timing without a song plays on as long as it is armed.
         double length = snapshot->duration;
         if (timingArmed && !app->hasAudio()) length = juce::jmax(length, app->getPlayPosition() + 30.0);
         bool anyTimed = false;

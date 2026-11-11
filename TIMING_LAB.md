@@ -581,8 +581,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
   and into the export, past the song's end and without a song too.
 - **Without a song** the timeline still plays (a silent clock) and exports
   (a silent video), to the end of the last clip. With a song shorter than
-  the clips, both go on past its end; with the song's end dragged in (cut
-  off sooner), both stop at the cut, even with clips placed after it.
+  the clips, both go on past its end.
 
 ## How a frame is made
 

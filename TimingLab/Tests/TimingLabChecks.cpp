@@ -299,6 +299,23 @@ void checkProjectModel()
         cutProject.setSetting("songEnd", 5.0, false);
         require(near(cutProject.getSnapshot(20.0)->duration, 5.0), "a song cut off sooner ends the video there ("
                     + juce::String(cutProject.getSnapshot(20.0)->duration, 2) + ")");
+        // Clips placed past the cut (one open-ended, running to the end of
+        // its media) don't make it longer.
+        const auto cutLayer = cutProject.addLayer(LayerKind::video);
+        VideoInfo longInfo;
+        longInfo.duration = 274.0;
+        longInfo.width = 640;
+        longInfo.height = 360;
+        longInfo.frameRate = 30.0;
+        const auto longMedia = cutProject.addMedia(juce::File("/tmp/long.mp4"), longInfo);
+        cutProject.setClipTiming(cutProject.addVideoClip(cutLayer, longMedia, 260.0), 280.0);
+        cutProject.setClipTiming(cutProject.addVideoClip(cutLayer, longMedia, 0.0), 30.0, 50.0);
+        require(near(cutProject.getSnapshot(20.0)->duration, 5.0), "clips past a song cut off sooner don't lengthen the video ("
+                    + juce::String(cutProject.getSnapshot(20.0)->duration, 2) + ")");
+        cutProject.setSetting("songEnd", -1.0, false);
+        require(cutProject.getSnapshot(20.0)->duration > 290.0, "uncut, the video goes on to the last clip's end");
+        cutProject.setSetting("songEnd", 5.0, false);
+        cutProject.removeLayer(cutLayer);
         cutProject.setSetting("songEnd", -1.0, false);
         require(near(cutProject.getSnapshot(20.0)->duration, 20.0), "and at the song's end otherwise");
     }

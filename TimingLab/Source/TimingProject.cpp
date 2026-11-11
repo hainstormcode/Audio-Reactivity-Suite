@@ -1434,8 +1434,11 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
     result->songEnd = (double)getSetting("songEnd", -1.0);
     result->songSolo = (bool)getSetting("songSolo", false);
 
-    // The project runs to the song's end, or to where it was cut off.
-    double lastEnd = juce::jmax(0.0, result->songEnd > 0.0 ? juce::jmin(songLength, result->songEnd) : songLength);
+    // The project runs to the song's end (or past it, to the last clip's end),
+    // but a song cut off sooner ends it there: clips placed past the cut
+    // don't make the video longer.
+    const double songCut = result->songEnd > 0.0 && songLength > 0.0 ? juce::jmin(songLength, result->songEnd) : -1.0;
+    double lastEnd = juce::jmax(0.0, songCut > 0.0 ? songCut : songLength);
     std::vector<std::pair<juce::ValueTree, LayerView>> layers;
     for (const auto& layer : getLayers())
     {
@@ -1533,6 +1536,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         }
         view.clips = std::move(timed);
     }
+    if (songCut > 0.0) lastEnd = songCut;
     // Lyrics (and looping clips) last until the project's end.
     for (auto& [layer, view] : layers)
         for (auto& c : view.clips)

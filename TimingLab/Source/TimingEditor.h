@@ -15,6 +15,7 @@
 #include "MonitorVolume.h"
 #include "PresetManager.h"
 #include "ProjectWindow.h"
+#include "QuickStart.h"
 #include "ScriptPanel.h"
 #include "TimingPreview.h"
 #include "TimingWindow.h"
@@ -140,6 +141,16 @@ public:
     // Imports video files (TimingContext::importVideos).
     void importVideos(const juce::Array<juce::File>& files, const juce::String& layerId, int index, double start);
 
+    // The quick start (QuickStart.h), in the right column in place of the
+    // tab on show. Help > Quick Start and Project > Quick start open it; the
+    // app opens it once by itself, the first time it starts on an empty project.
+    void setQuickStartOpen(bool open);
+    bool isQuickStartOpen() const { return showQuickStart; }
+    void showQuickStartIfNew();
+    TimingQuickStart& getQuickStart() { return quickStart; }
+    // Its steps, in order.
+    enum QuickStep { clipsStep, songStep, timeClipsStep, wordsStep, transitionStep, lookStep, exportStep };
+
 private:
     LyricVSTAudioProcessor& processor;
     LyricLookAndFeel lookAndFeel;
@@ -174,6 +185,12 @@ private:
                                          "Cut a video clip's subject out (the masking brush): paint it, and it is tracked through the clip" } };
     ClipWindow clipWindow;
     ProjectWindow projectWindow;
+    TimingQuickStart quickStart;
+    juce::Viewport quickStartViewport;
+    // Open; and closed by its transition step, to come back with the first transition.
+    bool showQuickStart = false, quickStartAwaitsTransition = false;
+    void setUpQuickStart();
+    int countClips(LayerKind kind, bool timedOnly) const;
 
     // Under the preview: the transport.
     // The transport: rewind, a frame back, play / pause, a frame on, fast forward (icons).

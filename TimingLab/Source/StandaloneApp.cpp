@@ -38,6 +38,7 @@ enum CommandIds
     generateSubtitlesCommand,
     playPause,
     goToStart,
+    quickStartCommand,
     showAbout
 };
 
@@ -411,6 +412,8 @@ private:
         window->setContentOwned(content.release(), firstShow);
         window->setResizeLimits(1000, 660, 8192, 8192);
         if (auto* main = window->getContentComponent()) main->grabKeyboardFocus();
+        // The first time the app opens (on an empty project): the quick start.
+        if (auto* editor = currentEditor()) editor->showQuickStartIfNew();
         updateTitle();
         menuItemsChanged();
     }
@@ -679,6 +682,8 @@ private:
         }
         else if (index == 3)
         {
+            menu.addCommandItem(&commandManager, quickStartCommand);
+            menu.addSeparator();
             menu.addCommandItem(&commandManager, showAbout);
         }
         return menu;
@@ -695,7 +700,7 @@ private:
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, importMedia, exportVideo,
                             audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, quantizeClips, splitClipsCommand, generateSubtitlesCommand,
-                            playPause, goToStart, showAbout });
+                            playPause, goToStart, quickStartCommand, showAbout });
     }
 
     void getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info) override
@@ -810,6 +815,10 @@ private:
                 info.setInfo("Go to Start", "Move the playhead to the start (Home)", "Transport", 0);
                 info.setActive(idle && canPlay);
                 break;
+            case quickStartCommand:
+                info.setInfo("Quick Start", "Seven steps from your clips to a finished video, each with a button that does it", "Help", 0);
+                info.setActive(currentEditor() != nullptr);
+                break;
             case showAbout:
                 info.setInfo(juce::String("About ") + Edition::productName, "Version and credits", "Help", 0);
                 break;
@@ -865,6 +874,9 @@ private:
                 if (session != nullptr) session->engine->setPlaying(!session->engine->isPlaying());
                 return true;
             case goToStart: if (session != nullptr) session->engine->setPlayPosition(0.0); return true;
+            case quickStartCommand:
+                if (auto* editor = currentEditor()) editor->setQuickStartOpen(true);
+                return true;
             case showAbout: showAboutBox(); return true;
             default: return juce::JUCEApplication::perform(info);
         }

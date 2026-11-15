@@ -177,7 +177,11 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     addAndMakeVisible(timeline);
     inspectorTabs.setGroupStart(ClipWindow::tabCount);
     inspectorTabs.setShortTitles({ "Effects", "Position", "Transitions", "Design", "Masking" });
-    inspectorTabs.onChange = [this](int tab) { showInspector(tab); };
+    inspectorTabs.onChange = [this](int tab)
+    {
+        if (showQuickStart) setQuickStartOpen(false); // A tab clicked: that tab, in its place.
+        showInspector(tab);
+    };
     addAndMakeVisible(inspectorTabs);
     clipWindow.setTabsShown(false);
     projectWindow.setTabsShown(false);
@@ -329,6 +333,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
         hasLyrics = hasLyrics || (TimingProject::kindOf(layer) == LayerKind::text && layer.getNumChildren() > 0);
     }
     scripts.showTab(hasLyrics && !hasVideo ? ScriptPanel::lyricTab : ScriptPanel::mediaTab);
+    setUpQuickStart();
     showInspector(0);
     setSize(1440, 900);
     updateTiming();
@@ -524,8 +529,9 @@ void TimingEditor::resized()
     const bool main = !showExport;
     for (auto* component : std::initializer_list<juce::Component*> { &scripts, &timeline, &inspectorTabs })
         component->setVisible(main && !focusMode);
-    clipWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() < ClipWindow::tabCount);
-    projectWindow.setVisible(main && !focusMode && inspectorTabs.getCurrent() >= ClipWindow::tabCount);
+    clipWindow.setVisible(main && !focusMode && !showQuickStart && inspectorTabs.getCurrent() < ClipWindow::tabCount);
+    projectWindow.setVisible(main && !focusMode && !showQuickStart && inspectorTabs.getCurrent() >= ClipWindow::tabCount);
+    quickStartViewport.setVisible(main && !focusMode && showQuickStart);
     for (auto* component : std::initializer_list<juce::Component*> { &preview, &moveButton, &rewindButton, &backButton, &playButton, &forwardButton,
                                                                        &fastButton, &timeLabel, &tempoLabel, &tempoEditor, &focusButton,
                                                                        &hoverHelp, &meters, &loadLabel, &aboutButton })
@@ -557,6 +563,8 @@ void TimingEditor::resized()
     inspectorTabs.setBounds(r.inspectorHeader);
     clipWindow.setBounds(r.inspector);
     projectWindow.setBounds(r.inspector);
+    quickStartViewport.setBounds(r.inspector);
+    quickStart.setSize(juce::jmax(100, quickStartViewport.getMaximumVisibleWidth()), quickStart.getContentHeight());
     timeline.setBounds(r.timeline);
 
     auto status = r.status.reduced(12, 0);
@@ -760,8 +768,8 @@ void TimingEditor::showInspector(int tab)
     inspectorTabs.setCurrent(tab);
     if (tab < clipTabs) clipWindow.showTab(tab);
     else projectWindow.showTab(tab - clipTabs);
-    clipWindow.setVisible(!showExport && !focusMode && tab < clipTabs);
-    projectWindow.setVisible(!showExport && !focusMode && tab >= clipTabs);
+    clipWindow.setVisible(!showExport && !focusMode && !showQuickStart && tab < clipTabs);
+    projectWindow.setVisible(!showExport && !focusMode && !showQuickStart && tab >= clipTabs);
 }
 
 void TimingEditor::setMoveTool(bool on)
@@ -769,7 +777,8 @@ void TimingEditor::setMoveTool(bool on)
     moveButton.setToggleState(on, juce::dontSendNotification);
     if (on)
     {
-        // Its numbers on the Position page while dragging (Masking steps aside).
+        // Its numbers on the Position page while dragging (Masking and the quick start step aside).
+        if (showQuickStart) setQuickStartOpen(false);
         showInspector(ClipWindow::positionTab);
         context.notice("Move tool: click a clip or subject on the preview, then drag it; corners scale, sides stretch, "
                        "the circle above turns it (Shift: keep straight or in 15 degree steps; Alt: from its centre)");
@@ -825,6 +834,14 @@ void TimingEditor::timerCallback()
     pollTimingKey();
     updateTiming();
     updateLoad();
+    if (showQuickStart) quickStart.refresh();
+    else if (quickStartAwaitsTransition && processor.getProject().getTransitions().getNumChildren() > 0)
+    {
+        // Its transition step closed it to show Transitions: back, with the step ticked.
+        quickStartAwaitsTransition = false;
+        setQuickStartOpen(true);
+        context.notice("Transition placed: the quick start carries on");
+    }
     auto& analyzer = processor.getAnalyzer();
     meters.setLevels(analyzer.getBassLevel(), analyzer.getMidLevel(), analyzer.getTrebleLevel(), isPlaying);
 
@@ -1562,6 +1579,8 @@ void TimingEditor::showProjectMenu()
     menu.addItem(1, "Import media...");
     menu.addItem(2, "Clear all timing...");
     menu.addSeparator();
+    menu.addItem(6, "Quick start", true, showQuickStart);
+    menu.addSeparator();
     menu.addItem(3, "Import look files...");
     menu.addItem(4, "Import a preset bank...");
     menu.addItem(5, "Export a preset bank...");
@@ -1585,6 +1604,7 @@ void TimingEditor::showProjectMenu()
         {
             case 1: self.importMedia(); break;
             case 2: self.clearAllTiming(); break;
+            case 6: self.setQuickStartOpen(!self.showQuickStart); break;
             case 3:
             {
                 self.chooser = std::make_unique<juce::FileChooser>("Import look files", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.xml");
@@ -1782,8 +1802,137 @@ void TimingEditor::openColourPicker(const ColourSpec& spec)
 
 void TimingEditor::startMasking(const juce::String& clipId)
 {
+    if (showQuickStart) setQuickStartOpen(false);
     showInspector(ClipWindow::tabCount + ProjectWindow::maskingTab);
     projectWindow.startMasking(clipId);
+}
+
+// --- The quick start (QuickStart.h) -------------------------------------------------------------------------------
+
+int TimingEditor::countClips(LayerKind kind, bool timedOnly) const
+{
+    int count = 0;
+    for (const auto& layer : processor.getProject().getLayers())
+        if (TimingProject::kindOf(layer) == kind)
+            for (const auto& clip : layer)
+            {
+                if (TimingProject::isCutout(clip)) continue; // (A cut-out is its clip's copy.)
+                const double start = clip.getProperty(TimingIds::start, -1.0);
+                count += !timedOnly || (std::isfinite(start) && start >= 0.0) ? 1 : 0;
+            }
+    return count;
+}
+
+void TimingEditor::setUpQuickStart()
+{
+    quickStartViewport.setViewedComponent(&quickStart, false);
+    quickStartViewport.setScrollBarsShown(true, false);
+    quickStartViewport.setScrollBarThickness(6);
+    quickStartViewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+    addChildComponent(quickStartViewport);
+    quickStart.onClose = [this] { setQuickStartOpen(false); };
+    const auto hasAudio = [this] { return processor.getAppHost() != nullptr && processor.getAppHost()->hasAudio(); };
+    const auto allTimed = [this](LayerKind kind)
+    {
+        const int all = countClips(kind, false);
+        return all > 0 && countClips(kind, true) == all;
+    };
+    quickStart.setSteps({
+        { "Bring in your clips",
+          "Import video files (or drop them on the window): they go into the media script in order. Drag the slots to reorder them.",
+          "Import clips", [this] { return countClips(LayerKind::video, false) > 0; }, [this] { importMedia(); } },
+        { "Add the song",
+          "Choose the song (or drop it on the window): it goes on the audio track, and its tempo is found for the beat magnet.",
+          "Choose a song", hasAudio, [this] { chooseSong(); } },
+        { "Time the clips",
+          "Start timing, press Space to play, and tap Down Arrow on each beat where the next clip should start.",
+          "Time the clips", [allTimed] { return allTimed(LayerKind::video); },
+          [this]
+          {
+              scripts.showTab(ScriptPanel::mediaTab);
+              setTimingArmed(true);
+              context.notice("Timing armed: press Space, then tap Down Arrow as each clip should start");
+          } },
+        { "Add the words",
+          "Write or paste the lyrics in the lyric script (one line each), then time them the same way. Or select clips and use "
+          "Edit > Generate Subtitles.",
+          "Write lyrics", [allTimed] { return allTimed(LayerKind::text); },
+          [this]
+          {
+              scripts.showTab(ScriptPanel::lyricTab);
+              if (countClips(LayerKind::text, false) == 0 && processor.getLyricManager().getNumEvents() == 0)
+              {
+                  auto& lyrics = scripts.getLyricEditor();
+                  lyrics.selectRow(lyrics.getNumEventRows());
+              }
+              else
+              {
+                  setTimingArmed(true);
+                  context.notice("Timing armed: press Space, then tap Down Arrow as each line starts");
+              }
+          },
+          [this] { return countClips(LayerKind::text, false) == 0 && processor.getLyricManager().getNumEvents() == 0
+                              ? juce::String("Write lyrics") : juce::String("Time the lyrics"); } },
+        { "Join clips with a transition",
+          "Transitions opens in this column: drag one onto the timeline where two clips meet. The quick start comes back when it is placed.",
+          "Show transitions", [this] { return processor.getProject().getTransitions().getNumChildren() > 0; },
+          [this]
+          {
+              setQuickStartOpen(false);
+              showInspector(ClipWindow::transitionsTab);
+              quickStartAwaitsTransition = true;
+          } },
+        { "Give a clip a look",
+          "Select clips, then apply a look from the Looks library (the first clip is selected if none is). Clip Effects fine-tunes it.",
+          "Browse looks",
+          [this]
+          {
+              for (const auto& layer : processor.getProject().getLayers())
+                  if (TimingProject::kindOf(layer) == LayerKind::video)
+                      for (const auto& clip : layer)
+                          if (const auto look = clip.getChildWithName(TimingIds::Look); look.getNumProperties() > 0 || look.getNumChildren() > 0)
+                              return true;
+              return false;
+          },
+          [this]
+          {
+              if (context.getChosenClips().isEmpty())
+              {
+                  const auto clips = scripts.getMediaEditor().getClips();
+                  if (!clips.isEmpty()) context.selectClips({ clips[0] });
+              }
+              openLooks(false);
+          } },
+        { "Export the video",
+          "Export checks the project (untimed clips, missing files), then renders the whole video with the song.",
+          "Export video", [this] { return processor.getExportProgress().state == VideoExporter::State::complete; },
+          [this] { openExportPanel(); } },
+    });
+}
+
+void TimingEditor::setQuickStartOpen(bool open)
+{
+    showQuickStart = open;
+    if (open)
+    {
+        quickStartAwaitsTransition = false;
+        setFocusMode(false);
+        quickStart.refresh(true);
+        quickStartViewport.setViewPosition(0, 0);
+    }
+    resized();
+    repaint();
+}
+
+void TimingEditor::showQuickStartIfNew()
+{
+    // Once ever (kept with the panels' sizes), and only on an empty project.
+    const auto file = panelSizesFile();
+    if (file == nullptr || file->getBoolValue("quickStartShown", false)) return;
+    if (countClips(LayerKind::video, false) > 0 || countClips(LayerKind::text, false) > 0) return;
+    file->setValue("quickStartShown", true);
+    file->saveIfNeeded();
+    setQuickStartOpen(true);
 }
 
 // --- Export ----------------------------------------------------------------------------------------------------------

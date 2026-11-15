@@ -4899,6 +4899,114 @@ void checkTransitionsAcrossTracks()
     std::cout << "Passed: transitions follow clips onto another track (their own, and between clips moved together)\n";
 }
 
+// The quick start (QuickStart.h): seven steps, each ticked off when the
+// project shows it done; its transition step steps aside for Transitions
+// and comes back with the first transition placed.
+void checkQuickStart()
+{
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    require(editor != nullptr, "quick start: the window is Timing Lab's");
+    editor->setSize(1440, 900);
+    dispatch();
+    auto& quick = editor->getQuickStart();
+    // (The window is not on screen in the checks: shown is its viewport visible.)
+    const auto shown = [&quick] { auto* view = quick.findParentComponentOfClass<juce::Viewport>(); return view != nullptr && view->isVisible(); };
+    require(!editor->isQuickStartOpen() && !shown(), "quick start: closed until asked for (the checks are not the app's first run)");
+    editor->setQuickStartOpen(true);
+    dispatch();
+    require(shown() && !editor->getClipWindow().isVisible(), "quick start: open, in the right column in place of Clip Effects");
+    require(quick.getNumSteps() == 7 && quick.nextStep() == TimingEditor::clipsStep, "quick start: seven steps, starting with the clips");
+    for (int i = 0; i < quick.getNumSteps(); ++i)
+    {
+        auto* button = quick.getButton(i);
+        require(button != nullptr && button->isVisible() && button->getButtonText().isNotEmpty(), "quick start: every step has its button");
+        require(button->getRight() <= quick.getWidth() && button->getBottom() <= quick.getHeight(), "quick start: each button lies inside the panel");
+    }
+
+    // The clips: in the media script, then timed.
+    auto& context = editor->getContext();
+    auto& project = processor->getProject();
+    const auto layer = context.getMediaLayer();
+    VideoInfo info;
+    info.duration = 4.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    project.beginTransaction("Clips");
+    const auto media = project.addMedia(juce::File("/tmp/quickstart.mov"), info);
+    juce::StringArray clips;
+    for (int i = 0; i < 2; ++i) clips.add(project.addVideoClip(layer, media));
+    dispatch();
+    require(quick.isDone(TimingEditor::clipsStep) && quick.nextStep() == TimingEditor::songStep, "quick start: clips in, the song is next");
+    const auto song = writeBeatTrack("quickstart-song", 120.0, 0.0, 10.0);
+    require(engine.loadAudioFile(song), "quick start: the song loads");
+    engine.waitForTempoDetection();
+    dispatch();
+    require(quick.isDone(TimingEditor::songStep) && quick.nextStep() == TimingEditor::timeClipsStep, "quick start: the song in, timing the clips is next");
+    quick.getButton(TimingEditor::timeClipsStep)->triggerClick();
+    dispatch();
+    require(editor->isTimingArmed() && editor->getScripts().getTab() == ScriptPanel::mediaTab,
+            "quick start: Time the clips arms timing on the media script");
+    editor->setTimingArmed(false);
+    project.beginTransaction("Time");
+    project.setClipTiming(clips[0], 0.0, 2.0);
+    dispatch();
+    require(!quick.isDone(TimingEditor::timeClipsStep), "quick start: one clip of two timed is not done");
+    project.setClipTiming(clips[1], 2.0, 4.0);
+    dispatch();
+    require(quick.isDone(TimingEditor::timeClipsStep) && quick.nextStep() == TimingEditor::wordsStep, "quick start: every clip timed, the words are next");
+
+    // The words: Write lyrics while there are none, Time the lyrics after.
+    auto* words = quick.getButton(TimingEditor::wordsStep);
+    require(words->getButtonText() == "Write lyrics", "quick start: with no lyrics, the words step writes them");
+    words->triggerClick();
+    dispatch();
+    require(editor->getScripts().getTab() == ScriptPanel::lyricTab && !editor->isTimingArmed(), "quick start: Write lyrics shows the lyric script");
+    const auto textLayer = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    project.beginTransaction("Words");
+    const auto line = project.addTextClip(textLayer, "hello there");
+    dispatch();
+    require(words->getButtonText() == "Time the lyrics" && !quick.isDone(TimingEditor::wordsStep), "quick start: a line untimed, the step times them");
+    project.setClipTiming(line, 0.5, 2.0);
+    dispatch();
+    require(quick.isDone(TimingEditor::wordsStep) && quick.nextStep() == TimingEditor::transitionStep, "quick start: the words timed, a transition is next");
+
+    // The transition: Transitions shown, the quick start back when one is placed.
+    quick.getButton(TimingEditor::transitionStep)->triggerClick();
+    dispatch();
+    require(!editor->isQuickStartOpen() && editor->getInspector() == ClipWindow::transitionsTab && editor->getClipWindow().isVisible(),
+            "quick start: Show transitions shows the Transitions tab in its place");
+    project.beginTransaction("Transition");
+    project.addTransition(layer, clips[0], clips[1], TransitionKind::dissolve, 0.5);
+    dispatch(200);
+    require(editor->isQuickStartOpen() && quick.isDone(TimingEditor::transitionStep) && quick.nextStep() == TimingEditor::lookStep,
+            "quick start: back once the transition is placed, a look next");
+
+    // A look: a clip given its own look.
+    require(!quick.isDone(TimingEditor::lookStep), "quick start: freshly imported clips have no look of their own");
+    project.beginTransaction("Look");
+    project.setClipControl(clips[0], controlNamed("glow"), 0.4f);
+    dispatch();
+    require(quick.isDone(TimingEditor::lookStep) && quick.nextStep() == TimingEditor::exportStep, "quick start: a clip's look set, the export is next");
+
+    // It steps aside for the move tool and Masking, and comes back from the Project menu's item.
+    editor->setMoveTool(true);
+    dispatch();
+    require(!editor->isQuickStartOpen() && !shown(), "quick start: the move tool closes it for the Position tab");
+    editor->setMoveTool(false);
+    editor->setQuickStartOpen(true);
+    dispatch();
+    require(shown() && quick.nextStep() == TimingEditor::exportStep, "quick start: opened again, it remembers what is done");
+    editor->setQuickStartOpen(false);
+    dispatch();
+    require(!shown() && editor->getClipWindow().isVisible(), "quick start: closed, the tab it covered shows again");
+    std::cout << "Passed: the quick start ticks off its seven steps\n";
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -4940,6 +5048,7 @@ int main(int argc, char** argv)
         if (want("checkSubjectEntrances")) checkSubjectEntrances();
         if (want("checkTempo")) checkTempo();
         if (want("checkAudioTracks")) checkAudioTracks();
+        if (want("checkQuickStart")) checkQuickStart();
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

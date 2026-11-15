@@ -120,6 +120,7 @@ int main(int argc, char* argv[])
         }
     }
     else if (scenario == "design") editor.showInspector(3);
+    else if (scenario == "quickstart") editor.setQuickStartOpen(true);
     else if (scenario == "masking" && video.isNotEmpty())
     {
         // A cut-out of the first clip, painted at the playhead (SNAPSHOT_STROKES:

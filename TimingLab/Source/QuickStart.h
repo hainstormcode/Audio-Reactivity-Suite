@@ -4,11 +4,13 @@
 #include "LyricLookAndFeel.h"
 
 // Timing Lab's quick start (TIMING_LAB.md, "Quick start"): the guided first
-// run, in the right column, in the order a video is made: the clips, the
-// song, timing the clips, the words, a transition, a look, the export. Each
+// run, in the right column, in the order a video is made: the clips, cutting
+// them into pieces, the song, timing the clips, the words, a transition, a
+// look, the export. Each
 // step's button does the step (or takes you to it), and the step ticks
 // itself off when the project shows it done; the next step not done is
-// highlighted. Help > Quick Start (or Project > Quick start) opens it again.
+// highlighted. An optional step not done is passed over once a step after it
+// is done. Help > Quick Start (or Project > Quick start) opens it again.
 class TimingQuickStart final : public juce::Component
 {
 public:
@@ -19,6 +21,8 @@ public:
         std::function<void()> run;
         // The button's words now, when they follow the project (else `action`).
         std::function<juce::String()> actionNow;
+        // Not needed by every video (shown as "optional"): passed once a later step is done.
+        bool optional = false;
     };
 
     TimingQuickStart()
@@ -59,6 +63,11 @@ public:
     {
         std::vector<bool> nowDone;
         for (const auto& step : steps) nowDone.push_back(step.done && step.done());
+        // An optional step left behind counts as done.
+        for (int i = (int)steps.size() - 2; i >= 0; --i)
+            if (steps[(size_t)i].optional && !nowDone[(size_t)i])
+                for (size_t later = (size_t)i + 1; later < steps.size(); ++later)
+                    if (nowDone[later] && !steps[later].optional) { nowDone[(size_t)i] = true; break; }
         bool relabelled = false;
         for (size_t i = 0; i < steps.size(); ++i)
             if (steps[i].actionNow)
@@ -127,7 +136,15 @@ public:
             auto text = area.withTrimmedLeft(36).withTrimmedRight(8).withTrimmedTop(7);
             g.setColour(isDoneNow ? LyricTheme::muted : LyricTheme::text);
             g.setFont(LyricTheme::ui(12.0f, true));
-            g.drawText(steps[i].title, text.removeFromTop(18), juce::Justification::centredLeft, true);
+            auto titleRow = text.removeFromTop(18);
+            g.drawText(steps[i].title, titleRow, juce::Justification::centredLeft, true);
+            if (steps[i].optional)
+            {
+                const int titleWidth = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), steps[i].title);
+                g.setColour(LyricTheme::subtle);
+                g.setFont(LyricTheme::ui(10.0f));
+                g.drawText("optional", titleRow.withTrimmedLeft(titleWidth + 8), juce::Justification::centredLeft, true);
+            }
             g.setColour(LyricTheme::muted);
             g.setFont(LyricTheme::ui(10.5f));
             g.drawFittedText(steps[i].detail, text.removeFromTop(42), juce::Justification::topLeft, 3, 0.9f);

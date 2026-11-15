@@ -1841,6 +1841,27 @@ void TimingEditor::setUpQuickStart()
         { "Bring in your clips",
           "Import video files (or drop them on the window): they go into the media script in order. Drag the slots to reorder them.",
           "Import clips", [this] { return countClips(LayerKind::video, false) > 0; }, [this] { importMedia(); } },
+        { "Cut them into pieces",
+          "Cut each clip into pieces of a set length, or at its hard cuts (Auto), so every piece is timed on the beat next. "
+          "Short shots already? Skip it.",
+          "Subdivide clips",
+          [this]
+          {
+              for (const auto& layer : processor.getProject().getLayers())
+                  if (TimingProject::kindOf(layer) == LayerKind::video)
+                      for (const auto& clip : layer)
+                          if (!TimingProject::isCutout(clip) && (double)clip.getProperty(TimingIds::out, -1.0) >= 0.0) return true;
+              return false;
+          },
+          [this]
+          {
+              // Every clip of the media script, unless some are selected.
+              scripts.showTab(ScriptPanel::mediaTab);
+              auto& media = scripts.getMediaEditor();
+              if (media.subdivideTargets().isEmpty()) context.selectClips(media.getClips());
+              media.openSubdivide();
+          },
+          {}, true },
         { "Add the song",
           "Choose the song (or drop it on the window): it goes on the audio track, and its tempo is found for the beat magnet.",
           "Choose a song", hasAudio, [this] { chooseSong(); } },

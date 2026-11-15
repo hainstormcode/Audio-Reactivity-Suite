@@ -54,21 +54,23 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
 ## Quick start
 
 The guided first run (`TimingLab/Source/QuickStart.h`, set up in
-`TimingEditor::setUpQuickStart`), the workflow above as seven steps. It
+`TimingEditor::setUpQuickStart`), the workflow above as eight steps. It
 takes the right column's place (the tab strip stays above it: clicking a
 tab closes it and shows that tab). Each step has a button that does it, or
 takes you to where it is done, and ticks itself off when the project shows
-it done; the first step not done is highlighted.
+it done; the first step not done is highlighted. An optional step not done
+is passed over (counted as done) once a step after it is done.
 
 | Step | Its button | Done when |
 |---|---|---|
 | 1. Bring in your clips | Import clips (the Import dialog) | a video clip is in a media script |
-| 2. Add the song | Choose a song | the song is loaded |
-| 3. Time the clips | Time the clips: the media script, timing armed | every video clip is timed |
-| 4. Add the words | Write lyrics (the lyric script, a new line), then Time the lyrics (timing armed); Edit > Generate Subtitles is the other way | every lyric line is timed |
-| 5. Join clips with a transition | Show transitions: the quick start steps aside for the Transitions tab, and comes back by itself once a transition is placed | a transition is on the timeline |
-| 6. Give a clip a look | Browse looks (the first clip is selected if none is) | a video clip has a look of its own (a look applied, or a Clip Effects change) |
-| 7. Export the video | Export video | an export has finished |
+| 2. Cut them into pieces (optional) | Subdivide clips: the media script, every clip selected (unless some are), Subdivide Clips' call-out (pieces of a set length, or Auto: the hard cuts). Each piece is then timed on its own, which is what makes step 4 cut on the beat | a video clip plays a piece of its file (or the song is in: short shots need no cutting) |
+| 3. Add the song | Choose a song | the song is loaded |
+| 4. Time the clips | Time the clips: the media script, timing armed | every video clip is timed |
+| 5. Add the words | Write lyrics (the lyric script, a new line), then Time the lyrics (timing armed); Edit > Generate Subtitles is the other way | every lyric line is timed |
+| 6. Join clips with a transition | Show transitions: the quick start steps aside for the Transitions tab, and comes back by itself once a transition is placed | a transition is on the timeline |
+| 7. Give a clip a look | Browse looks (the first clip is selected if none is) | a video clip has a look of its own (a look applied, or a Clip Effects change) |
+| 8. Export the video | Export video | an export has finished |
 
 - **Opening it:** Help > Quick Start, or Project > Quick start (which also
   closes it). The app opens it by itself once ever: the first time it starts

@@ -4899,7 +4899,7 @@ void checkTransitionsAcrossTracks()
     std::cout << "Passed: transitions follow clips onto another track (their own, and between clips moved together)\n";
 }
 
-// The quick start (QuickStart.h): seven steps, each ticked off when the
+// The quick start (QuickStart.h): eight steps, each ticked off when the
 // project shows it done; its transition step steps aside for Transitions
 // and comes back with the first transition placed.
 void checkQuickStart()
@@ -4919,7 +4919,7 @@ void checkQuickStart()
     editor->setQuickStartOpen(true);
     dispatch();
     require(shown() && !editor->getClipWindow().isVisible(), "quick start: open, in the right column in place of Clip Effects");
-    require(quick.getNumSteps() == 7 && quick.nextStep() == TimingEditor::clipsStep, "quick start: seven steps, starting with the clips");
+    require(quick.getNumSteps() == 8 && quick.nextStep() == TimingEditor::clipsStep, "quick start: eight steps, starting with the clips");
     for (int i = 0; i < quick.getNumSteps(); ++i)
     {
         auto* button = quick.getButton(i);
@@ -4941,12 +4941,21 @@ void checkQuickStart()
     juce::StringArray clips;
     for (int i = 0; i < 2; ++i) clips.add(project.addVideoClip(layer, media));
     dispatch();
-    require(quick.isDone(TimingEditor::clipsStep) && quick.nextStep() == TimingEditor::songStep, "quick start: clips in, the song is next");
+    require(quick.isDone(TimingEditor::clipsStep) && quick.nextStep() == TimingEditor::subdivideStep, "quick start: clips in, subdividing them is next");
+    require(quick.getStep(TimingEditor::subdivideStep).optional, "quick start: subdividing is optional");
     const auto song = writeBeatTrack("quickstart-song", 120.0, 0.0, 10.0);
     require(engine.loadAudioFile(song), "quick start: the song loads");
     engine.waitForTempoDetection();
     dispatch();
-    require(quick.isDone(TimingEditor::songStep) && quick.nextStep() == TimingEditor::timeClipsStep, "quick start: the song in, timing the clips is next");
+    require(quick.isDone(TimingEditor::songStep) && quick.isDone(TimingEditor::subdivideStep) && quick.nextStep() == TimingEditor::timeClipsStep,
+            "quick start: the song in, subdividing (optional, not done) is passed over and timing the clips is next");
+    // Subdivided: the last clip in two pieces (the first two stay side by side for the transition).
+    auto& script = editor->getScripts().getMediaEditor();
+    context.selectClips({ clips[1] });
+    script.subdivideByLength(2.0);
+    dispatch();
+    require(script.getClips().size() == 3 && script.getClips()[1] == clips[1], "quick start: the last clip subdivided into two pieces");
+    require(quick.isDone(TimingEditor::subdivideStep), "quick start: a clip subdivided ticks the subdivide step");
     quick.getButton(TimingEditor::timeClipsStep)->triggerClick();
     dispatch();
     require(editor->isTimingArmed() && editor->getScripts().getTab() == ScriptPanel::mediaTab,
@@ -4955,8 +4964,9 @@ void checkQuickStart()
     project.beginTransaction("Time");
     project.setClipTiming(clips[0], 0.0, 2.0);
     dispatch();
-    require(!quick.isDone(TimingEditor::timeClipsStep), "quick start: one clip of two timed is not done");
+    require(!quick.isDone(TimingEditor::timeClipsStep), "quick start: one clip of three timed is not done");
     project.setClipTiming(clips[1], 2.0, 4.0);
+    project.setClipTiming(script.getClips()[2], 4.0, 6.0);
     dispatch();
     require(quick.isDone(TimingEditor::timeClipsStep) && quick.nextStep() == TimingEditor::wordsStep, "quick start: every clip timed, the words are next");
 
@@ -5004,7 +5014,7 @@ void checkQuickStart()
     editor->setQuickStartOpen(false);
     dispatch();
     require(!shown() && editor->getClipWindow().isVisible(), "quick start: closed, the tab it covered shows again");
-    std::cout << "Passed: the quick start ticks off its seven steps\n";
+    std::cout << "Passed: the quick start ticks off its eight steps\n";
 }
 
 int main(int argc, char** argv)

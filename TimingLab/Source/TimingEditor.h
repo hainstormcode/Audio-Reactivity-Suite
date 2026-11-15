@@ -149,7 +149,7 @@ public:
     void showQuickStartIfNew();
     TimingQuickStart& getQuickStart() { return quickStart; }
     // Its steps, in order.
-    enum QuickStep { clipsStep, songStep, timeClipsStep, wordsStep, transitionStep, lookStep, exportStep };
+    enum QuickStep { clipsStep, subdivideStep, songStep, timeClipsStep, wordsStep, transitionStep, lookStep, exportStep };
 
 private:
     LyricVSTAudioProcessor& processor;

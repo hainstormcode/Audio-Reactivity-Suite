@@ -816,7 +816,7 @@ private:
                 info.setActive(idle && canPlay);
                 break;
             case quickStartCommand:
-                info.setInfo("Quick Start", "Seven steps from your clips to a finished video, each with a button that does it", "Help", 0);
+                info.setInfo("Quick Start", "Eight steps from your clips to a finished video, each with a button that does it", "Help", 0);
                 info.setActive(currentEditor() != nullptr);
                 break;
             case showAbout:

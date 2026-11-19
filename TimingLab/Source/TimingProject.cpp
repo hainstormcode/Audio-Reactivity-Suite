@@ -135,6 +135,8 @@ juce::String TimingProject::addMedia(const juce::File& file, const VideoInfo& in
     item.setProperty(rotation, info.rotation, &undo);
     item.setProperty(codec, info.codec, &undo);
     item.setProperty(audio, info.hasAudio, &undo);
+    if (info.still) item.setProperty(still, true, &undo);
+    else if (item.hasProperty(still)) item.removeProperty(still, &undo);
     return item[id].toString();
 }
 
@@ -162,6 +164,8 @@ void TimingProject::relinkMedia(const juce::String& mediaId, const juce::File& f
     item.setProperty(rotation, info.rotation, &undo);
     item.setProperty(codec, info.codec, &undo);
     item.setProperty(audio, info.hasAudio, &undo);
+    if (info.still) item.setProperty(still, true, &undo);
+    else if (item.hasProperty(still)) item.removeProperty(still, &undo);
 }
 
 int TimingProject::clipsUsing(const juce::String& mediaId) const
@@ -183,6 +187,7 @@ VideoInfo TimingProject::mediaInfo(const juce::ValueTree& item)
     info.rotation = (int)item[rotation];
     info.codec = item[codec].toString();
     info.hasAudio = (bool)item[audio];
+    info.still = (bool)item[still];
     return info;
 }
 

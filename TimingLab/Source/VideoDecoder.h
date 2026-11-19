@@ -31,6 +31,7 @@ struct Facts
     bool hasAudio = false;
     bool hasAlpha = false;   // Its frames carry an alpha channel (premultiplied in Frame::bgra).
     bool wideColour = false; // HDR or wide gamut: converted to Rec. 709 while decoding.
+    bool still = false;      // A picture (PictureDecoder.h): one frame, held for its duration.
 };
 
 struct Frame

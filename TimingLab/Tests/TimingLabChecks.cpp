@@ -8,6 +8,7 @@
 #include "../Source/AppProject.h"
 #include "../Source/Edition.h"
 #include "../Source/VideoReader.h"
+#include "../Source/PictureDecoder.h"
 #include "../Source/CutDetection.h"
 #include "../Source/MediaService.h"
 #include "../Source/TimingProject.h"
@@ -5017,6 +5018,155 @@ void checkQuickStart()
     std::cout << "Passed: the quick start ticks off its eight steps\n";
 }
 
+// Pictures as media: JPEG and PNG (and HEIC on the Mac), upright by their
+// EXIF orientation, held for as long as their clips run, rendered and
+// thumbnailed like video.
+void checkPictures()
+{
+    // A 64 x 32 picture: red on its left half, blue on its right, a green
+    // square in its top-left corner (to tell which way up it is).
+    juce::Image source(juce::Image::ARGB, 64, 32, true);
+    {
+        juce::Graphics g(source);
+        g.fillAll(juce::Colours::red);
+        g.setColour(juce::Colours::blue);
+        g.fillRect(32, 0, 32, 32);
+        g.setColour(juce::Colour(0xff00ff00));
+        g.fillRect(0, 0, 8, 8);
+    }
+    const auto write = [](const juce::Image& image, juce::ImageFileFormat& format, const juce::File& file)
+    {
+        file.deleteFile();
+        juce::FileOutputStream out(file);
+        return out.openedOk() && format.writeImageToStream(image, out);
+    };
+    const auto png = scratchFolder().getChildFile("picture.png");
+    const auto jpeg = scratchFolder().getChildFile("Picture.JPG");
+    juce::PNGImageFormat pngFormat;
+    juce::JPEGImageFormat jpegFormat;
+    jpegFormat.setQuality(0.95f);
+    require(write(source, pngFormat, png) && write(source, jpegFormat, jpeg), "test pictures are written");
+    require(VideoReader::isPictureFile(png) && VideoReader::isPictureFile(jpeg) && VideoReader::isVideoFile(jpeg)
+                && VideoReader::isPictureFile(juce::File("/tmp/photo.HEIC")) && VideoReader::isPictureFile(juce::File("/tmp/a.heif"))
+                && VideoReader::isPictureFile(juce::File("/tmp/a.webp")) && !VideoReader::isPictureFile(juce::File("/tmp/a.mov"))
+                && VideoReader::fileWildcard().contains("*.heic") && VideoReader::fileWildcard().contains("*.jpg"),
+            "pictures are told by their extension, HEIC and HEIF among them, and can be chosen");
+
+    const auto near = [](juce::Colour c, juce::Colour wanted)
+    {
+        return std::abs(c.getRed() - wanted.getRed()) < 40 && std::abs(c.getGreen() - wanted.getGreen()) < 40
+            && std::abs(c.getBlue() - wanted.getBlue()) < 40;
+    };
+    // Its facts and its picture, upright: `turned` when it is stored on its side.
+    const auto checkPicture = [&](const juce::File& file, const juce::String& format, bool turned)
+    {
+        juce::String error;
+        auto reader = VideoReader::open(file, error);
+        require(reader != nullptr, file.getFileName() + " opens: " + error);
+        const auto& info = reader->getInfo();
+        const int w = turned ? 32 : 64, h = turned ? 64 : 32;
+        require(info.still && info.width == w && info.height == h && !info.hasAudio && info.codec == format
+                    && std::abs(info.duration - VideoDecoding::stillLength) < 1.0e-9 && info.rotation == 0,
+                file.getFileName() + "'s facts (" + juce::String(info.width) + " x " + juce::String(info.height) + ", " + info.codec + ")");
+        juce::Image frame;
+        for (const double time : { 0.0, 2.5, 4.9, 0.1, 30.0 })
+        {
+            require(reader->readFrame(time, frame) && frame.getWidth() == w && frame.getHeight() == h,
+                    file.getFileName() + " reads at " + juce::String(time) + " s");
+            // Turned a quarter clockwise to show: its top-left corner is at the top right.
+            const auto corner = turned ? frame.getPixelAt(w - 3, 2) : frame.getPixelAt(2, 2);
+            const auto left = turned ? frame.getPixelAt(16, 16) : frame.getPixelAt(16, 20);
+            const auto right = turned ? frame.getPixelAt(16, 48) : frame.getPixelAt(48, 16);
+            require(near(corner, juce::Colour(0xff00ff00)) && near(left, juce::Colours::red) && near(right, juce::Colours::blue),
+                    file.getFileName() + " is upright and in its colours");
+        }
+        reader->setMaximumSize(16, 16);
+        require(reader->readFrame(1.0, frame) && frame.getWidth() <= 16 && frame.getHeight() <= 16
+                    && std::abs((double)frame.getWidth() / frame.getHeight() - (double)w / h) < 0.2,
+                file.getFileName() + " reads smaller, its shape kept");
+    };
+    checkPicture(png, "PNG", false);
+    checkPicture(jpeg, "JPEG", false);
+
+    // A phone photo stored on its side, its EXIF orientation 6 (turn a
+    // quarter clockwise to show): the JPEG with an Exif segment after its start.
+    {
+        juce::MemoryBlock plain;
+        jpeg.loadFileAsData(plain);
+        const uint8_t exif[] { 0xFF, 0xE1, 0x00, 0x22, 'E', 'x', 'i', 'f', 0, 0,
+                               'M', 'M', 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08,
+                               0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00,
+                               0x00, 0x00, 0x00, 0x00 };
+        juce::MemoryBlock turned;
+        turned.append(plain.getData(), 2);
+        turned.append(exif, sizeof(exif));
+        turned.append(static_cast<const char*>(plain.getData()) + 2, plain.getSize() - 2);
+        const auto sideways = scratchFolder().getChildFile("sideways.jpeg");
+        require(sideways.replaceWithData(turned.getData(), turned.getSize()), "a sideways test photo is written");
+        checkPicture(sideways, "JPEG", true);
+    }
+   #if JUCE_MAC
+    // HEIC, as iPhones take them: the Mac reads it itself.
+    {
+        const auto heic = scratchFolder().getChildFile("photo.heic");
+        juce::ChildProcess sips;
+        if (sips.start(juce::StringArray { "/usr/bin/sips", "-s", "format", "heic", png.getFullPathName(), "--out", heic.getFullPathName() })
+            && sips.waitForProcessToFinish(30000) && heic.existsAsFile())
+            checkPicture(heic, "HEIC", false);
+        else
+            std::cout << "  (no HEIC test picture: sips could not make one)\n";
+    }
+   #endif
+    {
+        const auto broken = scratchFolder().getChildFile("broken.png");
+        broken.replaceWithText("not a picture");
+        juce::String error;
+        require(VideoReader::open(broken, error) == nullptr && error.isNotEmpty(), "a broken picture says it cannot be read: " + error);
+    }
+
+    // In a project: a clip of a picture lasts its still length, holds when
+    // made longer, renders, and is remembered as a picture.
+    TimingProject project;
+    const auto videoLayer = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    juce::String error;
+    auto reader = VideoReader::open(png, error);
+    const auto mediaId = project.addMedia(png, reader->getInfo());
+    require(TimingProject::mediaInfo(project.findMedia(mediaId)).still, "a picture is remembered as one");
+    const auto clip = project.addVideoClip(videoLayer, mediaId);
+    project.setClipTiming(clip, 1.0);
+    require(std::abs(project.getSnapshot(30.0)->layers[0].clips[0].end - (1.0 + VideoDecoding::stillLength)) < 1.0e-6,
+            "a picture's clip lasts its still length");
+    project.setClipTiming(clip, 1.0, 20.0);
+    const auto snapshot = project.getSnapshot(30.0);
+    require(std::abs(snapshot->layers[0].clips[0].end - 20.0) < 1.0e-6, "a picture's clip made longer holds it");
+    TimingRender::Renderer renderer;
+    TimingRender::FrameRequest request;
+    request.width = 128;
+    request.height = 64;
+    request.threads = 1;
+    for (const double time : { 1.5, 12.0, 19.5 })
+    {
+        request.time = time;
+        const auto picture = renderer.render(*snapshot, request);
+        require(picture.isValid() && near(picture.getPixelAt(32, 40), juce::Colours::red) && near(picture.getPixelAt(96, 40), juce::Colours::blue),
+                "the picture renders at " + juce::String(time) + " s");
+    }
+    {
+        // Saved and opened again, it is still a picture.
+        const auto saved = project.toXml();
+        TimingProject reopened;
+        require(saved != nullptr && reopened.fromXml(*saved).wasOk() && TimingProject::mediaInfo(reopened.getMedia().getChild(0)).still,
+                "a saved project keeps its pictures as pictures");
+    }
+    MediaService media;
+    media.thumbnail(png, 3.0, 80);
+    media.waitUntilIdle();
+    const auto still = media.thumbnail(png, 0.0, 80);
+    require(still.isValid() && media.factsOf(png).info.still, "a picture has its thumbnail, the same throughout");
+    std::cout << "Passed: pictures (PNG, JPEG, a sideways photo, HEIC on the Mac) open upright, hold, render and save\n";
+}
+
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -5045,6 +5195,7 @@ int main(int argc, char** argv)
         if (want("checkCutoutTransitions")) checkCutoutTransitions();
         if (want("checkRoto")) checkRoto();
         if (want("checkVideoFiles")) checkVideoFiles();
+        if (want("checkPictures")) checkPictures();
         if (want("checkEditor")) checkEditor(scratchFolder().getChildFile("shots.mp4"));
         if (want("checkExport")) checkExport(scratchFolder().getChildFile("shots.mp4"));
         if (want("checkMovedProject")) checkMovedProject(scratchFolder().getChildFile("shots.mp4"));

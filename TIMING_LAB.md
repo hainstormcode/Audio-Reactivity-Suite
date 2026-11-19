@@ -646,6 +646,30 @@ WMV with H.264 or HEVC on Windows (HEVC needs Microsoft's extension). Rotated
 phone videos are turned upright. A clip's own sound is not used: the song is
 the soundtrack.
 
+### Pictures
+
+Pictures import wherever videos do (the Import dialog, dropped on the window
+or a script's slots): JPEG, PNG, GIF (its first frame), BMP, TIFF, WebP,
+HEIC, HEIF and AVIF. `PictureDecoder` opens one as a *still*: a source of one
+frame, `stillLength` (5 s) long, so its clip lasts five seconds unless its end
+is set; dragged longer, it holds the picture. Trimming, splitting,
+transitions, effects, masking and the export treat it as any clip. The media
+item remembers it is a picture (`still`), and its script slot reads
+"Picture". Photos are turned upright by their EXIF orientation, drawn in
+sRGB, and read at most 8192 pixels on their long side.
+
+- **Mac:** ImageIO (`PictureDecoderMac.mm`). HEIC and HEIF are built into
+  macOS; AVIF needs macOS 13 or later.
+- **Windows:** the Windows Imaging Component (`PictureDecoderWindows.cpp`).
+  JPEG, PNG, GIF, BMP and TIFF are built in. HEIC and HEIF need Microsoft's
+  free **HEIF Image Extensions** and **HEVC Video Extensions** from the
+  Microsoft Store; AVIF needs the **AV1 Video Extension**; WebP needs
+  **WebP Image Extensions** (Windows 10 1809 and later usually has it). When
+  one is missing, the import says which to install.
+
+`TimingLabChecks checkPictures` covers PNG, JPEG, an EXIF-sideways JPEG, and
+on the Mac a HEIC made with `sips`. The Windows side has not been built yet.
+
 ## Building it
 
 - `./build-mac.sh` and `build-windows.ps1` build it after Lyric Video Maker

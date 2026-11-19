@@ -1461,7 +1461,7 @@ void TimingEditor::chooseVideos(const juce::String& layerId, int index)
     auto start = juce::File::getSpecialLocation(juce::File::userMoviesDirectory);
     if (const auto last = processor.getProject().getMedia(); last.getNumChildren() > 0)
         start = TimingProject::mediaFile(last.getChild(last.getNumChildren() - 1)).getParentDirectory();
-    chooser = std::make_unique<juce::FileChooser>("Choose video clips (in order)", start, VideoReader::fileWildcard());
+    chooser = std::make_unique<juce::FileChooser>("Choose videos and pictures (in order)", start, VideoReader::fileWildcard());
     juce::Component::SafePointer<TimingEditor> safe(this);
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                              | juce::FileBrowserComponent::canSelectMultipleItems,

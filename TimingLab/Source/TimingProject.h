@@ -15,7 +15,8 @@
 //
 //   TimingProject version
 //     Media
-//       Item id path name duration width height fps rotation codec audio [relative]
+//       Item id path name duration width height fps rotation codec audio [relative still]
+//                                          (still: a picture, held: VideoInfo::still)
 //     Layers                              (bottom first)
 //       Layer id kind name visible opacity [solo trackHeight cutoutOf]
 //         Clip id start end [endSet]      (in script order)
@@ -48,7 +49,7 @@ TIMING_ID(TimingProject) TIMING_ID(Media) TIMING_ID(Item) TIMING_ID(Layers) TIMI
 TIMING_ID(Look) TIMING_ID(Mask) TIMING_ID(Key) TIMING_ID(Transitions) TIMING_ID(Transition) TIMING_ID(Design)
 TIMING_ID(Arrangement) TIMING_ID(Drop) TIMING_ID(Settings)
 TIMING_ID(id) TIMING_ID(version) TIMING_ID(kind) TIMING_ID(name) TIMING_ID(path) TIMING_ID(duration) TIMING_ID(width)
-TIMING_ID(height) TIMING_ID(fps) TIMING_ID(rotation) TIMING_ID(codec) TIMING_ID(audio) TIMING_ID(visible) TIMING_ID(opacity)
+TIMING_ID(still) TIMING_ID(height) TIMING_ID(fps) TIMING_ID(rotation) TIMING_ID(codec) TIMING_ID(audio) TIMING_ID(visible) TIMING_ID(opacity)
 TIMING_ID(source) TIMING_ID(media) TIMING_ID(in) TIMING_ID(out) TIMING_ID(start) TIMING_ID(end) TIMING_ID(endSet)
 TIMING_ID(speed) TIMING_ID(loop) TIMING_ID(fit) TIMING_ID(scale) TIMING_ID(x) TIMING_ID(y) TIMING_ID(angle) TIMING_ID(alpha) TIMING_ID(stretchX) TIMING_ID(stretchY) TIMING_ID(flipX) TIMING_ID(flipY) TIMING_ID(cropLeft) TIMING_ID(cropRight) TIMING_ID(cropTop) TIMING_ID(cropBottom) TIMING_ID(fadeIn) TIMING_ID(fadeOut)
 TIMING_ID(text) TIMING_ID(section) TIMING_ID(marks) TIMING_ID(feather) TIMING_ID(expand) TIMING_ID(invert)

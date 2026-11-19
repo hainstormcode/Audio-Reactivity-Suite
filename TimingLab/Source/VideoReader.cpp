@@ -1,4 +1,5 @@
 #include "VideoReader.h"
+#include "PictureDecoder.h"
 #include <cmath>
 #include <cstring>
 
@@ -27,7 +28,8 @@ VideoReader::~VideoReader() = default;
 std::unique_ptr<VideoReader> VideoReader::open(const juce::File& file, juce::String& error)
 {
     std::string message;
-    auto decoder = VideoDecoding::Decoder::open(file.getFullPathName().toStdString(), message);
+    const auto path = file.getFullPathName().toStdString();
+    auto decoder = isPictureFile(file) ? VideoDecoding::openPicture(path, message) : VideoDecoding::Decoder::open(path, message);
     if (decoder == nullptr)
     {
         error = juce::String::fromUTF8(message.c_str());
@@ -44,18 +46,38 @@ std::unique_ptr<VideoReader> VideoReader::open(const juce::File& file, juce::Str
     info.frameRate = facts.frameRate;
     info.codec = juce::String::fromUTF8(facts.codec.c_str());
     info.hasAudio = facts.hasAudio;
+    info.still = facts.still;
     return std::unique_ptr<VideoReader>(new VideoReader(std::move(decoder), info));
+}
+
+juce::StringArray VideoReader::pictureExtensions()
+{
+   #if defined(_WIN32) || defined(__APPLE__)
+    juce::StringArray extensions;
+    for (const auto& extension : VideoDecoding::pictureExtensions()) extensions.add(extension);
+    return extensions;
+   #else
+    return {};
+   #endif
+}
+
+bool VideoReader::isPictureFile(const juce::File& file)
+{
+    const auto extension = file.getFileExtension();
+    return extension.isNotEmpty() && pictureExtensions().contains(extension, true);
 }
 
 juce::StringArray VideoReader::fileExtensions()
 {
    #if defined(_WIN32)
-    return { ".mp4", ".mov", ".m4v", ".wmv", ".avi" };
+    juce::StringArray extensions { ".mp4", ".mov", ".m4v", ".wmv", ".avi" };
    #elif defined(__APPLE__)
-    return { ".mov", ".mp4", ".m4v" };
+    juce::StringArray extensions { ".mov", ".mp4", ".m4v" };
    #else
-    return {};
+    juce::StringArray extensions;
    #endif
+    extensions.addArray(pictureExtensions());
+    return extensions;
 }
 
 juce::String VideoReader::fileWildcard()
@@ -149,6 +171,19 @@ bool VideoReader::readFrame(double seconds, juce::Image& frame)
     if (decoder == nullptr) return false;
     if (!std::isfinite(seconds)) seconds = 0.0;
     seconds = juce::jlimit(0.0, juce::jmax(0.0, info.duration), seconds);
+    // A picture: the one frame, decoded once at this size.
+    if (info.still)
+    {
+        if (!started || sizeChanged || !haveCurrent)
+        {
+            restart(0.0);
+            advanceTo(0.0);
+            if (!haveCurrent && haveUpcoming) { std::swap(current, upcoming); haveCurrent = true; haveUpcoming = false; }
+        }
+        if (!haveCurrent) return false;
+        toImage(current, frame);
+        return frame.isValid();
+    }
     const double frameLength = info.frameRate > 1.0 ? 1.0 / info.frameRate : 1.0 / 30.0;
     // Back from the frame on show, or so far ahead that decoding every frame
     // on the way would take longer than a seek: start again there.

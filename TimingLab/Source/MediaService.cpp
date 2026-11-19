@@ -36,6 +36,8 @@ juce::Image MediaService::thumbnail(const juce::File& file, double seconds, int 
     // Made at one of two sizes (drawn smaller): a reader decodes a file at
     // one size at a time, and a new size starts it again.
     const int made = height <= smallHeight ? smallHeight : largeHeight;
+    // A picture looks the same throughout: one picture of it, at its start.
+    if (VideoReader::isPictureFile(file)) seconds = 0.0;
     const Key key { file.getFullPathName(), juce::jmax(0, juce::roundToInt(seconds * 100.0) * 10), made };
     {
         const std::lock_guard<std::mutex> guard(lock);

@@ -267,10 +267,13 @@ target_compile_definitions(TimingLab PUBLIC
 if(WIN32)
     # Media Foundation: songs (SongDecoder) and video files (VideoReader).
     # Its DLLs load when a file needs them, so the app starts without them.
-    target_link_libraries(TimingLab PRIVATE mfuuid ole32)
+    # The Windows Imaging Component: pictures (PictureDecoderWindows.cpp).
+    target_link_libraries(TimingLab PRIVATE mfuuid ole32 windowscodecs)
 endif()
 if(APPLE)
-    target_link_libraries(TimingLab PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
+    # ImageIO: pictures, HEIC and HEIF among them (PictureDecoderMac.mm).
+    target_link_libraries(TimingLab PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+                                           "-framework ImageIO" "-framework CoreGraphics")
 endif()
 target_link_libraries(TimingLab PRIVATE
     juce::juce_audio_utils

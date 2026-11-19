@@ -351,12 +351,21 @@ private:
         g.drawText(context.clipName(clip), content.removeFromTop(content.getHeight() / 2), juce::Justification::centredLeft, true);
         const double speed = juce::jmax(0.01, (double)clip.getProperty(TimingIds::speed, 1.0));
         juce::String detail;
-        const bool whole = range.getStart() <= 1.0e-3 && (double)clip.getProperty(TimingIds::out, -1.0) < 0.0;
-        if (whole) detail << "Whole file";
-        else detail << TimingUI::clock(range.getStart()) << " - " << TimingUI::clock(range.getEnd());
-        detail << "  /  " << TimingUI::length(range.getLength() / speed);
-        if (std::abs(speed - 1.0) > 1.0e-3) detail << "  /  " << juce::String(speed, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") << "x";
-        if ((bool)clip[TimingIds::loop]) detail << "  /  loops";
+        if (TimingProject::mediaInfo(item).still)
+        {
+            // A picture: held for as long as its clip runs.
+            const double end = (double)clip.getProperty(TimingIds::end, -1.0);
+            detail << "Picture  /  " << TimingUI::length(start >= 0.0 && (bool)clip[endSet] && end > start ? end - start : range.getLength() / speed);
+        }
+        else
+        {
+            const bool whole = range.getStart() <= 1.0e-3 && (double)clip.getProperty(TimingIds::out, -1.0) < 0.0;
+            if (whole) detail << "Whole file";
+            else detail << TimingUI::clock(range.getStart()) << " - " << TimingUI::clock(range.getEnd());
+            detail << "  /  " << TimingUI::length(range.getLength() / speed);
+            if (std::abs(speed - 1.0) > 1.0e-3) detail << "  /  " << juce::String(speed, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") << "x";
+            if ((bool)clip[TimingIds::loop]) detail << "  /  loops";
+        }
         g.setColour(LyricTheme::muted);
         g.setFont(LyricTheme::Type::caption());
         g.drawText(detail, content, juce::Justification::centredLeft, true);

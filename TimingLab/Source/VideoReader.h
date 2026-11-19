@@ -13,6 +13,9 @@ struct VideoInfo
     int rotation = 0;          // Degrees the stored frames are turned (clockwise) to be upright.
     juce::String codec;        // "H.264", "HEVC", "ProRes 422", ...
     bool hasAudio = false;
+    // A picture (JPEG, PNG, HEIC, ...: PictureDecoder.h): one frame, held for
+    // its duration (VideoDecoding::stillLength unless its clip is made longer).
+    bool still = false;
 };
 
 // Reads a video file's frames, upright, at most a given size (the system's
@@ -28,11 +31,15 @@ public:
 
     // The file, or nullptr with `error` saying why, in words for the user.
     static std::unique_ptr<VideoReader> open(const juce::File& file, juce::String& error);
-    // The video files this system reads (".mov", ".mp4", ...), and as a
-    // file chooser's pattern.
+    // The media files this system reads: videos (".mov", ".mp4", ...) and
+    // pictures (".jpg", ".heic", ...), and as a file chooser's pattern.
     static juce::StringArray fileExtensions();
     static juce::String fileWildcard();
+    // A video or a picture (what the app imports as media).
     static bool isVideoFile(const juce::File& file);
+    // A picture alone.
+    static juce::StringArray pictureExtensions();
+    static bool isPictureFile(const juce::File& file);
 
     const VideoInfo& getInfo() const { return info; }
 

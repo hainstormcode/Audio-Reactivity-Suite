@@ -88,9 +88,48 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
     lyricManager.onEditBegin = nullptr;
 }
 
-LyricVSTAudioProcessor::ContentSnapshot LyricVSTAudioProcessor::captureContent() const
+LyricVSTAudioProcessor::ContentSnapshot LyricVSTAudioProcessor::captureContent(bool withLayer) const
 {
-    return { lyricManager.state, blendBankState, parameters.state.getProperty("custom_font_path") };
+    return { lyricManager.state, withLayer ? blendBankWithLayer() : blendBankState,
+             parameters.state.getProperty("custom_font_path") };
+}
+
+juce::ValueTree LyricVSTAudioProcessor::blendBankWithLayer() const
+{
+    // The entered snapshot's live look is the layer, not the published bank
+    // (it is written into the bank only when another snapshot is entered).
+    const auto bank = getBlendBank();
+    if (bank == nullptr || bank->slots.empty()) return blendBankState;
+    const auto active = (size_t)juce::jlimit(0, (int)bank->slots.size() - 1, bank->activeSlot);
+    auto live = getRawLook();
+    live.customFont.reset();
+    const auto sameLook = [this](const LookParams& a, const LookParams& b)
+    {
+        if (a.fontChoice != b.fontChoice) return false;
+        for (const auto& layer : layerControls)
+            if (layer.control->get(a) != layer.control->get(b)) return false;
+        return true;
+    };
+    // Shared trees: history keeps one copy of each (getStateInformation's pool).
+    if (sameLook(live, bank->slots[active].look)) return blendBankState;
+    if (flushedFrom == blendBankState && sameLook(live, flushedLook)) return flushedState;
+    auto flushed = *bank;
+    flushed.slots[active].look = live;
+    flushedFrom = blendBankState;
+    flushedLook = live;
+    flushedState = PresetBlend::toState(flushed);
+    return flushedState;
+}
+
+void LyricVSTAudioProcessor::keepLeftRevision()
+{
+    // The revision being left keeps the content as it is now: the snapshots'
+    // looks (the entered one's from the layer) and script, edited since it
+    // was made by look edits that are no content revision of their own. Undo
+    // and redo then come back to exactly this, not to how it was when the
+    // revision began (which lost those edits).
+    const juce::ScopedLock lock(contentLock);
+    contentHistory[currentContentRevision] = captureContent();
 }
 
 int LyricVSTAudioProcessor::readContentRevision() const
@@ -101,6 +140,7 @@ int LyricVSTAudioProcessor::readContentRevision() const
 
 void LyricVSTAudioProcessor::beginContentEdit(bool scriptEdit)
 {
+    keepLeftRevision(); // (Before the edit: the content is still as it was.)
     publishingContent.store(true);
     // Some hosts merge adjacent edits to the same parameter even when each
     // has its own begin/end gesture. Alternate ONLY script commits between
@@ -120,7 +160,10 @@ void LyricVSTAudioProcessor::endContentEdit()
     if (nextContentRevision <= maximumContentRevision)
     {
         currentContentRevision = nextContentRevision++;
-        contentHistory.emplace(currentContentRevision, captureContent());
+        // (The published bank as it is: the layer may still hold the look of
+        // a snapshot the edit removed, loaded afterwards. The revision is
+        // written again with the layer when it is left: keepLeftRevision.)
+        contentHistory.emplace(currentContentRevision, captureContent(false));
         // The last few hundred edits can be undone; older ones go, so a
         // session's saved state stops growing (each revision is saved with it).
         while (contentHistory.size() > maximumKeptRevisions && contentHistory.begin()->first != currentContentRevision)
@@ -161,23 +204,33 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
     const juce::ScopedLock lock(contentLock);
     const auto entry = contentHistory.find(revision);
     if (entry == contentHistory.end() || revision == currentContentRevision) return;
+    const auto target = entry->second;
+    keepLeftRevision();
     currentContentRevision = revision;
-    lyricManager.state = entry->second.lyrics;
+    lyricManager.state = target.lyrics;
     lyricManager.syncFromState();
-    parameters.state.setProperty("custom_font_path", entry->second.customFontPath, nullptr);
+    parameters.state.setProperty("custom_font_path", target.customFontPath, nullptr);
     refreshCustomFont();
     // Snapshot node transitions and the entered snapshot are not part of the
     // undo history: keep the current ones over the restored snapshot list.
     const auto current = getBlendBank();
-    restoreBlendBank(entry->second.blend);
+    restoreBlendBank(target.blend);
     auto restored = *getBlendBank();
     for (size_t i = 0; i < juce::jmin(restored.slots.size(), current->slots.size()); ++i)
     {
         restored.slots[i].transition = current->slots[i].transition;
         restored.slots[i].transitionAmount = current->slots[i].transitionAmount;
     }
-    restored.activeSlot = juce::jlimit(0, (int)restored.slots.size() - 1, current->activeSlot);
+    // When the undo adds or removes snapshots, the one entered at that point
+    // in the history is entered again (the same index would be another one).
+    const int entered = restored.slots.size() == current->slots.size() ? current->activeSlot : restored.activeSlot;
+    restored.activeSlot = juce::jlimit(0, (int)restored.slots.size() - 1, entered);
+    const auto look = restored.slots[(size_t)restored.activeSlot].look;
     publishBlendBank(std::move(restored));
+    // The layer is the entered snapshot's look. Left as it was, it still held
+    // the look of the snapshot entered before the undo, and the next save,
+    // snapshot click or Blend move wrote that look over the restored one.
+    loadLayer(look);
 }
 
 void LyricVSTAudioProcessor::publishBlendBank(PresetBlendBank bank)

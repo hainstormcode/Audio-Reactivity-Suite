@@ -62,6 +62,10 @@ public:
     // The state as a project file keeps it: its media also found from the
     // file's folder (TimingProject::toXml).
     void getStateForProjectFile(juce::MemoryBlock& destData, const juce::File& projectFile);
+    // Why the last state given could not be restored ("" when it was): a
+    // project file then does not open, rather than opening as an empty
+    // project that saving would put in its place.
+    const juce::String& getStateProblem() const { return stateProblem; }
 
     TimingProject& getProject() { return project; }
     const TimingProject& getProject() const { return project; }
@@ -152,6 +156,7 @@ private:
     RenderKit::RowThreadPool::User renderWorkers;
     TimingProject project;
     LyricManager lyrics;
+    juce::String stateProblem;
     juce::String lyricLayer;
     AudioAnalyzer analyzer;
     AudioVisualFeed visualFeed;

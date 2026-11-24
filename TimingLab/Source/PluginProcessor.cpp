@@ -158,13 +158,21 @@ void LyricVSTAudioProcessor::getStateForProjectFile(juce::MemoryBlock& destData,
 
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    stateProblem = "Its project data could not be read.";
     if (SafeFiles::stateHasDocumentType(data, (size_t)juce::jmax(0, sizeInBytes))) return;
     const auto xml = getXmlFromBinary(data, sizeInBytes);
     if (xml == nullptr) return;
     if (xml->hasTagName("TimingLabState"))
     {
-        if (const auto* saved = xml->getChildByName(TimingIds::TimingProject.toString()))
-            if (project.fromXml(*saved).failed()) project.reset();
+        // Nothing of the state is taken unless its project is: this one stays
+        // as it was (a project file that cannot be read does not open).
+        const auto* saved = xml->getChildByName(TimingIds::TimingProject.toString());
+        if (saved == nullptr) return;
+        if (const auto loaded = project.fromXml(*saved); loaded.failed())
+        {
+            stateProblem = loaded.getErrorMessage();
+            return;
+        }
         const juce::ScopedValueSetter<bool> guard(loadingParameters, true);
         setParameterValue(parameters, "render_scale", (float)xml->getDoubleAttribute("previewQuality", 0.5));
     }
@@ -172,6 +180,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
         convertLyricVideoMakerState(*xml);
     else
         return;
+    stateProblem.clear();
     editingClips.clear();
     lastProjectVersion = -1;
     refreshAssets();

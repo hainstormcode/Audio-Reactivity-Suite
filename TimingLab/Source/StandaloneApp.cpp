@@ -228,6 +228,7 @@ public:
             return;
         }
         quitting = true;
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this](juce::FileBasedDocument::SaveResult result)
         {
             quitting = false;
@@ -252,19 +253,50 @@ public:
         if (result.failed()) return result;
         installSession(std::move(next));
         recentFiles.addFile(file);
+        convertedFrom = file.hasFileExtension(AppProject::formerFileExtension()) ? file : juce::File();
         if (missingAudio != juce::File()) askForMissingAudio(missingAudio);
         return result;
+    }
+
+    // A Lyric Video Maker project opens converted, not edited in place: it
+    // has no file of its own until it is saved (Save then asks where, with a
+    // Timing Lab project beside the original). Kept as the document's file,
+    // Save wrote a Timing Lab project over the .lyricvideo, which Lyric Video
+    // Maker then refused to open.
+    juce::File convertedFrom;
+    void afterOpening()
+    {
+        if (convertedFrom != juce::File() && document.getFile() == convertedFrom) document.setFile({});
+        updateTitle();
+    }
+
+    // A script line still being typed is part of the project: committed
+    // before saving and before asking whether to save (Quit, New, Open), and
+    // the project marked changed when that changed the script. Asked before
+    // the commit, the question said nothing was unsaved and the line was lost.
+    void commitPendingEdits()
+    {
+        auto* editor = currentEditor();
+        if (session == nullptr || editor == nullptr) return;
+        auto& lyrics = session->processor->getLyricManager();
+        const int before = lyrics.stateVersion.load();
+        editor->commitPendingEdits();
+        if (lyrics.stateVersion.load() != before && !document.hasChangedSinceSaved())
+        {
+            document.changed();
+            updateTitle();
+        }
     }
 
     juce::Result saveProjectFile(const juce::File& file)
     {
         if (session == nullptr) return juce::Result::fail("Nothing to save.");
-        // A line still being typed is part of what is saved.
-        if (auto* editor = currentEditor()) editor->commitPendingEdits();
+        commitPendingEdits(); // (A line still being typed is part of what is saved.)
         const auto result = AppProject::save(file, *session->processor, *session->engine);
         if (result.wasOk())
         {
             recentFiles.addFile(file);
+            convertedFrom = juce::File();
             if (autosave != nullptr) autosave->clear();
         }
         return result;
@@ -302,7 +334,9 @@ private:
 
         juce::String getDocumentTitle() override
         {
-            return getFile() == juce::File() ? juce::String("Untitled") : getFile().getFileNameWithoutExtension();
+            if (getFile() == juce::File())
+                return app.convertedFrom != juce::File() ? app.convertedFrom.getFileNameWithoutExtension() : juce::String("Untitled");
+            return getFile().getFileNameWithoutExtension();
         }
         juce::Result loadDocument(const juce::File& file) override { return app.loadProjectFile(file); }
         juce::Result saveDocument(const juce::File& file) override { return app.saveProjectFile(file); }
@@ -312,6 +346,8 @@ private:
         juce::File getSuggestedSaveAsFile(const juce::File& defaultFile) override
         {
             if (getFile() != juce::File()) return FileBasedDocument::getSuggestedSaveAsFile(defaultFile);
+            if (app.convertedFrom != juce::File())
+                return app.convertedFrom.withFileExtension(AppProject::fileExtension()).getNonexistentSibling(true);
             const auto folder = savesFolder();
             folder.createDirectory();
             return folder.getChildFile(defaultFile.getFileName()).withFileExtension(AppProject::fileExtension())
@@ -523,23 +559,26 @@ private:
                                                    "Open the project when the export has finished.");
             return;
         }
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this, file](juce::FileBasedDocument::SaveResult result)
         {
             if (result != juce::FileBasedDocument::savedOk) return;
             if (file == juce::File())
-                document.loadFromUserSpecifiedFileAsync(true, [this](juce::Result) { updateTitle(); });
+                document.loadFromUserSpecifiedFileAsync(true, [this](juce::Result) { afterOpening(); });
             else
-                document.loadFromAsync(file, true, [this](juce::Result) { updateTitle(); });
+                document.loadFromAsync(file, true, [this](juce::Result) { afterOpening(); });
         });
     }
 
     void newProjectAfterAsking()
     {
         if (isExporting()) return;
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this](juce::FileBasedDocument::SaveResult result)
         {
             if (result != juce::FileBasedDocument::savedOk) return;
             installSession(std::make_unique<AppSession>());
+            convertedFrom = juce::File();
             document.setFile({});
             document.setChangedFlag(false);
             updateTitle();

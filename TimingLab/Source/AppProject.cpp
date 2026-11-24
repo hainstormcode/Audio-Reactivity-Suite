@@ -102,6 +102,8 @@ juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, App
     const auto root = readProject(file, state, error);
     if (root == nullptr) return juce::Result::fail(error);
     processor.setStateInformation(state.getData(), (int)state.getSize());
+    if (const auto& problem = processor.getStateProblem(); problem.isNotEmpty())
+        return juce::Result::fail(file.getFileName() + " could not be opened. " + problem);
     // Videos moved with the project's folder (or copied with it) are found there.
     processor.getProject().relinkMissingMedia(file);
 

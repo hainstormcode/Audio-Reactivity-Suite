@@ -214,6 +214,7 @@ public:
             return;
         }
         quitting = true;
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this](juce::FileBasedDocument::SaveResult result)
         {
             quitting = false;
@@ -242,9 +243,28 @@ public:
         return result;
     }
 
+    // A script line still being typed is part of the project: committed
+    // before saving and before asking whether to save (Quit, New, Open), and
+    // the project marked changed when that changed the script. Asked before
+    // the commit, the question said nothing was unsaved and the line was lost.
+    void commitPendingEdits()
+    {
+        auto* editor = currentEditor();
+        if (session == nullptr || editor == nullptr) return;
+        auto& lyrics = session->processor->getLyricManager();
+        const int before = lyrics.stateVersion.load();
+        editor->commitPendingEdits();
+        if (lyrics.stateVersion.load() != before && !document.hasChangedSinceSaved())
+        {
+            document.changed();
+            updateTitle();
+        }
+    }
+
     juce::Result saveProjectFile(const juce::File& file)
     {
         if (session == nullptr) return juce::Result::fail("Nothing to save.");
+        commitPendingEdits(); // (A line still being typed is part of what is saved.)
         const auto result = AppProject::save(file, *session->processor, *session->engine);
         if (result.wasOk())
         {
@@ -504,6 +524,7 @@ private:
                                                    "Open the project when the export has finished.");
             return;
         }
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this, file](juce::FileBasedDocument::SaveResult result)
         {
             if (result != juce::FileBasedDocument::savedOk) return;
@@ -517,6 +538,7 @@ private:
     void newProjectAfterAsking()
     {
         if (isExporting()) return;
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this](juce::FileBasedDocument::SaveResult result)
         {
             if (result != juce::FileBasedDocument::savedOk) return;

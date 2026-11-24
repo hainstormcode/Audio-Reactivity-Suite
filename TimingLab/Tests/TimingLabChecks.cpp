@@ -109,7 +109,32 @@ void checkProjects()
     AppEngine refusedEngine(*refused);
     refused->setAppHost(&refusedEngine);
     require(AppProject::load(other, *refused, refusedEngine, missing).failed(), "an Audio Playground project is refused");
-    std::cout << "Passed: projects save and open, Lyric Video Maker's open too, Audio Playground's are refused\n";
+
+    // A project whose timeline cannot be read (here: saved by a newer Timing
+    // Lab) is refused with the reason, not opened as an empty project that
+    // saving would then put in its place.
+    {
+        juce::MemoryBlock state;
+        processor->getStateForProjectFile(state, file);
+        auto inner = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
+        auto* timeline = inner != nullptr ? inner->getChildByName("TimingProject") : nullptr;
+        require(timeline != nullptr, "the plug-in state holds the timeline");
+        timeline->setAttribute("version", 99);
+        juce::MemoryBlock newer;
+        juce::AudioProcessor::copyXmlToBinary(*inner, newer);
+        xml->setAttribute("product", "Timing Lab");
+        xml->getChildByName("PluginState")->deleteAllTextElements();
+        xml->getChildByName("PluginState")->addTextElement(newer.toBase64Encoding());
+        const auto unreadable = scratchFolder().getChildFile("Newer" + AppProject::fileExtension());
+        require(xml->writeTo(unreadable), "a project from a newer Timing Lab is written");
+        auto opening = LyricVSTAudioProcessor::createForApp();
+        AppEngine openingEngine(*opening);
+        opening->setAppHost(&openingEngine);
+        const auto opened = AppProject::load(unreadable, *opening, openingEngine, missing);
+        require(opened.failed() && opened.getErrorMessage().contains("newer version"),
+                "a project whose timeline cannot be read is refused, with the reason");
+    }
+    std::cout << "Passed: projects save and open, Lyric Video Maker's open too, Audio Playground's and unreadable ones are refused\n";
 }
 
 // --- The project model --------------------------------------------------------------

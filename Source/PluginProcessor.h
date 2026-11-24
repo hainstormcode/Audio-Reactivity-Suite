@@ -246,7 +246,13 @@ private:
     void beginContentEdit(bool scriptEdit = false);
     int readContentRevision() const;
     void endContentEdit();
-    ContentSnapshot captureContent() const;
+    ContentSnapshot captureContent(bool withLayer = true) const;
+    // The published bank's state with the look layer in the entered snapshot.
+    juce::ValueTree blendBankWithLayer() const;
+    // Its last result, and the published bank and layer look it was made from.
+    mutable juce::ValueTree flushedState, flushedFrom;
+    mutable LookParams flushedLook;
+    void keepLeftRevision();
     void restoreContentHistory(const juce::XmlElement* history);
     void parameterChanged(const juce::String&, float) override;
     void timerCallback() override

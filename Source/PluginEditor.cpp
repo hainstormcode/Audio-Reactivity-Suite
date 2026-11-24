@@ -2204,6 +2204,11 @@ void LyricVSTAudioProcessorEditor::applyLook(const LookParams& look, const juce:
     }
 }
 
+void LyricVSTAudioProcessorEditor::commitPendingEdits()
+{
+    lyricEditor.commitPendingText();
+}
+
 void LyricVSTAudioProcessorEditor::updatePreviewQuality()
 {
     const float chosen = processor.getAPVTS().getRawParameterValue("render_scale")->load();

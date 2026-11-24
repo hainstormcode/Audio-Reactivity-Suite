@@ -87,6 +87,9 @@ public:
 
     // The app: shows the export page (File > Export Video).
     void openExportPanel();
+    // The app, before it saves or asks to save: a script line still being
+    // typed becomes part of the project.
+    void commitPendingEdits();
     // Edit > Quantize to the Beat (Command-U, Ctrl-U on Windows): the selected
     // lines' cues (every timed cue when none of them is) onto the beats: the
     // song's in the app, the DAW project's in a plug-in. One undo.

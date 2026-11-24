@@ -36,7 +36,8 @@ void TimingPreview::setInputs(const Inputs& next)
         const std::lock_guard<std::mutex> lock(inputLock);
         changed = next.snapshot != inputs.snapshot || next.time != inputs.time || next.soloLayer != inputs.soloLayer
                || next.unmaskedClip != inputs.unmaskedClip || next.rotoVersion != inputs.rotoVersion
-               || next.visualsVersion != inputs.visualsVersion
+               || next.visualsVersion != inputs.visualsVersion || next.beatValid != inputs.beatValid || next.beat != inputs.beat
+               || next.frameRate != inputs.frameRate
                // (Stopped or scrubbing, the sound at the playhead still moves the audio response.)
                || std::abs(next.bass - inputs.bass) > 0.004f || std::abs(next.mid - inputs.mid) > 0.004f
                || std::abs(next.treble - inputs.treble) > 0.004f;
@@ -216,10 +217,12 @@ void TimingPreview::run()
         if (in.snapshot == nullptr || width <= 0 || height <= 0) continue;
         const int renderWidth = juce::jlimit(2, 3840, juce::roundToInt((float)width * scale));
         const int renderHeight = juce::jlimit(2, 2160, juce::roundToInt((float)height * scale));
-        // Nothing new to show: the frame on show stays.
-        if (!playing.load() && drawn.snapshot == in.snapshot.get() && drawn.time == in.time && drawn.width == renderWidth
-            && drawn.height == renderHeight && drawn.solo == in.soloLayer && drawn.unmasked == in.unmaskedClip
-            && drawn.rotoVersion == in.rotoVersion
+        // Nothing new to show: the frame on show stays. (Everything a frame
+        // is drawn from: a frame asked for because one of them changed is drawn.)
+        if (!playing.load() && drawn.snapshot == in.snapshot.get() && drawn.version == in.snapshot->version && drawn.time == in.time
+            && drawn.width == renderWidth && drawn.height == renderHeight && drawn.quality == scale && drawn.solo == in.soloLayer
+            && drawn.unmasked == in.unmaskedClip && drawn.rotoVersion == in.rotoVersion && drawn.visualsVersion == in.visualsVersion
+            && drawn.audio == in.audio.get() && drawn.beatValid == in.beatValid && drawn.beat == in.beat && drawn.frameRate == in.frameRate
             && std::abs(drawn.bass - in.bass) <= 0.004f && std::abs(drawn.mid - in.mid) <= 0.004f && std::abs(drawn.treble - in.treble) <= 0.004f)
             continue;
 
@@ -272,9 +275,15 @@ void TimingPreview::run()
         drawn.solo = in.soloLayer;
         drawn.unmasked = in.unmaskedClip;
         drawn.rotoVersion = in.rotoVersion;
+        drawn.visualsVersion = in.visualsVersion;
+        drawn.audio = in.audio.get();
+        drawn.beatValid = in.beatValid;
+        drawn.beat = in.beat;
+        drawn.frameRate = in.frameRate;
         drawn.bass = in.bass;
         drawn.mid = in.mid;
         drawn.treble = in.treble;
+        ++framesDrawn;
         triggerAsyncUpdate();
     }
 }

@@ -37,6 +37,8 @@ struct FrameRequest
     bool opaque = false;           // No alpha, whatever Project Design says (an export to MP4).
     juce::String unmaskedClip;     // A cut-out shown whole (Masking paints on it).
     bool waitForTracking = false;  // A cut-out's frame not tracked yet: wait for it (the export).
+    // Set when the export is cancelled: a frame waiting for tracking stops waiting.
+    const std::atomic<bool>* cancelled = nullptr;
     // Counts the cut-out frames drawn without their subject (never tracked,
     // or still not tracked when the wait ran out), when given.
     std::atomic<int>* untrackedFrames = nullptr;

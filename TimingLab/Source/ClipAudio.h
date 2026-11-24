@@ -23,6 +23,12 @@ juce::Result extractToWav(const juce::File& video, const juce::File& wav);
 // Where a video file's sound is kept: named for its path, size and date, so
 // a changed file is extracted again.
 juce::File cachedWavFor(const juce::File& video);
+// A video file's sound in the cache (at cachedWavFor), extracted there when
+// it is not there yet: written beside it, then put in place, so a
+// half-written one is never read (by the mixer, or the subtitles), nor kept
+// by a crash. One file is extracted once at a time: the second to want it
+// finds it done. Background threads only.
+juce::Result extractToCache(const juce::File& video, const juce::File& wav);
 // The checks keep their extractions in a folder of their own.
 void setCacheFolderForTesting(const juce::File& folder);
 
@@ -61,6 +67,22 @@ public:
     // of `block` (stereo) at `rate` (the audio thread or the export's).
     // `scratch` is the caller's own (each thread has one).
     void mix(juce::AudioBuffer<float>& block, int numSamples, double fromSeconds, double rate, juce::AudioBuffer<float>& scratch) const;
+
+    // The clips as they sound now, and their sounds, kept: mixed as they
+    // were, whatever setClips is given after (an export's sound is the
+    // project's when it started). Any thread.
+    struct Playing
+    {
+        Clip clip;
+        std::shared_ptr<juce::AudioFormatReader> reader;
+    };
+    struct Plan
+    {
+        std::vector<Playing> clips;
+    };
+    std::shared_ptr<const Plan> hold() const;
+    static void mix(const std::shared_ptr<const Plan>& held, juce::AudioBuffer<float>& block, int numSamples, double fromSeconds, double rate,
+                    juce::AudioBuffer<float>& scratch);
     // A scratch buffer big enough for any block `mix` takes.
     static void prepareScratch(juce::AudioBuffer<float>& scratch) { scratch.setSize(2, scratchSize, false, false, true); }
 
@@ -93,15 +115,6 @@ private:
     void stretch(const juce::String& path, int key);
     void stretchReady(const juce::String& path, int key, const juce::File& wav);
     std::map<juce::String, Source> sources; // By the video file's path (message thread).
-    struct Playing
-    {
-        Clip clip;
-        std::shared_ptr<juce::AudioFormatReader> reader;
-    };
-    struct Plan
-    {
-        std::vector<Playing> clips;
-    };
     std::shared_ptr<const Plan> plan;
     mutable juce::SpinLock planLock;
     std::vector<Clip> wanted;

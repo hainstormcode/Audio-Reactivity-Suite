@@ -301,6 +301,10 @@ public:
     void setDrops(const std::vector<DropMarker>& drops);
     juce::var getSetting(const juce::Identifier& name, const juce::var& fallback = {}) const;
     void setSetting(const juce::Identifier& name, const juce::var& value, bool undoable = true);
+    // A setting nothing on the timeline is drawn from (the export page's):
+    // saved, and the project marked as changed, but not an undo step, and
+    // the snapshot is not made again for it.
+    void setUnseenSetting(const juce::Identifier& name, const juce::var& value);
 
     // --- For rendering ------------------------------------------------------------------------
     // The snapshot the preview and export render (rebuilt after an edit).
@@ -338,6 +342,7 @@ private:
     mutable double snapshotSongLength = -1.0;
     mutable const void* snapshotFont = nullptr;
     mutable const void* snapshotLut = nullptr;
+    mutable bool snapshotModel = false; // Whether the masking model was usable for its plans.
 
     juce::ValueTree findById(const juce::ValueTree& parent, const juce::Identifier& type, const juce::String& id) const;
     juce::String uniqueLayerName(const juce::String& wanted) const;

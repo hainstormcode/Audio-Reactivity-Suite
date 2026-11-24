@@ -165,6 +165,8 @@ private:
     double blockRate() const { return deviceRate > 0.0 ? deviceRate : 44100.0; }
     static constexpr double silentExportRate = 48000.0;
     std::atomic<int> audioVersion { 0 };
+    // Another song (or none): unlike audioVersion, not a waveform drawn in more detail.
+    std::atomic<int> songVersion { 0 };
     std::atomic<double> tempo { 0.0 }, beatOffset { 0.0 };
     // The audio tracks, mixed into the song's blocks (each thread its own scratch).
     ClipAudio::Mixer clipSound;
@@ -236,7 +238,14 @@ private:
 
     std::atomic<bool> exporting { false }, stopExport { false };
     std::thread exportThread;
-    void runExport(std::unique_ptr<juce::AudioFormatReader> reader);
+    // What an export's sound is made of, as it was when it started.
+    struct ExportSound
+    {
+        float songGain = 1.0f;
+        double songLength = 0.0, timelineLength = 0.0;
+        std::shared_ptr<const ClipAudio::Mixer::Plan> clips;
+    };
+    void runExport(std::unique_ptr<juce::AudioFormatReader> reader, const ExportSound& sound);
     void prepareProcessor(double sampleRate, int blockSize);
 
     void showError(const juce::String& title, const juce::String& message);

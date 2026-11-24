@@ -2,6 +2,8 @@
 #include "Edition.h"
 #include "SongDecoder.h"
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
 
 namespace ClipAudio
 {
@@ -39,6 +41,42 @@ juce::File cachedWavFor(const juce::File& video)
     return folder.getChildFile(video.getFileNameWithoutExtension().retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ")
                                    .substring(0, 40)
                                + "-" + juce::String::toHexString(key.hashCode64()) + ".wav");
+}
+
+juce::Result extractToCache(const juce::File& video, const juce::File& wav)
+{
+    // (The mixer and the subtitles can want the same file at once.)
+    static std::mutex lock;
+    static std::condition_variable freed;
+    static std::set<juce::String> busy;
+    const auto key = wav.getFullPathName();
+    {
+        std::unique_lock<std::mutex> guard(lock);
+        freed.wait(guard, [&] { return busy.count(key) == 0; });
+        busy.insert(key);
+    }
+    struct Done
+    {
+        const juce::String& key;
+        ~Done()
+        {
+            {
+                const std::lock_guard<std::mutex> guard(lock);
+                busy.erase(key);
+            }
+            freed.notify_all();
+        }
+    } done { key };
+    if (wav.existsAsFile() && wav.getSize() > 0) return juce::Result::ok();
+    if (!video.existsAsFile()) return juce::Result::fail("The video file is missing.");
+    wav.getParentDirectory().createDirectory();
+    // Written beside it, then put in place: a half-written one is never read.
+    const auto part = wav.getSiblingFile(wav.getFileNameWithoutExtension() + ".part.wav");
+    auto result = extractToWav(video, part);
+    if (result.wasOk() && !part.moveFileTo(wav))
+        result = juce::Result::fail("Its sound could not be kept in " + wav.getParentDirectory().getFullPathName() + ".");
+    part.deleteFile();
+    return result;
 }
 
 juce::File cachedStretchFor(const juce::File& wav, double speed)
@@ -221,20 +259,7 @@ void Mixer::extract(const juce::File& media)
     extractor.addJob([this, token, path, media, wav]
     {
         juce::String problem;
-        if (!wav.existsAsFile() || wav.getSize() == 0)
-        {
-            if (!media.existsAsFile()) problem = "The video file is missing.";
-            else
-            {
-                wav.getParentDirectory().createDirectory();
-                // Written beside it, then put in place: a half-written one is never read.
-                const auto part = wav.getSiblingFile(wav.getFileNameWithoutExtension() + ".part.wav");
-                const auto result = extractToWav(media, part);
-                if (result.failed()) problem = result.getErrorMessage();
-                else if (!part.moveFileTo(wav)) problem = "Its sound could not be kept in " + wav.getParentDirectory().getFullPathName() + ".";
-                part.deleteFile();
-            }
-        }
+        if (const auto result = extractToCache(media, wav); result.failed()) problem = result.getErrorMessage();
         juce::MessageManager::callAsync([this, token, path, wav, problem]
         {
             if (const auto live = token.lock(); live != nullptr && *live) sourceReady(path, wav, problem);
@@ -326,13 +351,20 @@ void Mixer::waitForExtractions()
         juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
 }
 
+std::shared_ptr<const Mixer::Plan> Mixer::hold() const
+{
+    const juce::SpinLock::ScopedLockType lock(planLock);
+    return plan;
+}
+
 void Mixer::mix(juce::AudioBuffer<float>& block, int numSamples, double from, double rate, juce::AudioBuffer<float>& scratch) const
 {
-    std::shared_ptr<const Plan> current;
-    {
-        const juce::SpinLock::ScopedLockType lock(planLock);
-        current = plan;
-    }
+    mix(hold(), block, numSamples, from, rate, scratch);
+}
+
+void Mixer::mix(const std::shared_ptr<const Plan>& current, juce::AudioBuffer<float>& block, int numSamples, double from, double rate,
+                juce::AudioBuffer<float>& scratch)
+{
     if (current == nullptr || current->clips.empty() || numSamples <= 0 || rate <= 0.0 || scratch.getNumSamples() < 8) return;
     const double blockEnd = from + numSamples / rate;
     constexpr double edge = 0.004; // A clip fades in and out over this (no click at its cut).

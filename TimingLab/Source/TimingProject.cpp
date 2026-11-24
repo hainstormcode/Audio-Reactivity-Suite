@@ -1,5 +1,6 @@
 #include "TimingProject.h"
 #include "BeatGrid.h"
+#include "SubjectModel.h"
 #include "FontLibrary.h"
 #include "PresetManager.h"
 #include <algorithm>
@@ -15,6 +16,21 @@ namespace
 constexpr double infinite = std::numeric_limits<double>::infinity();
 
 double timeOf(const juce::ValueTree& node, const juce::Identifier& name, double fallback = -1.0)
+{
+    const double value = node.getProperty(name, fallback);
+    return std::isfinite(value) ? value : fallback;
+}
+
+// A setting's number as a project file has it: one that is not a number
+// (a damaged or hand-edited file's "nan" or "inf") is the default, so it
+// never reaches the speakers, the analysis or the picture.
+float numberOf(const juce::ValueTree& node, const juce::Identifier& name, float fallback)
+{
+    const float value = (float)node.getProperty(name, fallback);
+    return std::isfinite(value) ? value : fallback;
+}
+
+double numberOf(const juce::ValueTree& node, const juce::Identifier& name, double fallback)
 {
     const double value = node.getProperty(name, fallback);
     return std::isfinite(value) ? value : fallback;
@@ -934,9 +950,11 @@ std::vector<KeyTrack> TimingProject::clipKeys(const juce::ValueTree& clip)
             track.control = findControl(track.param);
             if (track.control == nullptr || !ClipKeys::keyable(*track.control)) continue;
         }
+        // (A key whose value is not a number has the setting's default.)
+        const float fallback = track.control != nullptr ? track.control->defaultValue : Placement::neutral(track.param);
         for (const auto& key : node)
             if (key.hasType(Key))
-                track.keys.push_back({ juce::jmax(0.0, timeOf(key, TimingIds::time, 0.0)), (float)key.getProperty(value, 0.0f) });
+                track.keys.push_back({ juce::jmax(0.0, timeOf(key, TimingIds::time, 0.0)), numberOf(key, value, fallback) });
         std::sort(track.keys.begin(), track.keys.end(), [](const Keyframe& a, const Keyframe& b) { return a.time < b.time; });
         if (!track.keys.empty()) tracks.push_back(std::move(track));
     }
@@ -1414,13 +1432,27 @@ void TimingProject::setSetting(const juce::Identifier& setting, const juce::var&
     if (settings[setting] != value) settings.setProperty(setting, value, undoable ? &undo : nullptr);
 }
 
+void TimingProject::setUnseenSetting(const juce::Identifier& setting, const juce::var& value)
+{
+    auto settings = tree.getChildWithName(Settings);
+    if (settings[setting] == value) return;
+    // (Changed, so saved; but the snapshot made before it still shows the
+    // project as it is, so it stands rather than being made again.)
+    const bool current = snapshot != nullptr && snapshotVersion == editVersion;
+    settings.setProperty(setting, value, nullptr);
+    if (current) snapshotVersion = editVersion;
+}
+
 // --- The snapshot ------------------------------------------------------------------------------------
 
 std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLength, std::shared_ptr<const CustomFontState> font,
                                                                   std::shared_ptr<const ColourLut> lut) const
 {
+    // (Also made again once the masking model is known not to run: its
+    // cut-outs' plans then track by colours and motion.)
+    const bool model = Roto::Model::usable();
     if (snapshot != nullptr && snapshotVersion == editVersion && snapshotSongLength == songLength && snapshotFont == font.get()
-        && snapshotLut == lut.get())
+        && snapshotLut == lut.get() && snapshotModel == model)
         return snapshot;
 
     auto result = std::make_shared<TimingSnapshot>();
@@ -1435,8 +1467,9 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
     result->design.customFont = font;
     result->design.lut = lut;
     result->drops = getDrops();
-    result->songGain = juce::jlimit(0.0f, 2.0f, (float)getSetting("songGain", 1.0f));
-    result->songEnd = (double)getSetting("songEnd", -1.0);
+    const auto settings = tree.getChildWithName(Settings);
+    result->songGain = juce::jlimit(0.0f, 2.0f, numberOf(settings, "songGain", 1.0f));
+    result->songEnd = timeOf(settings, "songEnd", -1.0);
     result->songSolo = (bool)getSetting("songSolo", false);
 
     // The project runs to the song's end, or to where it was cut off.
@@ -1451,7 +1484,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         view.visible = (bool)layer.getProperty(visible, true);
         view.solo = (bool)layer.getProperty(solo, false);
         view.locked = (bool)layer.getProperty(locked, false);
-        view.opacity = juce::jlimit(0.0f, 1.0f, (float)layer.getProperty(opacity, 1.0f));
+        view.opacity = juce::jlimit(0.0f, 1.0f, numberOf(layer, opacity, 1.0f));
         layers.emplace_back(layer, std::move(view));
     }
     for (auto& [layer, view] : layers)
@@ -1473,7 +1506,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
             c.keys = clipKeys(clip);
             // Its placement (any picture: a video clip, a cut-out, a lyric chunk).
             for (const auto& setting : Placement::settings())
-                c.setPlacement(setting.id, (float)clip.getProperty(juce::Identifier(setting.id), setting.neutral));
+                c.setPlacement(setting.id, numberOf(clip, juce::Identifier(setting.id), setting.neutral));
             c.flipX = (bool)clip[flipX];
             c.flipY = (bool)clip[flipY];
             if (view.kind == LayerKind::text)
@@ -1495,9 +1528,9 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 c.media = found != mediaIndex.end() ? found->second : -1;
                 c.in = juce::jmax(0.0, timeOf(clip, TimingIds::in, 0.0));
                 c.out = timeOf(clip, TimingIds::out, -1.0);
-                c.speed = juce::jlimit(0.05, 16.0, (double)clip.getProperty(speed, 1.0));
+                c.speed = juce::jlimit(0.05, 16.0, numberOf(clip, speed, 1.0));
                 c.loop = (bool)clip[loop];
-                c.gain = juce::jlimit(0.0f, 4.0f, (float)clip.getProperty(gain, 1.0f));
+                c.gain = juce::jlimit(0.0f, 4.0f, numberOf(clip, gain, 1.0f));
                 c.linked = (bool)clip[linked] && findClip(clip[partner].toString()).isValid();
                 c.fit = TimingNames::fit(clip[fit].toString());
                 if (view.kind == LayerKind::video && isCutout(clip))
@@ -1525,19 +1558,13 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
             c.end = c.endSet ? juce::jmin(c.end, next) : juce::jmin(next, c.start + natural);
             if (std::isfinite(c.end)) lastEnd = juce::jmax(lastEnd, c.end);
             lastEnd = juce::jmax(lastEnd, c.start + 1.0);
-            // A cut-out's tracking: only the frames the clip shows (from its in
-            // point for as long as it is on the timeline; not to the end of
-            // its file, which a clip without an out point would otherwise be).
-            if (c.cutout && c.media >= 0)
-            {
-                const auto& mediaView = result->media[(size_t)c.media];
-                double last = c.out >= 0.0 ? juce::jmin(c.out, mediaView.info.duration) : mediaView.info.duration;
-                if (!c.loop && std::isfinite(c.end) && c.end > c.start) last = juce::jmin(last, c.in + (c.end - c.start) * c.speed + 0.05);
-                c.roto = Roto::makePlan(mediaView.file, mediaView.info, clipBrush(layer.getChildWithProperty(id, c.id)), c.in, last);
-            }
         }
         view.clips = std::move(timed);
     }
+    // (Where each clip ended before the pass below: its cut-out's tracking keeps to that.)
+    std::map<juce::String, double> timedEnds;
+    for (const auto& [layer, view] : layers)
+        for (const auto& c : view.clips) timedEnds[c.id] = c.end;
     // Lyrics (and looping clips) last until the project's end.
     for (auto& [layer, view] : layers)
         for (auto& c : view.clips)
@@ -1562,8 +1589,8 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         view.id = node[id].toString();
         view.layer = layer.id;
         view.kind = TimingNames::transitionKind(node[kind].toString());
-        view.amount = juce::jlimit(0.0f, 2.0f, (float)node.getProperty(amount, 1.0f));
-        view.direction = (float)node.getProperty(direction, 0.0f);
+        view.amount = juce::jlimit(0.0f, 2.0f, numberOf(node, amount, 1.0f));
+        view.direction = numberOf(node, direction, 0.0f);
         // Its colours: "slot:AARRGGBB" pairs (the kind's own where none is set).
         for (const auto& pair : juce::StringArray::fromTokens(node[colours].toString(), " ", ""))
         {
@@ -1602,8 +1629,32 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         result->transitions.push_back(view);
     }
 
+    // A cut-out's tracking: only the frames the clip shows, from its in point
+    // for as long as its picture is shown: on the timeline, and on into a
+    // transition out of it, which plays its picture on past its end (up to
+    // half the transition: ClipView::sourceTimeAt). Not to the end of its
+    // file, which a clip without an out point would otherwise be.
+    for (auto& layer : result->layers)
+        for (size_t i = 0; i < layer.clips.size(); ++i)
+        {
+            auto& c = layer.clips[i];
+            if (!c.cutout || c.media < 0) continue;
+            const auto& mediaView = result->media[(size_t)c.media];
+            double last = c.out >= 0.0 ? juce::jmin(c.out, mediaView.info.duration) : mediaView.info.duration;
+            const double end = timedEnds[c.id];
+            if (!c.loop && std::isfinite(end) && end > c.start)
+            {
+                double shownUntil = end;
+                for (const auto& transition : result->transitions)
+                    if (transition.layer == layer.id && transition.fromClip == (int)i) shownUntil = juce::jmax(shownUntil, transition.finish);
+                last = juce::jmin(last, c.in + (shownUntil - c.start) * c.speed + 0.05);
+            }
+            c.roto = Roto::makePlan(mediaView.file, mediaView.info, clipBrush(findClip(c.id)), c.in, last);
+        }
+
     snapshot = result;
     snapshotVersion = editVersion;
+    snapshotModel = model;
     snapshotSongLength = songLength;
     snapshotFont = font.get();
     snapshotLut = lut.get();

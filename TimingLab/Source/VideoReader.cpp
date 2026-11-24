@@ -2,6 +2,9 @@
 #include "PictureDecoder.h"
 #include <cmath>
 #include <cstring>
+#if JUCE_MAC
+ #include <Accelerate/Accelerate.h>
+#endif
 
 #if !defined(_WIN32) && !defined(__APPLE__)
 // No system decoder here: no video.
@@ -204,6 +207,40 @@ bool VideoReader::readFrame(double seconds, juce::Image& frame)
     return frame.isValid();
 }
 
+void VideoReader::turnUpright(const juce::uint8* in, int w, int h, int rotation, juce::uint8* out, size_t outRow, bool system)
+{
+    const size_t inRow = (size_t)w * 4;
+    const bool sideways = rotation == 90 || rotation == 270;
+    const int outWidth = sideways ? h : w, outHeight = sideways ? w : h;
+#if JUCE_MAC
+    // Accelerate turns it in one pass, on the vector unit and in tiles
+    // (every frame of a phone video: not a pixel at a time).
+    if (system && (rotation == 90 || rotation == 180 || rotation == 270))
+    {
+        const vImage_Buffer from { const_cast<juce::uint8*>(in), (vImagePixelCount)h, (vImagePixelCount)w, inRow };
+        vImage_Buffer to { out, (vImagePixelCount)outHeight, (vImagePixelCount)outWidth, outRow };
+        const uint8_t turn = rotation == 90 ? kRotate90DegreesClockwise : rotation == 180 ? kRotate180DegreesClockwise : kRotate270DegreesClockwise;
+        const Pixel_8888 none { 0, 0, 0, 0 };
+        if (vImageRotate90_ARGB8888(&from, &to, turn, none, kvImageNoFlags) == kvImageNoError) return;
+    }
+#else
+    juce::ignoreUnused(system);
+#endif
+    // Turned clockwise: the stored frame's (sx, sy) shows at (dx, dy). Along
+    // an output row the source steps by a whole pixel or a whole row.
+    const auto row = (std::ptrdiff_t)inRow;
+    for (int dy = 0; dy < outHeight; ++dy)
+    {
+        auto* line = out + (size_t)dy * outRow;
+        std::ptrdiff_t at = (std::ptrdiff_t)dy * row, step = 4;
+        if (rotation == 90) { at = (std::ptrdiff_t)(h - 1) * row + (std::ptrdiff_t)dy * 4; step = -row; }
+        else if (rotation == 180) { at = (std::ptrdiff_t)(h - 1 - dy) * row + (std::ptrdiff_t)(w - 1) * 4; step = -4; }
+        else if (rotation == 270) { at = (std::ptrdiff_t)(w - 1 - dy) * 4; step = row; }
+        for (int dx = 0; dx < outWidth; ++dx, at += step)
+            std::memcpy(line + (size_t)dx * 4, in + at, 4);
+    }
+}
+
 void VideoReader::toImage(const VideoDecoding::Frame& source, juce::Image& image) const
 {
     const int w = source.width, h = source.height;
@@ -227,6 +264,8 @@ void VideoReader::toImage(const VideoDecoding::Frame& source, juce::Image& image
             for (int y = 0; y < h; ++y)
                 std::memcpy(out.getLinePointer(y), in + (size_t)y * inRow, inRow);
         }
+        else if (out.pixelStride == 4 && out.lineStride > 0)
+            turnUpright(in, w, h, rotation, out.getLinePointer(0), (size_t)out.lineStride);
         else
         {
             // Turned clockwise: the stored frame's (sx, sy) shows at (dx, dy).

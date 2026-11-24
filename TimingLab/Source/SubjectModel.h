@@ -45,15 +45,21 @@ constexpr int pointerFrames = 16;            // ... and pointers of the last fif
 constexpr int fixedMemories = 10, fixedPointers = 20;
 
 // Whether the model is installed with the app (its files are there; quick,
-// and does not load it): masking plans to use it then.
+// and does not load it).
 bool installed();
+// Whether masking plans to use it: installed, and not known to fail (its
+// runtime or a model that did not load). Quick, and does not load it; while
+// it is loading, yes (once it is known not to run, plans made then use the
+// colours and motion instead). Any thread.
+bool usable();
 // Starts loading it in the background (the first tracking or live cut
 // would otherwise wait for it).
 void prepare();
 // Whether the model can run here (loads it the first time, so call it off
 // the message thread). Any thread.
 bool available();
-// Why not, when it cannot.
+// Why it cannot run ("" while that is not known: still loading). Quick, and
+// does not load it. Any thread.
 juce::String problem();
 // Masking uses it when it can (the checks turn it off to test the tracking without it).
 void setEnabled(bool enabled);

@@ -145,8 +145,8 @@ struct Plan
     float spread = 0.5f;
     std::vector<Span> spans;
     juce::uint64 id = 0;                       // The whole plan.
-    // Cut by the model (SAM 2: SubjectModel.h), when it is installed; else
-    // by colours and motion (the cuts below).
+    // Cut by the model (SAM 2: SubjectModel.h), when it is installed and can
+    // run (Model::usable); else by colours and motion (the cuts below).
     bool model = false;
     double fileFps = 30.0;                     // The file's own frame rate (its frames, not the slots').
 
@@ -235,6 +235,9 @@ public:
     // How far a plan is cut (0..1), and whether a clip's tracking is running.
     float progress(const Plan& plan);
     bool isTracking(const juce::String& owner) const;
+    // Whether a plan's own tracking is under way (running or queued, not
+    // stopped, replaced or finished): its frames not cut yet may still come.
+    bool isTracking(const Plan& plan) const;
     bool isBusy() const;
     // Changes with every frame cut.
     int getVersion() const { return version.load(); }

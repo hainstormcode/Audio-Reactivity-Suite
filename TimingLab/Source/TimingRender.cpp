@@ -426,8 +426,14 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
         if (clip.roto != nullptr)
         {
             auto matte = tracker->matte(*clip.roto, frameIndex);
-            // The export waits for a frame still being tracked (two minutes at most).
-            for (int waited = 0; matte == nullptr && request.waitForTracking && tracker->isBusy() && waited < 6000; ++waited)
+            // The export waits for a frame still being tracked (two minutes at
+            // most): while this cut-out's own tracking can still cut it (not
+            // while other tracking runs, nor once its own stopped or failed),
+            // and not once the export is cancelled.
+            const auto cancelled = [&] { return request.cancelled != nullptr && request.cancelled->load(); };
+            for (int waited = 0; matte == nullptr && request.waitForTracking && waited < 6000 && !cancelled()
+                                 && tracker->isTracking(*clip.roto);
+                 ++waited)
             {
                 juce::Thread::sleep(20);
                 matte = tracker->matte(*clip.roto, frameIndex);

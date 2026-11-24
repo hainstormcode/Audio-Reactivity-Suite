@@ -7,11 +7,14 @@
 
 // What Timing Lab exports: a project's snapshot as it was when the export
 // started (later edits do not reach it), drawn by a renderer of the export's
-// own, with its own video readers.
+// own, with its own video readers. `cancelled` (or null) is set when the
+// export is cancelled (LyricVSTAudioProcessor::requestExportCancel), so a
+// frame waiting for a cut-out's tracking stops waiting.
 class TimelineFrameSource final : public VideoExporter::FrameSource
 {
 public:
-    explicit TimelineFrameSource(std::shared_ptr<const TimingSnapshot> project) : snapshot(std::move(project))
+    explicit TimelineFrameSource(std::shared_ptr<const TimingSnapshot> project, std::shared_ptr<const std::atomic<bool>> cancel = {})
+        : snapshot(std::move(project)), cancelled(std::move(cancel))
     {
         // The audio is analysed for visualizers only when some clip shows one.
         visuals = AudioVisual::active(snapshot->design.effects);
@@ -37,6 +40,7 @@ public:
         request.threads = frame.threads;
         request.opaque = frame.opaque;
         request.waitForTracking = true;
+        request.cancelled = cancelled.get();
         request.untrackedFrames = &untracked;
         request.frameRate = frame.frameRate;
         request.audio = frame.audio;
@@ -58,6 +62,7 @@ public:
 private:
     std::atomic<int> untracked { 0 };
     std::shared_ptr<const TimingSnapshot> snapshot;
+    std::shared_ptr<const std::atomic<bool>> cancelled;
     TimingRender::Renderer renderer;
     bool visuals = false;
 };

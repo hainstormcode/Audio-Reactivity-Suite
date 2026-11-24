@@ -1911,8 +1911,12 @@ std::shared_ptr<const Plan> makePlan(const juce::File& media, const VideoInfo& i
     plan->grid = gridFor(info);
     plan->spread = juce::jlimit(0.0f, 1.0f, brush.spread);
     plan->fileFps = info.frameRate > 1.0 && info.frameRate < 241.0 ? info.frameRate : 30.0;
-    // The model, when it is installed (loading meanwhile, off this thread).
-    plan->model = Model::installed();
+    // The model, when it is installed and not known to fail (loading
+    // meanwhile, off this thread). One that cannot run (its runtime or a
+    // model did not load) leaves the plan to the colours and motion, and the
+    // plan's cache says which it is (below): the snapshot is made again once
+    // that is known (TimingProject::getSnapshot), so tracking moves to them.
+    plan->model = Model::usable();
     if (plan->model) Model::prepare();
     const double fps = plan->grid.fps;
     // One key a frame (strokes on one frame together), in time order.
@@ -2680,6 +2684,14 @@ bool Tracker::isTracking(const juce::String& owner) const
     const std::lock_guard<std::mutex> guard(jobsLock);
     const auto found = jobs.find(owner);
     return found != jobs.end() && found->second->running.load() > 0;
+}
+
+bool Tracker::isTracking(const Plan& plan) const
+{
+    const std::lock_guard<std::mutex> guard(jobsLock);
+    for (const auto& [owner, job] : jobs)
+        if (job->plan->id == plan.id && !job->cancelled.load() && job->running.load() > 0) return true;
+    return false;
 }
 
 bool Tracker::isBusy() const

@@ -18,6 +18,12 @@ namespace Roto::Model
 namespace
 {
 std::atomic<bool> wanted { true };
+#if TIMINGLAB_HAS_ONNXRUNTIME
+// How loading the runtime and the model went: 0 not tried yet (or under
+// way), 1 it runs, -1 it does not (Runtime::problem says why). Read without
+// loading it, so masking can plan with it on any thread.
+std::atomic<int> loaded { 0 };
+#endif
 
 // Resampling one way with a tent as wide as the reduction (antialiased, as
 // the resize SAM 2 was trained with): for each output sample, its taps.
@@ -187,13 +193,21 @@ const Installation& installation()
     return found;
 }
 
+// Why the installation cannot run the model ("" when it is all there).
+juce::String installationProblem(const Installation& install)
+{
+    if (install.library == juce::File()) return "ONNX Runtime is not installed with the app";
+    if (install.models == juce::File()) return "the masking model is not installed with the app";
+    return {};
+}
+
 Runtime* load()
 {
     auto* runtime = new Runtime(); // Kept for the program's life (the runtime is never unloaded).
     const auto& install = installation();
     const auto libraryFile = install.library, models = install.models;
-    if (libraryFile == juce::File()) { runtime->problem = "ONNX Runtime is not installed with the app"; return runtime; }
-    if (models == juce::File()) { runtime->problem = "the masking model is not installed with the app"; return runtime; }
+    runtime->problem = installationProblem(install);
+    if (runtime->problem.isNotEmpty()) return runtime;
     runtime->library = std::make_unique<juce::DynamicLibrary>();
     if (!runtime->library->open(libraryFile.getFullPathName()))
     {
@@ -289,8 +303,13 @@ Runtime* load()
 
 Runtime& runtime()
 {
-    static Runtime* loaded = load();
-    return *loaded;
+    static Runtime* once = []
+    {
+        auto* runtime = load();
+        loaded = runtime->ready ? 1 : -1;
+        return runtime;
+    }();
+    return *once;
 }
 
 Ort::Value tensor(const std::vector<float>& data, std::initializer_list<int64_t> shape)
@@ -348,6 +367,15 @@ void prepare()
 #endif
 }
 
+bool usable()
+{
+#if TIMINGLAB_HAS_ONNXRUNTIME
+    return installed() && loaded.load() >= 0;
+#else
+    return false;
+#endif
+}
+
 bool available()
 {
 #if TIMINGLAB_HAS_ONNXRUNTIME
@@ -361,6 +389,10 @@ juce::String problem()
 {
 #if TIMINGLAB_HAS_ONNXRUNTIME
     if (!wanted.load()) return "turned off";
+    if (const auto missing = installationProblem(installation()); missing.isNotEmpty()) return missing;
+    // (Still loading, or not asked for yet: nothing is known to be wrong, and
+    // asking does not load it.)
+    if (loaded.load() == 0) return {};
     return runtime().problem;
 #else
     return "built without ONNX Runtime";

@@ -268,7 +268,9 @@ inline float neutral(const juce::String& id) { const auto* s = find(id); return 
 inline float limit(const juce::String& id, float value)
 {
     const auto* s = find(id);
-    return s != nullptr ? std::clamp(value, s->minimum, s->maximum) : value;
+    if (s == nullptr) return value;
+    // (Not a number, from a damaged project: its neutral value.)
+    return std::isfinite(value) ? std::clamp(value, s->minimum, s->maximum) : s->neutral;
 }
 }
 
@@ -390,10 +392,14 @@ struct ClipView
 
     double length() const { return end - start; }
     // Seconds into the media at a moment of the timeline. Before the clip
-    // starts and after it ends (in a transition) it holds its first and last
-    // frames: the media beyond its in and out is another shot (Subdivide
-    // cuts at hard cuts). The frame that starts at its out point is the next
-    // part's, so its last frame is the one just before.
+    // starts (a transition into it) it holds its first frame. After it ends
+    // (a transition out of it, up to half the transition's length) its media
+    // plays on, as far as its out point (or the media's end), and holds the
+    // frame there: the media beyond its in and out is another shot
+    // (Subdivide cuts at hard cuts). The frame that starts at its out point
+    // is the next part's, so its last frame is the one just before. (So a
+    // cut-out is tracked as far as a transition out of it shows it:
+    // TimingProject::getSnapshot.)
     double sourceTimeAt(double time, double mediaDuration) const
     {
         const double last = out >= 0.0 ? juce::jmin(out, mediaDuration) : mediaDuration;

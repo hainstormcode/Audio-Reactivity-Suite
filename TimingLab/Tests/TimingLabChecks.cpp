@@ -31,6 +31,8 @@
 #include "../../Core/FontBrowser.h"
 #include "../../Core/FontLibrary.h"
 #include "../Source/TimingLooks.h"
+#include "../Source/TimingPreview.h"
+#include "../Source/AppUndo.h"
 #include "../../Core/LyricLineEditor.h"
 #include <iostream>
 #include <stdexcept>
@@ -2005,8 +2007,18 @@ void checkRoto()
     require(plan != nullptr && plan->grid.width == 320 && plan->frameCount() >= 47, "a plan for the clip's frames");
     juce::SharedResourcePointer<Roto::Tracker> tracker;
     tracker->track(plan, "disc");
+    // (An export waits for a frame only while its cut-out's own tracking can
+    // still cut it: not while some other tracking runs.)
+    {
+        auto elsewhere = brush;
+        elsewhere.keys[0].strokes[0].points = { { 0.2f, 0.45f }, { 0.2f, 0.55f } };
+        const auto other = Roto::makePlan(video, reader->getInfo(), elsewhere, 0.0, 2.0);
+        require(tracker->isTracking(*plan) && other != nullptr && other->id != plan->id && tracker->isBusy() && !tracker->isTracking(*other),
+                "a plan's own tracking is told apart from another's");
+    }
     tracker->waitUntilIdle();
     require(tracker->progress(*plan) > 0.999f, "the tracker cuts every frame of the clip");
+    require(!tracker->isTracking(*plan), "a plan tracked to its end is no longer tracking");
     const auto atStart = tracker->matte(*plan, plan->firstFrame), atEnd = tracker->matte(*plan, plan->lastFrame);
     // (A slot shows the file's frame on at its middle.)
     const auto truthAt = [&](juce::int64 frame)
@@ -2308,6 +2320,22 @@ void checkAudioTracks()
     }
     require(ClipAudio::extractToWav(scratchFolder().getChildFile("shots.mp4"), scratchFolder().getChildFile("none.wav")).failed(),
             "a video without sound says so");
+    // Into the cache, wanted by two at once (the audio tracks and the
+    // subtitles): one extracts it, beside it, then puts it in place; the
+    // other finds it done. Nothing half-written is left.
+    {
+        const auto cached = ClipAudio::cachedWavFor(video);
+        cached.deleteFile();
+        auto other = juce::Result::ok();
+        std::thread second([&] { other = ClipAudio::extractToCache(video, cached); });
+        const auto first = ClipAudio::extractToCache(video, cached);
+        second.join();
+        require(first.wasOk() && other.wasOk() && cached.getSize() > 0
+                    && !cached.getSiblingFile(cached.getFileNameWithoutExtension() + ".part.wav").exists(),
+                "a video's sound goes into the cache whole, once, however many want it: " + first.getErrorMessage() + other.getErrorMessage());
+        require(ClipAudio::extractToCache(scratchFolder().getChildFile("missing.mp4"), scratchFolder().getChildFile("missing.wav")).failed(),
+                "a missing video's sound says so");
+    }
 
     // "Use its audio": a clip of its sound on an audio track, at the same moment.
     auto processor = LyricVSTAudioProcessor::createForApp();
@@ -5192,6 +5220,301 @@ void checkPictures()
 }
 
 
+// A cut-out is tracked as far as its picture shows: on the timeline, and on
+// into a transition out of it (which plays its picture on past its end); and
+// by the masking model only while it can run (else by colours and motion,
+// its cache apart).
+void checkCutoutTracking()
+{
+    TimingProject project;
+    VideoInfo info;
+    info.duration = 10.0;
+    info.width = 1920;
+    info.height = 1080;
+    info.frameRate = 30.0;
+    const auto mediaId = project.addMedia(juce::File("/tmp/dancer.mov"), info);
+    const auto videoLayer = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto first = project.addVideoClip(videoLayer, mediaId);
+    const auto second = project.addVideoClip(videoLayer, mediaId);
+    project.setClipTiming(first, 0.0);
+    project.setClipTiming(second, 2.0);
+    const auto subject = project.cutOutClip(first, 2.0);
+    const auto subjectLayer = project.findClip(subject).getParent()[TimingIds::id].toString();
+    const auto after = project.addVideoClip(subjectLayer, mediaId);
+    project.setClipTiming(after, 2.0);
+    Roto::Stroke stroke;
+    stroke.points = { { 0.5f, 0.5f } };
+    stroke.radius = 0.05f;
+    project.addRotoStroke(subject, 0.5, stroke);
+    const auto subjectView = [&]
+    {
+        const auto snapshot = project.getSnapshot(0.0);
+        for (const auto& clip : snapshot->layers[(size_t)snapshot->layerIndex(subjectLayer)].clips)
+            if (clip.id == subject) return std::make_pair(snapshot, clip);
+        throw std::runtime_error("the cut-out is not in the snapshot");
+    };
+    auto [snapshot, view] = subjectView();
+    require(view.roto != nullptr, "a painted cut-out has a plan");
+    const double fps = view.roto->grid.fps;
+    require(view.roto->lastFrame == Roto::frameAt(2.05 - 0.5 / fps, fps), "a cut-out is tracked for as long as it is on the timeline ("
+                + juce::String(view.roto->lastFrame) + ")");
+    project.addTransition(subjectLayer, subject, after, TransitionKind::dissolve, 2.0);
+    std::tie(snapshot, view) = subjectView();
+    require(snapshot->transitions.size() == 1 && near(snapshot->transitions[0].finish, 3.0) && near(view.sourceTimeAt(2.9, info.duration), 2.9),
+            "a transition out of it plays its picture on past its end (to 3 s)");
+    require(view.roto != nullptr && view.roto->lastFrame >= Roto::frameAt(2.95, fps),
+            "and it is tracked as far as the transition shows it, not frozen at its end (" + juce::String(view.roto->lastFrame) + ")");
+    // The model: used while it can run; once it cannot, the snapshot is made
+    // again and its plans track by colours and motion (their cache apart).
+    require(view.roto->model == Roto::Model::usable(), "a cut-out's plan uses the masking model when it can run");
+    Roto::Model::setEnabled(false);
+    const auto [withoutSnapshot, without] = subjectView();
+    Roto::Model::setEnabled(true);
+    require(withoutSnapshot != snapshot && without.roto != nullptr && !without.roto->model
+                && (!view.roto->model || without.roto->spans[0].hash != view.roto->spans[0].hash),
+            "the model not able to run: the snapshot is made again, its plans by colours and motion, cached apart");
+    require(subjectView().second.roto->model == Roto::Model::usable(), "and back with the model once it can");
+    std::cout << "Passed: a cut-out is tracked as far as a transition out of it shows it, by the model only while it can run\n";
+}
+
+// A project file's numbers that are not numbers ("nan", "inf": a damaged or
+// hand-edited file) are their defaults: none reaches the speakers, the
+// analysis, the picture or the export.
+void checkDamagedNumbers()
+{
+    TimingProject project;
+    VideoInfo info;
+    info.duration = 4.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    const auto mediaId = project.addMedia(juce::File("/tmp/damaged.mov"), info);
+    const auto layerId = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto clipId = project.addVideoClip(layerId, mediaId);
+    project.setClipTiming(clipId, 0.0);
+    project.setClipProperty(clipId, TimingIds::gain, 0.5f);
+    project.setClipProperty(clipId, TimingIds::speed, 1.5);
+    project.setClipProperty(clipId, TimingIds::scale, 2.0f);
+    project.setClipKey(clipId, "x", 0.0, 0.25f);
+    project.setClipKey(clipId, "glow", 0.0, 0.7f);
+    project.setSetting("songGain", 0.5f);
+    project.setSetting("songEnd", 3.0);
+    auto xml = project.toXml();
+    require(xml != nullptr, "the project is written");
+    std::function<juce::XmlElement*(juce::XmlElement&, const juce::String&)> withId = [&](juce::XmlElement& node, const juce::String& id)
+        -> juce::XmlElement*
+    {
+        if (node.getStringAttribute("id") == id) return &node;
+        for (auto* child : node.getChildIterator())
+            if (auto* found = withId(*child, id)) return found;
+        return nullptr;
+    };
+    auto* settings = xml->getChildByName("Settings");
+    auto* clip = withId(*xml, clipId);
+    auto* layer = withId(*xml, layerId);
+    require(settings != nullptr && clip != nullptr && layer != nullptr, "the project's settings, layer and clip are in its file");
+    settings->setAttribute("songGain", "nan");
+    settings->setAttribute("songEnd", "inf");
+    layer->setAttribute("opacity", "nan");
+    for (const auto* name : { "gain", "speed", "scale" }) clip->setAttribute(name, "nan");
+    int keys = 0;
+    if (auto* keyed = clip->getChildByName("Keys"))
+        for (auto* track : keyed->getChildIterator())
+            for (auto* key : track->getChildIterator())
+            {
+                key->setAttribute("value", "nan");
+                ++keys;
+            }
+    require(keys == 2, "its keyframes are in its file");
+    TimingProject damaged;
+    require(damaged.fromXml(*xml).wasOk(), "a project with numbers that are not numbers opens");
+    const auto snapshot = damaged.getSnapshot(10.0);
+    require(snapshot->songGain == 1.0f && snapshot->songEnd == -1.0, "the song's volume and end are their defaults ("
+                + juce::String(snapshot->songGain) + ", " + juce::String(snapshot->songEnd) + ")");
+    const auto& layerView = snapshot->layers[(size_t)snapshot->layerIndex(layerId)];
+    require(layerView.opacity == 1.0f && layerView.clips.size() == 1, "a layer's opacity is its default");
+    const auto& view = layerView.clips[0];
+    require(view.gain == 1.0f && view.speed == 1.0 && view.scale == 1.0f, "a clip's volume, speed and placement are their defaults");
+    const auto keyed = view.keyedAt(0.5);
+    require(keyed.x == Placement::neutral("x") && keyed.look.glow == controlNamed("glow").defaultValue && std::isfinite(keyed.x),
+            "keyframes are their settings' defaults");
+    require(Placement::limit("scale", std::numeric_limits<float>::quiet_NaN()) == 1.0f
+                && Placement::limit("angle", std::numeric_limits<float>::infinity()) == 0.0f,
+            "a placement that is not a number is its neutral value");
+    // The beat's offset, kept with the session.
+    {
+        auto processor = LyricVSTAudioProcessor::createForApp();
+        AppEngine engine(*processor);
+        processor->setAppHost(&engine);
+        engine.setBeatOffset(0.25);
+        engine.setSessionState(AppEngine::makeSessionState({}, 120.0, 0.0, {}, std::numeric_limits<double>::quiet_NaN()), {});
+        require(engine.getBeatOffset() == 0.0, "a beat offset that is not a number is none");
+    }
+    std::cout << "Passed: numbers in a project file that are not numbers are their defaults\n";
+}
+
+// The export page's settings are kept with the project, but are not undo
+// steps, and the timeline's snapshot is not made again for them.
+void checkExportSettingsKept()
+{
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    processor->setAppHost(&engine);
+    auto& project = processor->getProject();
+    dispatch(20);
+    project.getUndoManager().clearUndoHistory();
+    AppUndo undo(*processor);
+    bool marked = false;
+    undo.onChange = [&] { marked = true; };
+    const auto before = processor->getSnapshot();
+    const int version = project.getVersion();
+    // (A bitrate slider dragged: a value a step.)
+    for (int i = 0; i <= 20; ++i)
+    {
+        processor->setExportSetting("bitrate", 20.0 + i * 0.5);
+        dispatch(1);
+    }
+    dispatch(20);
+    require(near((double)processor->getExportSetting("bitrate", 0.0), 30.0), "an export setting is kept with the project");
+    require(!undo.canUndo(), "export settings are not undo steps");
+    require(project.getVersion() != version && marked, "but the project is marked as changed");
+    require(processor->getSnapshot() == before, "and the timeline's snapshot is not made again for them");
+    project.setSetting("songGain", 0.5f);
+    require(processor->getSnapshot() != before && undo.canUndo(), "an edit is still an undo step, and makes the snapshot again");
+    const auto file = scratchFolder().getChildFile("ExportSettings" + AppProject::fileExtension());
+    require(AppProject::save(file, *processor, engine).wasOk(), "a project with export settings saves");
+    auto reopened = LyricVSTAudioProcessor::createForApp();
+    AppEngine reopenedEngine(*reopened);
+    reopened->setAppHost(&reopenedEngine);
+    juce::File missing;
+    require(AppProject::load(file, *reopened, reopenedEngine, missing).wasOk()
+                && near((double)reopened->getExportSetting("bitrate", 0.0), 30.0),
+            "and it opens with them");
+    file.deleteFile();
+    std::cout << "Passed: export settings are saved, but are not undo steps and do not remake the snapshot\n";
+}
+
+// The stopped preview draws again whenever something it is drawn from
+// changed (the visualizers' analysis, the beat, the export's frame rate),
+// and not when nothing did.
+void checkPreviewRedraws()
+{
+    TimingProject project;
+    TimingPreview preview;
+    preview.setSize(330, 200);
+    TimingPreview::Inputs in;
+    in.snapshot = project.getSnapshot(5.0);
+    in.time = 1.0;
+    const auto drawnAfter = [&](int count)
+    {
+        for (int i = 0; i < 400 && preview.getFramesDrawn() < count; ++i) juce::Thread::sleep(5);
+        juce::Thread::sleep(60); // (Nothing more on its way.)
+        return preview.getFramesDrawn();
+    };
+    preview.setInputs(in);
+    const int first = drawnAfter(1);
+    require(first >= 1, "the preview draws a frame");
+    in.visualsVersion = 1;
+    preview.setInputs(in);
+    require(drawnAfter(first + 1) == first + 1, "the visualizers' analysis worked out again: drawn again");
+    in.frameRate = 24.0;
+    preview.setInputs(in);
+    require(drawnAfter(first + 2) == first + 2, "another export frame rate: drawn again");
+    in.beat = 2.0;
+    in.beatValid = true;
+    preview.setInputs(in);
+    require(drawnAfter(first + 3) == first + 3, "the beat found: drawn again");
+    preview.resized(); // (Asks for a frame with nothing new.)
+    preview.setInputs(in);
+    require(drawnAfter(first + 4) == first + 3, "nothing new: the frame on show stays");
+    std::cout << "Passed: the stopped preview draws again for everything a frame is drawn from, and only then\n";
+}
+
+// An export's sound is the timeline's when it started: the song's volume
+// and end changed meanwhile (an edit, an undo) do not reach it.
+void checkExportSoundKept()
+{
+    if (VideoExporter::ffmpegPath().isEmpty())
+    {
+        std::cout << "Skipped: an export's sound kept (no ffmpeg)\n";
+        return;
+    }
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    require(engine.loadAudioFile(writeTone("kept.wav", 220.0, 3.0, 0.5f), false), "a song loads for the export");
+    auto& project = processor->getProject();
+    engine.setTimelineLength(3.0);
+    engine.setTimelineSound(*processor->getSnapshot());
+    const auto output = scratchFolder().getChildFile("kept.mp4");
+    output.deleteFile();
+    VideoExporter::ExportSettings settings;
+    settings.width = 160;
+    settings.height = 90;
+    settings.fps = 10;
+    settings.bitrate = 1000000;
+    settings.renderThreads = 2;
+    settings.outputPath = output.getFullPathName();
+    juce::String error;
+    require(engine.startExport(settings, {}, error), "an export with a song starts: " + error);
+    // As the editor hands the engine the timeline's sound while it runs.
+    project.setSetting("songGain", 0.0f);
+    project.setSetting("songEnd", 0.5);
+    engine.setTimelineSound(*processor->getSnapshot());
+    while (engine.isRenderingExport()) juce::Thread::sleep(10);
+    engine.waitForExport();
+    const auto progress = processor->getExportProgress();
+    require(progress.state == VideoExporter::State::complete, "the export completes: " + progress.errorText + progress.statusText);
+    const auto heard = scratchFolder().getChildFile("kept-heard.wav");
+    require(ClipAudio::extractToWav(output, heard).wasOk(), "the export's sound is read back");
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(heard));
+    require(reader != nullptr && reader->lengthInSamples > (juce::int64)(reader->sampleRate * 2.5), "the export has its sound");
+    const int count = (int)(reader->sampleRate * 0.5);
+    juce::AudioBuffer<float> late(2, count);
+    reader->read(&late, 0, count, (juce::int64)(reader->sampleRate * 2.0), true, true);
+    require(late.getRMSLevel(0, 0, count) > 0.2f, "the song plays on to its end at its volume, as when the export started ("
+                + juce::String(late.getRMSLevel(0, 0, count), 3) + ")");
+    std::cout << "Passed: an export's sound is the timeline's when it started\n";
+}
+
+// Rotated video is turned upright by the system's image library (Accelerate
+// on the Mac), exactly as the plain way does it.
+void checkUprightTurn()
+{
+    const int w = 37, h = 23;
+    std::vector<juce::uint8> stored((size_t)w * h * 4);
+    juce::Random random(7);
+    for (auto& byte : stored) byte = (juce::uint8)random.nextInt(256);
+    for (const int rotation : { 0, 90, 180, 270 })
+    {
+        const bool sideways = rotation == 90 || rotation == 270;
+        const int outWidth = sideways ? h : w, outHeight = sideways ? w : h;
+        const size_t row = (size_t)outWidth * 4 + 12; // (Rows wider than the picture, as an image's can be.)
+        std::vector<juce::uint8> quick(row * (size_t)outHeight, 0), plain(row * (size_t)outHeight, 0);
+        VideoReader::turnUpright(stored.data(), w, h, rotation, quick.data(), row, true);
+        VideoReader::turnUpright(stored.data(), w, h, rotation, plain.data(), row, false);
+        bool same = true, right = true;
+        for (int dy = 0; dy < outHeight; ++dy)
+            for (int dx = 0; dx < outWidth; ++dx)
+            {
+                // Turned clockwise: the stored (sx, sy) shows at (dx, dy).
+                int sx = dx, sy = dy;
+                if (rotation == 90) { sx = dy; sy = h - 1 - dx; }
+                else if (rotation == 180) { sx = w - 1 - dx; sy = h - 1 - dy; }
+                else if (rotation == 270) { sx = w - 1 - dy; sy = dx; }
+                const auto* a = quick.data() + (size_t)dy * row + (size_t)dx * 4;
+                const auto* b = plain.data() + (size_t)dy * row + (size_t)dx * 4;
+                const auto* truth = stored.data() + ((size_t)sy * (size_t)w + (size_t)sx) * 4;
+                same = same && std::memcmp(a, b, 4) == 0;
+                right = right && std::memcmp(b, truth, 4) == 0;
+            }
+        require(same && right, "a frame turned " + juce::String(rotation) + " degrees is the same either way, and upright");
+    }
+    std::cout << "Passed: rotated video is turned upright quickly, exactly as before\n";
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -5235,6 +5558,12 @@ int main(int argc, char** argv)
         if (want("checkTempo")) checkTempo();
         if (want("checkAudioTracks")) checkAudioTracks();
         if (want("checkQuickStart")) checkQuickStart();
+        if (want("checkCutoutTracking")) checkCutoutTracking();
+        if (want("checkDamagedNumbers")) checkDamagedNumbers();
+        if (want("checkExportSettingsKept")) checkExportSettingsKept();
+        if (want("checkPreviewRedraws")) checkPreviewRedraws();
+        if (want("checkExportSoundKept")) checkExportSoundKept();
+        if (want("checkUprightTurn")) checkUprightTurn();
         std::cout << "Timing Lab checks passed\n";
     }
     catch (const std::exception& failure)

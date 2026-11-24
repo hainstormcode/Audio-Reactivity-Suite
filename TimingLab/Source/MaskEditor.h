@@ -36,6 +36,7 @@ public:
         bool oldOutline = false;  // An outline drawn point by point (before the masking brush) and no strokes.
         bool hidden = false;      // Its track is hidden: the brush shows nothing (the clip under it shows).
         bool smart = false;       // Cut by the model (SAM 2), not by colours and motion alone.
+        juce::String modelProblem; // Not smart though the model is installed: why it cannot run.
         int keys = 0;
         float progress = 0.0f;    // How much of the clip is tracked.
         double sourceTime = 0.0;  // The playhead, in seconds into the clip's file.

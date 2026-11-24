@@ -56,6 +56,14 @@ public:
     // When the frame read last starts.
     double getFrameTime() const { return haveCurrent ? current.time : 0.0; }
 
+    // A stored frame (`width` x `height`, four bytes a pixel) turned
+    // clockwise by `rotation` (0, 90, 180 or 270 degrees) into `out` (four
+    // bytes a pixel, rows `outRowBytes` apart). `system`: by the system's
+    // image library where there is one (Accelerate on the Mac), else the
+    // plain way, which it is the same as (the checks compare them).
+    static void turnUpright(const juce::uint8* bgra, int width, int height, int rotation, juce::uint8* out, size_t outRowBytes,
+                            bool system = true);
+
 private:
     VideoReader(std::unique_ptr<VideoDecoding::Decoder> decoder, const VideoInfo& info);
 

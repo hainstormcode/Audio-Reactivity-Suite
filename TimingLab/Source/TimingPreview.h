@@ -77,6 +77,8 @@ public:
     // For the load meter: the render thread's busy time so far, and a frame's average.
     double getBusyMs() const { return busyMs.load(); }
     float getAverageRenderMs() const { return averageRenderMs.load(); }
+    // How many frames it has drawn (the checks).
+    int getFramesDrawn() const { return framesDrawn.load(); }
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -115,10 +117,14 @@ private:
         double time = -1.0;
         float quality = 0.0f;
         juce::String solo, unmasked;
-        int rotoVersion = -1;
+        int rotoVersion = -1, visualsVersion = -1;
+        const void* audio = nullptr;
+        bool beatValid = false;
+        double beat = 0.0, frameRate = 0.0;
         float bass = -1.0f, mid = -1.0f, treble = -1.0f;
         const void* snapshot = nullptr;
     } drawn;                               // Render thread only.
+    std::atomic<int> framesDrawn { 0 };
 
     void requestFrame();
     void run();

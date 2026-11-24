@@ -2186,10 +2186,10 @@ void TimingEditor::startSubtitles(const Subtitles::Options& options)
                 if (found == heard.end())
                 {
                     Subtitles::Result result;
-                    // A video's sound, as the audio tracks use it (extracted once, kept in the cache).
+                    // A video's sound, as the audio tracks use it (extracted once, kept
+                    // in the cache, put there whole as the mixer puts it).
                     const auto sound = ClipAudio::cachedWavFor(source.media);
-                    if (!sound.existsAsFile())
-                        if (const auto extracted = ClipAudio::extractToWav(source.media, sound); extracted.failed()) result.error = extracted.getErrorMessage();
+                    if (const auto extracted = ClipAudio::extractToCache(source.media, sound); extracted.failed()) result.error = extracted.getErrorMessage();
                     if (result.error.isEmpty()) result = Subtitles::transcribe(sound, options, keepGoing);
                     found = heard.emplace(source.media.getFullPathName(), std::move(result)).first;
                 }

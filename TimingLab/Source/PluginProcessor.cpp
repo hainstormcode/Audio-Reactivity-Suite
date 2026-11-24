@@ -66,6 +66,7 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
     removeListener(this);
     for (const auto& control : lookControls) parameters.removeParameterListener(control.id, this);
     parameters.removeParameterListener("font_choice", this);
+    if (exportCancelled != nullptr) exportCancelled->store(true); // (A frame waiting for tracking stops waiting.)
     exporter.cancelExport();
 }
 
@@ -571,7 +572,8 @@ bool LyricVSTAudioProcessor::armDawExport(const VideoExporter::ExportSettings& s
 {
     auto snapshot = getSnapshot();
     if (snapshot == nullptr) return false;
-    return exporter.armExport(settings, std::make_unique<TimelineFrameSource>(std::move(snapshot)), getSampleRate());
+    exportCancelled = std::make_shared<std::atomic<bool>>(false);
+    return exporter.armExport(settings, std::make_unique<TimelineFrameSource>(std::move(snapshot), exportCancelled), getSampleRate());
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

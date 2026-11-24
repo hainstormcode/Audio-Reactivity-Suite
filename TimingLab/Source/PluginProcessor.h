@@ -70,7 +70,9 @@ public:
     TimingProject& getProject() { return project; }
     const TimingProject& getProject() const { return project; }
     // The export page's settings, kept with the project's settings (the
-    // frame rate under the name it has always had; 0: Match clips).
+    // frame rate under the name it has always had; 0: Match clips). Saved
+    // with it, but not undo steps (dragging the bitrate is not an edit to
+    // undo), and the timeline's snapshot stands (nothing drawn changes).
     static juce::String exportSettingName(const juce::String& name)
     {
         return name == "fps" ? juce::String("exportFrameRate") : "export_" + name;
@@ -81,7 +83,7 @@ public:
     }
     void setExportSetting(const juce::String& name, const juce::var& value)
     {
-        if (project.getSetting(exportSettingName(name), juce::var()) != value) project.setSetting(exportSettingName(name), value);
+        if (project.getSetting(exportSettingName(name), juce::var()) != value) project.setUnseenSetting(exportSettingName(name), value);
     }
 
     // --- The lyric script on show -------------------------------------------------------
@@ -138,7 +140,12 @@ public:
     // project's clips carry their looks).
     bool armDawExport(const VideoExporter::ExportSettings& settings, const LookParams& look = {});
     bool isExporting() const { return exporter.isActive(); }
-    void requestExportCancel() { exporter.requestCancel(); }
+    void requestExportCancel()
+    {
+        // (First, so a frame waiting for a cut-out's tracking lets the exporter stop.)
+        if (exportCancelled != nullptr) exportCancelled->store(true);
+        exporter.requestCancel();
+    }
     VideoExporter::ExportProgress getExportProgress() const { return exporter.getProgress(); }
     VideoExporter& getExporter() { return exporter; }
 
@@ -162,6 +169,8 @@ private:
     AudioVisualFeed visualFeed;
     std::atomic<bool> visualsShown { false };
     VideoExporter exporter;
+    // The running export's cancel, shared with its frame source (a new one an export).
+    std::shared_ptr<std::atomic<bool>> exportCancelled;
     AppHost* appHost = nullptr;
     juce::AudioProcessorValueTreeState parameters;
     juce::StringArray editingClips;

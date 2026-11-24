@@ -30,7 +30,8 @@ public:
                 continue;
             }
             const double at = engine.playheadSeconds.load();
-            const int version = engine.audioVersion.load(), sound = engine.soundVersion.load();
+            // (The song's own serial: a waveform drawn in more detail is not another song.)
+            const int version = engine.songVersion.load(), sound = engine.soundVersion.load();
             const double rate = engine.blockRate();
             if (at == lastAt && version == lastVersion && sound == lastSound && rate == lastRate) continue;
             lastAt = at;
@@ -311,6 +312,7 @@ bool AppEngine::loadAudioFile(const juce::File& file, bool findTempo)
     std::exchange(decodedSong, decoded).deleteFile();
     transport.setPosition(0.0);
     playheadSeconds.store(0.0);
+    ++songVersion;
     ++audioVersion;
     if (onSessionChanged) onSessionChanged();
     if (findTempo) detectTempo();
@@ -348,6 +350,7 @@ void AppEngine::removeAudio()
     audioFile = juce::File();
     audioLength.store(0.0);
     playheadSeconds.store(0.0);
+    ++songVersion;
     ++audioVersion;
     if (onSessionChanged) onSessionChanged();
 }
@@ -794,11 +797,19 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         return false;
     }
     stopExport.store(false);
-    exportThread = std::thread([this, source = std::move(reader)]() mutable { runExport(std::move(source)); });
+    // Its sound as the timeline has it now (the song's volume and end, the
+    // audio tracks' clips): kept for it, as its pictures are (the snapshot),
+    // so edits, undo and redo while it runs do not reach it.
+    ExportSound sound;
+    sound.songGain = songGain.load();
+    sound.songLength = songLength();
+    sound.timelineLength = timelineLength.load();
+    sound.clips = clipSound.hold();
+    exportThread = std::thread([this, source = std::move(reader), sound]() mutable { runExport(std::move(source), sound); });
     return true;
 }
 
-void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader)
+void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader, const ExportSound& sound)
 {
     juce::AudioBuffer<float> block(2, exportBlockSize);
     juce::MidiBuffer noMidi;
@@ -807,21 +818,20 @@ void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader)
     const double rate = reader != nullptr ? reader->sampleRate : silentExportRate;
     const juce::int64 songSamples = reader != nullptr ? reader->lengthInSamples : 0;
     // (The song as far as it was cut off: the video ends there too, unless clips run on.)
-    const juce::int64 songKept = juce::jmin(songSamples, (juce::int64)std::floor(songLength() * rate));
-    const auto total = juce::jmax(songKept, (juce::int64)std::ceil(timelineLength.load() * rate));
+    const juce::int64 songCut = juce::jmin(songSamples, (juce::int64)std::floor(sound.songLength * rate));
+    const auto total = juce::jmax(songCut, (juce::int64)std::ceil(sound.timelineLength * rate));
     for (juce::int64 position = 0; position < total && !stopExport.load(); position += exportBlockSize)
     {
         const int count = (int)juce::jmin((juce::int64)exportBlockSize, total - position);
         block.setSize(2, count, false, false, true);
         block.clear();
         // The song as the timeline has it: its volume, cut off where its end was dragged.
-        const juce::int64 songCut = juce::jmin(songSamples, (juce::int64)std::floor(songLength() * rate));
         if (position < songCut)
         {
             reader->read(&block, 0, (int)juce::jmin((juce::int64)count, songCut - position), position, true, true); // Mono songs fill both channels.
-            block.applyGain(songGain.load());
+            block.applyGain(sound.songGain);
         }
-        clipSound.mix(block, count, (double)position / rate, rate, exportScratch); // The audio tracks.
+        ClipAudio::Mixer::mix(sound.clips, block, count, (double)position / rate, rate, exportScratch); // The audio tracks.
         playheadSeconds.store((double)position / rate);
         playheadPlaying.store(true);
         {
@@ -900,7 +910,9 @@ juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::
     // (As setTempo keeps it: 0 for none, else 20 to 400.)
     const double savedTempo = state.getProperty("tempo", 0.0);
     tempo.store(savedTempo > 0.0 ? juce::jlimit(20.0, 400.0, savedTempo) : 0.0);
-    beatOffset.store((double)state.getProperty("beatOffset", 0.0));
+    // (Not a number, from a damaged project: none, as setBeatOffset would keep it.)
+    const double savedOffset = state.getProperty("beatOffset", 0.0);
+    beatOffset.store(std::isfinite(savedOffset) ? savedOffset : 0.0);
     if (state.getProperty("audio").toString().isEmpty() && state.getProperty("audioRelative").toString().isEmpty())
     {
         removeAudio();

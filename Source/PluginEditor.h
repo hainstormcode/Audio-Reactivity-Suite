@@ -95,6 +95,7 @@ public:
     // song's in the app, the DAW project's in a plug-in. One undo.
     bool quantizeCues();
     bool keyPressed(const juce::KeyPress& key) override;
+    bool keyStateChanged(bool isKeyDown) override;
     // Project > Newcomer Demo: three example looks, demo lines in an empty
     // script, then the guided tour and the quick start.
     void startNewcomerDemo();
@@ -149,6 +150,8 @@ private:
     juce::TextButton timelineZoomInButton{"+"};
     bool timingModeActive = false;
     void recordTimingTap(double time);
+    // The keyboard is the editor's for timing keys (not a text field, menu or slider).
+    bool timingKeysReachEditor() const;
     void confirmClearTiming();
     bool timingPlaybackObserved = false;
     double timingGlowStartedMs = 0.0;
@@ -214,6 +217,7 @@ private:
     int contextCueIndex = -2;
     int contextStateVersion = -1;
     LyricRenderContext cueContext;
+    std::vector<juce::String> normalisedLines; // The script's lines for Repetition, per script version.
 
     // Preview quality slider (top right)
     juce::Slider previewQualitySlider;

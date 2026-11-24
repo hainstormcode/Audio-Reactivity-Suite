@@ -294,6 +294,26 @@ void LookFrame::buildLyricLayers()
     const juce::String fontKey = customFont != nullptr ? customFont->key : juce::String();
     auto cacheKey = params;
     cacheKey.customFont.reset();
+    // What the plain lyric and its shadow never read (light, texture, camera,
+    // grade, audio response, the bank): left out of the key, so a beat or a
+    // drop moving glow, shake, zoom or noise on every frame still hits. (The
+    // cache is only used for plain text: posed, styled, visualized and placed
+    // words are drawn every frame. Auto wrap's use of the zoom is already in
+    // the text and its size.)
+    {
+        static const LookParams neutral;
+        for (auto field : { &LookParams::glow, &LookParams::bloom, &LookParams::noise, &LookParams::chromatic,
+                            &LookParams::crtStatic, &LookParams::staticBrightness, &LookParams::filmGrain,
+                            &LookParams::lightLeak, &LookParams::lightLeakHue, &LookParams::colorTint,
+                            &LookParams::cameraZoom, &LookParams::cameraRotation, &LookParams::shake,
+                            &LookParams::scanlines, &LookParams::opacity, &LookParams::sensitivity,
+                            &LookParams::bassSens, &LookParams::midSens, &LookParams::trebleSens,
+                            &LookParams::bgRotation, &LookParams::bgScale })
+            cacheKey.*field = neutral.*field;
+        cacheKey.blendBank.reset();
+        cacheKey.blendPosition = neutral.blendPosition;
+        cacheKey.lut.reset();
+    }
     if (!context.wordsTransform.isIdentity()) useTextCache = false; // (Placed words: not cached.)
     const bool cacheHit = useTextCache && cache.valid && cache.fontKey == fontKey
                        && cache.width == width && cache.height == height && cache.quality == quality
@@ -423,13 +443,15 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::tube))
         {
             juce::Image vizImg(juce::Image::ARGB, width + 2 * overscan, height + 2 * overscanRows, true, RenderKit::LayerImageType());
+            // (The audio's analysis once, not once per band.)
+            const auto analysis = AudioVisual::analyse(width, params.effects, *context.audio, AudioVisual::Layer::tube);
             drawInBands(vizImg, [&](juce::Graphics& vg)
             {
                 vg.fillAll(juce::Colours::black);
                 vg.setOrigin(overscan, overscanRows);
                 vg.addTransform(context.wordsTransform);
                 AudioVisual::draw(vg, width, height, params.effects, *context.audio, textAlpha, t, AudioVisual::Layer::tube,
-                                  (float)overscan, (float)overscanRows);
+                                  (float)overscan, (float)overscanRows, &analysis);
             }, numThreads);
             toLayer(vizImg, vizRgb);
             keepHue(vizRgb);
@@ -437,13 +459,14 @@ void LookFrame::drawCrtLyric(FloatRgb& shadow, FloatRgb& lyric)
         if (visualize && AudioVisual::active(params.effects, AudioVisual::Layer::overlay))
         {
             juce::Image overlayImg(juce::Image::ARGB, width + 2 * overscan, height + 2 * overscanRows, true, RenderKit::LayerImageType());
+            const auto analysis = AudioVisual::analyse(width, params.effects, *context.audio, AudioVisual::Layer::overlay);
             drawInBands(overlayImg, [&](juce::Graphics& og)
             {
                 og.fillAll(juce::Colours::black);
                 og.setOrigin(overscan, overscanRows);
                 og.addTransform(context.wordsTransform);
                 AudioVisual::draw(og, width, height, params.effects, *context.audio, 1.0f, t, AudioVisual::Layer::overlay,
-                                  (float)overscan, (float)overscanRows);
+                                  (float)overscan, (float)overscanRows, &analysis);
             }, numThreads);
             toLayer(overlayImg, overlayRgb);
             keepHue(overlayRgb);
@@ -664,10 +687,11 @@ void LookFrame::buildMaterials()
     };
     if (visualize)
     {
+        const auto analysis = AudioVisual::analyse(width, effects, *context.audio, AudioVisual::Layer::all); // (Once, not per band.)
         layer([&](juce::Graphics& lg)
         {
             AudioVisual::draw(lg, width, height, effects, *context.audio, 1.0f, t, AudioVisual::Layer::all,
-                              (float)pad, (float)rows);
+                              (float)pad, (float)rows, &analysis);
         }, materialUnder, true);
         if (ink) soften(materialUnder, materialUnderSoft, 0.004f + 0.006f * effects.inkBleed);
     }
@@ -1505,6 +1529,7 @@ juce::Image render(int width, int height, double timeSeconds, const juce::String
         return render(width, height, timeSeconds, text, plain, heard.bass, heard.mid, heard.treble,
                       previewQuality, maxThreads, useTextCache, heardContext);
     }
+    const RenderKit::ScopedThreadCap cap(maxThreads); // (For work not handed the count.)
     LookFrame frame(width, height, bass, mid, treble, previewQuality, maxThreads, useTextCache, context);
     if (auto* cost = RenderCost::sink()) ++cost->looks;
     {

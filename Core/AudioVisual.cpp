@@ -740,7 +740,7 @@ std::array<float, 3> bandLevels(const AudioVisualFrame& f)
 }
 
 void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
-                 double time, float overscan, float below)
+                 double time, float overscan, float below, const std::array<float, 3>& bands)
 {
     // A night skyline in the style of a stylised city screensaver: dark,
     // softly graded towers against a horizon glow, a dimmer row behind,
@@ -749,7 +749,6 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
     const int count = (int)f.history.size();
     if (count < 2) return;
     const float moment = loudnessLevel(f.momentary, e.luTarget);
-    const auto bands = bandLevels(f);
     const int flickerStep = (int)std::floor(time * 12.0);
     constexpr int blocksPerBuilding = 5; // Half a second each.
     const int buildings = juce::jlimit(4, 120, juce::roundToInt(e.skSeconds * 2.0f));
@@ -905,7 +904,7 @@ void drawSkyline(juce::Graphics& g, float w, float h, const CreativeEffects& e, 
 }
 
 void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
-                double time, float overscan)
+                double time, float overscan, const std::array<float, 3>& bands)
 {
     const float a = alpha * e.auAmount;
     const float level = loudnessLevel(f.shortTerm, e.luTarget);
@@ -916,7 +915,6 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
     const float t = (float)time;
     // Reactive glow: the curtains brighten with each hit (bass and mids of
     // the last 50 ms, plus the moment's loudness).
-    const auto bands = bandLevels(f);
     const float pulse = juce::jlimit(0.0f, 1.0f, 0.6f * juce::jmax(bands[0], bands[1]) + 0.4f * moment);
     const float boost = 1.0f + 1.8f * e.auGlow * pulse;
     constexpr int curtains = 3;
@@ -1001,7 +999,7 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
                     const float* p = premultiplied.data() + (size_t)px * 4;
                     out[px].setARGB(byte(p[3]), byte(p[0]), byte(p[1]), byte(p[2])); // (Premultiplied, as JUCE's images are.)
                 }
-            }, area.getHeight(), RenderKit::renderThreadCount(0));
+            }, area.getHeight(), RenderKit::renderThreadCount(RenderKit::threadCap()));
         }
         g.drawImageAt(layer, area.getX(), area.getY());
     }
@@ -1017,12 +1015,19 @@ void drawAurora(juce::Graphics& g, float w, float h, const CreativeEffects& e, c
     }
 }
 
-void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
-                  float overscan, float below)
+int spectrumPoints(float w) { return juce::jlimit(96, 400, (int)(w / 3.0f)); }
+std::vector<float> spectrumFor(float w, const CreativeEffects& e, const AudioVisualFrame& f)
 {
+    return spectrum(f, 10 + juce::jlimit(0, 2, (int)std::lround(e.spFft)), e.spSmooth, e.spTilt, spectrumPoints(w));
+}
+
+void drawSpectrum(juce::Graphics& g, float w, float h, const CreativeEffects& e, const AudioVisualFrame& f, float alpha,
+                  float overscan, float below, const std::vector<float>& db)
+{
+    juce::ignoreUnused(f);
     const float a = alpha * e.spAmount;
-    const int points = juce::jlimit(96, 400, (int)(w / 3.0f));
-    const auto db = spectrum(f, 10 + juce::jlimit(0, 2, (int)std::lround(e.spFft)), e.spSmooth, e.spTilt, points);
+    const int points = spectrumPoints(w);
+    if ((int)db.size() != juce::jmax(2, points)) return;
     constexpr float range = 78.0f; // dB shown, below 0 dB (a full-scale sine).
     const float baseline = h; // always on the frame's bottom edge
     const float height = h * 0.8f * e.spHeight;
@@ -1112,18 +1117,30 @@ void drawStereometer(juce::Graphics& g, float w, float h, const CreativeEffects&
 }
 }
 
+Analysis analyse(int width, const CreativeEffects& e, const AudioVisualFrame& frame, Layer layer)
+{
+    Analysis analysis;
+    if (layer != Layer::tube && e.spAmount > 0.0f) analysis.spectrum = spectrumFor((float)width, e, frame);
+    analysis.bands = bandLevels(frame);
+    return analysis;
+}
+
 void draw(juce::Graphics& g, int width, int height, const CreativeEffects& e,
-          const AudioVisualFrame& frame, float alpha, double time, Layer layer, float overscan, float below)
+          const AudioVisualFrame& frame, float alpha, double time, Layer layer, float overscan, float below,
+          const Analysis* given)
 {
     const float w = (float)width, h = (float)height;
     const bool tube = layer != Layer::overlay, overlay = layer != Layer::tube;
+    Analysis own;
+    if (given == nullptr) own = analyse(width, e, frame, layer);
+    const auto& analysis = given != nullptr ? *given : own;
     // The art that spans the frame's width carries on past its left and right
     // edges for `overscan` pixels, and what stands on its bottom edge for
     // `below` pixels under it; the rest (sun, scope, meters...) sits in the
     // frame as it is.
-    if (overlay && e.auAmount > 0.0f) drawAurora(g, w, h, e, frame, alpha, time, overscan);
-    if (overlay && e.skAmount > 0.0f) drawSkyline(g, w, h, e, frame, alpha, time, overscan, below);
-    if (overlay && e.spAmount > 0.0f) drawSpectrum(g, w, h, e, frame, alpha, overscan, below);
+    if (overlay && e.auAmount > 0.0f) drawAurora(g, w, h, e, frame, alpha, time, overscan, analysis.bands);
+    if (overlay && e.skAmount > 0.0f) drawSkyline(g, w, h, e, frame, alpha, time, overscan, below, analysis.bands);
+    if (overlay && e.spAmount > 0.0f) drawSpectrum(g, w, h, e, frame, alpha, overscan, below, analysis.spectrum);
     if (tube && e.wfAmount > 0.0f) drawWaveform(g, w, h, e, frame, alpha, overscan);
     if (tube && e.luAmount > 0.0f) drawLoudness(g, w, h, e, frame, alpha);
     if (overlay && e.stAmount > 0.0f) drawStereometer(g, w, h, e, frame, alpha);

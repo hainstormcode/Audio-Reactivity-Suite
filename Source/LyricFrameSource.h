@@ -15,7 +15,8 @@ class LyricFrameSource final : public VideoExporter::FrameSource
 {
 public:
     LyricFrameSource(const LyricManager& lyrics, const LookParams& lookWhenArmed)
-        : events(lyrics.getEvents()), drops(lyrics.getDrops()), transparentWhenArmed(PresetBlend::usesTransparency(lookWhenArmed))
+        : events(lyrics.getEvents()), drops(lyrics.getDrops()), transparentWhenArmed(PresetBlend::usesTransparency(lookWhenArmed)),
+          normalised(LyricRenderContext::normalisedLines(events))
     {
         for (int i = 0; i < (int)events.size(); ++i)
             if (events[(size_t)i].startTime >= 0.0)
@@ -41,7 +42,7 @@ public:
         if (activeIndex != contextIndex)
         {
             contextIndex = activeIndex;
-            contextForIndex = LyricRenderContext::atTime(events, frame.time, activeIndex);
+            contextForIndex = LyricRenderContext::atTime(events, frame.time, activeIndex, &normalised);
         }
         auto context = contextForIndex;
         if (context.timed)
@@ -63,6 +64,7 @@ private:
     std::vector<LyricEvent> events;
     std::vector<DropMarker> drops;
     bool transparentWhenArmed = false;
+    std::vector<juce::String> normalised; // Each line as Repetition compares it.
     // Export time only moves forward: the active cue (last eligible event in
     // script order) is found incrementally over events sorted by start time,
     // and the cue's render context is rebuilt only when the cue changes.

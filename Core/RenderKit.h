@@ -299,6 +299,24 @@ inline void keepArtworkHue(FloatRgb& layer, const MaterialPalette& palette, size
 inline int renderThreadCount(int maxThreads);
 template <typename RowFn> void runRowsParallel(const RowFn& fn, int height, int numThreads);
 
+// The most threads the render on this thread may use (0: all), for work that
+// is not handed a count (clearing a new layer image, the aurora's rays). A
+// render sets it while it runs (ScopedThreadCap): without it, that work used
+// every core even with the export's CPU share or the preview's four threads.
+inline int& threadCap()
+{
+    static thread_local int cap = 0;
+    return cap;
+}
+struct ScopedThreadCap
+{
+    explicit ScopedThreadCap(int maxThreads) : previous(threadCap()) { threadCap() = juce::jmax(0, maxThreads); }
+    ~ScopedThreadCap() { threadCap() = previous; }
+    ScopedThreadCap(const ScopedThreadCap&) = delete;
+    ScopedThreadCap& operator=(const ScopedThreadCap&) = delete;
+    const int previous;
+};
+
 // The image as a layer, with `pad` empty columns added on each side and
 // `rows` empty rows above and below it (see FloatRgb's overscan; the caller
 // says what they are). Rows on up to `numThreads` threads (0: all).
@@ -559,7 +577,7 @@ private:
                 const int rows = juce::jmax(1, h);
                 const auto clear = [this](int row) { std::memset(data + (size_t)row * (size_t)lineStride, 0, (size_t)lineStride); };
                 if (bytes >= LayerMemory::smallest)
-                    runRowsParallel(clear, rows, renderThreadCount(0));
+                    runRowsParallel(clear, rows, renderThreadCount(threadCap()));
                 else
                     for (int row = 0; row < rows; ++row) clear(row);
             }
@@ -624,6 +642,7 @@ inline void drawInBands(juce::Image& image, const std::function<void(juce::Graph
         if (area.isEmpty()) return;
         juce::Graphics g(image); // (Its own context: the bands only share the pixels, each its own rows.)
         g.reduceClipRegion(area);
+        const ScopedThreadCap oneThread(1); // (The bands are the threads.)
         draw(g);
     }, bands, numThreads);
 }

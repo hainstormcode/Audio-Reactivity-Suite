@@ -86,6 +86,13 @@ private:
     double dragStartTime = 0.0;
     double dragOriginalStart = 0.0;
     double dragOriginalDuration = 0.0;
+    // Where the dragged cue's start may go (findDragLimits).
+    double dragMinStart = 0.0, dragMaxStart = 0.0;
+    void findDragLimits(int index);
+    // hasSections, worked out once per script version.
+    mutable int sectionsVersion = -1;
+    mutable size_t sectionsEvents = 0;
+    mutable bool sectionsShown = false;
     bool dragChangedTiming = false;
     int dragKeyIndex = -1, dragDropIndex = -1;
 

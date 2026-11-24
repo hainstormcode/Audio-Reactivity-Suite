@@ -350,13 +350,10 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     {
         const auto extension = formatBox.getSelectedId() == 2 ? ".mov" : ".mp4";
         auto path = outputPath.getText().trim();
-        if (path.isEmpty())
-        {
-            outputPath.setText(createTimestampedOutputPath(extension), juce::dontSendNotification);
-            return;
-        }
-
-        outputPath.setText(withoutVideoExtension(path) + extension, juce::dontSendNotification);
+        // (Stored with no destination typed too: the next tick put the
+        // project's stored format back otherwise.)
+        outputPath.setText(path.isEmpty() ? createTimestampedOutputPath(extension) : withoutVideoExtension(path) + extension,
+                           juce::dontSendNotification);
         storeSettings();
     };
 
@@ -408,7 +405,12 @@ void ExportPanel::updateTransparency(const LookParams& params)
     formatBox.changeItemText(2, transparent ? "MOV  -  " + VideoExporter::alphaFormatName() + " + alpha" : juce::String("MOV  -  H.264"));
     formatBox.setItemEnabled(1, !transparent);
     if (transparent && formatBox.getSelectedId() != 2)
+    {
+        // Only while the look is transparent: the project keeps the format
+        // chosen for it (stored, it stayed MOV after transparency was off).
+        const juce::ScopedValueSetter<bool> forced(showingStored, true);
         formatBox.setSelectedId(2, juce::sendNotificationSync); // Also moves the destination to .mov.
+    }
     else
         formatBox.repaint();
     bitrateSlider.setTooltip(transparent ? VideoExporter::alphaFormatName() + " sets its own quality: the bitrate applies to H.264 only."
@@ -730,6 +732,7 @@ void ExportPanel::armExport()
         return;
 
     auto settings = collectSettings();
+    confirmedOverwrite.clear(); // (Once: the next export does not replace this one unasked.)
     outputPath.setText(settings.outputPath, juce::dontSendNotification);
     outputPath.setTooltip(settings.outputPath);
     completedOutputPath.clear();
@@ -793,6 +796,10 @@ void ExportPanel::chooseDestination()
             auto path = file.getFullPathName();
             if (!file.getFileExtension().equalsIgnoreCase(extension))
                 path += extension;
+            // The chooser asked before replacing an existing file of this
+            // name: the export replaces it (not "name (2)"). (A name the
+            // extension was added to was not asked about.)
+            safeThis->confirmedOverwrite = path == file.getFullPathName() ? path : juce::String();
 
             safeThis->completedOutputPath.clear();
             safeThis->showInFinderButton.setVisible(false);
@@ -968,7 +975,15 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
         resized();
     }
 
-    repaint();
+    // The page (its steps and their colours) is drawn again only when what it
+    // shows changed: every 100 ms it laid out and drew every checklist line
+    // while nothing happened. (The labels and the bar repaint themselves.)
+    const auto shown = juce::String((int)displayedState) + "|" + stateText + "|" + detail + "|" + (canReveal ? "1" : "0");
+    if (shown != lastShownState)
+    {
+        lastShownState = shown;
+        repaint();
+    }
 }
 
 void ExportPanel::setControlsEnabled(bool enabled)
@@ -1085,6 +1100,13 @@ void ExportPanel::showStoredSettings()
     if (const int colour = juce::jlimit(0, VideoExporter::numColourSpaces - 1, (int)stored("colour", 0)) + 1; colour != colourBox.getSelectedId())
         colourBox.setSelectedId(colour, juce::dontSendNotification);
     hardwareWanted = (bool)stored("hardware", true);
+    // The toggle shows the project's choice (it was set only once the probe
+    // finished, so another project's choice stayed on show and was used).
+    if (hardwareKnown)
+    {
+        const bool on = hardwareWanted && !transparentLook && VideoExporter::findHardwareEncoder().isNotEmpty();
+        if (hardwareToggle.getToggleState() != on) hardwareToggle.setToggleState(on, juce::dontSendNotification);
+    }
     if (laidOut) updateSettingsSummary();
 }
 
@@ -1152,7 +1174,7 @@ juce::String ExportPanel::getOutputPath() const
                    .getFullPathName();
 
     auto candidate = juce::File(withoutVideoExtension(path) + wantedExtension);
-    if (candidate.exists())
+    if (candidate.exists() && candidate.getFullPathName() != confirmedOverwrite)
         candidate = candidate.getNonexistentSibling(true);
     return candidate.getFullPathName();
 }
@@ -1169,7 +1191,7 @@ juce::String ExportPanel::createTimestampedOutputPath(const juce::String& extens
     return output.getFullPathName();
 }
 
-void ExportPanel::setFrameFormat(FrameFormat format)
+void ExportPanel::setFrameFormat(FrameFormat format, bool chosen)
 {
     if (format == frameFormat && resolutionBox.getNumItems() > 0) return;
     frameFormat = format;
@@ -1185,6 +1207,8 @@ void ExportPanel::setFrameFormat(FrameFormat format)
         const auto size = FrameFormats::exportSizes(format)[1];
         customWidth.setText(juce::String(size.width), false);
         customHeight.setText(juce::String(size.height), false);
+        // Kept with the project (the next tick put the stored size back).
+        if (chosen) storeSettings();
     }
     resolutionBox.setTooltip(juce::String("Video size for ") + FrameFormats::description(format)
                              + ". Change the frame from the preview's frame menu.");

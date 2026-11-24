@@ -204,7 +204,11 @@ public:
     // edit. Lines that touched still touch: a neighbour left as it is ends
     // where a quantized line now starts, and a quantized line ending where
     // an unquantized one starts keeps that end. Returns how many moved.
-    int quantize(const std::vector<int>& lines, const BeatGrid& grid);
+    // No line that shows is hidden by it (two cues on one beat: the earlier
+    // never shows): the grid is then halved until none is, to a sixteenth of
+    // a beat (`step`: the one used, in beats), and a line that still cannot
+    // keep its place keeps its time (`kept`: how many did).
+    int quantize(const std::vector<int>& lines, const BeatGrid& grid, double* step = nullptr, int* kept = nullptr);
     // Splits a line in two at a word boundary; timing is shared in proportion.
     bool splitLine(int index, int wordsInFirst);
     // Several lines split at once ({ line, words in its first half }), as

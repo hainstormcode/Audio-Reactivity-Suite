@@ -88,7 +88,15 @@ void AudioAnalyzer::process(const juce::AudioBuffer<float>& buffer)
         }
     }
     
-    rmsLevel.store(analysed(buffer.getRMSLevel(0, 0, numSamples)));
+    // Both channels (their mean power), as the bands are: the left alone read
+    // a sound on the right as silence. The same sound on both is unchanged.
+    float rms = buffer.getRMSLevel(0, 0, numSamples);
+    if (buffer.getNumChannels() > 1)
+    {
+        const float right = buffer.getRMSLevel(1, 0, numSamples);
+        rms = std::sqrt(0.5f * (rms * rms + right * right));
+    }
+    rmsLevel.store(analysed(rms));
     
     smoothedBass.store(smooth(smoothedBass.load(), bassLevel.load(), attackCoeff, releaseCoeff));
     smoothedMid.store(smooth(smoothedMid.load(), midLevel.load(), attackCoeff, releaseCoeff));

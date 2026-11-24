@@ -55,7 +55,10 @@ public:
     std::function<void()> onBack;
 
     // Sizes follow the project's frame format.
-    void setFrameFormat(FrameFormat format);
+    // `chosen`: the user picked this frame just now. A custom size then takes
+    // the new shape and the project keeps it (a project being shown keeps its
+    // own stored size).
+    void setFrameFormat(FrameFormat format, bool chosen = false);
     VideoExporter::ExportSettings getSettings() const { return collectSettings(); }
     // The export's frames a second (the app's arrow keys step one frame).
     double getFrameRate() const;
@@ -163,7 +166,10 @@ private:
     LookParams crtParams;
     double audioSampleRate = 44100.0;
     VideoExporter::State displayedState = VideoExporter::State::idle;
+    juce::String lastShownState; // What updateStateDisplay last drew.
     juce::String completedOutputPath;
+    // A destination the file chooser confirmed replacing (until an export starts).
+    juce::String confirmedOverwrite;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ExportPanel)

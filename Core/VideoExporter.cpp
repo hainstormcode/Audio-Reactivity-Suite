@@ -491,8 +491,15 @@ std::set<juce::String> ffmpegEncoders()
 {
     static std::mutex mutex;
     static std::set<juce::String> names;
+    static double lastFailure = -1.0e9;
     const std::lock_guard<std::mutex> lock(mutex);
     if (!names.empty()) return names;
+    // A run that found none is not repeated for a few seconds: the export
+    // page asks on every tick, and ffmpeg was started each time it could not
+    // be run (several times a tick, on the message thread).
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastFailure < 5000.0) return names;
+    lastFailure = now;
     juce::ChildProcess process;
     if (process.start(juce::StringArray { VideoExporter::ffmpegPath(), "-hide_banner", "-encoders" },
                       juce::ChildProcess::wantStdOut))
@@ -507,6 +514,7 @@ std::set<juce::String> ffmpegEncoders()
             if (words.size() >= 2) names.insert(words[1]);
         }
     }
+    if (!names.empty()) lastFailure = -1.0e9;
     return names;
 }
 
@@ -907,53 +915,41 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
     if (sampleRate != 44100 && sampleRate != 48000)
         args.addArray({ "-ar", "48000" });
     // (The index at the front: the video starts playing before it has all arrived.)
-    args.addArray({ "-shortest", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", outputPath });
+    // ffmpeg reports its progress to a file: reading its output through a
+    // pipe waited until ffmpeg had finished (JUCE's read blocks for a full
+    // buffer), so the bar stood still and a cancel was not seen until then.
+    const auto progressFile = juce::File::createTempFile(".progress");
+    args.addArray({ "-shortest", "-movflags", "+faststart", "-progress", progressFile.getFullPathName(), "-nostats", outputPath });
 
     juce::ChildProcess process;
     outputBegun = true; // From here ffmpeg writes the video file itself.
-    if (!process.start(args, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
+    if (!process.start(args, 0)) // (Its own output goes nowhere: nothing waits on it.)
+    {
+        progressFile.deleteFile();
         return false;
+    }
 
     const double totalUs = durationSeconds * 1000000.0;
-    juce::String accumulated;
-    auto parseOutput = [&]
+    const auto readProgress = [&]
     {
-        char buffer[2048];
-        for (;;)
-        {
-            const int count = process.readProcessOutput(buffer, (int)sizeof(buffer) - 1);
-            if (count <= 0)
-                break;
-            buffer[count] = 0;
-            accumulated += juce::String(buffer);
-        }
-
-        for (;;)
-        {
-            const int newline = accumulated.indexOfChar('\n');
-            if (newline < 0)
-                break;
-            const auto line = accumulated.substring(0, newline).trim();
-            accumulated = accumulated.substring(newline + 1);
-            if (line.startsWith("out_time_us=") && totalUs > 0.0)
-            {
-                const double fraction = line.substring(12).getDoubleValue() / totalUs;
-                progressValue.store((float)juce::jlimit(0.92, 0.99, 0.92 + fraction * 0.07));
-            }
-        }
+        if (!(totalUs > 0.0)) return;
+        const auto text = progressFile.loadFileAsString();
+        const int at = text.lastIndexOf("out_time_us=");
+        if (at < 0) return;
+        const double fraction = text.substring(at + 12).getDoubleValue() / totalUs;
+        progressValue.store((float)juce::jlimit(0.92, 0.99, 0.92 + fraction * 0.07));
     };
-
-    while (!process.waitForProcessToFinish(50))
+    while (!process.waitForProcessToFinish(100))
     {
-        parseOutput();
+        readProgress();
         if (cancelRequested.load())
         {
             process.kill();
+            progressFile.deleteFile();
             return false;
         }
     }
-    parseOutput();
-
+    progressFile.deleteFile();
     return process.getExitCode() == 0 && juce::File(outputPath).existsAsFile();
 }
 

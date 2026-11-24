@@ -55,8 +55,13 @@ struct LyricRenderContext
 
     bool operator==(const LyricRenderContext&) const = default;
 
+    // `normalised`: every line through normaliseLine (normalisedLines), when
+    // the caller keeps them; without, each call normalises every line before
+    // the active one, which over a whole word-level script grows with the
+    // square of its length.
     static LyricRenderContext atTime(const std::vector<LyricEvent>& events,
-                                     double time, int activeIndex)
+                                     double time, int activeIndex,
+                                     const std::vector<juce::String>* normalised = nullptr)
     {
         LyricRenderContext context;
         if (activeIndex < 0 || activeIndex >= (int)events.size())
@@ -88,12 +93,22 @@ struct LyricRenderContext
         }
         if (next != std::numeric_limits<double>::max())
             context.duration = next - active.startTime;
-        const auto normalised = normaliseLine(active.text);
-        context.wordCount = juce::StringArray::fromTokens(normalised, " ", "").size();
+        const bool kept = normalised != nullptr && normalised->size() == events.size();
+        const auto line = kept ? (*normalised)[(size_t)activeIndex] : normaliseLine(active.text);
+        context.wordCount = juce::StringArray::fromTokens(line, " ", "").size();
         for (int i = 0; i < activeIndex; ++i)
-            if (normaliseLine(events[(size_t)i].text) == normalised)
+            if ((kept ? (*normalised)[(size_t)i] : normaliseLine(events[(size_t)i].text)) == line)
                 ++context.repeatIndex;
         return context;
+    }
+
+    // Every line of a script through normaliseLine, for atTime.
+    static std::vector<juce::String> normalisedLines(const std::vector<LyricEvent>& events)
+    {
+        std::vector<juce::String> lines;
+        lines.reserve(events.size());
+        for (const auto& event : events) lines.push_back(normaliseLine(event.text));
+        return lines;
     }
 
     // Sets the drop fields for this moment (call every frame: they change

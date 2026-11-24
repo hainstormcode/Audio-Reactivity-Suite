@@ -263,6 +263,23 @@ void checkBeatGrid(const juce::File& scratch)
         require(near(events[0].startTime, 0.0) && near(events[2].startTime, 2.0) && events[3].startTime < 0.0,
                 "the timed lines land on the beats; an untimed one stays untimed");
         require(!editor.quantizeCues(), "on the beat already: nothing moves");
+        {
+            // Word cues closer than a beat: none lands on another (the
+            // earlier would never show); the grid is halved until none does.
+            LyricManager words;
+            words.setLyrics("a b c d");
+            words.setTimings({ 1.02, 1.14, 1.26, 1.38 }); // 0.12 s apart; a beat is 0.5 s at 120 BPM.
+            BeatGrid beats;
+            beats.bpm = 120.0;
+            double step = 0.0;
+            int kept = -1;
+            require(words.quantize({ 0, 1, 2, 3 }, beats, &step, &kept) == 4, "close word cues quantize");
+            const auto& w = words.getEvents();
+            bool apart = true;
+            for (size_t i = 1; i < w.size(); ++i) apart = apart && w[i].startTime > w[i - 1].startTime + 1.0e-6;
+            require(apart && near(step, 0.25) && kept == 0 && near(w[0].startTime, 1.0) && near(w[3].startTime, 1.375),
+                    "close word cues go to the quarter beat, none on another (step " + juce::String(step) + ")");
+        }
         if (auto dump = juce::SystemStats::getEnvironmentVariable("APP_DUMP", {}); dump.isNotEmpty())
         {
             editor.resized();

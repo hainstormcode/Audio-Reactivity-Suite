@@ -146,6 +146,10 @@ public:
         return lut;
     }
     juce::String setLutPath(const juce::String& path);
+    // A project setting outside the parameters changed (the LUT, the frame,
+    // safe areas, Auto quality): the host, and the app, mark the project as
+    // changed, so it is saved (and asked about on Quit). Not an undo step.
+    void projectSettingChanged() { updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); }
     std::shared_ptr<const CustomFontState> getCustomFont() const
     {
         const juce::SpinLock::ScopedLockType lock(snapshotLock);

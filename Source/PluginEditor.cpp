@@ -459,6 +459,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     autoQualityButton.onClick = [this]
     {
         processor.getAPVTS().state.setProperty("auto_quality", autoQualityButton.getToggleState(), nullptr);
+        processor.projectSettingChanged();
         updatePreviewQuality();
     };
     addAndMakeVisible(safeArea);
@@ -1784,9 +1785,11 @@ void LyricVSTAudioProcessorEditor::feedPreviewLyric(bool isPlaying, bool hasTran
             const int scriptVersion = processor.getLyricManager().stateVersion.load();
             if (idx != contextCueIndex || scriptVersion != contextStateVersion)
             {
+                if (scriptVersion != contextStateVersion || normalisedLines.size() != events.size())
+                    normalisedLines = LyricRenderContext::normalisedLines(events);
                 contextCueIndex = idx;
                 contextStateVersion = scriptVersion;
-                cueContext = LyricRenderContext::atTime(events, currentTime, idx);
+                cueContext = LyricRenderContext::atTime(events, currentTime, idx, &normalisedLines);
             }
             auto context = cueContext;
             context.elapsed = currentTime - events[(size_t)idx].startTime;
@@ -1991,22 +1994,9 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         updateExportChecklist();
     }
 
-    // Timing shortcuts are intentionally scoped to an explicit timing mode.
-    // This prevents changing a menu/slider with an arrow key from recording a
-    // line by accident.
-    auto* focusedComponent = juce::Component::getCurrentlyFocusedComponent();
-    bool timingShortcutHasFocus = focusedComponent != nullptr
-        && (focusedComponent == this || isParentOf(focusedComponent))
-        && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown()
-        && !showExportPanel && (presetOverlay == nullptr || !presetOverlay->isVisible());
-    for (auto* component = focusedComponent; timingShortcutHasFocus && component != nullptr && component != this;
-         component = component->getParentComponent())
-    {
-        if (dynamic_cast<juce::TextEditor*>(component) != nullptr
-            || dynamic_cast<juce::ComboBox*>(component) != nullptr
-            || dynamic_cast<juce::Slider*>(component) != nullptr)
-            timingShortcutHasFocus = false;
-    }
+    const bool timingShortcutHasFocus = timingKeysReachEditor();
+    // A tap is recorded as the key goes down (keyStateChanged); this tick
+    // only catches one that never reached the editor as a key event.
     bool isDownNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
     if (timingModeActive && timingShortcutHasFocus
         && isDownNow && !wasDownArrowDown && isPlaying && !events.empty())
@@ -2778,12 +2768,13 @@ void LyricVSTAudioProcessorEditor::showFormatMenu()
         {
             state.setProperty("frame_format", choice - 1, nullptr);
             safe->formatButton.setButtonText(FrameFormats::shortName(safe->frameFormat()));
-            safe->exportPanel.setFrameFormat(safe->frameFormat());
+            safe->exportPanel.setFrameFormat(safe->frameFormat(), true);
             safe->hoverHelp.showNotice(juce::String("Frame: ") + FrameFormats::description(safe->frameFormat())
                                        + ". Export sizes follow it; type is sized to the shorter side.");
         }
         else if (choice == 10)
             state.setProperty("safe_areas", !safe->showSafeAreas(), nullptr);
+        safe->processor.projectSettingChanged();
         safe->resized();
         safe->repaint();
     });
@@ -3041,6 +3032,48 @@ void LyricVSTAudioProcessorEditor::updateTempo()
         hoverHelp.showNotice("Could not find a steady beat in the song: type its BPM beside the timeline");
 }
 
+bool LyricVSTAudioProcessorEditor::timingKeysReachEditor() const
+{
+    // Timing shortcuts are intentionally scoped to an explicit timing mode.
+    // This prevents changing a menu/slider with an arrow key from recording a
+    // line by accident.
+    auto* focusedComponent = juce::Component::getCurrentlyFocusedComponent();
+    bool reach = focusedComponent != nullptr
+        && (focusedComponent == this || isParentOf(focusedComponent))
+        && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown()
+        && !showExportPanel && (presetOverlay == nullptr || !presetOverlay->isVisible());
+    for (auto* component = focusedComponent; reach && component != nullptr && component != this;
+         component = component->getParentComponent())
+    {
+        if (dynamic_cast<juce::TextEditor*>(component) != nullptr
+            || dynamic_cast<juce::ComboBox*>(component) != nullptr
+            || dynamic_cast<juce::Slider*>(component) != nullptr)
+            reach = false;
+    }
+    return reach;
+}
+
+bool LyricVSTAudioProcessorEditor::keyStateChanged(bool isKeyDown)
+{
+    // A timing tap, recorded the moment the Down arrow goes down, at the
+    // transport's time then. Polled from the 15 Hz timer alone, every tap
+    // landed up to 67 ms late, and one released between two ticks was lost.
+    // (Called for the focused component and then its parents, so also while
+    // the script or the timeline has the focus.)
+    const bool isDownNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
+    if (isKeyDown && isDownNow && !wasDownArrowDown && timingModeActive && timingKeysReachEditor()
+        && !processor.getLyricManager().getEvents().empty())
+        if (auto* playHead = processor.getPlayHead())
+            if (const auto position = playHead->getPosition(); position.hasValue() && position->getIsPlaying())
+                if (const auto seconds = position->getTimeInSeconds(); seconds.hasValue())
+                {
+                    wasDownArrowDown = true; // (The timer does not record this press again.)
+                    recordTimingTap(*seconds);
+                }
+    if (!isDownNow) wasDownArrowDown = false;
+    return juce::AudioProcessorEditor::keyStateChanged(isKeyDown);
+}
+
 bool LyricVSTAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
 {
     if (Edition::lyrics && key == juce::KeyPress('u', juce::ModifierKeys::commandModifier, 0))
@@ -3077,12 +3110,19 @@ bool LyricVSTAudioProcessorEditor::quantizeCues()
         return false;
     }
     const juce::String which = all ? "every timed line" : lines.size() == 1 ? "the selected line" : "the selected lines";
-    const int moved = lyrics.quantize(lines, grid);
+    double step = 1.0;
+    int kept = 0;
+    const int moved = lyrics.quantize(lines, grid, &step, &kept);
     timeline.refreshEvents();
-    hoverHelp.showNotice(moved == 0 ? "Quantize: " + which + (lines.size() == 1 ? " is" : " are") + " on the beat already"
+    // Lines closer than a beat go to the nearest half, quarter... beat, so
+    // that none lands on another (the earlier would never show).
+    const juce::String grain = step >= 1.0 ? juce::String() : step >= 0.5 ? "half " : step >= 0.25 ? "quarter " : step >= 0.125 ? "eighth " : "sixteenth ";
+    const juce::String keptNote = kept == 0 ? juce::String()
+        : ", " + juce::String(kept) + (kept == 1 ? " line kept its time" : " lines kept their times") + " (too close to the next)";
+    hoverHelp.showNotice(moved == 0 ? "Quantize: " + which + (lines.size() == 1 ? " is" : " are") + " on the beat already" + keptNote
                                     : "Quantized " + juce::String(moved) + (moved == 1 ? " line" : " lines") + " of " + which
                                           + " to the " + (processor.getAppHost() != nullptr ? "song's" : "project's")
-                                          + " beat (Undo puts them back)");
+                                          + " " + grain + "beat" + keptNote + " (Undo puts them back)");
     return moved > 0;
 }
 

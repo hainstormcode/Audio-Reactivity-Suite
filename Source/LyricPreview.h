@@ -65,6 +65,10 @@ public:
     }
 
 private:
+    // When this preview was made: its clock counts from there (a static, it
+    // counted from the first preview the plug-in made, so in a DAW left open
+    // for days the float clock stepped again however often it was reopened).
+    const double clockStart = juce::Time::getMillisecondCounterHiRes();
     // Forces the next render even if text/params/size look unchanged
     // (new cue, size, font, animation stop).
     std::atomic<bool> textureNeedsUpdate{true};

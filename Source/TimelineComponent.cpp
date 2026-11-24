@@ -1,4 +1,5 @@
 #include "TimelineComponent.h"
+#include <limits>
 #include "LyricLookAndFeel.h"
 
 #include <array>
@@ -401,6 +402,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         dragStartTime = getTimeAtX(e.getPosition().getX());
         dragOriginalStart = lyricManager.getEvents()[eventIndex].startTime;
         dragOriginalDuration = lyricManager.getEvents()[eventIndex].duration;
+        findDragLimits(eventIndex);
         dragChangedTiming = false;
         lyricManager.beginEdit();
         updateMouseCursor();
@@ -412,6 +414,36 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
     dragEventIndex = -1;
     setPlayheadPosition(getTimeAtX(e.getPosition().getX()));
     repaint();
+}
+
+void TimelineComponent::findDragLimits(int index)
+{
+    // The preview and the export show the last line (in the script) that has
+    // started, so a cue moved onto or past a later line's start never shows,
+    // and one moved onto or before an earlier line's start hides that line.
+    // A dragged cue stops a millisecond short of both. (A cue already hidden
+    // before the drag is not held back.)
+    const auto& events = lyricManager.getEvents();
+    constexpr double margin = 0.001;
+    dragMinStart = 0.0;
+    dragMaxStart = std::numeric_limits<double>::max();
+    const double start = events[(size_t)index].startTime;
+    if (start < 0.0) return;
+    double earliestLater = std::numeric_limits<double>::max();
+    for (size_t j = (size_t)index + 1; j < events.size(); ++j)
+        if (events[j].startTime >= 0.0) earliestLater = juce::jmin(earliestLater, events[j].startTime);
+    if (earliestLater <= start) return; // Hidden already.
+    // The earlier lines that show: none of the lines after them starts at or before them.
+    double latestEarlier = -1.0, earliestAfter = start;
+    for (int k = index - 1; k >= 0; --k)
+    {
+        const double other = events[(size_t)k].startTime;
+        if (other < 0.0) continue;
+        if (other < earliestAfter && other > latestEarlier) latestEarlier = other;
+        earliestAfter = juce::jmin(earliestAfter, other);
+    }
+    if (latestEarlier >= 0.0) dragMinStart = latestEarlier + margin;
+    if (earliestLater < std::numeric_limits<double>::max()) dragMaxStart = juce::jmax(dragMinStart, earliestLater - margin);
 }
 
 void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
@@ -462,7 +494,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     {
         // Later: the whole cue moves, its start and end together. Earlier:
         // its end stays on the next line's start (no gap opens between them).
-        const double newTime = juce::jmax(0.0, dragOriginalStart + delta);
+        const double newTime = juce::jlimit(dragMinStart, dragMaxStart, juce::jmax(0.0, dragOriginalStart + delta));
         if (onEventTimingChanged)
             onEventTimingChanged(dragEventIndex, newTime);
         const bool nextTimed = dragEventIndex + 1 < (int)events.size() && events[(size_t)dragEventIndex + 1].startTime >= 0.0;
@@ -480,7 +512,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     {
         const double originalEnd = dragOriginalStart
                                  + juce::jmax(minEventDuration, dragOriginalDuration);
-        const double newTime = juce::jlimit(0.0, originalEnd - minEventDuration,
+        const double newTime = juce::jlimit(juce::jmax(0.0, dragMinStart), juce::jmax(dragMinStart, juce::jmin(originalEnd - minEventDuration, dragMaxStart)),
                                             dragOriginalStart + delta);
         if (onEventTimingChanged)
             onEventTimingChanged(dragEventIndex, newTime);
@@ -748,9 +780,18 @@ juce::Rectangle<int> TimelineComponent::getAudioLaneArea() const
 
 bool TimelineComponent::hasSections() const
 {
+    // Asked for every cue's bounds (paint, hover): worked out once per script
+    // version, not once per cue (a scan of every cue each time made painting
+    // and hovering a word-level script grow with the square of its length).
+    // (A drag moves a timed cue in place without a new version; it stays timed.)
+    const int version = lyricManager.stateVersion.load();
+    if (version == sectionsVersion && lyricManager.getEvents().size() == sectionsEvents) return sectionsShown;
+    sectionsVersion = version;
+    sectionsEvents = lyricManager.getEvents().size();
+    sectionsShown = false;
     for (const auto& event : lyricManager.getEvents())
-        if (event.section.isNotEmpty() && event.startTime >= 0.0) return true;
-    return false;
+        if (event.section.isNotEmpty() && event.startTime >= 0.0) { sectionsShown = true; break; }
+    return sectionsShown;
 }
 
 bool TimelineComponent::showsBlendLane() const

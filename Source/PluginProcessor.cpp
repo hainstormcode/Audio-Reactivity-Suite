@@ -447,10 +447,14 @@ juce::String LyricVSTAudioProcessor::setLutPath(const juce::String& path)
         loaded = ColourLut::load(juce::File(path), error);
         if (loaded == nullptr) return error;
     }
+    const bool changed = parameters.state.getProperty("lut_path").toString() != path;
     parameters.state.setProperty("lut_path", path, nullptr);
     loadedLutPath = path;
-    const juce::SpinLock::ScopedLockType lock(snapshotLock);
-    lut = std::move(loaded);
+    {
+        const juce::SpinLock::ScopedLockType lock(snapshotLock);
+        lut = std::move(loaded);
+    }
+    if (changed) projectSettingChanged();
     return {};
 }
 

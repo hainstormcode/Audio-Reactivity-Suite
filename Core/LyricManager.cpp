@@ -1,6 +1,7 @@
 #include "LyricManager.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 LyricManager::LyricManager() : state(StateId)
 {
@@ -373,8 +374,10 @@ void LyricManager::setTimings(const std::vector<double>& startTimes)
     syncToState();
 }
 
-int LyricManager::quantize(const std::vector<int>& lines, const BeatGrid& grid)
+int LyricManager::quantize(const std::vector<int>& lines, const BeatGrid& grid, double* stepUsed, int* keptCount)
 {
+    if (stepUsed != nullptr) *stepUsed = 1.0;
+    if (keptCount != nullptr) *keptCount = 0;
     const double beat = grid.beatLength();
     if (!(beat > 0.0)) return 0;
     if (onBeforeEdit) onBeforeEdit(); // A pending edit lands first.
@@ -389,35 +392,97 @@ int LyricManager::quantize(const std::vector<int>& lines, const BeatGrid& grid)
         return -1;
     };
     const auto touches = [](double end, double start) { return std::abs(end - start) < 1.0e-6; };
-    // Each cue's new start and duration.
-    std::vector<std::pair<double, double>> timings;
-    for (const auto& event : events) timings.emplace_back(event.startTime, event.duration);
-    for (int i = 0; i < count; ++i)
+    // Each cue's start and duration on a grid `step` apart.
+    using Timings = std::vector<std::pair<double, double>>;
+    const auto onGrid = [&](double step)
     {
-        if (!chosen[(size_t)i]) continue;
-        const auto& event = events[(size_t)i];
-        const double start = grid.snap(event.startTime);
-        timings[(size_t)i].first = start;
-        if (event.duration > 0.0)
+        Timings timings;
+        for (const auto& event : events) timings.emplace_back(event.startTime, event.duration);
+        for (int i = 0; i < count; ++i)
         {
-            // Ending where the next line starts, it goes on doing so: snapped
-            // with it, or kept there when that line is not quantized.
+            if (!chosen[(size_t)i]) continue;
+            const auto& event = events[(size_t)i];
+            const double start = grid.snap(event.startTime, step);
+            timings[(size_t)i].first = start;
+            if (event.duration > 0.0)
+            {
+                // Ending where the next line starts, it goes on doing so: snapped
+                // with it, or kept there when that line is not quantized.
+                const int next = nextTimed(i);
+                const double oldEnd = event.startTime + event.duration;
+                double end = grid.snap(oldEnd, step);
+                if (next >= 0 && !chosen[(size_t)next] && touches(oldEnd, events[(size_t)next].startTime)) end = oldEnd;
+                timings[(size_t)i].second = end > start + 1.0e-6 ? end - start : step;
+            }
+        }
+        // A line not quantized that ended where a quantized one started ends where it starts now.
+        for (int i = 0; i < count; ++i)
+        {
+            if (chosen[(size_t)i] || events[(size_t)i].startTime < 0.0) continue;
             const int next = nextTimed(i);
-            const double oldEnd = event.startTime + event.duration;
-            double end = grid.snap(oldEnd);
-            if (next >= 0 && !chosen[(size_t)next] && touches(oldEnd, events[(size_t)next].startTime)) end = oldEnd;
-            timings[(size_t)i].second = end > start + 1.0e-6 ? end - start : beat;
+            if (next < 0 || !chosen[(size_t)next] || !touches(events[(size_t)i].startTime + events[(size_t)i].duration, events[(size_t)next].startTime)) continue;
+            const double length = timings[(size_t)next].first - events[(size_t)i].startTime;
+            if (length > 1.0e-6) timings[(size_t)i].second = length;
+        }
+        return timings;
+    };
+    // A timed cue shows when no later line starts at or before it (the
+    // preview and the export show the last line that has started).
+    const auto hidden = [&](const Timings& timings)
+    {
+        std::vector<bool> result((size_t)count, false);
+        double earliestLater = std::numeric_limits<double>::infinity();
+        for (int i = count - 1; i >= 0; --i)
+        {
+            const double start = timings[(size_t)i].first;
+            if (start < 0.0) continue;
+            result[(size_t)i] = earliestLater <= start;
+            earliestLater = juce::jmin(earliestLater, start);
+        }
+        return result;
+    };
+    Timings original;
+    for (const auto& event : events) original.emplace_back(event.startTime, event.duration);
+    const auto hiddenBefore = hidden(original);
+    const auto hidesNone = [&](const Timings& timings)
+    {
+        const auto after = hidden(timings);
+        for (int i = 0; i < count; ++i)
+            if (after[(size_t)i] && !hiddenBefore[(size_t)i]) return false;
+        return true;
+    };
+    // The beat, or the coarsest of its halves to a sixteenth that hides nothing.
+    double fraction = 1.0;
+    auto timings = onGrid(beat);
+    while (!hidesNone(timings) && fraction > 1.0 / 16.0 + 1.0e-9)
+    {
+        fraction *= 0.5;
+        timings = onGrid(beat * fraction);
+    }
+    // Still a hidden line: the lines in its way keep their own times, until
+    // none is hidden (the times as they were hid none).
+    int kept = 0;
+    for (bool changed = true; changed;)
+    {
+        changed = false;
+        const auto after = hidden(timings);
+        for (int i = 0; i < count; ++i)
+        {
+            if (!after[(size_t)i] || hiddenBefore[(size_t)i]) continue;
+            // `i` is hidden by later lines starting at or before it: it and
+            // those keep their times.
+            for (int j = i; j < count; ++j)
+                if ((j == i || (timings[(size_t)j].first >= 0.0 && timings[(size_t)j].first <= timings[(size_t)i].first))
+                    && chosen[(size_t)j] && timings[(size_t)j] != original[(size_t)j])
+                {
+                    timings[(size_t)j] = original[(size_t)j];
+                    ++kept;
+                    changed = true;
+                }
         }
     }
-    // A line not quantized that ended where a quantized one started ends where it starts now.
-    for (int i = 0; i < count; ++i)
-    {
-        if (chosen[(size_t)i] || events[(size_t)i].startTime < 0.0) continue;
-        const int next = nextTimed(i);
-        if (next < 0 || !chosen[(size_t)next] || !touches(events[(size_t)i].startTime + events[(size_t)i].duration, events[(size_t)next].startTime)) continue;
-        const double length = timings[(size_t)next].first - events[(size_t)i].startTime;
-        if (length > 1.0e-6) timings[(size_t)i].second = length;
-    }
+    if (stepUsed != nullptr) *stepUsed = fraction;
+    if (keptCount != nullptr) *keptCount = kept;
     int moved = 0;
     for (int i = 0; i < count; ++i)
         if (chosen[(size_t)i] && (std::abs(timings[(size_t)i].first - events[(size_t)i].startTime) > 1.0e-9

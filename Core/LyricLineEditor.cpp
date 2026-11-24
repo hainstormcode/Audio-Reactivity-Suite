@@ -1052,11 +1052,12 @@ void LyricLineEditorComponent::setAddRowSelected()
 
 void LyricLineEditorComponent::updateRowHighlights()
 {
+    // (Only the highlight: a row's accessible text and tooltip do not say
+    // whether it is selected, and are made when its line changes. Remade for
+    // every row here, each Down-arrow tap of a long word-level script did
+    // tens of thousands of string operations.)
     for (int i = 0; i < (int)rows.size(); ++i)
-    {
         rows[i].numberBtn->setSelected(isRowSelected(i));
-        updateAccessibilityForRow(i);
-    }
     addRowWidgets.numberBtn->setSelected(selectedRow == (int)rows.size());
     updateSplitTooltip();
     listContent.repaint();

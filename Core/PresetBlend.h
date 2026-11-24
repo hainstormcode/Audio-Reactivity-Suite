@@ -287,9 +287,13 @@ inline PresetBlendBank fromState(const juce::ValueTree& state,
 inline bool PresetBlend::showsVisualizers(const LookParams& look)
 {
     if (AudioVisual::active(look.effects)) return true;
-    if (look.blendBank != nullptr)
-        for (const auto& slot : look.blendBank->slots)
-            if (AudioVisual::active(slot.look.effects)) return true;
+    // The entered snapshot renders from the look itself (see resolve): its
+    // stored copy is the one from before it was entered, so a visualizer
+    // switched off since still counted (and on, did not).
+    if (look.blendBank != nullptr && look.blendBank->slots.size() >= 2)
+        for (size_t i = 0; i < look.blendBank->slots.size(); ++i)
+            if ((int)i != look.blendBank->activeSlot && AudioVisual::active(look.blendBank->slots[i].look.effects))
+                return true;
     return false;
 }
 

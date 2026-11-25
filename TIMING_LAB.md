@@ -401,7 +401,9 @@ is passed over (counted as done) once a step after it is done.
     of the cut that holds a stroke's middle, or where the model is sure, is
     kept however small (the tidying that drops stray specks of the cut no
     longer drops a small floating thing painted on). The brush's hint says
-    whether masking is smart (SAM 2) or basic (the model not installed).
+    whether masking is smart (SAM 2) or basic (the model not installed, or
+    installed but unable to start: then the hint gives the reason, and the
+    cut-outs track by colours and motion under a cache key of their own).
     **Tracking with it** is SAM 2's: the first frame painted (the base) is
     cut from its strokes alone; each frame after is found by memory
     attention over what is remembered (the painted frames nearest, at most
@@ -440,7 +442,7 @@ is passed over (counted as done) once a step after it is done.
     clip (two children jumping on a bed, one passing behind the other) the
     colours alone drift onto the other child within a second; the model
     keeps the boy painted for the whole clip (`TimingLabRotoProbe`).
-    Without the model (not installed, or a build without ONNX Runtime),
+    Without the model (not installed, one that cannot start, or a build without ONNX Runtime),
     masking cuts and tracks by colours and motion, below.
   - **The cut without the model:** graph cut of the frame (Boykov-Kolmogorov max flow), each
     pixel's colour against colour models of the subject and of the rest
@@ -570,7 +572,10 @@ is passed over (counted as done) once a step after it is done.
 - **Delete on the timeline** takes a script's clip (a media script's
   video, a lyric line) off the timeline only: it stays in its script,
   untimed, to time again or drag back onto the timeline from the script.
-  Cut-outs and audio clips, in no script, are removed.
+  Cut-outs and audio clips, in no script, are removed. Clearing timing
+  (Delete while timing is armed, a track's "Clear this layer's timing",
+  Clear all timing) never untimes an audio clip, which no script could
+  show again, nor a video's linked sound along with it.
 - **Extending a clip** (its end dragged later) plays on into its file: its
   out point moves on with the end, as far as the file goes, instead of the
   clip holding its last frame. (Its start dragged earlier shows what comes

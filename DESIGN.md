@@ -4,7 +4,7 @@ The redesign of November 2026, for both products (Lyric Video Maker, Audio
 Playground), as plug-ins and as apps, on the Mac and on Windows. Part 1 is
 where things are and why; part 2 is how they look. In the code, the layout is
 `makeEditorRegions` in `PluginEditor.cpp` (paint and resized both follow it),
-and the colours, type, button styles and icons are in `LyricLookAndFeel.h`.
+and the colors, type, button styles and icons are in `LyricLookAndFeel.h`.
 
 ## Part 1: workflow and layout
 
@@ -31,7 +31,7 @@ and the colours, type, button styles and icons are in `LyricLookAndFeel.h`.
    Nothing crowds the frame; under it one slim bar holds the transport, the
    frame and Focus.
 2. **The window reads like the work.** Left: the words (what is said).
-   Centre: the stage (what is seen). Right: the design (how it looks).
+   Center: the stage (what is seen). Right: the design (how it looks).
    Bottom: time (when). Top: the project (open, share, export).
 3. **A control sits next to what it changes.** Timing with the lines it
    times; snapshots and Blend above the preview they change; search and the
@@ -68,7 +68,7 @@ and the colours, type, button styles and icons are in `LyricLookAndFeel.h`.
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**App bar (top).** The mark (four bars in the icon's colours), the product's
+**App bar (top).** The mark (four bars in the icon's colors), the product's
 short name and HAINSTORM. **Project**: open a recent save (app), import
 another project's snapshots, save as a project (DAW), look files and banks,
 the Newcomer Demo. In the middle, what changes the whole picture: the **quick
@@ -86,7 +86,7 @@ line of timing state ("Down Arrow records the next line: ..."). Then the
 lines. Clear timing, which removes cues from the timeline, is on the
 timeline.
 
-**Stage (centre).** At its top the **snapshot strip**: Blend and the
+**Stage (center).** At its top the **snapshot strip**: Blend and the
 snapshots it travels through, with the transitions between them, directly
 above the picture they change. The preview fills the middle on the darkest
 surface. Under it the **stage bar**: on the left, in the app, the transport
@@ -96,7 +96,7 @@ and Focus. While a transition node is hovered, the middle of the bar says
 which transition the preview is looping.
 
 **Design (right).** The title, and on the right the snapshot every edit goes
-to (its colour, number and name). The tool row: **search** (it finds any
+to (its color, number and name). The tool row: **search** (it finds any
 Design control) and **Looks** (the library: apply a look to this snapshot).
 Then the look stack and its pages, or the quick start during the Newcomer
 Demo. Audio Playground has the same column.
@@ -108,7 +108,7 @@ Blend lane and the song. Armed timing breathes a red outline around it.
 
 **Status bar (bottom edge).** Hover help on the left (up to two lines: it is
 the only help the window has, and help texts run to two hundred characters),
-notices in the accent colour, warnings in amber. On the right the audio the
+notices in the accent color, warnings in amber. On the right the audio the
 plug-in hears (LOW, MID, HIGH), the render load (LOAD; click it for the
 heaviest part) and **About**.
 
@@ -128,18 +128,18 @@ heaviest part) and **About**.
 
 ### Other surfaces
 
-- **Focus:** the preview alone on the stage colour, with Exit focus at the
+- **Focus:** the preview alone on the stage color, with Exit focus at the
   top right and the hover help under it.
 - **Export:** a page of its own (steps, settings, checklist), its order
   unchanged, restyled with the components below.
-- **Looks library, colour picker, Newcomer tour, quick start, menus and
-  dialogs:** unchanged in behaviour, restyled with the components below.
+- **Looks library, color picker, Newcomer tour, quick start, menus and
+  dialogs:** unchanged in behavior, restyled with the components below.
 - **The app's window** keeps the system's title bar, and on the Mac the
   system's menu bar; on Windows the menu bar inside the window is drawn in
-  the panel colour.
+  the panel color.
 - **Keyboard focus:** a clicked button never stays selected. The click gives
   the keyboard focus back to the panel around it that takes keys (the tour,
-  the colour picker, the Looks window, the script), else to the editor, so
+  the color picker, the Looks window, the script), else to the editor, so
   Space and the arrows work at once and Return never presses the button
   again. Tab moves between text fields and lists, never onto a button.
 
@@ -147,15 +147,15 @@ heaviest part) and **About**.
 
 ### Character
 
-A dark, quiet studio surface (the original palette) where colour means
+A dark, quiet studio surface (the original palette) where color means
 something. Each product's accent comes from its icon: Lyric Video Maker's
-violet, Audio Playground's neon magenta. Colour is spent on three things
+violet, Audio Playground's neon magenta. Color is spent on three things
 only: **what you can do next** (the accent), **what state things are in**
 (success, record, warning), and **which thing is which** (snapshots,
-sections, look stages). Everything else is greyscale, so the user's own
-colours in the preview stay the loudest thing on screen.
+sections, look stages). Everything else is grayscale, so the user's own
+colors in the preview stay the loudest thing on screen.
 
-### Colour
+### Color
 
 **Surfaces** (darkest to lightest):
 
@@ -190,15 +190,15 @@ Rules:
 
 1. The accent marks one primary action per surface, never two.
 2. Selection is an accent tint with the accent outline; hover is a lighter
-   surface or a stronger outline, never a colour.
-3. A colour that means something is never decoration: no accent headings,
+   surface or a stronger outline, never a color.
+3. A color that means something is never decoration: no accent headings,
    no red that is not recording, the playhead or removing.
-4. Text on a coloured fill is `onAccent` (dark) on the accent, white on
+4. Text on a colored fill is `onAccent` (dark) on the accent, white on
    record.
 5. Play is used all the time but is not the window's primary action (Export
    video is), so it is a neutral button with an accent icon.
 
-**Identity colours** tell things apart; they never mean a state:
+**Identity colors** tell things apart; they never mean a state:
 
 - **Snapshots** (chips, the Blend lane), in order (the original six):
   violet `#9387FF`, sky `#62C8FF`, pink `#FF8FB1`, green `#65DCA3`, amber
@@ -207,10 +207,10 @@ Rules:
   `#7CC4FF`, bridge amber `#FFC56E`, intro and outro mint `#9CE0B8`,
   pre-chorus lilac `#C39BFF`, any other name a steady hue of its own.
 - **Look stages** (the look stack): Quick the accent, Words ink `#E6E9F0`,
-  Colour a spectrum, Medium sand `#E2C49B`, Visualizers the audio blue,
+  Color a spectrum, Medium sand `#E2C49B`, Visualizers the audio blue,
   Light amber `#FFC56E`, Lens lilac `#C39BFF`, Scene and frame mint
   `#9CE0B8`, Movement peach `#FFA48A`. Each stage's heading carries a mark in
-  its colour, and a page of that stage lights its dot in it when it is on.
+  its color, and a page of that stage lights its dot in it when it is on.
 
 ### Type
 
@@ -249,7 +249,7 @@ stays JUCE's default sans-serif, so exported videos do not change.
   - *primary*: accent fill, dark text; one per surface (Export video, Apply
     look, Export).
   - *secondary*: raised fill, hair outline; the default (Looks, Play, Split
-    words, Randomise, Vary).
+    words, Randomize, Vary).
   - *quiet*: no fill until hovered; for menus and tools that sit in a header
     (Project, the frame menu, Clear timing, zoom, Focus, About).
   - *tab*: segmented switches (Script | Design); on, an elevated fill.
@@ -271,7 +271,7 @@ stays JUCE's default sans-serif, so exported videos do not change.
 - **Switches** replace checkboxes: a 28 by 16 px pill, accent when on.
 - **Fields and drop-downs:** a dark fill, a hair outline, the accent outline
   when focused; chevrons in `muted`.
-- **Chips** (snapshots): raised, a 3 px bar in the snapshot's colour on the
+- **Chips** (snapshots): raised, a 3 px bar in the snapshot's color on the
   left, the number as a caption (accent when entered) and the name in bold;
   the entered chip has the accent outline and underline (blinking while it
   is a temporary edit); chips picked into a selection have an `info`
@@ -284,7 +284,7 @@ stays JUCE's default sans-serif, so exported videos do not change.
 - **Timeline cues:** raised; hovered, elevated; selected, an accent tint
   with the accent outline; the cue at the playhead is filled with the
   accent. The playhead is `record`, the song's waveform `audio`; Blend lane
-  points are outlined in their snapshot's colour, its transitions are amber
+  points are outlined in their snapshot's color, its transitions are amber
   diamonds.
 - **Menus, popovers and tooltips:** `elevated`, a hair outline; the
   highlighted item an accent tint, ticks as check marks, section headers as

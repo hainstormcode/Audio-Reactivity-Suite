@@ -89,7 +89,7 @@ For each product, on copies of the bundles from `dist/mac`:
    Microsoft releases it, signed ad hoc): sign it as the `ffmpeg` is, before
    the bundle (`installer/mac/build-timinglab-installer.sh` does). With the
    app's own signature the hardened runtime loads it; without, it refuses
-   it, and Timing Lab's masking quietly falls back to colours and motion.
+   it, and Timing Lab's masking quietly falls back to colors and motion.
 
    `--options runtime` is the hardened runtime and `--timestamp` a secure
    timestamp: notarization requires both. No entitlements are needed: the apps

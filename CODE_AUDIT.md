@@ -1,6 +1,6 @@
 # Lyric Video Maker code audit: inefficient or poorly written implementations
 
-Scope: every file in `Source/` (tests and CMake were checked but have nothing worth changing). Each entry names where the code is, what is wrong with how it is written, and a rewrite that keeps behaviour **exactly** the same (same pixels, same saved state, same host-visible parameters and undo).
+Scope: every file in `Source/` (tests and CMake were checked but have nothing worth changing). Each entry names where the code is, what is wrong with how it is written, and a rewrite that keeps behavior **exactly** the same (same pixels, same saved state, same host-visible parameters and undo).
 
 Line numbers refer to commit `18efd16`. All items have since been fixed and are marked **Status: fixed**. None of the fixes lowers quality, so no preview-quality-dependent switch was needed. Every renderer change was checked for byte-identical output with a golden-frame harness covering many looks, qualities, thread counts and all three transitions.
 
@@ -21,7 +21,7 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 ### 2. The live preview rebuilds text, shadow and shadow blur on every frame, even when only audio changed
 - **Status: fixed.** The preview passes `useTextCache = true`, and the cache key now includes the custom-font key, so choosing a new font file refreshes it.
 - **Where:** `Source/CrtRenderer.cpp:298` passes `useTextCache = false`. The cache itself is at `:1041-1180`.
-- **Problem:** Rasterising the text, rasterising the shadow, converting both to floats and running a 49-tap blur over the shadow depend only on text, params and size. Export already caches all of this with a thread-local cache. The preview redoes it every animated frame, even though its render thread is a single long-lived thread where the thread-local cache would work unchanged.
+- **Problem:** Rasterizing the text, rasterizing the shadow, converting both to floats and running a 49-tap blur over the shadow depend only on text, params and size. Export already caches all of this with a thread-local cache. The preview redoes it every animated frame, even though its render thread is a single long-lived thread where the thread-local cache would work unchanged.
 - **Fix:** Pass `true` for `useTextCache` from `renderThreadEntry`. The cache is keyed on text, params, size and quality, so the output is the same.
 
 ### 3. A thread is spawned and joined for every parallel pass (5–6 times per frame)
@@ -39,10 +39,10 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 ### 5. The audio thread reads the lyric list while the UI edits it, and discards the result
 - **Status: fixed.** The scan and `lastLyricIndex` are removed. `processBlock` only reads the playhead time.
 - **Where:** `Source/PluginProcessor.cpp:300` (`lyricManager.getActiveLyricIndex` in `processBlock`), which writes to `lastLyricIndex`. That variable is never read.
-- **Problem:** This is a data race. The message thread mutates `LyricManager::events` (a `std::vector` of `juce::String`s) while the audio thread iterates it. Inserting or erasing can reallocate the vector during the loop, which is undefined behaviour and can crash. The computed value is never used (`// Potential trigger for visuals`).
-- **Fix:** Delete the `getActiveLyricIndex` call and `lastLyricIndex`. Nothing reads them, so behaviour is unchanged.
+- **Problem:** This is a data race. The message thread mutates `LyricManager::events` (a `std::vector` of `juce::String`s) while the audio thread iterates it. Inserting or erasing can reallocate the vector during the loop, which is undefined behavior and can crash. The computed value is never used (`// Potential trigger for visuals`).
+- **Fix:** Delete the `getActiveLyricIndex` call and `lastLyricIndex`. Nothing reads them, so behavior is unchanged.
 
-### 6. Renderer globals for the custom font are shared by all plugin instances without synchronisation
+### 6. Renderer globals for the custom font are shared by all plugin instances without synchronization
 - **Status: fixed.** The font is loaded by each processor (`refreshCustomFont`) whenever the project's font path changes (selection, undo, state restore). It travels with the look as `CrtParams::customFont`, and stored snapshots take the project's font. There are no globals left. Thread-local caches key on the font's path and modification time and never hold a typeface.
 - **Where:** `Source/CrtRenderer.cpp:191-192` (`static bool customFontExists`, `static juce::File customFontFileGlobal`). Written on the message thread in `setCustomFontFile`; read from the preview render thread, every export thread and every other plugin instance.
 - **Problem:** A `juce::File` (which holds a String) is read and written concurrently, which is a data race. Two Lyric Video Maker instances with different custom fonts also overwrite each other's font. Each frame also calls `getLastModificationTime()` (`:1215`, a filesystem `stat`) whenever any custom font exists, even when the look uses a built-in font.
@@ -56,9 +56,9 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 
 ### 8. The undo history deep-copies the whole project on every edit and saves all of it with the project
 - **Status: fixed.** History entries (`ContentSnapshot`) hold references to the immutable lyric tree and the published bank tree (`blendBankState`). The save writes each distinct tree once into `ContentHistory/Pool`, and entries point to them with `lyrics_ref`/`blend_ref`. The legacy format (a full copy per entry) still loads; `HostUndoChecks` covers both.
-- **Where:** `Source/PluginProcessor.cpp:63` (`captureContent`: `lyricManager.state.createCopy()` plus a full `PresetBlend::toState` with 32 slots of about 80 properties each), stored per revision in `contentHistory`. Every entry is serialised in `getStateInformation` (`:343`).
-- **Problem:** Every lyric keystroke commit, timing tap, cue drag or snapshot edit deep-copies all lyrics and the whole snapshot bank, and the history is never trimmed. Hosts call `getStateInformation` often (autosave, undo checkpoints), and each call serialises all of this history to XML, so it gets slower and the project file gets bigger with every edit.
-- **Fix (same behaviour):** `LyricManager::syncToState` already builds a brand-new tree for each edit and never mutates it afterwards. So `captureContent` can hold the same `juce::ValueTree` by reference instead of calling `createCopy()`. `juce::ValueTree` is reference-counted, and unchanged lyric or bank trees would then be shared between revisions. Do the same for the bank tree by keeping the `toState` result that `setBlendBank` already builds. The saved XML is unchanged. If you later want a smaller file, capping the history would change behaviour (how far back undo can go) and needs your approval.
+- **Where:** `Source/PluginProcessor.cpp:63` (`captureContent`: `lyricManager.state.createCopy()` plus a full `PresetBlend::toState` with 32 slots of about 80 properties each), stored per revision in `contentHistory`. Every entry is serialized in `getStateInformation` (`:343`).
+- **Problem:** Every lyric keystroke commit, timing tap, cue drag or snapshot edit deep-copies all lyrics and the whole snapshot bank, and the history is never trimmed. Hosts call `getStateInformation` often (autosave, undo checkpoints), and each call serializes all of this history to XML, so it gets slower and the project file gets bigger with every edit.
+- **Fix (same behavior):** `LyricManager::syncToState` already builds a brand-new tree for each edit and never mutates it afterwards. So `captureContent` can hold the same `juce::ValueTree` by reference instead of calling `createCopy()`. `juce::ValueTree` is reference-counted, and unchanged lyric or bank trees would then be shared between revisions. Do the same for the bank tree by keeping the `toState` result that `setBlendBank` already builds. The saved XML is unchanged. If you later want a smaller file, capping the history would change behavior (how far back undo can go) and needs your approval.
 
 ### 9. The shared snapshot bank is read through a hidden lock on the render and export paths
 - **Status: fixed.** The bank and custom font are swapped under a per-instance `juce::SpinLock` (`getBlendBank`, `getCustomFont`).
@@ -94,7 +94,7 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
 
 ### 13. Constants recomputed per pixel in the main loop
 - **Status: fixed.**
-- **Where:** `Source/CrtRenderer.cpp:1447` (`hwHsv2rgb(params.lightLeakHue…)` per pixel) and `:1431-1436` (tint colour mix per pixel).
+- **Where:** `Source/CrtRenderer.cpp:1447` (`hwHsv2rgb(params.lightLeakHue…)` per pixel) and `:1431-1436` (tint color mix per pixel).
 - **Problem:** These values depend only on params, but they're recomputed for every pixel.
 - **Fix:** Compute `leakR/G/B` and `tR/tG/tB`/`tintAmt` once before `processRow`, next to the other precomputed values at `:1197-1230`. Same arithmetic, same result.
 
@@ -155,11 +155,11 @@ Impact key: **High** = measurable lag or CPU on every preview/export frame, or a
   - Replace the editor's 37 atomics and its `getCurrentCrtParams` with `processor.getRawCrtParams()`, which reads the same APVTS values.
   - Keep the `render_scale` handling as its own explicit branch.
 
-### 19. Setting the snapshot bank serialises the whole bank twice just to compare it, then parses it back
+### 19. Setting the snapshot bank serializes the whole bank twice just to compare it, then parses it back
 - **Status: fixed.** Compared against the cached `blendBankState`.
 - **Where:** `Source/PluginProcessor.cpp:216-231` (`setBlendBank`: `toState(bank)`, `toState(*getBlendBank())`, then `restoreBlendBank` → `fromState`).
 - **Problem:** Each click on a snapshot or node builds two ValueTrees of up to 32 × ~80 properties, compares them, and then re-parses one.
-- **Fix:** Keep the last published `toState` tree next to `blendBank` and compare against it, which halves the serialisation. The parse-back is deliberate validation and should stay.
+- **Fix:** Keep the last published `toState` tree next to `blendBank` and compare against it, which halves the serialization. The parse-back is deliberate validation and should stay.
 
 ### 20. The editor repaints everything once a second during playback to update a timer label
 - **Status: fixed.** Only the preview card header is repainted for transport changes. External script changes repaint the card headers once.

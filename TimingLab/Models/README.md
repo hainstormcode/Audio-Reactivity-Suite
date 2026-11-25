@@ -13,12 +13,12 @@ them: TIMING_LAB.md, "The model").
 | `memory_attention_fixed.onnx` | 13 MB | the same with room for 10 memories and 20 pointers, those not given masked out (Core ML needs fixed shapes; the Mac runs it there) |
 | `memory_encoder.onnx` | 3 MB | a frame's features + its mask -> its memory |
 
-## Licence
+## License
 
 SAM 2's code and its released checkpoints are under the **Apache License 2.0**
-(`SubjectModel/LICENSE`, the licence text from Meta's repository; its README
+(`SubjectModel/LICENSE`, the license text from Meta's repository; its README
 licenses the checkpoints under it). Selling Timing Lab with them needs no fee:
-the licence asks for its text and a notice of the changes made, which
+the license asks for its text and a notice of the changes made, which
 `TimingLab/THIRD_PARTY_NOTICES.md` gives (shown in the app's Help >
 Third-Party Notices). ONNX Runtime is MIT (the same notices). Neither has a
 clause against commercial use. SAM 2's training data (SA-1B, SA-V) has terms

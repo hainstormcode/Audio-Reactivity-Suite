@@ -8,23 +8,23 @@ Scope: `Source/` (Lyric Video Maker and Audio Playground, LVM and AP below), `Ti
 
 ## How to read this
 
-**How far the review went.** About 95,000 lines. Read line by line: the plug-in processor, the exporter and encoder process, the frame, look and transition renderers' structure and output stages, `RenderKit.h`, the preview, the audio analyser, project, preset and bank loading, the app engine, the song decoder and transport, and in Timing Lab the renderer, video reader, Mac decoder, project loading and export loop. Skimmed by structure and search rather than read in full: `PluginEditor.cpp`, `DesignPanel.cpp`, `TimelineComponent.cpp`, `LyricLineEditor.cpp`, `LayerTimeline.cpp`, `SubjectTracker.cpp`, `SubjectEntrances.cpp`, `ClipWindow.cpp`, `MaskEditor.cpp`, the visualizers, Watercolor, Cut-Paper and the letter effects. Those files may hold findings this review does not have. Nothing was built and no test suite was run; one finding was checked by running the shipped `ffmpeg`.
+**How far the review went.** About 95,000 lines. Read line by line: the plug-in processor, the exporter and encoder process, the frame, look and transition renderers' structure and output stages, `RenderKit.h`, the preview, the audio analyzer, project, preset and bank loading, the app engine, the song decoder and transport, and in Timing Lab the renderer, video reader, Mac decoder, project loading and export loop. Skimmed by structure and search rather than read in full: `PluginEditor.cpp`, `DesignPanel.cpp`, `TimelineComponent.cpp`, `LyricLineEditor.cpp`, `LayerTimeline.cpp`, `SubjectTracker.cpp`, `SubjectEntrances.cpp`, `ClipWindow.cpp`, `MaskEditor.cpp`, the visualizers, Watercolor, Cut-Paper and the letter effects. Those files may hold findings this review does not have. Nothing was built and no test suite was run; one finding was checked by running the shipped `ffmpeg`.
 
 **Confidence labels.**
 - **Verified**: checked by running something.
 - **Read**: follows directly from the code as written.
-- **To verify**: likely from the code, but depends on behaviour outside it (JUCE internals, a host, a file type) that was not tested.
+- **To verify**: likely from the code, but depends on behavior outside it (JUCE internals, a host, a file type) that was not tested.
 - **Known**: already written down in `HANDOFF.md` or another document as accepted. Listed so this is one complete picture.
 
 **Severity.** High: wrong output a customer will see, data loss, or a ship blocker. Medium: real but limited, or only in some setups. Low: minor, cheap in practice, or maintenance cost.
 
-**A note on the baseline.** The code is unusually careful about hostile input, thread shutdown and Windows process handling, and `CODE_AUDIT.md` shows an earlier efficiency pass fully applied. There are no `TODO` or `FIXME` markers in either source tree. Most of what follows is therefore about the edges: colour, time bases, the Windows port, and the cost of keeping two copies of the engine.
+**A note on the baseline.** The code is unusually careful about hostile input, thread shutdown and Windows process handling, and `CODE_AUDIT.md` shows an earlier efficiency pass fully applied. There are no `TODO` or `FIXME` markers in either source tree. Most of what follows is therefore about the edges: color, time bases, the Windows port, and the cost of keeping two copies of the engine.
 
 ## The ten things that matter most
 
 | # | Finding | Where | Severity |
 |---|---|---|---|
-| 1 | Exported H.264 is encoded with the BT.601 matrix and carries no colour tags, so HD players show shifted colours | B1 | High, verified |
+| 1 | Exported H.264 is encoded with the BT.601 matrix and carries no color tags, so HD players show shifted colors | B1 | High, verified |
 | 2 | Windows has never been built or run, for any of the three products | H1 | High, known |
 | 3 | No autosave or crash recovery in any app | H3 | High |
 | 4 | Timing Lab discards the alpha of imported video, so LVM's and AP's own transparent exports cannot be laid over footage in it | B10 | High |
@@ -39,14 +39,14 @@ Scope: `Source/` (Lyric Video Maker and Audio Playground, LVM and AP below), `Ti
 
 ## 1. Bugs
 
-### B1. Exports use the BT.601 colour matrix and are untagged. High, verified.
+### B1. Exports use the BT.601 color matrix and are untagged. High, verified.
 `Source/VideoExporter.cpp:521-556` (`encoderCommand`), and the same lines in `TimingLab/Source/VideoExporter.cpp`.
 
-The command converts BGRA to `yuv420p` with no matrix and no colour flags. Checked with the ffmpeg in `build-mac/build-asan`: a pure red 1280x720 frame through the exact arguments comes out as Y=81 U=91 V=240, which is BT.601 red (BT.709 red is Y=63 U=102 V=240), and `ffprobe` reports `color_space`, `color_transfer`, `color_primaries` and `color_range` all `unknown`.
+The command converts BGRA to `yuv420p` with no matrix and no color flags. Checked with the ffmpeg in `build-mac/build-asan`: a pure red 1280x720 frame through the exact arguments comes out as Y=81 U=91 V=240, which is BT.601 red (BT.709 red is Y=63 U=102 V=240), and `ffprobe` reports `color_space`, `color_transfer`, `color_primaries` and `color_range` all `unknown`.
 
 Players and upload sites assume BT.709 for untagged video at 720p and above. The result is a visible shift (reds towards orange, greens and skin tones off) between the preview and the uploaded video. Every H.264 export from all three products is affected. The alpha path (`-pix_fmt bgra` / `argb` into ProRes or Animation) is also untagged.
 
-Direction: convert with the 709 matrix (`scale=out_color_matrix=bt709` or equivalent) and write `-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv`; add a colour check to `Tests/VideoProbe.h` so it cannot regress. The Mac ffmpeg build already includes the `scale` filter.
+Direction: convert with the 709 matrix (`scale=out_color_matrix=bt709` or equivalent) and write `-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv`; add a color check to `Tests/VideoProbe.h` so it cannot regress. The Mac ffmpeg build already includes the `scale` filter.
 
 ### B2. The preview clock is a float of milliseconds since boot. Medium, read.
 `Source/LyricPreview.cpp:108-109`: `float t = (float)(nowMs * 0.001)` where `nowMs` is `getMillisecondCounterHiRes()` (time awake since boot).
@@ -58,15 +58,15 @@ A second consequence: for untimed content the preview runs on wall-clock time an
 ### B3. The reactive levels depend on sample rate and block size. Medium, read (smoothing part known).
 `Source/AudioAnalyzer.cpp`.
 - Known: `smooth()` runs once per block with per-sample coefficients, so there is almost no smoothing (`HANDOFF.md` records this and that looks are tuned to it).
-- Not recorded: `getAverageLevel` (lines 163-178) starts the bass band at bin 0 at every rate (20 Hz x 1024 / rate rounds down to 0), so DC offset reads as bass. The bands average unnormalised magnitudes over a bin count that changes with sample rate, so the same song gives different levels at 44.1, 48 and 96 kHz.
-- Effect: in the apps the preview analyses at the device's rate and the export at the song's own rate (`AppEngine::startExport`), so a look can react differently in the export than it did in the preview. In a DAW the same happens when the bounce rate differs from the session rate.
-- Only the left channel is analysed (line 60): a source panned right reads as silence.
+- Not recorded: `getAverageLevel` (lines 163-178) starts the bass band at bin 0 at every rate (20 Hz x 1024 / rate rounds down to 0), so DC offset reads as bass. The bands average unnormalized magnitudes over a bin count that changes with sample rate, so the same song gives different levels at 44.1, 48 and 96 kHz.
+- Effect: in the apps the preview analyzes at the device's rate and the export at the song's own rate (`AppEngine::startExport`), so a look can react differently in the export than it did in the preview. In a DAW the same happens when the bounce rate differs from the session rate.
+- Only the left channel is analyzed (line 60): a source panned right reads as silence.
 - `prepare()` resets the meters but not the FFT buffer or smoothed levels, so an export's first frames carry whatever the preview last played.
 
 ### B4. An export can end early and report success. Medium, read.
 `Source/VideoExporter.cpp:226-235`, `VideoExporter.h:186` (`endOfBounceTimeoutMs = 1500`).
 
-If the host sends no audio block for 1.5 seconds during a bounce (a stalled disk, a heavy plug-in elsewhere in the chain, a host that pauses between passes), the exporter treats the bounce as over, finalises, and shows "Video export complete". Blocks that arrive afterwards are dropped. The video is silently shorter than the song. The app's own export is not affected (it calls `finishInput()`).
+If the host sends no audio block for 1.5 seconds during a bounce (a stalled disk, a heavy plug-in elsewhere in the chain, a host that pauses between passes), the exporter treats the bounce as over, finalizes, and shows "Video export complete". Blocks that arrive afterwards are dropped. The video is silently shorter than the song. The app's own export is not affected (it calls `finishInput()`).
 
 ### B5. Levels and automation are sampled once per audio block. Low to medium, read.
 `Source/VideoExporter.cpp:406-416`: every frame produced from a chunk uses that chunk's bass/mid/treble and look. Hosts that bounce in large blocks (4096 samples and up) give several frames the same values at 60 fps, so reactive motion and automated controls move in steps that the preview did not show.
@@ -83,10 +83,10 @@ If the host sends no audio block for 1.5 seconds during a bounce (a stalled disk
 `TimingLab/Source/VideoDecoderMac.mm`, `copyPixels`: "Video is opaque: make sure every alpha byte says so" sets every alpha byte to 255. ProRes 4444 with alpha is exactly what LVM and AP export for overlays (several AP factory looks are "made for laying over footage"), and Timing Lab is the suite's video app, yet it cannot composite them. The Windows decoder was not checked for the same.
 
 ### B9. HDR and wide-gamut footage is not converted. Medium, to verify.
-`VideoDecoderMac.mm` asks for `32BGRA` with no colour properties. Recent iPhones record HLG / Dolby Vision by default; such clips are likely to come out flat or blown out, and combined with B1 the export is then untagged BT.601. Test with one iPhone HDR clip.
+`VideoDecoderMac.mm` asks for `32BGRA` with no color properties. Recent iPhones record HLG / Dolby Vision by default; such clips are likely to come out flat or blown out, and combined with B1 the export is then untagged BT.601. Test with one iPhone HDR clip.
 
 ### B10. The opaque output is truncated, not rounded, and never dithered. Low, read.
-`Source/LookRenderer.cpp:1516-1518` uses `(uint8_t)(value * 255.0f)`; the transparent path (`keyed`, line 1386) and Timing Lab's `projectPass` use `roundToInt`. Opaque LVM frames are half a level darker than the same colour through the other paths, and smooth ramps (vignette, glow, bloom on dark backgrounds) band after H.264. A small ordered or blue-noise dither before quantising is the usual cure.
+`Source/LookRenderer.cpp:1516-1518` uses `(uint8_t)(value * 255.0f)`; the transparent path (`keyed`, line 1386) and Timing Lab's `projectPass` use `roundToInt`. Opaque LVM frames are half a level darker than the same color through the other paths, and smooth ramps (vignette, glow, bloom on dark backgrounds) band after H.264. A small ordered or blue-noise dither before quantizing is the usual cure.
 
 ### B11. `updateTiming` writes durations it has not checked. Low, read.
 `Source/LyricManager.cpp:47-50`: the previous event's duration is set to `startTime - previous.startTime` even when the previous event is untimed (start -1) or later than the new time, giving a nonsense or negative duration until the next reload clamps it.
@@ -110,9 +110,9 @@ The processor does not override `isBusesLayoutSupported`, so any layout is accep
 `HANDOFF.md` ("Input that is not trusted") already covers NaN values, bank and look size limits, legal file names and atomic project saves, and that work holds up. What remains:
 
 ### S1. XML with a DTD is parsed as it comes. Medium, to verify.
-Projects, looks, banks and DAW state go through `juce::XmlDocument`. JUCE's parser expands entities declared in a document's own DTD, recursively, and when parsing from a `File` it will read an external entity from disk next to that file. A crafted project or look could therefore expand to gigabytes on open, or pull a neighbouring file's text into the parsed tree. Neither gives code execution; the first is a hang or out-of-memory on opening a file from someone else. No project file is size-limited before parsing (`Source/AppProject.cpp:13`, and Timing Lab's loader), and `PresetManager::loadPresets` (`Source/PresetManager.cpp:32-38`) parses every `.xml` in the presets folder with no limit, unlike `importLookFiles`.
+Projects, looks, banks and DAW state go through `juce::XmlDocument`. JUCE's parser expands entities declared in a document's own DTD, recursively, and when parsing from a `File` it will read an external entity from disk next to that file. A crafted project or look could therefore expand to gigabytes on open, or pull a neighboring file's text into the parsed tree. Neither gives code execution; the first is a hang or out-of-memory on opening a file from someone else. No project file is size-limited before parsing (`Source/AppProject.cpp:13`, and Timing Lab's loader), and `PresetManager::loadPresets` (`Source/PresetManager.cpp:32-38`) parses every `.xml` in the presets folder with no limit, unlike `importLookFiles`.
 
-Direction: read the file into memory with a size cap, refuse any document containing `<!DOCTYPE`, then parse the string. Confirm the entity behaviour with a ten-line test first.
+Direction: read the file into memory with a size cap, refuse any document containing `<!DOCTYPE`, then parse the string. Confirm the entity behavior with a ten-line test first.
 
 ### S2. A project can name any path, including a network share. Medium on Windows, known.
 `custom_font_path`, `lut_path`, the session's song, and Timing Lab's media paths are opened on load. On Windows a `\\server\share\...` path makes the PC contact that server with the user's credentials. `HANDOFF.md` records this as accepted. It also means a font file from an arbitrary location is handed to the system font parser on open. A "Collect project" feature (F-R3 below) with relative paths, plus asking before opening a network path the user did not choose, would close it.
@@ -124,14 +124,14 @@ The `-encoders` query and the audio mux use `juce::ChildProcess`; only the long-
 LVM and AP have `ProjectFuzz` and `RenderFuzz`. Timing Lab's loader (`TimingProject::fromXml`) clamps values but places no limit on layer, clip, keyframe or stroke counts, and nothing fuzzes it. Its project format is the more complex of the two.
 
 ### S5. The masking model and runtime are loaded from beside the app without an integrity check. Low.
-`TimingLab/Source/SubjectModel.cpp:149-160`. The build verifies ONNX Runtime's hash, and the paths are absolute (no search-path hijack). Once the app is signed and notarised this is fine; unsigned, anything that can write to the app folder can replace them. Tied to signing (H9).
+`TimingLab/Source/SubjectModel.cpp:149-160`. The build verifies ONNX Runtime's hash, and the paths are absolute (no search-path hijack). Once the app is signed and notarized this is fine; unsigned, anything that can write to the app folder can replace them. Tied to signing (H9).
 
 ---
 
 ## 3. Efficiency
 
 ### E1. Timing Lab restarts the decoder when the decode size changes. High, read.
-`TimingRender.cpp:392-395` sets the reader's maximum size from the clip's shown scale every frame; `VideoReader::readFrame` (`VideoReader.cpp:139`) restarts on any size change, and a restart builds a new `AVAssetReader` and seeks. A keyframed or beat-pulsed scale changes the size on most frames whenever the source is larger than it is shown, which is the normal case in a reduced-quality preview. Stepping backwards also restarts on every step, and there is no cache of decoded frames. Direction: quantise the decode size to a few steps with hysteresis, and keep a small ring of recent frames per reader.
+`TimingRender.cpp:392-395` sets the reader's maximum size from the clip's shown scale every frame; `VideoReader::readFrame` (`VideoReader.cpp:139`) restarts on any size change, and a restart builds a new `AVAssetReader` and seeks. A keyframed or beat-pulsed scale changes the size on most frames whenever the source is larger than it is shown, which is the normal case in a reduced-quality preview. Stepping backwards also restarts on every step, and there is no cache of decoded frames. Direction: quantize the decode size to a few steps with hysteresis, and keep a small ring of recent frames per reader.
 
 ### E2. Cut-out mattes are expensive and single-threaded. High, read.
 `TimingRender.cpp:59-83, 205-337`. Per cut-out, per frame: a full-frame float cover, a guided filter that allocates ten more full-area vectors and six double-precision integral images, and up to eight box-blur passes, none of it on the row pool and none of it from `LayerMemory`. At 4K each integral image is about 66 MB. This is exactly the allocation pattern `LayerMemory` was written to avoid.
@@ -204,7 +204,7 @@ MOV, MP4 and M4V only on the Mac; no still images, GIFs or image sequences as cl
 `NEEDS_MIDI_INPUT TRUE` in all three targets; `processBlock` ignores the buffer. Either use it (notes that advance cues or fire drops would be a real feature) or stop asking hosts for it.
 
 ### H9. Shipping gaps. Medium.
-Signing and notarisation are documented but depend on certificates (`SIGNING.md`); the EULA and third-party notices are drafts; there is no update notice; tests are off by default and there is no CI, so nothing runs them automatically on either system.
+Signing and notarization are documented but depend on certificates (`SIGNING.md`); the EULA and third-party notices are drafts; there is no update notice; tests are off by default and there is no CI, so nothing runs them automatically on either system.
 
 ### H10. Preset and bank files are written non-atomically. Low, read.
 `PresetManager::savePreset` writes straight to the file; `LookLibrary::exportBank` deletes the destination before writing (`LookLibrary.cpp:124`). Look files carry no format version. Loading the library can rename and delete user files as a side effect (`PresetManager.cpp:62-71`).
@@ -225,7 +225,7 @@ It is built with `juce_add_plugin` as a Standalone, with LVM's class names (`Lyr
 ### D0. The root cause: two copies of the engine. High (maintenance).
 `TimingLab/Source` began as a copy of `Source`. Today 57 files are byte-identical and 30 differ. A fix reaches the other app only when copied by hand. The differences in the engine files are small and already gated by context flags (`sceneApart`, `wordsTransform`, the event `id`, `inputGain`), so they could live in one copy without changing LVM's output.
 
-Recommendation: one shared library (the render kit, look renderer, lyric text, letter effects, visualizers, analyser, encoder process, exporter core, fonts, colour picker, look and feel, song decoder and transport) that all three products link, with each product keeping only its own editor, project model and renderer front end.
+Recommendation: one shared library (the render kit, look renderer, lyric text, letter effects, visualizers, analyzer, encoder process, exporter core, fonts, color picker, look and feel, song decoder and transport) that all three products link, with each product keeping only its own editor, project model and renderer front end.
 
 | File | Lines differing | What Timing Lab changed |
 |---|---|---|
@@ -248,10 +248,10 @@ Recommendation: one shared library (the render kit, look renderer, lyric text, l
 | D2 | Undo | Content revisions through host parameters, plus `AppUndo` replaying parameter changes | `juce::UndoManager` on the project tree | Keep the host mechanism for the plug-in, but in the apps use one undo model. |
 | D3 | Project files | XML wrapping base64 plug-in state; only the song is re-found | A readable project tree; missing media searched beside the project two folders deep; opens `.lyricvideo` | Same relinking and "missing file" handling for songs, fonts, LUTs and media in all three. LVM and AP cannot open a Timing Lab project's lyrics. |
 | D4 | Change over time | Snapshots and the Blend lane | Keyframes on every slider | Offer keyframes in LVM and AP's app mode (in a DAW, host automation already does it). |
-| D5 | Tempo | Detected in LVM's app (typed in AP); LVM's plug-in follows the DAW's project tempo; beat grid and Cmd-U quantise in LVM | Detected, with a beat offset, snap magnet and quantise | Done: `Core/TempoDetection`, `Core/TempoFinder.h` and `Core/BeatGrid.h` are shared. LVM has no snap magnet yet. |
-| D6 | Preview | `LyricPreview`: adaptive frame rate, wall-clock time (B2) | `TimingPreview`: zoom and pan, timeline time, audio response while stopped or scrubbing | One preview component. LVM's levels freeze when stopped; TL analyses the timeline's sound at the playhead (`visualFrameAt`). |
+| D5 | Tempo | Detected in LVM's app (typed in AP); LVM's plug-in follows the DAW's project tempo; beat grid and Cmd-U quantize in LVM | Detected, with a beat offset, snap magnet and quantize | Done: `Core/TempoDetection`, `Core/TempoFinder.h` and `Core/BeatGrid.h` are shared. LVM has no snap magnet yet. |
+| D6 | Preview | `LyricPreview`: adaptive frame rate, wall-clock time (B2) | `TimingPreview`: zoom and pan, timeline time, audio response while stopped or scrubbing | One preview component. LVM's levels freeze when stopped; TL analyzes the timeline's sound at the playhead (`visualFrameAt`). |
 | D7 | Export frame rate | Default 30, stored as an APVTS state property | Default "Match clips", stored in project settings | One place for all export settings (and see H2). |
-| D8 | Small UI behaviours | Sliders take the scroll wheel; typing focus is lost when the script rows rebuild; no frame-step or rewind buttons | All three fixed or added | Copy across. The typing fix is a bug fix LVM does not have. |
+| D8 | Small UI behaviors | Sliders take the scroll wheel; typing focus is lost when the script rows rebuild; no frame-step or rewind buttons | All three fixed or added | Copy across. The typing fix is a bug fix LVM does not have. |
 | D9 | Looks library | `LookLibrary.cpp`, Macros page | `LooksLibrary.cpp`, no Macros, Input gain | One library; decide whether Input gain belongs in LVM (it would help quiet or loud masters). |
 | D10 | Grade and scene maths | `LookRenderer::finish` | Its own copy of `finish` plus a third copy in `projectPass` | One function. Today the copies differ in rounding (B10) and in which luma weights the tint uses. |
 | D11 | Timeline | `TimelineComponent` | `LayerTimeline`: zoom, rectangle select, clipboard, ripple delete | Shared lane and ruler code where the models allow. |
@@ -267,8 +267,8 @@ Already on the roadmap in `STYLE_ROADMAP.md` and `RENDER_STYLES.md` (not repeate
 
 First, three structural changes worth more than any single new transition:
 - **Direction, easing and length for every transition.** Swipe goes left only, easing is fixed, and in LVM the length is whatever the Blend automation happens to be.
-- **Transitions between any two snapshots**, not only neighbours.
-- **A user matte.** Any greyscale image or clip drives the reveal. One feature, unlimited looks, and creatives already own libraries of these.
+- **Transitions between any two snapshots**, not only neighbors.
+- **A user matte.** Any grayscale image or clip drives the reveal. One feature, unlimited looks, and creatives already own libraries of these.
 
 New transitions:
 
@@ -276,7 +276,7 @@ New transitions:
 |---|---|---|
 | **Luma dissolve** | The incoming look arrives in its bright (or dark) areas first | Per-pixel threshold on luminance; the base for the user matte |
 | **Whip pan** | A fast directional push with motion-blur streaks, any direction | Swipe plus a 1D blur along the travel |
-| **Flash through** | The frame overexposes to the light leak's colour, then resolves into the next look | Existing light leak and exposure |
+| **Flash through** | The frame overexposes to the light leak's color, then resolves into the next look | Existing light leak and exposure |
 | **Type window** | The next look shows first through the letters of the incoming line, which then open to fill the frame | The lyric coverage layer as a matte; unique to a lyric tool |
 | **Waveform wipe** | The reveal edge is the live waveform or spectrum, so the cut is shaped by the music | `AudioVisualFrame`; unique to this suite |
 | **Beat stutter** | Cuts back and forth between the two looks on beat subdivisions, then lands | The beat context |
@@ -286,13 +286,13 @@ New transitions:
 | **Slit scan** | Columns switch one after another with a time offset, smearing the change | Row/column progress offset |
 | **Zoom through** | The outgoing look pushes in and blurs radially; the next arrives from small | Camera zoom and a radial blur |
 | **Datamosh** | The outgoing picture is dragged along by the incoming picture's motion before it resolves | Block motion from frame differences; strongest on video in Timing Lab |
-| **Brush stroke** | The next look is painted on in broad strokes along a direction | Watercolor's paper fibres and edge behaviour |
+| **Brush stroke** | The next look is painted on in broad strokes along a direction | Watercolor's paper fibers and edge behavior |
 
 ---
 
 ## 7. Suggestions: subject transitions (Timing Lab)
 
-The existing fourteen are stylised renderings. The gaps are physical arrivals, arrivals that use the tracker's motion, and effects that sit between a subject and its background.
+The existing fourteen are stylized renderings. The gaps are physical arrivals, arrivals that use the tracker's motion, and effects that sit between a subject and its background.
 
 | Entrance | What it does |
 |---|---|
@@ -305,13 +305,13 @@ The existing fourteen are stylised renderings. The gaps are physical arrivals, a
 | **Light sweep** | A black silhouette first, then a rim light travels across and reveals the detail (title-sequence style) |
 | **Stencil spray** | Overspray gathers around the outline, then the picture fills in, with drips |
 | **Block build** | Coarse blocks refine through several levels until the picture is exact |
-| **Thermal / X-ray** | Arrives in a false-colour or X-ray rendering that cools into the real picture |
+| **Thermal / X-ray** | Arrives in a false-color or X-ray rendering that cools into the real picture |
 | **Shadow first** | The cast shadow arrives on the background before the subject does |
 | **Motion arrival** | Slides in along the subject's own tracked direction of travel with speed lines (uses the tracker's motion, which no current entrance does) |
 
 Beyond entrances, a cut-out makes these possible, and they are what people buy rotoscoping tools for:
 - **Subject outline, glow and drop shadow** as ordinary Clip Effects.
-- **Background-only effects**: blur, desaturate, darken or stylise everything except the subject.
+- **Background-only effects**: blur, desaturate, darken or stylize everything except the subject.
 - **Clones and trails**: delayed copies of the subject behind it.
 - **Audio-reactive subject**: scale, glow or outline width on a band, separately from the background.
 - **Text-behind-subject as a one-click preset**, since it is the headline use of masking.
@@ -320,7 +320,7 @@ Beyond entrances, a cut-out makes these possible, and they are what people buy r
 
 ## 8. Suggestions: new animation systems
 
-Already on the roadmap (not repeated): Outline & trace, Particles, Neon tube, VHS & Film, Chrome & Glass, Topographic, Projector room, Spatial verse, Riso print, Condensation, Shadow theatre, Lyric highway. Of those, **VHS & Film** and **Neon** are the two most asked-for looks in this market and would sell the product on their own.
+Already on the roadmap (not repeated): Outline & trace, Particles, Neon tube, VHS & Film, Chrome & Glass, Topographic, Projector room, Spatial verse, Riso print, Condensation, Shadow theater, Lyric highway. Of those, **VHS & Film** and **Neon** are the two most asked-for looks in this market and would sell the product on their own.
 
 New systems, in the same sense as CRT (a lens) and Watercolor (a medium):
 
@@ -338,7 +338,7 @@ New systems, in the same sense as CRT (a lens) and Watercolor (a medium):
 | **Pixel art** | Lens | Low resolution, a limited palette and ordered dithering, with optional handheld-LCD ghosting. |
 | **Depth and parallax** | Layout | Layers at different distances with a moving camera and depth of field. In Timing Lab this turns a cut-out, its background and the text into a 2.5D shot. |
 | **Fluid** | Motion | A low-resolution 2D fluid that advects the letters' ink or light, stirred by the audio. Gives smoke, underwater and heat-haze looks from one system. |
-| **Rotoscope** | Clip effect (TL) | The existing Rotoscope sketch entrance, held for a whole clip: posterised colour, boiling edge lines. |
+| **Rotoscope** | Clip effect (TL) | The existing Rotoscope sketch entrance, held for a whole clip: posterized color, boiling edge lines. |
 
 Two cross-cutting quality features that every system gains from:
 - **Motion blur** (sub-frame accumulation on animated transforms and transitions). It is the clearest difference between "made in a plug-in" and "made in a compositor".
@@ -352,13 +352,13 @@ Ordered by how much each protects a sale or prevents a refund.
 
 ### Reliability
 - **F-R1. Autosave and crash recovery** (H3), with the last few saved versions kept beside the project.
-- **F-R2. Correct, tagged colour** (B1), with a test.
+- **F-R2. Correct, tagged color** (B1), with a test.
 - **F-R3. Collect project.** Copy the song, fonts, LUTs and media into a folder beside the project and store relative paths. It makes projects portable, makes collaboration possible, and removes the network-path issue (S2).
 - **F-R4. A missing-file dialog for everything**, not only the song: fonts and LUTs currently fall back silently or with one line of text.
 - **F-R5. Export preflight**: free disk space, estimated file size and time, a warning when a cut-out has not finished tracking (B7), and a warning for very large alpha exports.
 - **F-R6. A real-time fallback for DAW export** (H5), and a visible warning instead of a silent early finish (B4).
 - **F-R7. Saved export settings and presets** (H2): YouTube 1080p and 4K, Shorts / Reels / TikTok 9:16, Instagram 4:5, Spotify Canvas (9:16, 3 to 8 second loop).
-- **F-R8. Windows parity, signing, notarisation, an update notice** (H1, H9), and a "copy diagnostics" button for support.
+- **F-R8. Windows parity, signing, notarization, an update notice** (H1, H9), and a "copy diagnostics" button for support.
 - **F-R9. Cache management** in Timing Lab: size shown, a clear button, a limit (E13), and mattes that can travel with a collected project (H7).
 
 ### Lyric workflow (LVM)
@@ -390,15 +390,15 @@ Ordered by how much each protects a sale or prevents a refund.
 - **F-O3. A RAM or disk preview**, so a heavy look can be watched at full quality and speed before committing to a render.
 
 ### Reach
-- **F-X1. Localisation.** There are no translated strings anywhere in the UI.
-- **F-X2. A trial.** The licence system was removed on purpose; a time-limited or watermarked trial is still the normal way plug-ins and creative apps are sold, so the trade-off is worth revisiting.
+- **F-X1. Localization.** There are no translated strings anywhere in the UI.
+- **F-X2. A trial.** The license system was removed on purpose; a time-limited or watermarked trial is still the normal way plug-ins and creative apps are sold, so the trade-off is worth revisiting.
 - **F-X3. Look packs.** The bank format already exists; a documented, versioned pack is a product line.
 
 ---
 
 ## 10. Suggested order of work
 
-1. B1 (colour), B2 (preview clock), B10 (rounding): small, self-contained, visible.
+1. B1 (color), B2 (preview clock), B10 (rounding): small, self-contained, visible.
 2. H3 (autosave) and H2 (export settings): the two cheapest protections against lost work.
 3. D0: move the shared engine into one library before fixing anything else twice.
 4. H1: build and run on Windows.
@@ -418,12 +418,12 @@ Built and tested on the Mac only. The Windows code paths touched (the shared sou
 |---|---|
 | D0 | `Core/` holds every file the three products share (70 files, including `LookRenderer`, `Transitions`, `LyricManager`, `LookControls`, `DesignPanel`, `ExportPanel`, `VideoExporter`). `Source/` and `TimingLab/Source/` keep only what is each product's own. |
 | D (export) | One `VideoExporter` and one `ExportPanel`. A product gives the exporter a `VideoExporter::FrameSource` (`LyricFrameSource`, `TimelineFrameSource`). |
-| D (grade) | One colour grade (`Core/ColourGrade.h`) for lyric looks and Timing Lab's Project Design. |
+| D (grade) | One color grade (`Core/ColourGrade.h`) for lyric looks and Timing Lab's Project Design. |
 | D (design panel) | One `DesignPanel`; the Macros page (Input gain, Energy, Grit, Chaos) is on the look stack in Lyric Video Maker and Timing Lab. Input gain is applied by the renderer itself. |
 | D1 (part), B12 | One `Transitions.cpp` (Timing Lab's corrected CRT channel). |
-| B1 | Exports are Rec. 709 and tagged. Colour space is an export setting: Rec. 709, Rec. 709 full range, sRGB, Rec. 601. |
+| B1 | Exports are Rec. 709 and tagged. Color space is an export setting: Rec. 709, Rec. 709 full range, sRGB, Rec. 601. |
 | B2 | The preview clock counts from when the preview was made. |
-| B3 (part) | The analyser sums both channels, leaves out DC, and resets on `prepare`. Levels still depend on sample rate (changing that would change how every look reacts). |
+| B3 (part) | The analyzer sums both channels, leaves out DC, and resets on `prepare`. Levels still depend on sample rate (changing that would change how every look reacts). |
 | B4 | The end-of-bounce wait is 4 s, and a bounce that carries on afterwards is reported ("ends early"). |
 | B6 | State given off the message thread is kept and restored on the message thread; an undo still pending is applied on the message thread only. |
 | B7 | An export that drew cut-out frames without their subject says how many. |
@@ -444,10 +444,10 @@ Built and tested on the Mac only. The Windows code paths touched (the shared sou
 
 **New features**
 
-- **Colour curves** on the Colour grade page of all three: a master curve (five points) and red, green and blue curves (three points each), as a graph to drag and as sliders (automatable, keyframable in Timing Lab).
+- **Color curves** on the Color grade page of all three: a master curve (five points) and red, green and blue curves (three points each), as a graph to drag and as sliders (automatable, keyframable in Timing Lab).
 - **Font spam's list of fonts** is on the Font spam page ("Fonts in the cycle"); the Typeface's font browser no longer has the checkboxes.
 - **Automatic subtitles in Timing Lab** (Edit > Generate Subtitles, and the song's menu): listens to the selected clip's sound or the song and adds timed lyric chunks on a new lyric track. whisper.cpp 1.9.5 with Whisper's base model, built in, on the Mac and Windows (Windows not built since). Tested end to end on the Mac with a spoken sentence.
-- **Transition settings in Timing Lab:** every transition has a Timing setting (as designed, slow start, slow end, both, fast start); the subject entrances have their colours (Silkscreen pull's three inks and paper, the chalk, the pencil and paper, the smoke, Neon's tube, the lead, the sepia tone, the beam, the ink, the phosphor, the burning edge, the card, the cloth).
+- **Transition settings in Timing Lab:** every transition has a Timing setting (as designed, slow start, slow end, both, fast start); the subject entrances have their colors (Silkscreen pull's three inks and paper, the chalk, the pencil and paper, the smoke, Neon's tube, the lead, the sepia tone, the beam, the ink, the phosphor, the burning edge, the card, the cloth).
 - **Masking:** a painted frame's cut is kept with its strokes as it was shown while painting, and tracking uses it as it is, so stepping away and back shows the same mask.
 - **Solo** is no longer an undo step in Timing Lab.
 - The eight transitions added on 10 November were removed at the owner's request; no new transitions are planned.

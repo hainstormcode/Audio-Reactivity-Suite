@@ -46,7 +46,7 @@ threading changes (3 and 5) should help on both.
 - `FloatRgb::resizeForOverwrite`: sizes a layer without zero-filling it, for
   passes that write every value (blur passes, downsampling). It works because
   `LayerAllocator::construct(p)` with no value default-constructs, so the
-  floats are left uninitialised. `resize()` still zero-fills, as before.
+  floats are left uninitialized. `resize()` still zero-fills, as before.
 - `LayerMemory::release()` frees the whole pool. Both `VideoExporter.cpp` files
   call it when an export ends, so an idle app doesn't hold the export's memory.
 - **Why:** each frame made and dropped several float layers of tens of MB
@@ -86,7 +86,7 @@ threading changes (3 and 5) should help on both.
 
 ### 4. Aurora: one parallel pass instead of ~2,700 gradient fills (`AudioVisual.cpp`, `drawAurora`)
 
-- The ray positions, colours and brightness are worked out exactly as before.
+- The ray positions, colors and brightness are worked out exactly as before.
   Instead of one `ColourGradient` + `fillRect` per ray (about 2,700 a frame,
   each building its own lookup table), the rays are laid into one image. Its
   rows are split across the render threads, and it is drawn once with

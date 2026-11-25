@@ -18,7 +18,7 @@ These techniques already exist in the code, or are small extensions of it. The 2
 | **Snapshot bank as a material** | Any snapshot's look can be rendered on demand, as transitions already do. A second look can therefore be *used inside* the first. | Shipped (transitions) |
 | **Look layer** | Blend and snapshots change what renders without touching host parameters. New per-snapshot "moods" cost the DAW nothing. | Shipped (this session) |
 | **Progressive discrete** | *New.* Discrete choices (font, character, pattern) become blendable by giving each letter a seeded threshold: as the amount rises from 0 to 1, letters switch one by one. A snapshot blend then becomes a gradual, letter-by-letter transformation. | Proposed, reusable everywhere |
-| **Song map** | *New.* A small immutable summary of the whole script, rebuilt only when the script changes: each cue's text, time, duration, repetition count, word importance and colour/scene words. It rides in the render context alongside the previous-cue fields. | Proposed (infrastructure B) |
+| **Song map** | *New.* A small immutable summary of the whole script, rebuilt only when the script changes: each cue's text, time, duration, repetition count, word importance and color/scene words. It rides in the render context alongside the previous-cue fields. | Proposed (infrastructure B) |
 | **Tempo clock** | *New.* The host's BPM and beat position (PPQ), passed into the render context per block. Export already receives it per audio block. | Proposed (infrastructure C) |
 | **Waveform window** | *New.* A short window of real samples at the frame time. It is deterministic in export, because the offline audio chunks are already queued with their frames. | Proposed (infrastructure D) |
 | **Per-letter layout** | *New.* Extends the shared layout from words to letters, using JUCE glyph arrangements, so letters can be placed, rotated, stretched and drawn one at a time. | Proposed (infrastructure A) |
@@ -35,11 +35,11 @@ Sizes are rough: **S** is about a day, **M** a few days, **L** a week or more.
 
 ## Part 2 — The 20 ideas
 
-### 1. Synesthesia (words that recolour the world) — M
-**What you see:** when a colour word is sung ("red", "gold", "blue", "midnight", "rose"), the palette flows toward that colour and slowly fades back. Scene words trigger matching atmosphere: "rain" brings rain streaks, "fire" warm embers and a hotter grade, "night" dims the background, "ocean" a slow wave distortion, "snow" drifting flakes.
+### 1. Synesthesia (words that recolor the world) — M
+**What you see:** when a color word is sung ("red", "gold", "blue", "midnight", "rose"), the palette flows toward that color and slowly fades back. Scene words trigger matching atmosphere: "rain" brings rain streaks, "fire" warm embers and a hotter grade, "night" dims the background, "ocean" a slow wave distortion, "snow" drifting flakes.
 **Why it's special:** the video visibly *listens to the words*, which no filter can do. It suits storytelling pop, folk and hip-hop imagery.
 **Controls:**
-- **Colour words** (0–100%), **Scene words** (0–100%);
+- **Color words** (0–100%), **Scene words** (0–100%);
 - **Response** (how fast it arrives), **Memory** (how long it lingers), **Palette target** (foreground / background / accents weights);
 - **Custom words**: user dictionary entries of the form "word → hue" in the Script panel.
 **Blending:** amounts and memory interpolate. Two snapshots with different amounts give a partial reaction.
@@ -64,13 +64,13 @@ Sizes are rough: **S** is about a day, **M** a few days, **L** a week or more.
 
 ### 3. Repetition awareness (the chorus evolves) — S
 **What you see:** each time the same line comes back, it's treated differently. For example, the third "hold on" is bigger, brighter and more saturated than the first. Or the reverse, **generation loss**: each repeat looks like a photocopy of a photocopy, with more grain, skew and faded toner.
-**Why it's special:** it honours song structure automatically. Choruses build without anyone animating them.
+**Why it's special:** it honors song structure automatically. Choruses build without anyone animating them.
 **Controls:**
 - **Repeat response** (−100% degrade ↔ +100% intensify);
 - per-repeat increments for **Size**, **Glow**, **Saturation**, **Echo** and **Grain**;
 - **Count from** (whole song / per section).
 **Blending:** fully continuous.
-**Implementation:** the song map counts occurrences using normalised text (lowercase, no punctuation). The k-th occurrence is a modulation value that offsets existing controls through the look layer, so rendering code barely changes.
+**Implementation:** the song map counts occurrences using normalized text (lowercase, no punctuation). The k-th occurrence is a modulation value that offsets existing controls through the look layer, so rendering code barely changes.
 
 ### 4. Melisma (held notes stretch the word) — M
 **What you see:** when a singer holds a note, the word physically holds it too. The held vowel stretches horizontally ("sooooo") for as long as the cue lasts beyond its natural reading time, and wobbles with vibrato taken from the audio. It can also trail off into a ribbon of ink or light.
@@ -112,7 +112,7 @@ Sizes are rough: **S** is about a day, **M** a few days, **L** a week or more.
 ### 7. Chronophotography (multiple exposures of motion) — S
 **What you see:** moving words leave a trail of earlier poses, like a Marey photograph or stop-motion onion-skinning. Slides become fans of ghost words, tumbles become spirals, exits leave streaks.
 **Why it's special:** it only needs *analytic time*. We evaluate the layout at earlier moments; nothing is stored. It pairs beautifully with Posed layout and the Cut-Paper exits.
-**Controls:** **Exposures** (0–12), **Spacing** (seconds), **Decay**, **Colour drift** (hue per exposure), **Exposure material** (light / ink / paper weights).
+**Controls:** **Exposures** (0–12), **Spacing** (seconds), **Decay**, **Color drift** (hue per exposure), **Exposure material** (light / ink / paper weights).
 **Blending:** the number of exposures is progressive discrete: the last exposure fades in as the value passes each integer.
 **Implementation:** call `PosedLayout::stage` at `t − k·spacing` and draw each ghost with decaying alpha through the existing posed text path. Glyph fields are cached, so each exposure only costs drawing time.
 
@@ -168,7 +168,7 @@ Letters settle in a stagger, so the word "solves" itself on the beat.
 **Why it's special:** it turns timing into suspense. It suits political, confessional and explicit tracks, true-crime aesthetics and rap.
 **Controls:** **Redaction amount**, **Marker / Tape / Mosaic / Bleep** weights, **Reveal** (per word timing / whole line / never), **Peel style** (slide / tear / fade), **Residue** (leftover marker texture).
 **Blending:** all continuous.
-**Implementation:** bars follow word bounds from the shared layout. Reveal progress comes from word timing within the cue (or word-level cues after Split words). Mosaic is a block-quantised resample of the text-layer region.
+**Implementation:** bars follow word bounds from the shared layout. Reveal progress comes from word timing within the cue (or word-level cues after Split words). Mosaic is a block-quantized resample of the text-layer region.
 
 ### 13. Emphasis intelligence (the video knows which words matter) — S
 **What you see:** nothing by itself. It's a brain that other modules use. Every word gets an **importance** value from rules you weight:
@@ -179,9 +179,9 @@ Letters settle in a stagger, so the word "solves" itself on the beat.
 - ALL CAPS;
 - words you mark with *asterisks* in the script.
 
-Important words can grow, glow, change colour, get annotated (idea 14), become the Director's focus (idea 9), or get the strongest beat accents (idea 8).
+Important words can grow, glow, change color, get annotated (idea 14), become the Director's focus (idea 9), or get the strongest beat accents (idea 8).
 **Why it's special:** it gives every style automatic *hierarchy*, which makes lyric videos look designed rather than typed.
-**Controls:** rule weights, **Emphasis amount**, and targets (**Scale / Glow / Colour / Weight**).
+**Controls:** rule weights, **Emphasis amount**, and targets (**Scale / Glow / Color / Weight**).
 **Blending:** continuous.
 **Implementation:** importance is computed in the song map, with no per-frame cost, and exposed as a per-word value to layout and materials.
 
@@ -195,7 +195,7 @@ Important words can grow, glow, change colour, get annotated (idea 14), become t
 
 The marks wobble like real marker strokes and draw themselves on.
 **Why it's special:** it adds a personal, diaristic voice. It suits indie, bedroom pop, acoustic and comedy.
-**Controls:** **Marks amount**, **Underline / Circle / Strike / Highlight / Arrow** weights, **Draw speed**, **Wobble**, **Marker colour** (palette accent), **Target** (importance threshold / *marked* words only).
+**Controls:** **Marks amount**, **Underline / Circle / Strike / Highlight / Arrow** weights, **Draw speed**, **Wobble**, **Marker color** (palette accent), **Target** (importance threshold / *marked* words only).
 **Blending:** continuous.
 **Implementation:** seeded wobbly paths generated around word bounds (with importance from idea 13), revealed by arc length with the draw-on progress, and drawn into the text layer so the CRT, ink or paper treatment applies.
 
@@ -211,15 +211,15 @@ The marks wobble like real marker strokes and draw themselves on.
 - **Drips:** vertical displacement below the letters.
 - **Composite:** the wiped area shows the sharp scene.
 
-### 16. Shadow theatre (a moving light casts the words) — M
+### 16. Shadow theater (a moving light casts the words) — M
 **What you see:** a light source orbits the lyrics and throws long, soft shadows of the letters across a floor or wall in perspective, like a stage play or noir film. On bass hits the light swings; on a long note it slowly sets like a sun.
 **Why it's special:** it adds depth and drama with a single light, no 3D engine needed. It suits cinematic, noir, ballads and trailers.
-**Controls:** **Shadow theatre amount**, **Light angle**, **Light height**, **Orbit speed** (or beat-locked), **Shadow length**, **Softness**, **Floor / Wall** weights, **Light colour** (palette accent).
+**Controls:** **Shadow theater amount**, **Light angle**, **Light height**, **Orbit speed** (or beat-locked), **Shadow length**, **Softness**, **Floor / Wall** weights, **Light color** (palette accent).
 **Blending:** continuous.
 **Implementation:** a low-resolution text coverage (like the stain field) is marched along the light direction (16–32 taps, fewer in preview) to get shadow density. Floor mode maps the region below the baseline through a simple perspective transform before marching.
 
 ### 17. Living letters (vines, roots and bloom) — L
-**What you see:** while a line is held, tendrils grow out of the letter edges, curl into neighbouring words and bloom on bass hits. When the line leaves, the growth wilts and scatters as petals or seeds.
+**What you see:** while a line is held, tendrils grow out of the letter edges, curl into neighboring words and bloom on bass hits. When the line leaves, the growth wilts and scatters as petals or seeds.
 **Why it's special:** organic motion that grows over the duration of the line. It suits folk, cottagecore, spiritual music, spring songs.
 **Controls:** **Growth amount**, **Growth rate**, **Branching**, **Curl**, **Bloom** (flower density on bass), **Wilt on exit**, and **Material** weights (vine / root / coral / frost-fern, shared with idea 5).
 **Blending:** continuous. Branch count is progressive discrete.
@@ -252,7 +252,7 @@ The marks wobble like real marker strokes and draw themselves on.
 **Why it's special:** it's the defining look of indie posters and album art, and it works on top of *every* other style. It suits indie, alt, lo-fi, art-school videos.
 **Controls:**
 - **Riso amount**;
-- **Drum 1/2/3 colours** (palette accents), **Separation** (lyrics vs scene per drum);
+- **Drum 1/2/3 colors** (palette accents), **Separation** (lyrics vs scene per drum);
 - **Screen** (grain / halftone / line weights), **Dot size**;
 - **Misregistration** and **Reshuffle per cue**;
 - **Ink density**, **Paper tooth**.
@@ -273,7 +273,7 @@ These are starting points, each built from the ideas above plus existing systems
 |---|---|
 | **Storyteller** (folk / spoken word) | Memory: Scrapbook 70% + Ink + Emphasis → Annotations |
 | **Chorus Machine** (pop) | Repetition +60% + Director (push-in) + Beat choreography (bounce) |
-| **Night Drive** (synthwave) | Lyric highway + CRT over materials + Synesthesia (colour words) |
+| **Night Drive** (synthwave) | Lyric highway + CRT over materials + Synesthesia (color words) |
 | **Case File** (rap / true crime) | Redacted (tape) + Decode (terminal) + Director (dutch, whip) |
 | **Rainy Window** (lo-fi / acoustic) | Condensation + Synesthesia (scene words: rain) + Temperature −20% |
 | **Zine** (punk / indie) | Ransom 60% + Riso + Cut-Paper Posed layout |
@@ -281,7 +281,7 @@ These are starting points, each built from the ideas above plus existing systems
 | **Melt the Chorus** (snapshot blend) | Verse: Temperature −70% (frost) → Chorus: Temperature +80% (melt) |
 | **Into the Word** (snapshot transition) | Portal type from the verse look into the chorus look, Window growth driven by Blend |
 | **Garden** (cottagecore) | Living letters + Ink + Memory: Sediment |
-| **Noir** (cinematic) | Shadow theatre + Film grain + Director (wide, slow push) |
+| **Noir** (cinematic) | Shadow theater + Film grain + Director (wide, slow push) |
 | **String Theory** (experimental) | Vibrating strings + Chronophotography + CRT |
 
 ---
@@ -289,10 +289,10 @@ These are starting points, each built from the ideas above plus existing systems
 ## Part 4 — Suggested implementation order
 
 1. **Shared infrastructure A–C:** per-letter layout, song map, tempo clock. Almost every idea depends on at least one.
-2. **Fast, high-impact ideas:** Director (9), Emphasis (13), Repetition (3), Chronophotography (7), Synesthesia colour words (1).
+2. **Fast, high-impact ideas:** Director (9), Emphasis (13), Repetition (3), Chronophotography (7), Synesthesia color words (1).
 3. **Letter-level motion:** Decode (10), Ransom (11), Melisma (4), Beat choreography (8).
 4. **Timing-driven ideas:** Redacted (12), Annotations (14), Memory (2).
-5. **Scene passes:** Riso (20), Shadow theatre (16), Temperature (5), Portal type (6).
+5. **Scene passes:** Riso (20), Shadow theater (16), Temperature (5), Portal type (6).
 6. **Largest pieces:** Condensation (15), Living letters (17), Vibrating strings (18, needs infrastructure D), Lyric highway (19).
 
 Every step keeps the verification method used so far:

@@ -44,7 +44,7 @@ three items above. Your presets, templates and projects stay in
 ## Windows
 
 Needs [NSIS 3.09 or later](https://nsis.sourceforge.io/Download)
-(`winget install NSIS.NSIS`): free, zlib licence, commercial use included.
+(`winget install NSIS.NSIS`): free, zlib license, commercial use included.
 (`installer.nsi` refuses an earlier one: its uninstallers have CVE-2023-37378.)
 
 ```powershell
@@ -72,20 +72,20 @@ installed version.
 
 ## Optional extras
 
-- **Licence agreement:** `installer/EULA.txt` (currently a DRAFT for legal review,
+- **License agreement:** `installer/EULA.txt` (currently a DRAFT for legal review,
   with a banner at the top that must be removed); both installers show it and
   ask the buyer to accept it. It is also compiled into the apps and plug-ins
-  (About > Licence Agreement).
+  (About > License Agreement).
 - **Installer icon (Windows):** `installer/windows/Lyric Video Maker.ico` /
   `Audio Playground.ico`.
 - **Third-party notices:** `THIRD_PARTY_NOTICES.md` (a DRAFT for legal review)
   is compiled into every product (About > Third-Party Notices, `Source/AboutNotices.h`)
   and the Windows installer copies it next to the app. The Mac .pkg does not
   install it separately: the apps and plug-ins carry it. The notices end with
-  the full text of FFmpeg's licence, the LGPL (`licenses/FFmpeg_LGPL.txt`,
+  the full text of FFmpeg's license, the LGPL (`licenses/FFmpeg_LGPL.txt`,
   which the Windows installer also copies next to `ffmpeg.exe`), then the
-  bundled fonts' licences (`licenses/OFL-1.1.txt`, `licenses/Apache-2.0.txt`,
-  also copied next to the app on Windows). The licence
+  bundled fonts' licenses (`licenses/OFL-1.1.txt`, `licenses/Apache-2.0.txt`,
+  also copied next to the app on Windows). The license
   texts of the libraries inside JUCE are still to be added; see HANDOFF.md,
   "Before the apps ship".
 

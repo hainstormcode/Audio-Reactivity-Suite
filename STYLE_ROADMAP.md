@@ -18,11 +18,11 @@ These are problems I ran into directly. They come first because they affect ever
 
 | # | Issue | Proposed setting / fix | Size |
 |---|---|---|---|
-| 1.1 | **Long CRT lines are clipped** at the frame edge. The regular text layer never wraps or shrinks (Cut-Paper and Posed layout already do). | **Fit to frame** (0–100%): shrink and wrap the centred CRT line into a safe area, using the same row logic as the shared layout. Default 0 keeps today's behaviour. | S |
+| 1.1 | **Long CRT lines are clipped** at the frame edge. The regular text layer never wraps or shrinks (Cut-Paper and Posed layout already do). | **Fit to frame** (0–100%): shrink and wrap the centered CRT line into a safe area, using the same row logic as the shared layout. Default 0 keeps today's behavior. | S |
 | 1.2 | **Glow shows vertical stripes** at larger Glow / type sizes. Its 7×7 taps spread further apart as Glow rises, and stop overlapping. | Make glow radius independent of the tap spacing (multi-scale blur: blur a downsampled copy, as the ink stain now does), and add **Glow softness** so the radius is its own control rather than a side effect of Glow. | M |
 | 1.3 | **Curvature only bends the CRT layer.** Materials line up with posed CRT glow only when CRT over materials is 100% or Curvature is 0. | Keep it as it is (it's physically right), but show a hint on the Style mix page when Posed layout + Paper are used with partial CRT over materials. | S |
 | 1.4 | **Posed layout skips the text cache**, costing about +2.6 ms per preview frame. | Cache the text layer per stop-motion pose index: poses only change every *Pose hold* seconds, so most frames could reuse the layer. | M |
-| 1.5 | **Ink doesn't follow Posed layout.** Ink always uses the centred single-field layout. | **Ink follows layout** (0–100%): per-word ink fields placed by the shared layout (the same data Cut-Paper uses), interpolated like the CRT words. | M |
+| 1.5 | **Ink doesn't follow Posed layout.** Ink always uses the centered single-field layout. | **Ink follows layout** (0–100%): per-word ink fields placed by the shared layout (the same data Cut-Paper uses), interpolated like the CRT words. | M |
 | 1.6 | **CRT over materials skips RGB split** (too costly to sample materials three times per pixel). | Split in palette space on a downsampled copy of the material layer, or only at edges where the material coverage changes. | M |
 
 ---
@@ -33,22 +33,22 @@ Small, high-value controls that extend what's already there.
 
 ### CRT texture
 - **Static size** (grain scale of the snow) and **Static rate** (how many times a second the snow changes; currently fixed at 30). A slow rate gives a lazy, gritty VHS feel; a high rate gives a live broadcast. **S**
-- **Static tint**: hue/saturation for coloured snow (green phosphor, amber monitor). **S**
+- **Static tint**: hue/saturation for colored snow (green phosphor, amber monitor). **S**
 - **Keep static off text** (0–100%): today the text mask strength is fixed at 80%. **S**
 - **Scanline density** and **Scanline thickness**: the line count is currently tied to the frame height. **S**
-- **Tube corners** (roundness) and **Bezel** colour/amount: frame the curved screen instead of fading to the background. **S**
+- **Tube corners** (roundness) and **Bezel** color/amount: frame the curved screen instead of fading to the background. **S**
 - **Phosphor mask** (aperture grille / shadow mask / slot mask), visible when zoomed in. **M**
 - **Roll / V-hold**: occasional vertical roll on onsets, seeded by cue. **S**
 
 ### Typography
 - **Weight** (thicken/thin) and **Outline** (width, fill vs outline), using the glyph distance fields that already exist. **M**
-- **Active word highlight**: for multi-word cues, lift or colour the word under the playhead when word timing exists. This is the start of a karaoke mode. **M**
+- **Active word highlight**: for multi-word cues, lift or color the word under the playhead when word timing exists. This is the start of a karaoke mode. **M**
 - **Case** (as typed / UPPER / lower) and **Letter spacing** as true tracking, separate from the current horizontal-scale "Letter width". **S**
 
 ### Motion (shared layout)
 - **Entrance style** and **Exit style** as weights rather than a menu: *slide* (today), *fade*, *scale*, *drop*, *type-on*. Several can be mixed, e.g. slide 60% + fade 40%. **M**
 - **Exit direction** separate from arrival (today exits continue the arrival direction). **S**
-- **Stagger order**: left-to-right, right-to-left, centre-out, random (seeded), as a continuous blend between orders. **S**
+- **Stagger order**: left-to-right, right-to-left, center-out, random (seeded), as a continuous blend between orders. **S**
 - **Hold drift**: slow float of settled words, audio-reactive. **S**
 
 ### Ink Bloom
@@ -57,13 +57,13 @@ Small, high-value controls that extend what's already there.
 - **Wet-on-wet with previous cue**: the new word bleeds into the previous word's stain (it only fades today). **M**
 
 ### Cut-Paper Stage
-- **Paper colour per word** (from the palette's accents, seeded). **S**
+- **Paper color per word** (from the palette's accents, seeded). **S**
 - **Tape / pin** attachment marks on settled words. **S**
 - **Tear-off exit**: words rip away rather than sliding. This is a new exit-style weight. **M**
 
 ### Palette
-- **Two accent colours** (today only foreground/background plus derived hues), used by ink separation, print offset, neon sheath and particles. **S**
-- **Perceptual blending** (OKLab) for all palette interpolation, so snapshot blends between hues don't pass through grey. **S**
+- **Two accent colors** (today only foreground/background plus derived hues), used by ink separation, print offset, neon sheath and particles. **S**
+- **Perceptual blending** (OKLab) for all palette interpolation, so snapshot blends between hues don't pass through gray. **S**
 
 ---
 
@@ -84,9 +84,9 @@ Words form from points and break apart on exit.
 - **Implementation:** points sampled deterministically from the glyph fields, positions as closed-form functions of cue time (no simulation), drawn as sprites. Point count scales with preview quality; export runs at full density.
 
 ### 3.3 Neon tube (Material) — **M**
-An emissive stroke with a white-hot core, coloured sheath and room glow.
+An emissive stroke with a white-hot core, colored sheath and room glow.
 - **Controls:** tube width, core heat, sheath hue (palette accent), flicker (audio or seeded), buzz-on entrance.
-- **Mixes:** best with Outline; with Paper it becomes a lit sign on a paper wall; with Glow stains ink, neon light on watercolour.
+- **Mixes:** best with Outline; with Paper it becomes a lit sign on a paper wall; with Glow stains ink, neon light on watercolor.
 
 ### 3.4 VHS & Film (Lens & Signal) — **M**
 Two signal modules alongside the CRT tube.
@@ -95,9 +95,9 @@ Two signal modules alongside the CRT tube.
 - **Mixes:** with Ink or Paper, a scanned art film; with CRT, a tape of a TV. Both apply over any material, like CRT over materials.
 
 ### 3.5 Chrome & Glass (Material) — **L**
-Bevelled metal with moving light ribbons, and transparent refracting letters.
+Beveled metal with moving light ribbons, and transparent refracting letters.
 - **Controls:** bevel depth, roughness, reflection travel, iridescence (chrome); thickness, refraction, tint, dispersion (glass).
-- **Mixes:** Glass refracts whatever surface is active (paper fibres, topographic lines, CRT static). Chrome reflects the palette gradient.
+- **Mixes:** Glass refracts whatever surface is active (paper fibers, topographic lines, CRT static). Chrome reflects the palette gradient.
 - **Implementation:** normals from the glyph distance field; procedural environment only (no ray tracing).
 
 ### 3.6 Topographic (Surface) — **M**
@@ -109,7 +109,7 @@ Contour-line terrain where the letters are the peaks.
 Letters as windows onto moving light that spills onto a wall.
 
 ### 3.8 Spatial verse (Layout) — **L**
-Previous cues stay in 2.5D depth and the camera glides between them. This needs neighbouring cues beyond the previous one, plus depth-of-field in Lens.
+Previous cues stay in 2.5D depth and the camera glides between them. This needs neighboring cues beyond the previous one, plus depth-of-field in Lens.
 
 ---
 
@@ -131,7 +131,7 @@ Previous cues stay in 2.5D depth and the camera glides between them. This needs 
 - **Style mix page grows into the module stack**: one row per active module with amount, mute and solo. The axis pages stay for detailed controls. **M**
 - **Factory presets that show off mixes** (starting points, not separate styles):
   - *Glowing Paper*: Posed layout + Cut-Paper 60% + CRT over materials 100% + Glow.
-  - *Broadcast Watercolour*: Ink 100% + CRT over materials 70% + Static.
+  - *Broadcast Watercolor*: Ink 100% + CRT over materials 70% + Static.
   - *Stop-motion Phosphor*: Posed layout 100% + CRT, no paper.
   - *Halo Ink*: Ink + Glow stains ink.
 
@@ -143,7 +143,7 @@ Previous cues stay in 2.5D depth and the camera glides between them. This needs 
 ## 6. Suggested order of work
 
 1. Section 1 fixes: **Fit to frame**, **Glow softness**, the pose-indexed text cache, **Ink follows layout**.
-2. Quick settings from section 2: static size/rate/tint, scanline density, entrance/exit style weights, exit direction, the two accent colours, OKLab blending.
+2. Quick settings from section 2: static size/rate/tint, scanline density, entrance/exit style weights, exit direction, the two accent colors, OKLab blending.
 3. **Outline & trace**, then **Neon**, the first new form and material, chosen for how many mixes they unlock.
 4. **Modulation slots**, then showcase factory presets.
 5. **VHS & Film**.

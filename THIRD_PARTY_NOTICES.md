@@ -2,15 +2,15 @@
 
 > **DRAFT FOR LEGAL REVIEW.** Items marked **[VERIFY]** were written from the
 > source tree and from memory and must be checked against each project's
-> current licence text before release. Items marked **[DECISION]** depend on a
+> current license text before release. Items marked **[DECISION]** depend on a
 > choice that has not been made yet (see "Open decisions" at the end).
 > This file is embedded in the apps (Help > Third-Party Notices) and installed
 > next to them, so remove this banner and the open-decisions section before
 > shipping.
 
 Lyric Video Maker and Audio Playground are products of Hainstorm. They include
-or use the software below. Each component stays under its own licence; nothing
-here changes those licences.
+or use the software below. Each component stays under its own license; nothing
+here changes those licenses.
 
 ---
 
@@ -19,8 +19,8 @@ here changes those licences.
 - **What:** the application framework (user interface, audio, plug-in formats,
   graphics, file handling) the whole product is built on. Version 8.0.15.
 - **Copyright:** (c) Raw Material Software Limited.
-- **Licence:** the commercial JUCE 8 licence (not the AGPLv3 alternative).
-  https://juce.com/legal/juce-8-licence/ **[DECISION: the tier. Starter is free
+- **License:** the commercial JUCE 8 license (not the AGPLv3 alternative).
+  https://juce.com/legal/juce-8-license/ **[DECISION: the tier. Starter is free
   while annual revenue or funding stays under US$20,000, then Indie or Pro; every
   developer working on the source needs a seat.]**
 - **Attribution:** JUCE 8 asks for no splash screen. **[VERIFY tier terms]**
@@ -28,23 +28,23 @@ here changes those licences.
 ### Components bundled inside JUCE
 
 JUCE carries its own copies of these libraries. Under the commercial JUCE
-licence they are still under their own terms, listed here. Their licence texts,
-copied from the JUCE 8.0.15 source, follow these notices ("The licences of the
+license they are still under their own terms, listed here. Their license texts,
+copied from the JUCE 8.0.15 source, follow these notices ("The licenses of the
 libraries inside JUCE", and `JUCE_components.txt` beside the Windows apps).
 
 This software is based in part on the work of the Independent JPEG Group.
 
-| Component | Used for | Licence |
+| Component | Used for | License |
 |---|---|---|
 | HarfBuzz | text shaping | "Old MIT" (HarfBuzz COPYING) |
 | SheenBidi | bidirectional text | Apache-2.0 |
-| libpng | PNG images | libpng licence |
-| libjpeg (IJG) | JPEG images | IJG licence (BSD-style, requires the credit "based in part on the work of the Independent JPEG Group") |
-| zlib | compression | zlib licence |
+| libpng | PNG images | libpng license |
+| libjpeg (IJG) | JPEG images | IJG license (BSD-style, requires the credit "based in part on the work of the Independent JPEG Group") |
+| zlib | compression | zlib license |
 | FLAC | reading FLAC songs | BSD-3-Clause (Xiph.Org) |
 | Ogg Vorbis | reading Ogg songs | BSD-3-Clause (Xiph.Org) |
 | MP3 decoder (JUCE's own) | reading MP3 songs | part of JUCE; the MP3 patents have expired **[VERIFY]**. JUCE's source disclaims responsibility for patent claims on this code |
-| Steinberg VST3 SDK 3.8 | the VST3 plug-in format | MIT licence (c) Steinberg Media Technologies GmbH |
+| Steinberg VST3 SDK 3.8 | the VST3 plug-in format | MIT license (c) Steinberg Media Technologies GmbH |
 | Apple Audio Unit SDK | the Audio Unit format (macOS) | Apache-2.0 |
 | pslextensions (PreSonus) | plug-in extension headers | public domain |
 
@@ -68,9 +68,9 @@ components, not bundled.
   version vcpkg provides (`build-windows.ps1`) **[VERIFY the Windows version at
   release]**.
 - **Copyright:** (c) the FFmpeg developers.
-- **Licence:** GNU Lesser General Public License, version 2.1 or later. It is
+- **License:** GNU Lesser General Public License, version 2.1 or later. It is
   built without `--enable-gpl` and `--enable-nonfree` and without x264. The
-  licence's full text follows these notices.
+  license's full text follows these notices.
 - **Source:** the unmodified FFmpeg source for the exact version shipped is
   available from https://ffmpeg.org/releases/ (ffmpeg-7.1.2.tar.xz), and from
   Hainstorm on request **[DECISION: the source-offer wording and the contact
@@ -86,7 +86,7 @@ components, not bundled.
 ### Hardware-encoder headers (Windows) **[VERIFY]**
 
 The Windows FFmpeg build may include the NVIDIA `nv-codec-headers` (MIT) and the
-AMD Advanced Media Framework headers (MIT) to use NVENC and AMF. Their licences
+AMD Advanced Media Framework headers (MIT) to use NVENC and AMF. Their licenses
 are installed beside the Windows apps (`NVIDIA_nv-codec-headers_LICENSE.txt`,
 `AMD_AMF_LICENSE.txt`) when the `ffmpeg.exe` includes them. The NVIDIA and AMD
 drivers that run them are not shipped.
@@ -111,7 +111,7 @@ drivers that run them are not shipped.
 H.264/AVC and AAC are covered by patent pools. The products contain no H.264 or
 AAC encoder of their own: those are encoded by the operating system (Apple
 VideoToolbox and AudioToolbox, Windows Media Foundation) or by the graphics
-card's encoder, under the platform maker's licences. Counsel is to confirm
+card's encoder, under the platform maker's licenses. Counsel is to confirm
 that this is enough for the countries the products are sold in. On Windows the
 `ffmpeg.exe` built by vcpkg still contains FFmpeg's other built-in codecs,
 which the products never call **[DECISION: replace it with a minimal build like
@@ -133,7 +133,7 @@ videos are QuickTime Animation.
 The typefaces offered by name (Courier, American Typewriter, Monaco, Impact,
 Georgia and the system default) are the ones already installed on the user's
 computer, and are the property of their makers. Custom fonts loaded by the user
-remain under the user's own licence.
+remain under the user's own license.
 
 ### Bundled fonts
 
@@ -141,16 +141,16 @@ remain under the user's own licence.
   (`Resources/Fonts/`), offered in the Typeface menu and used by Font spam.
   Taken from the Google Fonts repository (https://github.com/google/fonts,
   `ofl/` and `apache/` folders, commit `86aced9`, November 2026). Each family's
-  own licence file is kept beside them in `Resources/Fonts/licenses/`.
-- **Licences:** the SIL Open Font License 1.1 (OFL-1.1) or the Apache License
+  own license file is kept beside them in `Resources/Fonts/licenses/`.
+- **Licenses:** the SIL Open Font License 1.1 (OFL-1.1) or the Apache License
   2.0, as listed. Both allow commercial use and redistribution, bundled with
   software that is sold; neither asks for a fee. The OFL forbids selling the
   fonts on their own (they are not: they are part of the product) and keeps the
   Reserved Font Names for the original, unmodified fonts, which these are. The
-  full text of both licences follows these notices.
-- **Copyright:** each font's copyright notice, as its licence file states it:
+  full text of both licenses follows these notices.
+- **Copyright:** each font's copyright notice, as its license file states it:
 
-| Font | File | Designer | Copyright | Licence |
+| Font | File | Designer | Copyright | License |
 |---|---|---|---|---|
 | Abril Fatface | `AbrilFatface-Regular.ttf` | TypeTogether | Copyright (c) 2011, TypeTogether (www.type-together.com), with Reserved Font Names "Abril" and "Abril Fatface" | OFL-1.1 |
 | Alfa Slab One | `AlfaSlabOne-Regular.ttf` | JM Solé | Copyright 2016 The Alfa Slab One Project Authors (http://www.jmsole.cl \| info@jmsole.cl), with Reserved Font Name "Alfa Slab". | OFL-1.1 |
@@ -198,7 +198,7 @@ remain under the user's own licence.
 
 NASM (BSD-2-Clause), CMake (BSD-3-Clause) and vcpkg (MIT) are used to build the
 product and are not included in it. The Windows setup program is made with NSIS
-(zlib licence, which asks for no notice); its small installer stub is part of
+(zlib license, which asks for no notice); its small installer stub is part of
 that setup program, not of the installed product.
 
 ---
@@ -208,4 +208,4 @@ that setup program, not of the installed product.
 1. **JUCE:** which tier, and a seat for every developer.
 2. **FFmpeg source offer:** the wording and the contact address.
 3. **Windows `ffmpeg.exe`:** a minimal build without FFmpeg's unused codecs.
-4. **Counsel:** the patent position above, and the licence agreement.
+4. **Counsel:** the patent position above, and the license agreement.

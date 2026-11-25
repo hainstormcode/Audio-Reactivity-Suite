@@ -44,7 +44,7 @@ the other products' builds stay as they were), as `TimingLab_Standalone`:
    clips.
 6. **Style.** Select clips (or lyric chunks): Clip Effects and Looks apply
    to them alone. Project Design sets what is the same for the whole video
-   (the scene and frame, movement, the background colour).
+   (the scene and frame, movement, the background color).
 7. **Cut out.** Right-click a video clip > Cut out its subject (Masking):
    a copy of it goes on a video track above, showing only the subject you
    paint roughly on the preview, tracked through the clip, so text can sit
@@ -192,7 +192,7 @@ is passed over (counted as done) once a step after it is done.
   its end is dragged).
 - **Clip Effects** are the look stack of Lyric Video Maker without the parts
   that belong to the whole video. Per clip: Quick, Words (lyric chunks),
-  Colour (the lyric's colour, brightness, opacity, keep readable), Light
+  Color (the lyric's color, brightness, opacity, keep readable), Light
   and Lens, and for video clips their speed, in and out points and what
   happens at their end (hold the last frame, or loop). A video clip has no
   lyric colors: in their place (listed under Color) it has a **Color
@@ -208,24 +208,24 @@ is passed over (counted as done) once a step after it is done.
   a clip's visualizers no longer show).
 - **Key** (the Masking tab, under its cut-outs, for the selected video
   clips and cut-outs):
-  a colour of the clip made see-through, as a green or blue screen is
-  (`ChromaKey.h`). Key out a colour turns it on; Colour is the colour
+  a color of the clip made see-through, as a green or blue screen is
+  (`ChromaKey.h`). Key out a color turns it on; Color is the color
   keyed (its swatch: Green screen, Blue screen, Pick from the preview, or
-  any colour), and **Pick** is the eyedropper: the next click on the
-  preview takes the colour there off the selected clip as its file shows
+  any color), and **Pick** is the eyedropper: the next click on the
+  preview takes the color there off the selected clip as its file shows
   it (no key, no effects, nothing over it), Escape lets it go (it works
   while a cut-out is being painted too).
-  **Tolerance** is how far from the key colour a colour still goes (raise
+  **Tolerance** is how far from the key color a color still goes (raise
   it until the screen is gone), **Softness** how soft the edge past that
-  is, and **Spill** how much of the key colour's tint is taken out of what
+  is, and **Spill** how much of the key color's tint is taken out of what
   stays (the green a screen throws on hair and edges). A pixel is told
   from the key by its chroma (Cb and Cr), and by its brightness the more,
-  the greyer the key (a white or black key goes by brightness alone). The
+  the grayer the key (a white or black key goes by brightness alone). The
   frame is keyed as it is decoded, before it is placed, so what is under
   the clip shows where the screen was; Masking paints on the clip
   unkeyed. Saved with the clip (only what differs from a key's defaults).
   Tolerance, Softness and Spill take keyframes (their diamonds, as the
-  Position page's settings: `ClipKeys::keySettings`); the colour and
+  Position page's settings: `ClipKeys::keySettings`); the color and
   whether it is on do not.
 - **Opening a project** reads each folder its files are in once, first,
   on the message thread (`AppProject::touchFolders`): the Mac asks for
@@ -244,10 +244,10 @@ is passed over (counted as done) once a step after it is done.
   whose picture is its whole rendered line): **fit** (video: fill, fit,
   stretch), **position X and Y** (shares of the frame from its middle),
   **scale**, **width** and **height** (stretched over the scale),
-  **rotation** (about the picture's centre), **opacity**, **flip**
+  **rotation** (about the picture's center), **opacity**, **flip**
   horizontal and vertical, and **crop** (left, right, top, bottom: shares
   cut off the picture, before it is placed). Every slider has its keyframe
-  diamond. Centre puts it back in the middle; Reset position puts all of it
+  diamond. Center puts it back in the middle; Reset position puts all of it
   back (and drops its keys). The settings are one table
   (`Placement::settings` in `TimingSnapshot.h`) that the snapshot, the keys,
   the render, the page and the move tool share.
@@ -257,11 +257,11 @@ is passed over (counted as done) once a step after it is done.
   is; a lyric chunk, its words), and drag it. A rectangle outlines its
   bounds (a cut-out's subject, a lyric's words, a video's picture, as
   cropped), turned and stretched as it is: drag inside it to move it (Shift:
-  along one axis; its centre snaps to the frame's middle, Alt: freely), a
+  along one axis; its center snaps to the frame's middle, Alt: freely), a
   corner to scale it with its shape kept (Shift: freely), a side to stretch
   it one way, and the circle above it to turn it (Shift: 15 degree steps;
   where there is no room above, the circle is inside its top). The corner
-  or side opposite the one dragged stays where it is (Alt: its centre
+  or side opposite the one dragged stays where it is (Alt: its center
   does). Arrow keys nudge it a pixel (Shift: ten). A cut-out and the clip
   it came from are linked, so they move together; hold Command as the drag
   starts to move only the one clicked. The tool covers the whole preview,
@@ -293,7 +293,7 @@ is passed over (counted as done) once a step after it is done.
   setting's key at that moment).
 - **Project Design:** Scene & frame (backdrop, camera, frame, grade),
   Movement (audio response, beat choreography, repetition) and the
-  background colour (and transparency), once for the whole video.
+  background color (and transparency), once for the whole video.
 - **Looks** apply to the selected clips (their clip settings only); saving a
   look saves the selected clip's look with the project's design.
 - **Transitions** replace Blend: dissolve, CRT channel, tape tear, and
@@ -314,11 +314,11 @@ is passed over (counted as done) once a step after it is done.
   to exactly the subject. Chalk outline (a crime-scene chalk line traces it,
   then it fills in from the line), Silkscreen pull (a pop-art print, yellow,
   magenta and cyan halftones pulled into register, then the photo),
-  Rotoscope sketch (a boiling pencil sketch hatched with flat colour), Smoke
+  Rotoscope sketch (a boiling pencil sketch hatched with flat color), Smoke
   conjuring (rising smoke condenses into it from its feet and core),
   Pixel-sort drip (its columns drip in, pixel-sorted runs shortening until it
   is itself), Neon ignition (its outline buzzes on as a neon tube, then
-  lights it from within), Stained glass dawn (leaded panes of its colours lit
+  lights it from within), Stained glass dawn (leaded panes of its colors lit
   one by one as the light passes, then the photo), Chronophotograph (sepia
   strobe exposures that collapse into it), Hologram projection (beamed
   up from an emitter in cyan scanlines), Rorschach blot (a mirrored ink blot
@@ -332,7 +332,7 @@ is passed over (counted as done) once a step after it is done.
   (filings along field lines, a spiky crown, glossy fluid that thins into
   it), Shatter reassembly (mirror shards spin in and lock, cracks glow and
   heal), VHS tape eat (crinkled tape, chroma bleed, tracking bar, head
-  switching, snow, a lock-in flash), Paper marbling (ink drops of its colours
+  switching, snow, a lock-in flash), Paper marbling (ink drops of its colors
   combed into marbling, printed on paper, unwinding into it), Lightning
   strike (arcs on its edge, bolts that flash it white and burn Lichtenberg
   figures), Frost bloom (crystals branch in to a frosted pane, then it thaws,
@@ -351,10 +351,10 @@ is passed over (counted as done) once a step after it is done.
 - **Watercolor on a cut-out** is
   Lyric Video Maker's lyric stage applied to the subject's silhouette
   (`SubjectStages.cpp`): the ink enters the subject at its own seep point
-  and runs through it along the paper's fibres, a pale wet edge ahead of
-  the colour and pigment crowding at the moving edge, over the first half
+  and runs through it along the paper's fibers, a pale wet edge ahead of
+  the color and pigment crowding at the moving edge, over the first half
   of the transition; it stays wet and goes on bleeding into the paper
-  around it (a soft halo of its colours, pooled and granulating), and from
+  around it (a soft halo of its colors, pooled and granulating), and from
   about three quarters of the way the halo and wash draw back into the
   subject, which is exactly itself on the last frame. On whole clips it
   stays the frame-wide wash.
@@ -373,7 +373,7 @@ is passed over (counted as done) once a step after it is done.
     by channel as they sample it (`ClipEffects::apply`). Inside the subject
     each pixel is exactly the clip's own with those effects, so over the
     clip it came from there is no seam (an RGB split no longer samples the
-    nothing outside the subject and draws a coloured line inside its edge);
+    nothing outside the subject and draws a colored line inside its edge);
     the split's fringes, echo and glow reach out from the subject only.
   - **Paint** by dragging roughly inside the subject on the preview (the
     clip shows whole under the brush, as placed but without its Clip
@@ -387,7 +387,7 @@ is passed over (counted as done) once a step after it is done.
     low takes just the part painted on (a shirt), high all of the subject it
     belongs to (the person), and moves the edge a little in or out; without
     it, low keeps close to what is painted, high goes as far into like
-    colours as they carry it. Changing it tracks every frame again.
+    colors as they carry it. Changing it tracks every frame again.
   - **The Masking tab follows the selection:** with a cut-out selected (or
     a clip a cut-out was made of), going to Masking, or selecting one while
     it shows, opens that cut-out to paint, and takes the playhead into its
@@ -411,8 +411,8 @@ is passed over (counted as done) once a step after it is done.
     both installed with the app (Mac: the runtime in `Contents/Frameworks`,
     the model in `Contents/Resources/SubjectModel`; Windows: beside the
     app). It outlines the thing painted on (a person, an animal, a car, a
-    drawn character) as a thing, whatever its colours, and follows it by
-    what it remembers of it, so a subject whose colours are also around it,
+    drawn character) as a thing, whatever its colors, and follows it by
+    what it remembers of it, so a subject whose colors are also around it,
     or that passes behind something, stays itself. A frame's strokes become
     clicks (along each stroke every few brush widths, the ends too, at most
     eight; Option strokes as clicks of what is not it); of the model's
@@ -435,14 +435,14 @@ is passed over (counted as done) once a step after it is done.
     128 x 128 grid over the frame) is settled on the picture's own edge on
     the 640-pixel grid: more than a band (2.5% of the frame) inside or
     outside it, the model's word stands; along it, where the model is
-    unsure, the local colours either side and the picture's edges decide,
+    unsure, the local colors either side and the picture's edges decide,
     by graph cut (as below). A painted frame's strokes are held, and a piece
     of the cut that holds a stroke's middle, or where the model is sure, is
     kept however small (the tidying that drops stray specks of the cut no
     longer drops a small floating thing painted on). The brush's hint says
     whether masking is smart (SAM 2) or basic (the model not installed, or
     installed but unable to start: then the hint gives the reason, and the
-    cut-outs track by colours and motion under a cache key of their own).
+    cut-outs track by colors and motion under a cache key of their own).
     **Tracking with it** is SAM 2's: the first frame painted (the base) is
     cut from its strokes alone; each frame after is found by memory
     attention over what is remembered (the painted frames nearest, at most
@@ -456,9 +456,9 @@ is passed over (counted as done) once a step after it is done.
     for as long as it is on the timeline; a clip without an out point was
     once tracked to the end of its file). The model runs on some fifteen of
     the file's frames a second (every second frame of a 24 or 30 fps file,
-    every fourth of a 60 fps one; SAM 2 learnt from videos annotated six
+    every fourth of a 60 fps one; SAM 2 learned from videos annotated six
     times a second); the frames between are carried on from the one before
-    by motion and colours (as without the model), and the next model frame
+    by motion and colors (as without the model), and the next model frame
     puts any drift right. It runs on frames squeezed to 512 x 512 (read at
     twice the grid, so the shorter side is not blurred): SAM 2 is trained
     at 1024, but at 512 it is seven times quicker, and its masks agree with
@@ -479,20 +479,20 @@ is passed over (counted as done) once a step after it is done.
     live cut while painting encodes its frame once and cuts it again as
     strokes come (a correction refines the cut tracked to it). On a real
     clip (two children jumping on a bed, one passing behind the other) the
-    colours alone drift onto the other child within a second; the model
+    colors alone drift onto the other child within a second; the model
     keeps the boy painted for the whole clip (`TimingLabRotoProbe`).
     Without the model (not installed, one that cannot start, or a build without ONNX Runtime),
-    masking cuts and tracks by colours and motion, below.
+    masking cuts and tracks by colors and motion, below.
   - **The cut without the model:** graph cut of the frame (Boykov-Kolmogorov max flow), each
-    pixel's colour against colour models of the subject and of the rest
+    pixel's color against color models of the subject and of the rest
     (Gaussian mixtures, refined over three passes as GrabCut does), the
-    edge drawn where neighbours differ. A stroke's middle is held as
-    painted; its rim leans that way but the colours decide there (strokes
+    edge drawn where neighbors differ. A stroke's middle is held as
+    painted; its rim leans that way but the colors decide there (strokes
     go over the edge). The edge's cost has a floor (about 9 levels a
-    channel): on flat colours the picture's own contrast is near nothing,
+    channel): on flat colors the picture's own contrast is near nothing,
     and specks of encoding noise would otherwise be edges. Then the edge is
-    cut again twice with **local colours** (as below), which take in a rim
-    just outside the subject in colours unlike the background beside it (an
+    cut again twice with **local colors** (as below), which take in a rim
+    just outside the subject in colors unlike the background beside it (an
     ink outline, a dark edge). Frames are cut at most 640 pixels across (thin
     outlines of drawn animation and hair survive), some 40-70 ms each.
   - **Tracking without the model** runs in the background from the first frame painted (the
@@ -503,16 +503,16 @@ is passed over (counted as done) once a step after it is done.
     an affine fit to its own points, whichever explains the picture better
     there is kept) and cut again there as Video SnapCut does: windows
     overlapping along the moved edge (5% of the frame across, a third of one
-    apart), each with colour models of its own from the previous frame,
+    apart), each with color models of its own from the previous frame,
     the subject's inside the edge and the background's beyond the rim.
-    Each window knows how well its colours told the two apart on that
+    Each window knows how well its colors told the two apart on that
     frame; where they did, they decide the edge (as far as the window
     reaches); where they did not, the moved shape decides, soft at its
     edge, and the cut may follow the moved edge where the picture shows
     none (a green sleeve over a green hedge). Away from the windows the
-    whole subject's colours (held to the base's, so it does not grow into
+    whole subject's colors (held to the base's, so it does not grow into
     what drifts in) and the moved shape decide. What comes into the frame
-    from its edge is left to the colours. A frame's cut that suddenly
+    from its edge is left to the colors. A frame's cut that suddenly
     leaves the shape carried to it (half or less in common, no strokes
     there) is taken for a mistake of that frame, and the moved shape stands.
     Tracking stops at a hard cut (another shot, told strictly: a flash or a
@@ -557,7 +557,7 @@ is passed over (counted as done) once a step after it is done.
   its name or its waveform); right-click its name to replace or remove it
   or find the tempo again, or its waveform for those and **Bar 1 starts at
   the playhead**. A saved project
-  keeps both, and is not analysed again when opened.
+  keeps both, and is not analyzed again when opened.
   How (`Core/TempoDetection.cpp`, tuned on real songs with `TimingLabTempoProbe`):
   onset envelopes (spectral flux) at about 11 kHz; the strongest repeating
   periods (autocorrelation, preferring tempos near 120 BPM), of which the one
@@ -570,7 +570,7 @@ is passed over (counted as done) once a step after it is done.
   kick and for the beat where its sound (its chords) changes most; the beat
   with the largest share of the votes and of the kicks' weight starts the
   bars. `TimingLabTempoProbe song.mp3 ...` prints what it finds (a file named
-  `<bpm>_...` is checked against that tempo) and analyses each file again
+  `<bpm>_...` is checked against that tempo) and analyzes each file again
   from a quarter and halfway in, to show it finds the same grid.
 - **Quantize** (Edit > Quantize to the Beat, Cmd-U): the selected clips'
   starts (and their ends, where set) move to the nearest beat; with nothing
@@ -629,7 +629,7 @@ is passed over (counted as done) once a step after it is done.
   effects hold still on that moment (no flicker); the speakers stay quiet.
 - **The audio visualizers show the frame they are on** (`TimelineVisuals`):
   what they would hold had the timeline's sound played from its start to
-  that moment, as in the export. The song and audio tracks are analysed
+  that moment, as in the export. The song and audio tracks are analyzed
   once in the background (10 ms columns, 100 ms loudness blocks, the same
   filters as the live feed), again when they change; a frame takes what is
   up to its moment and the samples just before it. The skyline, the
@@ -644,13 +644,13 @@ is passed over (counted as done) once a step after it is done.
   project's end) unless its end is dragged, splits at the playhead, and
   moves, trims, fades, copies and pastes as other clips do; it is in no
   script, so Delete removes it. Its Clip Effects are Audio Playground's
-  look stack (Colour, the visualizers, Light, Lens: what is the project's
+  look stack (Color, the visualizers, Light, Lens: what is the project's
   stays Project Design's), and Looks shows Audio Playground's looks (its
   factory looks, and yours in its library; Save look keeps one there). It
   is drawn over a see-through background, so what is under it shows, and
   placed with Position as a lyric chunk is (its box is the whole frame;
   the move tool takes it only where no clip under it is). The song is
-  analysed for visualizers only while a visualizer track shows one
+  analyzed for visualizers only while a visualizer track shows one
   (`TimingSnapshot::showsVisualizers`); its clips are named after what
   they show ("Spectrum + Level meters"), in Audio Playground's magenta.
 - **Audio tracks** (right-click the layers' names > Audio track, at the bottom by the song): the sound of
@@ -677,10 +677,10 @@ is passed over (counted as done) once a step after it is done.
 
 ## How a frame is made
 
-1. The background colour (Project Design) and the backdrop gradient.
+1. The background color (Project Design) and the backdrop gradient.
 2. Each layer from the bottom up: its clip at that moment (two, during a
    transition) is rendered and laid over what is below:
-   - a video clip: the decoded frame (its key colour made see-through, if
+   - a video clip: the decoded frame (its key color made see-through, if
      it has a key), placed in the frame, through its Clip Effects (light,
      lens);
    - a lyric chunk: Lyric Video Maker's renderer with the chunk's look, its
@@ -760,14 +760,14 @@ on the Mac a HEIC made with `sips`. The Windows side has not been built yet.
 - The checks' masking brush: a disc painted roughly and tracked as it moves
   (against where it really is), a hard cut, strokes taking parts away, the
   tracker on a video both ways from a base in its middle, and the cache.
-  Two harder subjects: a flat-colour cartoon figure (an ink outline, a thin
+  Two harder subjects: a flat-color cartoon figure (an ink outline, a thin
   arm swinging, animated on twos) painted roughly on one frame and tracked
-  through 40 (before the local colours its outline was left out on every
+  through 40 (before the local colors its outline was left out on every
   frame, half its edge wrong; now all of it, its edge right), and a striped
-  disc crossing a background in its own colours.
+  disc crossing a background in its own colors.
 - The checks' positioning: every handle of the move tool dragged (on a
   clip turned and flipped too: the opposite corner or side held, Alt about
-  the centre, Shift's 15 degree steps, the snap to the middle), flips,
+  the center, Shift's 15 degree steps, the snap to the middle), flips,
   stretch and crop in the picture, a lyric chunk placed and cropped and
   keyed, the tool in the window picking the clip under a click, passing
   over a locked track's, and a track's lock clicked on and off.

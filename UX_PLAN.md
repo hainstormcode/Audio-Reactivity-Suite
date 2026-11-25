@@ -39,7 +39,7 @@ What makes it hard to use:
 1. **The Design menu is not in the order you work, or the order effects
    stack.** Audio response is second (you can't judge it until a look
    exists); Glow/Bloom live in Typography while Shadow and Light leak live in
-   Scene & light; colours are a separate page from the type they colour;
+   Scene & light; colors are a separate page from the type they color;
    CRT texture, the base "lens", is buried in Creative Effects.
 2. **The Creative Effects list mixes different kinds of thing.** Materials
    that *replace the surface* (Watercolor, Cut-Paper), letter effects that
@@ -47,9 +47,9 @@ What makes it hard to use:
    texture, Prism & echo), artwork (Audio visualization) and modulators that
    *change other controls over time* (Repetition, Beat choreography) all sit
    in one flat list.
-3. **Hidden relationships.** Several behaviours are automatic and invisible:
+3. **Hidden relationships.** Several behaviors are automatic and invisible:
    Cut-Paper poses the CRT lyric, CRT texture reaches the materials, the
-   readability guard can change the lyric colour, glow on light paper becomes
+   readability guard can change the lyric color, glow on light paper becomes
    lift, a hue does nothing at zero saturation.
 4. **Timing and look-making are separate worlds.** Blend is automated in the
    DAW, but nothing on the timeline shows where snapshots change.
@@ -72,7 +72,7 @@ jump back freely.
 | 2 | **Timing** | When is each line sung? | Arrival animations, Melisma, Decode, Repetition and Living Letters all need cue times to preview properly. |
 | 3 | **Starting look** | What mood? | Picking from finished looks is faster and more inspiring than building from zero. |
 | 4 | **Words** | How are the words laid out and shaped? | Every later stage draws or paints *these* letters. |
-| 5 | **Colour** | Foreground and background | Every material, light and effect reads the palette. |
+| 5 | **Color** | Foreground and background | Every material, light and effect reads the palette. |
 | 6 | **Medium** | Light on glass, paint on paper, or paper cutouts? | Decides how light, texture and scene behave (glow becomes a pigment halo or lift on paper). |
 | 7 | **Light** | Glow, bloom, shadow | Needs the words and medium to exist. |
 | 8 | **Lens** | CRT texture, prism & echo, grain | Films the whole picture: goes over everything above. |
@@ -111,7 +111,7 @@ Moves from today's layout, and why:
 |---|---|---|
 | Design dropdown of pages + a separate Creative Effects list | One **Look stack**: fixed stages (Words → Scene & frame) with the optional effects slotted into their stage | One place to look; the order is the render order, so what is above feeds what is below. |
 | Glow, Bloom in Typography; Shadow, Light leak in Scene & light | All in **Light** | "Where is the glow?" has one answer. |
-| Background / Foreground its own page, far from type | **Colour** right under Words | You pick type and colour together; every effect uses them. |
+| Background / Foreground its own page, far from type | **Color** right under Words | You pick type and color together; every effect uses them. |
 | CRT texture inside Creative Effects | **Lens** stage, always present (off by default in new looks) | It is the camera/tube everything is filmed through, not an add-on. |
 | Watercolor, Cut-Paper in the effect list | **Medium** stage: a three-way choice *Light / Watercolor / Cut-Paper* with a mix slider | The medium changes the meaning of every other control; make it a primary decision. |
 | Audio response second in the menu | **Movement** at the bottom of the stack | Tune reactions after the look exists; the "Moved by audio" list then reads naturally. |
@@ -142,12 +142,12 @@ shape things below" is always true.
 | Stage | Effects, in order | Why this order |
 |---|---|---|
 | **Words** | Typeface & size, Auto wrap, Line height, Letter width → **Cut-Paper staging** (where words sit) → **Melisma**, **Decode**, **Ransom & Chaos**, **Font spam** (letter shape) → **Living Letters** | Layout first; letter effects reshape the laid-out words; vines grow from the *final* letter outlines, so they come last. |
-| **Colour** | Foreground, Background (+ readability guard indicator) | Read by every stage below. |
+| **Color** | Foreground, Background (+ readability guard indicator) | Read by every stage below. |
 | **Medium** | Light / Watercolor / Cut-Paper, mix | Takes the shaped words and decides what they are made of. Watercolor soaks into styled letters; paper is cut from them. |
 | **Artwork** | Audio visualization (behind the words), vines (on top) | Laid in the chosen medium: light on the CRT, paint in Watercolor, card on paper. |
 | **Light** | Glow, Bloom, Shadow | Needs the words and the medium: on paper, glow becomes lift; on Watercolor, a pigment halo. |
 | **Lens** | CRT texture (curvature, scanlines, noise, static, RGB split), Prism & echo, Film grain | Films everything above; curvature and static go over the materials too. |
-| **Scene & frame** | Gradient backdrop, Background transform, Light leak, Scene tint, Camera (zoom, rotation, shake), Vignette, Letterbox, Colour grade | Whole-frame finish; grade is always last. |
+| **Scene & frame** | Gradient backdrop, Background transform, Light leak, Scene tint, Camera (zoom, rotation, shake), Vignette, Letterbox, Color grade | Whole-frame finish; grade is always last. |
 | **Movement** | Audio response (+ Moved-by-audio list), Beat choreography, Repetition | Not a layer: modulates controls above. Placed last and visually separated. |
 
 Inside the list, each effect row keeps its bypass dot and gains:
@@ -167,7 +167,7 @@ than just describing it:
 1. Paste lyrics → auto-split into lines, detect repeated lines (chorus).
 2. "Tap along" timing pass, with a count-in and a big tap target.
 3. Pick a look from the gallery (rendered with your lyric).
-4. Three quick sliders: **Size**, **Colour**, **Energy** (a macro, see 2.4).
+4. Three quick sliders: **Size**, **Color**, **Energy** (a macro, see 2.4).
 5. Tag sections (verse/chorus) → offer "one snapshot per section".
 6. Preview the whole song at low quality → Export.
 
@@ -179,9 +179,9 @@ than just describing it:
 
 - **Sections in the script**: mark lines as Verse / Chorus / Bridge / custom
   (auto-suggested from repeated lines, which Repetition already detects).
-  Sections drive snapshots, Repetition and the timeline lane colours.
-- **Per-word emphasis**: select a word in the script → *Emphasise* (bigger,
-  colour, glow), *Hold* (Melisma target), *Hide*. Replaces guessing with
+  Sections drive snapshots, Repetition and the timeline lane colors.
+- **Per-word emphasis**: select a word in the script → *Emphasize* (bigger,
+  color, glow), *Hold* (Melisma target), *Hide*. Replaces guessing with
   intent; the effects already work per letter.
 - **Tap timing improvements**: count-in, visual metronome from host tempo,
   "tap words" mode (one tap per word for word-by-word videos), nudge all
@@ -202,11 +202,11 @@ than just describing it:
   section*, *Find in Moved-by-audio*. Modulation starts from the thing you
   want to move, not from a separate page.
 - **Why doesn't this do anything?** When a control currently has no visible
-  effect, grey it and say why: "Hue needs Saturation", "Leak hue needs Light
+  effect, gray it and say why: "Hue needs Saturation", "Leak hue needs Light
   leak", "Hidden by 100% Cut-Paper", "Opacity is 0".
   `Tests/CompatMatrix.cpp` already computes exactly these relationships.
-- **Readability guard indicator**: when the guard changes the lyric colour,
-  show a small badge on Colour ("adjusted for contrast") with a toggle.
+- **Readability guard indicator**: when the guard changes the lyric color,
+  show a small badge on Color ("adjusted for contrast") with a toggle.
 - **Before/after**: hold a key to see the look without the selected stage or
   effect.
 - **Consistent units and names**: parameter IDs stay for compatibility, but
@@ -234,14 +234,14 @@ than just describing it:
   *Grit* (noise, static, grain, roughness), *Warmth* (tint, grade warmth,
   hues), *Chaos* (Ransom, scatter, tumble, decode symbols). One knob moves
   several controls along a designed curve; each control stays editable.
-- **Randomise with locks**: dice button per stage and for the whole look,
-  with padlocks on stages you like. Randomisation respects the readability
+- **Randomize with locks**: dice button per stage and for the whole look,
+  with padlocks on stages you like. Randomization respects the readability
   guard and the compatibility rules.
 - **Recipes**: named combinations that show how to layer effects ("Neon
   graffiti": Ransom + CRT + glow + beat-pulsed size), applied as a starting
   point with a short "what's going on" note.
-- **Palette helpers**: colour from album art (drop an image, extract two
-  colours), complementary/analogous suggestions, contrast meter.
+- **Palette helpers**: color from album art (drop an image, extract two
+  colors), complementary/analogous suggestions, contrast meter.
 - **Beat & structure-aware motion**: a *Drop* marker on the timeline that
   triggers a one-shot (flash, zoom punch, tear transition) at that moment.
 - **Safe areas and formats**: 16:9, 9:16, 1:1, 4:5 previews with platform
@@ -291,7 +291,7 @@ Sizes: S (a day or two), M (a week), L (several weeks).
 5. Looks and Project menus replace Presets/Library/Save as/Templates. **M**
 6. Control search. **S**
 
-**Phase B — Timeline-centred arrangement**
+**Phase B — Timeline-centered arrangement**
 
 7. Sections in the script (auto-suggested from repeats). **M**
 8. Snapshot lane and Blend lane on the timeline. **L**
@@ -301,7 +301,7 @@ Sizes: S (a day or two), M (a week), L (several weeks).
 
 10. Look gallery with live thumbnails. **M**
 11. Macro knobs (Energy, Grit, Warmth, Chaos). **M**
-12. Randomise with locks; Vary snapshot. **M**
+12. Randomize with locks; Vary snapshot. **M**
 13. Per-word emphasis from the script. **M**
 14. Palette from image; contrast meter. **S**
 15. Partial looks (save/apply one stage). **M**
@@ -327,7 +327,7 @@ vocabulary the rest of the plan builds on.
 | One control registry (parameters in stack order) | `LookControls.h` (`lookControls`); `PluginProcessor::createParameterLayout` |
 | Glow/Bloom/Shadow in Light, CRT in Lens, materials in Medium, modulators in Movement | `LookPage` / `LookStage` in `LookControls.h` |
 | Dependency hints with one-click fixes | Removed at the user's request (too cluttered); the bypass dot switches an untouched effect on to try it |
-| Readability guard badge and toggle, contrast meter | Colour page (`contrast_guard`, `LookAdvice::contrastOf`) |
+| Readability guard badge and toggle, contrast meter | Color page (`contrast_guard`, `LookAdvice::contrastOf`) |
 | Before/after, solo | Before / after button or backslash key; Alt-click a stack dot (`PreviewOverride`) |
 | Control search | Search field on the look stack |
 | Right-click: reset, pulse on beat, follow band, different per section, find in Moved by audio | `DesignPanel::showControlMenu` |
@@ -336,7 +336,7 @@ vocabulary the rest of the plan builds on.
 | Recipes | `LookLibrary::recipes()` (Looks > Recipes) |
 | Partial (stage) looks | `LookLibrary` stage looks (Looks > Stages, Save a stage...) |
 | Macros (Energy, Grit, Chaos; Warmth removed) | Quick stage; `LookModifiers::applyMacros` |
-| Randomise with locks, Vary | Look stack Randomise / Vary, per-stage Dice and Lock |
+| Randomize with locks, Vary | Look stack Randomize / Vary, per-stage Dice and Lock |
 | Snapshot tools: duplicate, vary, copy stage, compare | Snapshot right-click menu (`PresetBlendBar::slotMenu`) |
 | Sections in the script, suggested from repeats | Line menu > Section starts here; `suggestSections` |
 | Per-word emphasis / hold / hide | Line menu > Mark a word; `LetterStyle` |
@@ -346,7 +346,7 @@ vocabulary the rest of the plan builds on.
 | Section band, snapshot lane, Blend lane (plugin lane mode), transition previews | `TimelineComponent` lanes; editor transition loop |
 | Snapshot per section | Blend lane menu, control menu, Quick start step 5 (`makeSnapshotPerSection`) |
 | Drop markers | Right-click the ruler; `LookModifiers::applyDrop` |
-| Palette from image, contrast meter (harmony buttons removed), colour picker | Colour page (`PaletteTools`, `ColourPicker`) |
+| Palette from image, contrast meter (harmony buttons removed), color picker | Color page (`PaletteTools`, `ColourPicker`) |
 | Formats and safe areas | Preview frame menu (`FrameFormats`), export sizes follow |
 | Render cost meter, auto preview quality | Preview header LOAD and Auto (`RenderCost`) |
 | Export checklist, play after export | Export panel "Before you bounce", Play video |

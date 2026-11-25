@@ -2,7 +2,7 @@
 *** completed or confirmed by counsel. Delete this banner before release: the
 *** installers show this file to the buyer automatically.
 
-HAINSTORM SOFTWARE LICENCE AGREEMENT
+HAINSTORM SOFTWARE LICENSE AGREEMENT
 Lyric Video Maker and Audio Playground (the "Software")
 
 Version: [DRAFT 0.1]            Last updated: [DATE]
@@ -12,14 +12,14 @@ If you do not accept it, do not install or use the Software, and ask the place
 you bought it from for a refund under their refund policy.
 
 "Hainstorm", "we" and "us" mean [LEGAL NAME, ADDRESS AND REGISTRATION NUMBER OF
-THE SELLING ENTITY]. "You" means the person, or the one organisation, that
-bought the licence.
+THE SELLING ENTITY]. "You" means the person, or the one organization, that
+bought the license.
 
-1. LICENCE
-1.1 We grant you a personal, non-exclusive, non-transferable licence to install
+1. LICENSE
+1.1 We grant you a personal, non-exclusive, non-transferable license to install
     and use the Software [on up to N computers that you own or control, for use
     by you only] [DECISION: number of installations; single user or per seat].
-1.2 The licence covers the standalone app and the VST3 / Audio Unit plug-ins
+1.2 The license covers the standalone app and the VST3 / Audio Unit plug-ins
     supplied with your purchase, and updates we provide to the same product.
     Major new versions may require a new purchase [DECISION].
 1.3 You may use the Software to create videos and other work, and you may
@@ -29,11 +29,11 @@ bought the licence.
 2. WHAT YOU MAY NOT DO
 You may not, and may not allow anyone else to:
 (a) copy, share, resell, rent, lend, sublicense or give the Software or your
-    licence to anyone else, or put it where others can download it;
+    license to anyone else, or put it where others can download it;
 (b) reverse engineer, decompile or disassemble the Software, or try to extract
     its source code, except to the extent the law gives you that right and
     despite this restriction;
-(c) remove or change copyright, licence or trademark notices;
+(c) remove or change copyright, license or trademark notices;
 (d) use the Software to build a competing product, or use it in a service that
     lets other people run it;
 (e) use the Software for anything unlawful.
@@ -45,12 +45,12 @@ status], and the factory looks and presets supplied with it. You own the
 videos and projects you create. You grant us no rights in them.
 
 4. YOUR CONTENT AND RIGHTS OF OTHERS
-4.1 The Software lets you add lyrics, songs, fonts, colour grading files and
+4.1 The Software lets you add lyrics, songs, fonts, color grading files and
     images that you choose. You are solely responsible for having the right to
-    use all of them, and for any licences, clearances, payments (for example
-    music and lyric licences, and performing and mechanical rights), credits and
+    use all of them, and for any licenses, clearances, payments (for example
+    music and lyric licenses, and performing and mechanical rights), credits and
     platform requirements that apply when you make, upload, publish or sell a
-    video. We do not check your content and do not provide any licence to it.
+    video. We do not check your content and do not provide any license to it.
 4.2 You must not use the Software to infringe anyone's copyright, trademark,
     privacy or other rights, or to make unlawful or harmful content.
 4.3 We are not responsible for claims about your content. You agree to
@@ -61,17 +61,17 @@ videos and projects you create. You grant us no rights in them.
 5. THIRD-PARTY SOFTWARE
 The Software contains software from others, listed in THIRD_PARTY_NOTICES (in
 the Software under Help > Third-Party Notices, and installed with it). That
-software is under its own licences, which apply to it instead of this agreement
+software is under its own licenses, which apply to it instead of this agreement
 where they require. Nothing in this agreement limits your rights under those
-licences. In particular, the FFmpeg program installed with the Software is
+licenses. In particular, the FFmpeg program installed with the Software is
 licensed under the GNU Lesser General Public License, version 2.1 or later: you
-may copy, modify, reverse engineer and replace that program as that licence
+may copy, modify, reverse engineer and replace that program as that license
 allows, and section 2(b) does not apply to it [COUNSEL: confirm].
 
 6. VIDEO FORMATS
 Some video formats and codecs (for example H.264, AAC and ProRes) may be covered
-by patents or need a licence from others for some uses, for example broadcast or
-paid distribution. You are responsible for any such licence needed for the
+by patents or need a license from others for some uses, for example broadcast or
+paid distribution. You are responsible for any such license needed for the
 videos you make [DECISION: counsel to confirm].
 
 7. NO ACTIVATION, NO DATA COLLECTION
@@ -101,7 +101,7 @@ Nothing in this agreement limits liability for death or personal injury caused
 by negligence, for fraud, or for anything that cannot lawfully be limited.
 
 11. TERMINATION
-The licence lasts until ended. It ends automatically if you break this
+The license lasts until ended. It ends automatically if you break this
 agreement. You may end it at any time by deleting the Software. When it ends you
 must stop using the Software and delete your copies. Sections 3, 4, 9, 10, 12
 and 13 continue to apply. You keep the videos you made.

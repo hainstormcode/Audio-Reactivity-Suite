@@ -6,24 +6,24 @@ page now supplies the palette for CRT and both paper materials.
 
 ## Shared foreground and background
 
-In Design, choose **Background / foreground**. Each colour has Hue, Saturation
+In Design, choose **Background / foreground**. Each color has Hue, Saturation
 and Value, with a live swatch and hex readout. With Saturation at zero, Value
 0% is black and 100% is white. Set foreground Value to 0% and background Value
 to 100% for black-on-white; reverse them for white-on-black. Typography Brightness
-and Opacity still control effect strength, not the base colour.
+and Opacity still control effect strength, not the base color.
 
 Material percentages never select a different palette. White text on black
-becomes white ink or white cutouts on black. Coloured palettes work the same way.
+becomes white ink or white cutouts on black. Colored palettes work the same way.
 CRT light passes now describe foreground coverage: glow, bloom, shadows, noise,
 scanlines and echoes keep visible contrast on either a light or dark background.
-Vignette fades toward the chosen background, and letterbox bars use that colour.
-Final Colour grade can still alter the finished palette intentionally. Existing
+Vignette fades toward the chosen background, and letterbox bars use that color.
+Final Color grade can still alter the finished palette intentionally. Existing
 foreground Hue/Saturation automation IDs are retained and moved into this page.
 
 ## 1. Ink bloom
 
 Letters soak into paper, feather at the edges, and separate into two pigment
-colours. A word can arrive as a wet blot that resolves into readable type, then
+colors. A word can arrive as a wet blot that resolves into readable type, then
 leave a faint stain as the next cue takes over. An intimate, organic direction
 for acoustic, soul, jazz, and ambient tracks.
 
@@ -33,11 +33,11 @@ arrival direction. Bass can spread the ink; treble can roughen the wet edge.
 Implemented in the **Ink Bloom** Design page, with an **Ink Bloom** factory look.
 Start with that preset, or raise **Ink blend** on the new page. The factory look
 explicitly selects navy on warm paper; the effect itself has no hard-coded
-paper or ink colour. Ink hue and Bloom hue tint a coloured foreground; neutral
-black, grey and white ink stay neutral. Ink hue 218 degrees preserves the base
+paper or ink color. Ink hue and Bloom hue tint a colored foreground; neutral
+black, gray and white ink stay neutral. Ink hue 218 degrees preserves the base
 hue (the original parameter ID/range is retained). Separation lets the accent
 travel into the wet edges. At 100% blend, paper and ink replace the CRT surface (including its
-glow, shadows and background). Camera framing, Colour grade, Vignette and
+glow, shadows and background). Camera framing, Color grade, Vignette and
 Letterbox still apply. At lower blends the existing look remains underneath.
 
 Record cue timing to animate each arrival. Absorb time is capped at 65% of the
@@ -72,12 +72,12 @@ Controls: retained words, depth spacing, camera path, active-word scale, focus
 falloff, chorus pullback. Audio nudges the camera or depth, not text readability.
 
 Implementation: persistent cue identities, lightweight 2.5D glyph planes,
-analytic camera paths and layered compositing. Requires access to neighbouring
+analytic camera paths and layered compositing. Requires access to neighboring
 cues, not just the current lyric string.
 
 ## 3. Cut-paper stage
 
-Words are irregular paper cutouts, with rough edges, offset print colours and
+Words are irregular paper cutouts, with rough edges, offset print colors and
 small stop-motion jumps. They slide, pin, tumble, or stack into an editorial
 layout. A different kind of tactile energy for indie, punk, hip-hop, and playful
 pop; not a distressed filter over the existing CRT image.
@@ -119,11 +119,11 @@ environment lighting and bounded normal displacement. First version can be a
 ## 5. Letters made of light
 
 Luminous strokes trace the letter contours; afterimages hang briefly in space,
-then peel away like ribbons. Move from elegant single-colour outline writing to
+then peel away like ribbons. Move from elegant single-color outline writing to
 prismatic light trails without CRT scanlines. Suits trance, synth-pop and dreamier
 music videos.
 
-Controls: trace duration, fill catch-up, trail lifetime, ribbon drift, colour
+Controls: trace duration, fill catch-up, trail lifetime, ribbon drift, color
 travel, outline thickness. Treble can run a highlight along the contour.
 
 Implementation: font outline paths with arc-length reveal; sample earlier
@@ -146,7 +146,7 @@ were previously rendered; seeking and offline export must produce the same state
 
 ## 7. Negative-space projector
 
-Words become windows cut into darkness. Colour, caustics or procedural scenery
+Words become windows cut into darkness. Color, caustics or procedural scenery
 move inside the letters, while projected light spills onto the surrounding
 surface. Switch between a crisp magazine-cover look and an expansive light-room
 look for house, techno, alt-pop and minimal arrangements.
@@ -178,7 +178,7 @@ Ink Bloom and Cut-Paper Stage are now shipped; this is not approval to implement
 
 The shared preview/export render context now supplies a cue index, timeline
 time, elapsed cue time, next-cue interval, and previous active word. Extend that
-context for any additional neighbours needed by future styles. Use it for
+context for any additional neighbors needed by future styles. Use it for
 entrances, exits, persistence and stagger. Randomness must remain seeded;
 export and preview must not rely on different frame histories.
 

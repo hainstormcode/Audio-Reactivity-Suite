@@ -340,7 +340,7 @@ int main()
                     && notices.contains("PNG Reference Library License") && notices.contains("Steinberg Media Technologies GmbH"),
                 "the notices carry the licenses of the libraries inside JUCE");
     }
-    require(AboutNotices::textOf(AboutNotices::Document::licence).contains("LICENCE AGREEMENT"), "the license agreement is in the app");
+    require(AboutNotices::textOf(AboutNotices::Document::licence).contains("LICENSE AGREEMENT"), "the license agreement is in the app");
     {
         AboutNotices::AboutContent about;
         juce::Image picture(juce::Image::ARGB, about.getWidth(), about.getHeight(), true);

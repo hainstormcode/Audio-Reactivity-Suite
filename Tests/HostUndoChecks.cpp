@@ -1,4 +1,5 @@
 #include "../Source/PluginEditor.h"
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -529,6 +530,42 @@ void checkSnapshotUndoKeepsLooks()
     require(std::abs(processor.getLayerValue("glow") - 0.9f) < 1.0e-6f, "redo brought back the added snapshot's edit");
     require(std::abs(glowOf(0) - 0.1f) < 1.0e-6f && std::abs(glowOf(1) - second) < 1.0e-6f, "redo left the other snapshots alone");
 }
+
+// A look edit undone in a DAW after another snapshot was entered goes back to
+// the snapshot it was made in, not into the one entered now. (The host's undo
+// sets the parameter's old value with no gesture of the plug-in's.)
+void checkLookUndoAcrossSnapshots()
+{
+    LyricVSTAudioProcessor processor;
+    auto* glow = processor.getAPVTS().getParameter("glow");
+    require(glow != nullptr, "the look has a glow parameter");
+    const auto edit = [&](float value)
+    {
+        glow->beginChangeGesture();
+        glow->setValueNotifyingHost(glow->convertTo0to1(value));
+        glow->endChangeGesture();
+    };
+    const auto hostSets = [&](float value) { glow->setValueNotifyingHost(glow->convertTo0to1(value)); };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1.0e-4f; };
+    const float before = glow->convertFrom0to1(glow->getValue());
+    edit(0.8f); // In the first snapshot.
+    require(near(processor.getLayerValue("glow"), 0.8f), "the edit reaches the first snapshot");
+    processor.enterBlendSlot(1);
+    const float second = processor.getLayerValue("glow");
+    hostSets(before); // The host's undo.
+    require(near(processor.getBlendBank()->slots[0].look.glow, before), "undo puts the first snapshot's glow back");
+    require(near(processor.getLayerValue("glow"), second), "undo leaves the entered snapshot's glow alone");
+    hostSets(0.8f); // Redo.
+    require(near(processor.getBlendBank()->slots[0].look.glow, 0.8f) && near(processor.getLayerValue("glow"), second),
+            "redo goes back to the first snapshot too");
+    // An edit in the entered snapshot, undone: it gets its own glow back,
+    // not the first snapshot's (which the host still held).
+    edit(0.6f);
+    require(near(processor.getLayerValue("glow"), 0.6f), "an edit in the entered snapshot reaches it");
+    hostSets(0.8f); // Undo of that edit.
+    require(near(processor.getLayerValue("glow"), second) && near(processor.getBlendBank()->slots[0].look.glow, 0.8f),
+            "undoing it gives the entered snapshot its own glow back and leaves the first alone");
+}
 }
 
 int main()
@@ -540,6 +577,7 @@ int main()
         checkConsecutiveScriptCommits();
         checkGuiCommitsAndParameters();
         checkSnapshotUndoKeepsLooks();
+        checkLookUndoAcrossSnapshots();
         std::cout << "Host gestures, script commit grouping, split/undo/redo, branches, persistence and parameter undo passed\n";
         return 0;
     }

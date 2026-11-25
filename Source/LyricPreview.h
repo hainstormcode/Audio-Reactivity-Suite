@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "LookParams.h"
 #include "LyricRenderContext.h"
@@ -35,6 +37,16 @@ public:
     void setAudioData(float bass, float mid, float treble);
     // Host musical position (quarter notes) for beat-driven effects.
     void setBeat(double quarterNotes, bool valid) { beatPosition.store(quarterNotes); beatKnown.store(valid); }
+    // Where the transport is (the host's or the app's song time). The look
+    // animates on it while it is known, as the export does, so the preview
+    // shows the frame the export will write (static, grain, shake, the
+    // visualizers' shimmer); paused, the picture holds still. Unknown (a host
+    // that gives no time), it animates on its own clock.
+    void setTransportTime(double seconds, bool known)
+    {
+        transportSeconds.store(std::isfinite(seconds) ? seconds : 0.0);
+        transportKnown.store(known && std::isfinite(seconds));
+    }
     void setAnimationActive(bool active);
     // The export's frame rate: effects that change on every video frame (Font
     // spam) show the frames the export will have.
@@ -80,6 +92,8 @@ private:
     std::atomic<float> midLevel{0.0f};
     std::atomic<float> trebleLevel{0.0f};
     std::atomic<double> beatPosition{0.0};
+    std::atomic<double> transportSeconds{0.0};
+    std::atomic<bool> transportKnown{false};
     std::shared_ptr<const AudioVisualFrame> audioFrame; // Guarded by textLock.
     std::atomic<bool> beatKnown{false};
     juce::String currentLyricText;

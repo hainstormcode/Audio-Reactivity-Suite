@@ -46,6 +46,7 @@ struct AppSession
         processor = LyricVSTAudioProcessor::createForApp();
         engine = std::make_unique<AppEngine>(*processor);
         undo = std::make_unique<AppUndo>(*processor);
+        undo->onReplaying = [p = processor.get()](bool replaying) { p->setReplayingUndo(replaying); };
     }
 
     std::unique_ptr<LyricVSTAudioProcessor> processor;

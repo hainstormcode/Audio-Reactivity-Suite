@@ -1381,6 +1381,9 @@ juce::Image LookFrame::shade() const
         float tubeU = 0.0f, tubeV = 0.0f;
     };
 
+    // (See processRow: one frame pixel to the next is one layer pixel.)
+    const float uStep = width > 1 ? 1.0f / (float)(width - 1) : 0.0f;
+    const float vStep = height > 1 ? 1.0f / (float)(height - 1) : 0.0f;
     const auto processRow = [&](int py)
     {
         auto* outRow = reinterpret_cast<juce::PixelARGB*>(outBitmap.getLinePointer(py));
@@ -1390,14 +1393,19 @@ juce::Image LookFrame::shade() const
                 outRow[px] = letterboxPixel;
             return;
         }
-        const float baseV = (float)py / (float)height + cosShake;
+        // Frame pixel `px` is layer position px exactly: the layers are
+        // sampled at u x (width - 1) (FloatRgb::tapAt). With px / width every
+        // pixel read a little before itself, half a pixel at the frame's
+        // middle, so the lyric there was a 2x2 average of its own raster
+        // (softest in the centre, crisp at the left and top edges).
+        const float baseV = (float)py * vStep + cosShake;
         // Pass 1: the CRT surface and the materials, for the whole row.
         static thread_local std::vector<Sample> row;
         row.resize((size_t)width);
         for (int px = 0; px < width; ++px)
         {
             // Camera: shake, zoom and rotation.
-            float u = (float)px / (float)width + sinShake;
+            float u = (float)px * uStep + sinShake;
             float v = baseV;
             if (needCamZoom)
             {

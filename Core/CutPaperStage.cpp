@@ -3,6 +3,8 @@
 #include "MaterialGlyphField.h"
 #include "PosedLayout.h"
 #include "MaterialMath.h"
+#include "RenderKit.h"
+#include <algorithm>
 #include <optional>
 
 using namespace MaterialMath;
@@ -32,30 +34,30 @@ CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const LookPara
         (word.outgoing ? lastLeavingPiece : lastPiece) = juce::jmax(word.outgoing ? lastLeavingPiece : lastPiece, word.piece);
     struct Cached { uint64_t key; std::shared_ptr<const MaterialGlyphField> field; };
     static thread_local std::vector<Cached> cache;
-    const auto fieldFor = [&](const juce::Image& mask, float size, bool solid)
-    {
-        const auto key = MaterialGlyphField::fingerprint(mask) ^ (solid ? 0x9e3779b97f4a7c15ull : 0ull);
-        for (const auto& entry : cache)
-            if (entry.key == key) return entry.field;
-        auto field = std::make_shared<const MaterialGlyphField>(mask, size, solid ? 48 : 160, solid);
-        cache.insert(cache.begin(), { key, field });
-        if (cache.size() > 64) cache.pop_back();
-        return field;
-    };
     // Ransom scraps are cut as their own paper pieces (a solid shape with
     // its shade), with knockout letters cut out of them.
     const bool withScraps = params.effects.ranChaos > 0.0f;
     styled.resize(words.size());
     scraps.resize(words.size());
+    // Each word's mask (and its scraps') is drawn here, on this thread; the
+    // fields of those not cached are then built at once on the render
+    // threads (two exact distance transforms each: with letters that change
+    // every frame, Decode or Melisma, all of a line's words were built one
+    // after another on every frame). The masks use the renderer's reused
+    // memory, not a fresh image each word and frame.
+    struct Mask { juce::Image image; uint64_t key = 0; bool solid = false; float size = 0.0f;
+                  std::shared_ptr<const MaterialGlyphField> field; };
+    std::vector<Mask> masks;
+    masks.reserve(words.size() * (withScraps ? 2 : 1));
     for (size_t i = 0; i < words.size(); ++i)
     {
         const auto& word = words[i];
         const auto& glyph = *word.glyph;
-        juce::Image mask(juce::Image::ARGB, glyph.width, 700, true, juce::SoftwareImageType()), scrapMask;
+        juce::Image mask = RenderKit::layerImage(juce::Image::ARGB, glyph.width, 700, true), scrapMask;
         std::optional<juce::Graphics> scrapGraphics;
         if (withScraps)
         {
-            scrapMask = juce::Image(juce::Image::ARGB, glyph.width, 700, true, juce::SoftwareImageType());
+            scrapMask = RenderKit::layerImage(juce::Image::ARGB, glyph.width, 700, true);
             scrapGraphics.emplace(scrapMask);
             scrapGraphics->fillAll(juce::Colours::black);
         }
@@ -73,10 +75,42 @@ CutPaperStageFrame::CutPaperStageFrame(const PosedLayout& layout, const LookPara
                                   scrapGraphics ? &*scrapGraphics : nullptr);
         }
         scrapGraphics.reset();
-        styled[i] = fieldFor(mask, glyph.textSize, false);
+        masks.push_back({ mask, MaterialGlyphField::fingerprint(mask), false, glyph.textSize, nullptr });
+        if (withScraps)
+            masks.push_back({ scrapMask, MaterialGlyphField::fingerprint(scrapMask) ^ 0x9e3779b97f4a7c15ull, true, glyph.textSize, nullptr });
+    }
+    std::vector<size_t> missing;
+    for (size_t m = 0; m < masks.size(); ++m)
+    {
+        for (const auto& entry : cache)
+            if (entry.key == masks[m].key) { masks[m].field = entry.field; break; }
+        // (A mask twice in the line is built once: the later one takes the first's.)
+        if (masks[m].field == nullptr
+            && std::none_of(missing.begin(), missing.end(), [&](size_t k) { return masks[k].key == masks[m].key; }))
+            missing.push_back(m);
+    }
+    if (!missing.empty())
+        RenderKit::runRowsParallel([&](int k)
+    {
+        auto& mask = masks[missing[(size_t)k]];
+        mask.field = std::make_shared<const MaterialGlyphField>(mask.image, mask.size, mask.solid ? 48 : 160, mask.solid);
+        }, (int)missing.size(), RenderKit::renderThreadCount(RenderKit::threadCap()));
+    for (const size_t m : missing)
+    {
+        cache.insert(cache.begin(), { masks[m].key, masks[m].field });
+        if (cache.size() > 64) cache.pop_back();
+    }
+    for (auto& mask : masks)
+        if (mask.field == nullptr)
+            for (const size_t m : missing)
+                if (masks[m].key == mask.key) { mask.field = masks[m].field; break; }
+    const size_t perWord = withScraps ? 2 : 1;
+    for (size_t i = 0; i < words.size(); ++i)
+    {
+        styled[i] = masks[i * perWord].field;
         if (withScraps)
         {
-            auto scrapField = fieldFor(scrapMask, glyph.textSize, true);
+            const auto& scrapField = masks[i * perWord + 1].field;
             if (scrapField->right > scrapField->left && !scrapField->shade.empty()) scraps[i] = scrapField;
         }
     }

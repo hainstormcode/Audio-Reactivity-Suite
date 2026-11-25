@@ -66,7 +66,14 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
     defaultLook = readHostLook();
     loadLayer(defaultLook);
     for (const auto& [id, value] : layerById)
+    {
         parameters.addParameterListener(id, this);
+        if (auto* parameter = parameters.getParameter(id))
+        {
+            lookParameterIds[parameter->getParameterIndex()] = id;
+            parameter->addListener(this); // (Gestures: see routeLookChange.)
+        }
+    }
     restoreBlendBank({});
     contentHistory.emplace(0, captureContent());
     parameters.addParameterListener("content_revision", this);
@@ -83,7 +90,10 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
     parameters.removeParameterListener("content_revision", this);
     parameters.removeParameterListener("script_revision", this);
     for (const auto& [id, value] : layerById)
+    {
         parameters.removeParameterListener(id, this);
+        if (auto* parameter = parameters.getParameter(id)) parameter->removeListener(this);
+    }
     lyricManager.onBeforeEdit = lyricManager.onEditEnd = nullptr;
     lyricManager.onEditBegin = nullptr;
 }
@@ -182,7 +192,15 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& id, float valu
     // journal, mutate script widgets, or echo a gesture back from this callback.
     if (const auto layer = layerById.find(id); layer != layerById.end())
     {
-        layer->second->store(value); // A real parameter change edits the entered snapshot.
+        // A real parameter change edits the entered snapshot; an undo or redo
+        // of one made in another goes back to that one (routeLookChange: on
+        // the message thread, where undo comes; automation, on the audio
+        // thread, and a state being restored edit the entered snapshot).
+        const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+        if (messages == nullptr || !messages->isThisTheMessageThread() || publishingContent.load())
+            layer->second->store(value);
+        else
+            routeLookChange(id, value, *layer->second);
         return;
     }
     if (!publishingContent.load())
@@ -194,6 +212,68 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& id, float valu
             id == "content_revision" ? "script_revision" : "content_revision")->load();
         requestedContentRevision.store(juce::roundToInt(juce::jmax(value, other)));
     }
+}
+
+void LyricVSTAudioProcessor::remember(const juce::String& id, LookPoint point)
+{
+    auto& points = lookHistory[id];
+    points.push_back(point);
+    if (points.size() > 64) points.erase(points.begin());
+}
+
+void LyricVSTAudioProcessor::parameterGestureChanged(int parameterIndex, bool gestureIsStarting)
+{
+    const auto found = lookParameterIds.find(parameterIndex);
+    if (found == lookParameterIds.end()) return;
+    const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+    if (messages == nullptr || !messages->isThisTheMessageThread()) return;
+    auto& open = openGestures[found->second];
+    if (!gestureIsStarting)
+    {
+        open = juce::jmax(0, open - 1);
+        return;
+    }
+    ++open;
+    if (replayingUndo.load()) return;
+    // An edit begins in the entered snapshot: the host's value now is what
+    // its undo will set again, and the snapshot's own value now is what that
+    // undo means (another snapshot's value may still be the host's).
+    if (auto* parameter = parameters.getParameter(found->second))
+        remember(found->second, { parameter->convertFrom0to1(parameter->getValue()), getBlendBank()->activeSlot,
+                                  getLayerValue(found->second) });
+}
+
+void LyricVSTAudioProcessor::routeLookChange(const juce::String& id, float value, std::atomic<float>& layer)
+{
+    const auto bank = getBlendBank();
+    const int active = bank->activeSlot;
+    const bool fromHere = openGestures[id] > 0 && !replayingUndo.load();
+    if (!fromHere)
+    {
+        // An undo, a redo, or the host's own control: a value the host held
+        // before is the look it stood for, in the snapshot it was made in.
+        auto& points = lookHistory[id];
+        for (auto point = points.rbegin(); point != points.rend(); ++point)
+        {
+            if (point->host != value) continue;
+            const LookPoint now = *point;
+            if (now.slot != active && now.slot >= 0 && now.slot < (int)bank->slots.size())
+            {
+                remember(id, now);
+                auto edited = *bank;
+                auto& look = edited.slots[(size_t)now.slot].look;
+                if (id == "font_choice") look.fontChoice = FontLibrary::clampChoice((int)std::lround(now.look));
+                else if (const auto* control = findControl(id)) control->ref(look) = now.look;
+                setBlendBank(std::move(edited), false); // (Not a content edit: the host's undo is the step.)
+                return;
+            }
+            layer.store(now.look);
+            remember(id, { value, active, now.look });
+            return;
+        }
+    }
+    layer.store(value);
+    remember(id, { value, active, value });
 }
 
 void LyricVSTAudioProcessor::applyPendingContentEdit()
@@ -235,6 +315,9 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
 
 void LyricVSTAudioProcessor::publishBlendBank(PresetBlendBank bank)
 {
+    // Snapshots added or removed: the snapshots the look history names have
+    // moved, so it is forgotten (an undo then edits the entered snapshot).
+    if (blendBank == nullptr || blendBank->slots.size() != bank.slots.size()) lookHistory.clear();
     blendBankState = PresetBlend::toState(bank);
     auto published = std::make_shared<const PresetBlendBank>(std::move(bank));
     const juce::SpinLock::ScopedLockType lock(snapshotLock);

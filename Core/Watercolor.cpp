@@ -22,13 +22,15 @@ WatercolorFrame::WatercolorFrame(const juce::String& text, const LookParams& par
     typeScale = juce::jlimit(0.35f, 2.5f, params.textSize / 100.0f);
     // A stable reference raster makes quality changes affect only sampling.
     const int fieldWidth = referenceWidth(width, height);
-    static thread_local std::array<std::shared_ptr<MaterialGlyphField>, 2> cache;
+    // Four: a dissolve between two Watercolor looks uses each look's line and
+    // the stain of the line before (with two, every frame of it missed).
+    static thread_local std::array<std::shared_ptr<MaterialGlyphField>, 4> cache;
     auto getField = [&](const juce::String& value)
     {
         for (auto& entry : cache)
             if (entry && entry->matches(value, params, fieldWidth, fontKey, 512)) return entry;
         auto field = std::make_shared<MaterialGlyphField>(value, params, fieldWidth, fontKey, 512);
-        cache[1] = cache[0];
+        std::rotate(cache.rbegin(), cache.rbegin() + 1, cache.rend());
         cache[0] = field;
         return field;
     };

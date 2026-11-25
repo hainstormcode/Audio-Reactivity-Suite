@@ -14,6 +14,7 @@
 
 class LyricVSTAudioProcessor : public juce::AudioProcessor,
                               private juce::AudioProcessorValueTreeState::Listener,
+                              private juce::AudioProcessorParameter::Listener,
                               private juce::Timer
 {
 public:
@@ -181,6 +182,9 @@ public:
     static constexpr size_t maximumKeptRevisions = 400;
     void applyPendingContentEdit();
     void setCustomFontPath(const juce::String& path);
+    // The app's undo is replaying look values (it wraps them in gestures, as
+    // a host's undo does not): they are an undo's, not an edit from here.
+    void setReplayingUndo(bool replaying) { replayingUndo.store(replaying); }
 
 private:
     // First, so it goes last: after the exporter's thread has stopped, the
@@ -259,6 +263,24 @@ private:
     void keepLeftRevision();
     void restoreContentHistory(const juce::XmlElement* history);
     void parameterChanged(const juce::String&, float) override;
+
+    // Where a look control's host value came from, so that an undo or redo
+    // of it goes back to the snapshot it was made in. The host parameters
+    // hold the look of whichever snapshot was last edited; entering another
+    // snapshot leaves them, so an undo after that replayed the old value into
+    // the snapshot entered now (and the snapshot edited kept its edit). Each
+    // point: the host value, the snapshot it belonged to, and that
+    // snapshot's own value then (what an undo to this host value restores).
+    // Message thread only; forgotten when snapshots are added or removed.
+    struct LookPoint { float host; int slot; float look; };
+    std::map<juce::String, std::vector<LookPoint>> lookHistory;
+    std::map<int, juce::String> lookParameterIds; // Parameter index -> id.
+    std::map<juce::String, int> openGestures;      // Our own gestures in progress.
+    std::atomic<bool> replayingUndo { false };
+    void remember(const juce::String& id, LookPoint point);
+    void routeLookChange(const juce::String& id, float value, std::atomic<float>& layer);
+    void parameterValueChanged(int, float) override {}
+    void parameterGestureChanged(int parameterIndex, bool gestureIsStarting) override;
     void timerCallback() override
     {
         applyPendingContentEdit();

@@ -1826,8 +1826,10 @@ void LyricVSTAudioProcessorEditor::feedPreview()
         {
             hasTransportPosition = true;
             isPlaying = position->getIsPlaying();
-            if (const auto seconds = position->getTimeInSeconds(); seconds.hasValue())
+            const auto seconds = position->getTimeInSeconds();
+            if (seconds.hasValue())
                 currentTime = *seconds;
+            lyricPreview.setTransportTime(currentTime, seconds.hasValue());
             const auto ppq = position->getPpqPosition();
             lyricPreview.setBeat(ppq.hasValue() ? *ppq : 0.0, ppq.hasValue());
         }
@@ -1868,6 +1870,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     bool hasTransportPosition = false;
     double currentTime = 0.0;
 
+    bool transportTimeKnown = false;
     if (auto* playHead = processor.getPlayHead())
     {
         if (auto position = playHead->getPosition())
@@ -1878,6 +1881,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             if (timeInSeconds.hasValue())
             {
                 currentTime = *timeInSeconds;
+                transportTimeKnown = true;
                 timeline.setPlayheadPosition(currentTime);
             }
             const auto ppq = position->getPpqPosition();
@@ -1965,6 +1969,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     transportTime = currentTime;
     audioMeters.setTransportRunning(isPlaying);
     lyricPreview.setAnimationActive(isPlaying);
+    lyricPreview.setTransportTime(currentTime, transportTimeKnown);
     lyricPreview.setVideoFrameRate((double)exportPanel.getFrameRate());
     if (transportDisplayChanged && !previewFullscreen && !showExportPanel)
     {

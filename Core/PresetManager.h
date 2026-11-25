@@ -1,4 +1,5 @@
 #pragma once
+#include "Edition.h"
 #include "LookParams.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -17,7 +18,10 @@ struct VisualPreset
 class PresetManager
 {
 public:
-    PresetManager();
+    // This product's looks, or (`audioLabEdition` set apart from the
+    // product's own) the other's: Timing Lab's visualizer tracks wear Audio
+    // Playground's looks, from its factory looks and its library.
+    explicit PresetManager(bool audioLabEdition = Edition::audioLab);
     ~PresetManager();
 
     void loadPresets();
@@ -58,8 +62,13 @@ public:
     static void setLibraryDirectoryForTesting(const juce::File& directory);
     // Where a look of yours with this name is stored.
     juce::File getPresetFile(const juce::String& name) const;
+    // Whose looks these are (true: Audio Playground's).
+    bool isAudioLabEdition() const { return edition; }
 
 private:
+    const bool edition;
+    // The Presets folder of the product whose looks these are.
+    juce::File presetFolder() const;
     juce::String nameForUserLook(const juce::String& name) const;
     bool isUserName(const juce::String& name) const;
     std::vector<VisualPreset> presets;

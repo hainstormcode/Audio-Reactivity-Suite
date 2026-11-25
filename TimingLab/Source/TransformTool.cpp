@@ -321,6 +321,14 @@ bool TransformTool::geometryOf(const LayerView& layer, const ClipView& unkeyed, 
         if (found->second.isEmpty()) return false;
         out.box = found->second;
     }
+    else if (layer.kind == LayerKind::visualizer)
+    {
+        // The whole frame it is drawn in (its visualizers move with the
+        // music: their own bounds would jump from frame to frame).
+        out.sourceWidth = out.width;
+        out.sourceHeight = out.height;
+        out.box = { 0.0f, 0.0f, (float)out.width, (float)out.height };
+    }
     else
         return false;
     // Only its crop.
@@ -350,6 +358,9 @@ juce::String TransformTool::clipAt(juce::Point<float> point)
     if (dragging == MoveTool::Handle::none) snapshot = context.processor.getSnapshot();
     if (snapshot == nullptr) return {};
     const bool visualSolo = snapshot->visualSolo();
+    // A visualizer covers the whole frame (mostly see-through): a click
+    // there takes it only when nothing under it is there.
+    juce::String visualizer;
     // From the top layer down.
     for (auto layer = snapshot->layers.rbegin(); layer != snapshot->layers.rend(); ++layer)
     {
@@ -377,9 +388,14 @@ juce::String TransformTool::clipAt(juce::Point<float> point)
                 }
             if (!on) continue;
         }
+        if (layer->kind == LayerKind::visualizer)
+        {
+            if (visualizer.isEmpty()) visualizer = clip.id;
+            continue;
+        }
         return clip.id;
     }
-    return {};
+    return visualizer;
 }
 
 MoveTool::Handle TransformTool::handleAt(juce::Point<float> point) const

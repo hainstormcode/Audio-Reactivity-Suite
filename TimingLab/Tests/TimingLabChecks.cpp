@@ -3868,6 +3868,129 @@ void checkSplit()
     std::cout << "Passed: split at the playhead\n";
 }
 
+// Visualizer tracks: Audio Playground on a track of its own, as a lyric
+// layer is Lyric Video Maker. Its clips draw its looks from the song; lyric
+// chunks and video clips draw no visualizers.
+void checkVisualizerTracks()
+{
+    TimingProject project;
+    project.beginTransaction("Add a visualizer track");
+    const auto layer = project.addLayer(LayerKind::visualizer);
+    require(TimingProject::kindOf(project.findLayer(layer)) == LayerKind::visualizer
+                && project.findLayer(layer)[TimingIds::name].toString() == "Visualizer 1",
+            "visualizer: a track of its own kind, named Visualizer 1");
+    const auto clip = project.addVisualizerClip(layer, 0.0);
+    require(clip.isNotEmpty() && !TimingProject::inScript(project.findClip(clip)),
+            "visualizer: its clips are in no script (Delete removes them)");
+    auto snapshot = project.getSnapshot(10.0);
+    {
+        const auto& view = snapshot->layers[(size_t)snapshot->layerIndex(layer)];
+        require(view.clips.size() == 1 && near(view.clips[0].start, 0.0) && near(view.clips[0].end, 10.0),
+                "visualizer: a new clip shows from the start to the project's end");
+        require(view.clips[0].look.effects.spAmount > 0.5f && near(view.clips[0].look.scanlines, 0.0) && near(view.clips[0].look.textBrightness, 1.0),
+                "visualizer: it starts as Audio Playground does (clean, full brightness), its spectrum turned up");
+    }
+    require(snapshot->showsVisualizers(), "visualizer: the song is analysed for it");
+
+    // Saved and opened again.
+    {
+        TimingProject reopened;
+        require(reopened.fromXml(*project.toXml()).wasOk(), "visualizer: the project opens again");
+        const auto again = reopened.getSnapshot(10.0);
+        const int index = again->layerIndex(layer);
+        require(index >= 0 && again->layers[(size_t)index].kind == LayerKind::visualizer && again->layers[(size_t)index].clips.size() == 1,
+                "visualizer: saved with the project, its track and clip");
+    }
+
+    // Which controls are whose: Audio Playground's for a visualizer clip,
+    // none of the visualizers for words or video.
+    const auto applies = [](const char* id, LayerKind kind) { return TimingLooks::appliesTo(*findControl(id), kind); };
+    require(applies("sp_amount", LayerKind::visualizer) && applies("sc_amount", LayerKind::visualizer) && applies("glow", LayerKind::visualizer)
+                && applies("scanlines", LayerKind::visualizer) && applies("text_hue", LayerKind::visualizer),
+            "visualizer: its clip has Audio Playground's visualizers, colour, light and lens");
+    require(!applies("text_size", LayerKind::visualizer) && !applies("echo_amount", LayerKind::visualizer)
+                && !applies("ink_amount", LayerKind::visualizer) && !applies("input_gain", LayerKind::visualizer)
+                && !applies("vignette_amount", LayerKind::visualizer),
+            "visualizer: nothing about words, nothing Audio Playground leaves out, nothing of the project's");
+    for (const auto* id : { "sc_amount", "wf_amount", "vm_amount", "lu_amount", "sp_amount", "st_amount" })
+        require(!applies(id, LayerKind::text) && !applies(id, LayerKind::video),
+                juce::String("visualizer: ") + id + " is not a lyric chunk's or a video clip's");
+    require(applies("text_size", LayerKind::text) && applies("glow", LayerKind::video) && applies("prism_amount", LayerKind::video),
+            "visualizer: words and video keep their own controls");
+    {
+        auto look = TimingLooks::defaultVideoLook();
+        look.effects.scAmount = 1.0f;
+        require(!ClipEffects::changesPicture(look), "visualizer: a video clip's look draws no oscilloscope over its picture");
+    }
+
+    // A lyric chunk from before visualizer tracks: its visualizers no longer show.
+    {
+        TimingProject old;
+        const auto lyrics = old.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+        const auto chunk = old.addTextClip(lyrics, "OLD");
+        old.setClipTiming(chunk, 0.0, 4.0);
+        old.findClip(chunk).getChildWithName(TimingIds::Look).setProperty("sc_amount", 1.0f, nullptr);
+        require(near(old.clipLook(old.findClip(chunk)).effects.scAmount, 0.0) && !old.getSnapshot(10.0)->showsVisualizers(),
+                "visualizer: a chunk's own oscilloscope (an old project's) is gone, and nothing is analysed for it");
+    }
+
+    // Drawn: visualizers over a see-through background, from the song.
+    {
+        TimingRender::Renderer renderer;
+        TimingRender::FrameRequest request;
+        request.width = 320;
+        request.height = 180;
+        request.threads = 2;
+        request.time = 2.0;
+        request.audio = AudioVisual::demoFrame();
+        request.bass = 0.6f;
+        request.mid = 0.5f;
+        request.treble = 0.4f;
+        const auto& view = snapshot->layers[(size_t)snapshot->layerIndex(layer)];
+        const auto picture = renderer.renderLayer(*snapshot, view, request);
+        int lit = 0, clear = 0;
+        for (int y = 0; y < picture.getHeight(); ++y)
+            for (int x = 0; x < picture.getWidth(); ++x)
+            {
+                const auto alpha = picture.getPixelAt(x, y).getAlpha();
+                lit += alpha > 40 ? 1 : 0;
+                clear += alpha < 8 ? 1 : 0;
+            }
+        require(picture.isValid() && lit > 200 && clear > 2000,
+                "visualizer: its spectrum is drawn, the rest is see-through (lit " + juce::String(lit) + ", clear " + juce::String(clear) + ")");
+    }
+
+    // Audio Playground's looks on it.
+    {
+        PresetManager playground(true);
+        const auto scope = playground.getPresetByName("Neon Scope");
+        require(playground.isAudioLabEdition() && scope.isFactory, "visualizer: Audio Playground's factory looks are there");
+        // (As the Looks library applies it: LyricVSTAudioProcessor::applyLookToEditingClips.)
+        const auto apply = [&project](const juce::String& id, const LookParams& worn)
+        {
+            const auto tree = project.findClip(id);
+            project.setClipLook(id, TimingLooks::appliedTo(project.clipLook(tree), worn, TimingProject::kindOf(tree.getParent())));
+        };
+        apply(clip, scope.look);
+        const auto look = project.clipLook(project.findClip(clip));
+        require(near(look.effects.scAmount, 1.0) && near(look.effects.scCircle, 1.0), "visualizer: an Audio Playground look on the clip");
+        const auto chunk = project.addTextClip(project.firstLayerOf(LayerKind::text)[TimingIds::id].toString(), "WORDS");
+        apply(chunk, scope.look);
+        require(near(project.clipLook(project.findClip(chunk)).effects.scAmount, 0.0), "visualizer: the look's visualizers stay off a lyric chunk");
+    }
+
+    // Split, as a video clip is.
+    {
+        snapshot = project.getSnapshot(10.0);
+        const auto made = project.splitClips({ clip }, *snapshot, 4.0);
+        snapshot = project.getSnapshot(10.0);
+        const auto& clips = snapshot->layers[(size_t)snapshot->layerIndex(layer)].clips;
+        require(made.size() == 1 && clips.size() == 2 && near(clips[0].end, 4.0) && near(clips[1].start, 4.0) && near(clips[1].end, 10.0),
+                "visualizer: split at the playhead, two clips");
+    }
+    std::cout << "Passed: visualizer tracks (Audio Playground on a track)\n";
+}
+
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
 void checkChannelBounds()
 {
@@ -3916,7 +4039,7 @@ void checkCutoutEffects()
     LookParams look = TimingLooks::defaultVideoLook();
     look.chromatic = 1.0f;
     ClipEffects::Frame frame;
-    require(ClipEffects::changesPicture(look, false), "an RGB split changes a picture");
+    require(ClipEffects::changesPicture(look), "an RGB split changes a picture");
     const auto whole = ClipEffects::apply(picture, look, frame);
     const auto cutout = ClipEffects::apply(picture, look, frame, &matte);
     int seams = 0, inside = 0, fringe = 0, far = 0;
@@ -5056,12 +5179,12 @@ void checkLyricMacros()
         require(quieter.bass < 0.04f && quieter.audio == nullptr, "gain: -24 dB nearly silences what the effects hear");
     }
 
-    // Rendered: a chunk with level meters shows the gain; Energy changes the picture.
+    // Rendered: Energy changes the picture (visualizers are a visualizer
+    // track's: a chunk's level meters are none).
     {
         project.setClipControl(line, *gain, 0.0f);
         project.setClipControl(line, *findControl("macro_energy"), 0.0f);
         project.setClipControl(line, *findControl("macro_chaos"), 0.0f);
-        project.setClipControl(line, *findControl("vm_amount"), 1.0f);
         TimingRender::Renderer renderer;
         TimingRender::FrameRequest request;
         request.width = 320;
@@ -5083,10 +5206,8 @@ void checkLyricMacros()
         };
         const auto plain = frame();
         require(differ(plain, frame()) == 0, "gain: a frame renders the same again");
-        project.setClipControl(line, *gain, -24.0f);
-        const auto quiet = frame();
-        require(differ(plain, quiet) > 50, "gain: -24 dB on the chunk lowers its level meters");
-        project.setClipControl(line, *gain, 0.0f);
+        project.setClipControl(line, *findControl("vm_amount"), 1.0f);
+        require(differ(plain, frame()) == 0, "a lyric chunk draws no level meters (visualizers are a visualizer track's)");
         project.setClipControl(line, *findControl("macro_energy"), 1.0f);
         const auto energetic = frame();
         project.setClipControl(line, *findControl("macro_energy"), -1.0f);
@@ -6190,6 +6311,7 @@ int main(int argc, char** argv)
         if (want("checkProjects")) checkProjects();
         if (want("checkProjectModel")) checkProjectModel();
         if (want("checkSplit")) checkSplit();
+        if (want("checkVisualizerTracks")) checkVisualizerTracks();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();

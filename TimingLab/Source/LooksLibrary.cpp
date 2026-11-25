@@ -133,7 +133,7 @@ void LooksLibrary::buildList()
     items.clear();
     if (!factory.isEmpty())
     {
-        items.add({ "Hainstorm  /  " + juce::String(factory.size()), true });
+        items.add({ (presets.isAudioLabEdition() ? "Audio Playground  /  " : "Hainstorm  /  ") + juce::String(factory.size()), true });
         for (const auto& look : factory) items.add({ look, false });
     }
     if (!yours.isEmpty())
@@ -190,7 +190,7 @@ void LooksLibrary::selectedRowsChanged(int)
     const bool yours = !preset.isFactory && file.existsAsFile();
     const auto selected = context.getChosenClips();
     juce::String detail = yours ? "Saved " + file.getLastModificationTime().formatted("%b %d, %Y")
-                                : juce::String("Included with ") + Edition::productName;
+                                : juce::String("Included with ") + Edition::productNameOf(presets.isAudioLabEdition());
     detail << "   /   " << (selected.isEmpty() ? juce::String("Select clips to apply it to")
                                                : "Applies to " + juce::String(selected.size()) + (selected.size() == 1 ? " clip" : " clips"));
     detailLabel.setText(detail, juce::dontSendNotification);
@@ -231,7 +231,7 @@ void LooksLibrary::renderStill(const VisualPreset* preset)
         for (auto& clip : layer.clips)
             if (clip.id == primary)
             {
-                if (preset != nullptr) clip.look = TimingLooks::appliedTo(clip.look, preset->look, layer.kind == LayerKind::text);
+                if (preset != nullptr) clip.look = TimingLooks::appliedTo(clip.look, preset->look, layer.kind);
                 if (time < clip.start || time >= clip.end) time = clip.start + juce::jmin(0.5, clip.length() * 0.5);
             }
     const auto format = FrameFormats::fromIndex((int)context.project.getSetting("frameFormat", 0));

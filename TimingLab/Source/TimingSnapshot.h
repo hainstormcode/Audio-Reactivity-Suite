@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include "AudioVisual.h"
+#include "LayerKind.h"
 #include "LookControls.h"
 #include "LookParams.h"
 #include "LyricManager.h"
@@ -18,9 +20,6 @@
 // timed clips in time order, each with its end; each transition with its
 // stretch of time.
 
-// audio: a track of sound from video files (a clip's "Use its audio"), mixed with the song.
-// (subject: only in projects from before cut-outs, made video tracks when they load.)
-enum class LayerKind { video, text, subject, audio };
 enum class TransitionKind { dissolve, channel, tear, watercolor,
                             // For subjects entering (SubjectEntrances.h).
                             chalk, silkscreen, rotoscope, smoke, pixelSort, neon, stainedGlass, chrono,
@@ -32,12 +31,20 @@ namespace TimingNames
 {
 inline juce::String layerKind(LayerKind kind)
 {
-    return kind == LayerKind::text ? "text" : kind == LayerKind::subject ? "subject" : kind == LayerKind::audio ? "audio" : "video";
+    return kind == LayerKind::text ? "text" : kind == LayerKind::subject ? "subject" : kind == LayerKind::audio ? "audio"
+         : kind == LayerKind::visualizer ? "visualizer" : "video";
 }
 inline LayerKind layerKind(const juce::String& name)
 {
-    return name == "text" ? LayerKind::text : name == "subject" ? LayerKind::subject : name == "audio" ? LayerKind::audio : LayerKind::video;
+    return name == "text" ? LayerKind::text : name == "subject" ? LayerKind::subject : name == "audio" ? LayerKind::audio
+         : name == "visualizer" ? LayerKind::visualizer : LayerKind::video;
 }
+// Clips of their own, not of a file: lyric chunks and visualizer clips. Each
+// shows until the next of its layer starts (the last, to the project's end),
+// unless its end was set.
+inline bool runsOn(LayerKind kind) { return kind == LayerKind::text || kind == LayerKind::visualizer; }
+// Clips of a file (video and audio): each lasts as long as its stretch of the file.
+inline bool usesMedia(LayerKind kind) { return kind == LayerKind::video || kind == LayerKind::audio; }
 inline constexpr TransitionKind allTransitions[] { TransitionKind::dissolve, TransitionKind::channel,
                                                    TransitionKind::tear, TransitionKind::watercolor,
                                                    TransitionKind::chalk, TransitionKind::silkscreen, TransitionKind::rotoscope,
@@ -485,11 +492,21 @@ struct TimingSnapshot
     float songGain = 1.0f;
     double songEnd = -1.0;
     bool songSolo = false;
-    // A video or text layer soloed: only those (soloed) show.
+    // A picture layer (video, text, visualizer) soloed: only those (soloed) show.
     bool visualSolo() const
     {
         for (const auto& layer : layers)
             if (layer.solo && layer.kind != LayerKind::audio) return true;
+        return false;
+    }
+    // Whether a visualizer track has a clip showing visualizers (else the
+    // song is not analysed for them: nothing else draws them).
+    bool showsVisualizers() const
+    {
+        for (const auto& layer : layers)
+            if (layer.kind == LayerKind::visualizer)
+                for (const auto& clip : layer.clips)
+                    if (AudioVisual::active(clip.look.effects)) return true;
         return false;
     }
 

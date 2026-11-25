@@ -917,20 +917,18 @@ public:
         {
             filterSet = true;
             shownKind = kind;
-            const bool words = kind == LayerKind::text;
-            design.setFilter([words](LookPage page)
+            // The pages with something for the clip's kind: a lyric chunk's are
+            // Lyric Video Maker's, a visualizer clip's Audio Playground's
+            // (its visualizers among them), a video clip's its light and lens.
+            design.setFilter([kind](LookPage page)
                              {
-                                 if (page == LookPage::quick) return words; // (Input gain and the macros: a lyric chunk's.)
+                                 if (page == LookPage::quick) return kind == LayerKind::text; // (Input gain and the macros: a lyric chunk's.)
                                  if (!TimingLooks::isClipPage(page)) return false;
-                                 if (words) return true;
                                  for (const auto& control : lookControls)
-                                     if (control.page == page && !control.hidden && TimingLooks::appliesToVideo(control)) return true;
+                                     if (control.page == page && !control.hidden && TimingLooks::appliesTo(control, kind)) return true;
                                  return false;
                              },
-                             [words](const LookControl& control)
-                             {
-                                 return TimingLooks::isClipControl(control) && (words || TimingLooks::appliesToVideo(control));
-                             });
+                             [kind](const LookControl& control) { return TimingLooks::appliesTo(control, kind); });
         }
         design.refreshKeyframes();
         settings.refresh();
@@ -1058,7 +1056,8 @@ private:
         {
             const auto layerName = primary.getParent()[name].toString();
             detail = (kind == LayerKind::text ? "Lyric line on " : TimingProject::isCutout(primary) ? "Cut-out on "
-                      : kind == LayerKind::audio ? "Audio clip on " : "Video clip on ") + layerName;
+                      : kind == LayerKind::audio ? "Audio clip on " : kind == LayerKind::visualizer ? "Visualizer on "
+                      : "Video clip on ") + layerName;
             const double start = primary[TimingIds::start];
             detail << (std::isfinite(start) && start >= 0.0 ? "  /  starts " + TimingUI::clock(start) : juce::String("  /  untimed"));
             if (kind == LayerKind::audio)

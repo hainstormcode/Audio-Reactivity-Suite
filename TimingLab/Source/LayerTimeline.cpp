@@ -478,7 +478,7 @@ void LayerTimeline::takeSnapTargets(const juce::StringArray& dragged, int dragge
                     if (const double end = ownEnd(layer, clip); end > clip.start + 1.0e-6) snapTargets.push_back(end);
                     continue;
                 }
-                if (last && endMoves && (layer.kind == LayerKind::text || clip.loop) && std::abs(clip.end - snapshot->duration) < 1.0e-6)
+                if (last && endMoves && (TimingNames::runsOn(layer.kind) || clip.loop) && std::abs(clip.end - snapshot->duration) < 1.0e-6)
                     continue;
                 snapTargets.push_back(clip.end);
             }
@@ -891,7 +891,7 @@ void LayerTimeline::paintNames(juce::Graphics& g)
         g.setFont(LyricTheme::ui(12.0f, true));
         g.drawText(lane.name, text.removeFromTop(text.getHeight() / 2 + 2), juce::Justification::bottomLeft, true);
         juce::String detail = lane.kind == LayerKind::video ? "Video" : lane.kind == LayerKind::text ? "Text"
-                            : "Audio";
+                            : lane.kind == LayerKind::visualizer ? "Visualizer" : "Audio";
         if (lane.opacity < 0.995f) detail << "  /  " << juce::roundToInt(lane.opacity * 100.0f) << "%";
         if (!lane.visible) detail << (lane.kind == LayerKind::audio ? "  /  muted" : "  /  hidden");
         if (lane.locked && lane.kind != LayerKind::audio) detail << "  /  locked";
@@ -952,6 +952,7 @@ void LayerTimeline::paintLane(juce::Graphics& g, const Lane& lane)
             g.setFont(LyricTheme::Type::caption());
             g.drawText(lane.kind == LayerKind::video ? "Time this layer's clips (media script), or drop video files here"
                        : lane.kind == LayerKind::text ? "Time this layer's lines (lyric script)"
+                       : lane.kind == LayerKind::visualizer ? "Right-click > Add a visualizer clip at the playhead"
                                                       : "Video clips' sound: right-click a video clip > Use its audio",
                        area.reduced(12, 0), juce::Justification::centredLeft, true);
         }
@@ -969,7 +970,30 @@ void LayerTimeline::paintClip(juce::Graphics& g, const Lane& lane, const LayerVi
     juce::Path shape;
     shape.addRoundedRectangle(bounds, 4.0f);
 
-    if (lane.kind == LayerKind::text)
+    if (lane.kind == LayerKind::visualizer)
+    {
+        // Its colour, with a spectrum's bars along its bottom.
+        g.setColour(kindColour.withAlpha(isSelected ? 0.28f : 0.14f));
+        g.fillPath(shape);
+        const auto bars = bounds.reduced(3.0f, 3.0f).withTrimmedTop(15.0f);
+        if (bars.getHeight() >= 6.0f)
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            g.reduceClipRegion(bars.toNearestInt());
+            g.setColour(kindColour.withAlpha(0.35f));
+            const auto visibleArea = lanesArea().toFloat();
+            const float from = juce::jmax(bars.getX(), visibleArea.getX()), to = juce::jmin(bars.getRight(), visibleArea.getRight());
+            // (Fixed to the timeline, so they stay put as it scrolls.)
+            for (float x = std::floor((from - bars.getX()) / 6.0f) * 6.0f + bars.getX(); x < to; x += 6.0f)
+            {
+                const float h = bars.getHeight() * (0.3f + 0.6f * std::abs(std::sin(xToTime(x) * 2.7 + std::sin(xToTime(x) * 0.9))));
+                g.fillRect(x, bars.getBottom() - h, 3.0f, h);
+            }
+        }
+        g.setColour(kindColour.withAlpha(0.9f));
+        g.fillRect(bounds.withWidth(juce::jmin(3.0f, bounds.getWidth())));
+    }
+    else if (lane.kind == LayerKind::text)
     {
         const auto colour = clip.section.isNotEmpty() ? LyricTheme::sectionColour(clip.section) : kindColour;
         g.setColour(colour.withAlpha(isSelected ? 0.30f : 0.16f));
@@ -1987,7 +2011,7 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
             }
         }
     lyricPins.clear();
-    if (lane.kind == LayerKind::text && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd))
+    if (TimingNames::runsOn(lane.kind) && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd))
     {
         const auto isMoving = [this](const juce::String& id)
         {
@@ -3067,7 +3091,7 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     // (Cut, copy, paste and duplicate: the Edit menu and their keys.)
     menu.addSeparator();
     menu.addItem(12, "Quantize to the beat\tCmd-U", context.host() != nullptr && context.host()->getTempo() > 0.0);
-    if (kind == LayerKind::video || kind == LayerKind::audio)
+    if (kind == LayerKind::video || kind == LayerKind::audio || kind == LayerKind::visualizer)
         menu.addItem(15, "Split at the playhead\tCmd-E");
     menu.addSeparator();
     menu.addItem(7, count > 1 ? "Remove " + juce::String(count) + " clips from the timeline" : juce::String("Remove from the timeline"));
@@ -3209,13 +3233,21 @@ void LayerTimeline::showLayerMenu(const juce::String& layerId)
             ++clipCount;
             scripted += TimingProject::inScript(clip) ? 1 : 0;
         }
-    if (TimingProject::kindOf(layer) != LayerKind::audio && (scripted > 0 || clipCount == 0))
+    const auto layerKind = TimingProject::kindOf(layer);
+    if (layerKind == LayerKind::visualizer)
+    {
+        // (Its clips are in no script: they are added here, and Delete removes them.)
+        menu.addItem(11, "Add a visualizer clip at the playhead");
+        menu.addSeparator();
+    }
+    else if (layerKind != LayerKind::audio && (scripted > 0 || clipCount == 0))
     {
         menu.addItem(5, "Clear this layer's timing", scripted > 0);
         menu.addSeparator();
     }
     menu.addItem(6, "Add a video layer above");
     menu.addItem(7, "Add a text layer above");
+    menu.addItem(10, "Add a visualizer track above");
     menu.addItem(9, "Add an audio track below");
     menu.addSeparator();
     menu.addItem(8, "Delete this layer");
@@ -3250,7 +3282,9 @@ void LayerTimeline::showLayerMenu(const juce::String& layerId)
             }
             case 6: safe->addLayer(LayerKind::video, index + 1); break;
             case 7: safe->addLayer(LayerKind::text, index + 1); break;
+            case 10: safe->addLayer(LayerKind::visualizer, index + 1); break;
             case 9: safe->addLayer(LayerKind::audio, index); break;
+            case 11: safe->addVisualizerClip(layerId, c.getPlayhead()); break;
             case 8:
             {
                 const auto doomed = project.findLayer(layerId);
@@ -3329,6 +3363,7 @@ void LayerTimeline::showAddLayerMenu()
     menu.addSectionHeader("Add a layer");
     menu.addItem(1, "Video layer (on top)");
     menu.addItem(2, "Text layer (on top)");
+    menu.addItem(4, "Visualizer track (on top)");
     menu.addItem(3, "Audio track (at the bottom)");
     juce::Component::SafePointer<LayerTimeline> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe](int choice)
@@ -3336,15 +3371,29 @@ void LayerTimeline::showAddLayerMenu()
         if (safe == nullptr) return;
         if (choice == 1) safe->addLayer(LayerKind::video);
         if (choice == 2) safe->addLayer(LayerKind::text);
+        if (choice == 4) safe->addLayer(LayerKind::visualizer);
         if (choice == 3) safe->addLayer(LayerKind::audio, 0);
     });
 }
 
 void LayerTimeline::addLayer(LayerKind kind, int index)
 {
-    context.project.beginTransaction(kind == LayerKind::text ? "Add a text layer" : kind == LayerKind::audio ? "Add an audio track" : "Add a video layer");
-    const auto layerId = context.project.addLayer(kind, kind == LayerKind::text ? "Text 1" : kind == LayerKind::audio ? "Audio 1" : "Video 1", index);
-    if (kind == LayerKind::audio)
+    context.project.beginTransaction(kind == LayerKind::text ? "Add a text layer" : kind == LayerKind::audio ? "Add an audio track"
+                                     : kind == LayerKind::visualizer ? "Add a visualizer track" : "Add a video layer");
+    const auto layerId = context.project.addLayer(kind, kind == LayerKind::text ? "Text 1" : kind == LayerKind::audio ? "Audio 1"
+                                                        : kind == LayerKind::visualizer ? "Visualizer 1" : "Video 1", index);
+    if (kind == LayerKind::visualizer)
+    {
+        // Audio Playground on a track: one clip from the start to the
+        // project's end (cut it with Split, trim its edges), selected so
+        // Clip Effects shows its look.
+        const auto clipId = context.project.addVisualizerClip(layerId, 0.0);
+        context.setPasteLayer(layerId);
+        context.selectClips({ clipId });
+        if (context.showClipTab) context.showClipTab(0); // (Clip Effects.)
+        context.notice("A new visualizer track: an Audio Playground look drawn from the song (Clip Effects and Looks style it)");
+    }
+    else if (kind == LayerKind::audio)
     {
         context.setPasteLayer(layerId);
         context.notice("A new audio track: right-click a video clip > Use its audio (or paste audio clips here)");
@@ -3361,6 +3410,16 @@ void LayerTimeline::addLayer(LayerKind kind, int index)
         if (context.showScript) context.showScript(1);
         context.notice("A new video layer: put clips in its media script");
     }
+}
+
+void LayerTimeline::addVisualizerClip(const juce::String& layerId, double time)
+{
+    context.project.beginTransaction("Add a visualizer clip");
+    const auto clipId = context.project.addVisualizerClip(layerId, time);
+    if (clipId.isEmpty()) return;
+    context.selectClips({ clipId });
+    if (context.showClipTab) context.showClipTab(0); // (Clip Effects.)
+    context.notice("A visualizer clip from " + TimingUI::clock(time) + ": it shows until the next clip of its track (or the end)");
 }
 
 void LayerTimeline::startRename(const juce::String& layerId)

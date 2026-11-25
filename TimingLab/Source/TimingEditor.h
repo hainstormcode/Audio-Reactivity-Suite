@@ -163,6 +163,8 @@ private:
     MediaService media;
     TimingContext context;
     PresetManager presets;
+    // Audio Playground's looks (its factory looks and its library): a visualizer clip's.
+    PresetManager visualizerPresets { true };
 
     // The app bar.
     juce::TextButton projectButton { "Project" }, importButton { "Import" }, looksButton { "Looks" };

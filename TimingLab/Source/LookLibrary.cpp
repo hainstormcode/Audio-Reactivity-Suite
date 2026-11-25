@@ -240,7 +240,7 @@ juce::File fileToShow(const VisualPreset& look, const PresetManager& presets)
 {
     if (!look.isFactory) return presets.getPresetFile(look.name);
     // Written each time, so it is the look as this version has it.
-    const auto folder = PresetManager::getLibraryDirectory().getChildFile("Factory looks");
+    const auto folder = PresetManager::getLibraryDirectory(presets.isAudioLabEdition()).getChildFile("Factory looks");
     folder.createDirectory();
     const auto file = folder.getChildFile(PresetManager::legalName(look.name) + lookExtension);
     if (auto xml = PresetManager::toXml(look); xml == nullptr || !xml->writeTo(file)) return {};

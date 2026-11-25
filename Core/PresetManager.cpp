@@ -6,9 +6,19 @@
 #include <algorithm>
 #include <map>
 
-PresetManager::PresetManager()
+namespace
+{
+std::vector<VisualPreset> factoryLooks(bool audioLabEdition); // (Below.)
+}
+
+PresetManager::PresetManager(bool audioLabEdition) : edition(audioLabEdition)
 {
     loadPresets();
+}
+
+juce::File PresetManager::presetFolder() const
+{
+    return getLibraryDirectory(edition).getChildFile("Presets");
 }
 
 PresetManager::~PresetManager()
@@ -17,7 +27,7 @@ PresetManager::~PresetManager()
 
 void PresetManager::loadPresets()
 {
-    presets = getBuiltInPresets();
+    presets = factoryLooks(edition);
     for (auto& p : presets)
         p.isFactory = true;
     userFiles.clear();
@@ -25,7 +35,7 @@ void PresetManager::loadPresets()
     // Load user presets from disk. A factory look's name is its own: a file
     // of the user's with that name (saved before the look was a factory one)
     // is their look still, under a name of its own from now on.
-    auto dir = getPresetDirectory();
+    auto dir = presetFolder();
     if (dir.isDirectory())
     {
         struct Stored { juce::File file; juce::String fileName; VisualPreset preset; };
@@ -122,7 +132,7 @@ bool PresetManager::isUserName(const juce::String& name) const
 // look's nor one of the user's.
 juce::String PresetManager::nameForUserLook(const juce::String& name) const
 {
-    const auto dir = getPresetDirectory();
+    const auto dir = presetFolder();
     for (int number = 2;; ++number)
     {
         const auto candidate = name + " (" + juce::String(number) + ")";
@@ -142,7 +152,7 @@ juce::String PresetManager::savePreset(const VisualPreset& look)
     if (isFactoryName(preset.name))
         preset.name = nameForUserLook(preset.name);
 
-    auto dir = getPresetDirectory();
+    auto dir = presetFolder();
     dir.createDirectory();
 
     // A look of the user's with that name, whatever its case (the file system
@@ -300,7 +310,7 @@ std::vector<VisualPreset> audioLabBuiltInPresets()
         p.name = look.name;
         // A clean base: no CRT texture, full brightness, a soft vignette.
         for (const auto& control : lookControls)
-            control.ref(p.look) = startupDefaultValue(control.id, control.defaultValue);
+            control.ref(p.look) = startupDefaultValueOf(true, control.id, control.defaultValue);
         for (const auto& [id, value] : look.values)
             if (const auto* control = findControl(id)) control->ref(p.look) = value;
         builtins.push_back(p);
@@ -430,5 +440,5 @@ juce::File PresetManager::getPresetDirectory()
 juce::File PresetManager::getPresetFile(const juce::String& name) const
 {
     if (const auto stored = userFiles.find(name); stored != userFiles.end()) return stored->second;
-    return getPresetDirectory().getChildFile(legalName(name) + ".xml");
+    return presetFolder().getChildFile(legalName(name) + ".xml");
 }

@@ -179,7 +179,8 @@ inline void drawPicture(juce::Graphics& g, const juce::Image& picture, juce::Rec
 }
 
 // The kind of a layer, as a small mark: a film frame (video), "T" (text), a
-// dashed outline (a subject) or a waveform's bars (audio).
+// dashed outline (a subject), a waveform's bars (audio) or a spectrum's bars
+// on a baseline (a visualizer).
 void drawKindMark(juce::Graphics& g, LayerKind kind, juce::Rectangle<float> box, juce::Colour colour);
 
 // A colour per layer kind (the timeline's clips, the scripts' marks).
@@ -190,6 +191,7 @@ inline juce::Colour kindColour(LayerKind kind)
         case LayerKind::text: return juce::Colour(0xffe6e9f0);
         case LayerKind::subject: return juce::Colour(0xff9ce0b8);
         case LayerKind::audio: return juce::Colour(0xfff2a65a); // Apart from the song's blue.
+        case LayerKind::visualizer: return juce::Colour(0xffd944da); // Audio Playground's own.
         case LayerKind::video:
         default: return LyricTheme::info;
     }

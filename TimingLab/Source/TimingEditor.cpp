@@ -900,10 +900,7 @@ void TimingEditor::feedPreview()
     inputs.bass = analyzer.getBassLevel();
     inputs.mid = analyzer.getMidLevel();
     inputs.treble = analyzer.getTrebleLevel();
-    bool visuals = AudioVisual::active(inputs.snapshot->design.effects);
-    for (const auto& layer : inputs.snapshot->layers)
-        for (const auto& clip : layer.clips) visuals = visuals || AudioVisual::active(clip.look.effects);
-    if (visuals)
+    if (inputs.snapshot->showsVisualizers())
     {
         // The visualizers show the frame they are on (as the export does):
         // the timeline's sound up to the playhead, not what was last heard.
@@ -1301,7 +1298,7 @@ bool TimingEditor::splitClips()
     const auto made = project.splitClips(clips, *snapshot, at);
     if (made.isEmpty())
     {
-        context.notice("Split: the playhead is not inside a selected video or audio clip");
+        context.notice("Split: the playhead is not inside a selected video, audio or visualizer clip");
         return false;
     }
     context.selectClips(made);
@@ -1673,7 +1670,10 @@ void TimingEditor::openLooks(bool save)
         return;
     }
     setTimingArmed(false);
-    looksOverlay = std::make_unique<LooksLibrary>(context, presets, save);
+    // A visualizer clip wears Audio Playground's looks, as a lyric chunk wears Lyric Video Maker's.
+    const auto primary = context.project.findClip(context.getPrimaryClip());
+    const bool visualizer = primary.isValid() && TimingProject::kindOf(primary.getParent()) == LayerKind::visualizer;
+    looksOverlay = std::make_unique<LooksLibrary>(context, visualizer ? visualizerPresets : presets, save);
     juce::Component::SafePointer<TimingEditor> safe(this);
     looksOverlay->onClose = [safe]
     {
@@ -1707,7 +1707,7 @@ void TimingEditor::openFontBrowser(DesignPanel& panel, bool spamList)
     setup.look = context.project.clipLook(primary);
     setup.look.customFont = processor.getCustomFont();
     setup.current = (int)std::lround(panel.valueOf("font_choice"));
-    setup.fallback = TimingLooks::appliedTo(setup.look, presets.getPresetByName("Tuff").look, true);
+    setup.fallback = TimingLooks::appliedTo(setup.look, presets.getPresetByName("Tuff").look, LayerKind::text);
     setup.fallback.customFont = setup.look.customFont;
     if (setup.look.customFont != nullptr && setup.look.customFont->typeface != nullptr)
         setup.customFontName = setup.look.customFont->file.getFileNameWithoutExtension();
@@ -2026,6 +2026,7 @@ void TimingEditor::updateExportChecklist()
                 case LayerKind::audio:
                     if (!TimingProject::mediaFile(project.findMedia(clip[TimingIds::media].toString())).existsAsFile()) ++missing;
                     break;
+                case LayerKind::visualizer: // (Drawn from the song: nothing to check.)
                 case LayerKind::subject: // (None: they open as video tracks.)
                     break;
             }

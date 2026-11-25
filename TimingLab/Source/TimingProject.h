@@ -27,6 +27,7 @@
 //              video (a cut-out, Masking): its Mask (the edge) and Roto (the strokes) too
 //              audio:   media in out speed loop gain [partner linked]   (a video file's sound;
 //                       partner: the video clip it came from, linked: they move together)
+//              visualizer: nothing more (an Audio Playground look, drawn from the song; placed as text is)
 //           Look  (control id = value, where different from the kind's default)
 //           Mask  feather expand invert smooth   (a cut-out's edge)
 //             Key time points                  (an outline drawn point by point, before the masking brush)
@@ -144,6 +145,11 @@ public:
     // Links or unlinks a clip with its partners (as it is now: linking
     // keeps where each is, so they move together from there).
     void setLinked(const juce::String& clipId, bool link);
+    // A visualizer clip on a visualizer track from `clipStart` (seconds on
+    // the timeline) to `clipEnd` (< 0: until the next clip starts, or the
+    // project's end), with the look of the track's clip before it (none:
+    // Audio Playground's look as it starts, TimingLooks::defaultVisualizerLook).
+    juce::String addVisualizerClip(const juce::String& layerId, double clipStart, double clipEnd = -1.0);
     // A lyric chunk at `index` in a lyric layer's script, with the look of
     // the chunk before it (the layer's first: the default).
     juce::String addTextClip(const juce::String& layerId, const juce::String& text, int index = -1);
@@ -174,7 +180,7 @@ public:
     // between its in and out): the pieces take its place in the script, each
     // with its look. Returns the pieces' ids (the first is the clip itself).
     std::vector<juce::String> subdivideClip(const juce::String& id, std::vector<double> cuts);
-    // The video and audio clips among `ids` that are on at `time` (timeline
+    // The video, audio and visualizer clips among `ids` that are on at `time` (timeline
     // seconds), each split there into two clips (Edit > Split at Playhead):
     // the first ends there, the second starts there from where its file had
     // got to, with its keyframes and fades, linked as the first was. The
@@ -282,9 +288,10 @@ public:
     static bool isCutout(const juce::ValueTree& clip);
     // Whether a clip is one of a script's (a media script's video clip, a
     // lyric script's line): untimed, it waits in its script to be timed again
-    // or dragged back onto the timeline. Cut-outs and audio clips are in no
-    // script, so clearing timing leaves them as they are (untimed, one could
-    // never be seen or timed again), and Delete removes them.
+    // or dragged back onto the timeline. Cut-outs, audio clips and
+    // visualizer clips are in no script, so clearing timing leaves them as
+    // they are (untimed, one could never be seen or timed again), and Delete
+    // removes them.
     static bool inScript(const juce::ValueTree& clip);
     // Its edge (feather, expand, invert; and an outline drawn point by point
     // in projects from before the masking brush).

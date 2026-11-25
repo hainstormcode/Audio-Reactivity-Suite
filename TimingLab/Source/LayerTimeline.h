@@ -354,6 +354,8 @@ public:
 private:
     void clearSelectedTiming();
     void addLayer(LayerKind kind, int index = -1);
+    // A visualizer clip on a visualizer track from `time` (selected).
+    void addVisualizerClip(const juce::String& layerId, double time);
     // Right-click below the layers' names: a new video, text or audio layer.
     void showAddLayerMenu();
 

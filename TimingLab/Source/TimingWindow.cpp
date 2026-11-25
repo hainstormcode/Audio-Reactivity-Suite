@@ -1,5 +1,6 @@
 #include "TimingWindow.h"
 #include "HoverHelp.h"
+#include "LookAdvice.h"
 #include "MediaService.h"
 #include "PluginProcessor.h"
 
@@ -184,6 +185,17 @@ juce::String TimingContext::clipName(const juce::ValueTree& clip) const
             const auto words = clip[text].toString().trim();
             return words.isNotEmpty() ? words : juce::String("(empty line)");
         }
+        case LayerKind::visualizer:
+        {
+            // The visualizers it shows ("Spectrum + Level meters").
+            const auto look = project.clipLook(clip);
+            const auto value = LookAdvice::valuesOf(look);
+            juce::StringArray shown;
+            for (const auto& page : lookPages)
+                if (TimingLooks::isVisualizerPage(page.page) && LookAdvice::pageOn(page, value) && !LookAdvice::pageBypassed(page, value))
+                    shown.add(page.name);
+            return shown.isEmpty() ? juce::String("Visualizer (none turned up)") : shown.joinIntoString(" + ");
+        }
         case LayerKind::video:
         default:
         {
@@ -222,6 +234,19 @@ void drawKindMark(juce::Graphics& g, LayerKind kind, juce::Rectangle<float> box,
     {
         g.setFont(LyricTheme::ui(s * 0.9f, true));
         g.drawText("T", box, juce::Justification::centred, false);
+        return;
+    }
+    if (kind == LayerKind::visualizer)
+    {
+        // A spectrum: bars rising from a baseline.
+        const float heights[] { 0.45f, 0.8f, 1.0f, 0.65f, 0.35f };
+        const float bar = s / 9.0f, base = box.getY() + s * 0.86f;
+        for (int i = 0; i < 5; ++i)
+        {
+            const float h = s * 0.7f * heights[i];
+            g.fillRect(box.getX() + s * 0.06f + (float)i * bar * 1.8f, base - h, bar, h);
+        }
+        g.fillRect(box.getX() + s * 0.02f, base + s * 0.04f, s * 0.96f, juce::jmax(1.0f, s * 0.06f));
         return;
     }
     if (kind == LayerKind::audio)

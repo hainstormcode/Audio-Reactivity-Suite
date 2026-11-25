@@ -5,8 +5,8 @@
 #include "LyricTextEditor.h"
 
 // The Looks library, over the window: every look (Hainstorm's and yours,
-// shared with Lyric Video Maker) with a still of the selected clip wearing
-// it. Apply puts a look's clip settings on the selected clips (each clip
+// shared with Lyric Video Maker; for a visualizer clip, Audio Playground's
+// and yours there) with a still of the selected clip wearing it. Apply puts a look's clip settings on the selected clips (each clip
 // keeps its own look; the project's design stays the project's). In save
 // mode it names the selected clip's look, with the project's design, and
 // keeps it in the library.

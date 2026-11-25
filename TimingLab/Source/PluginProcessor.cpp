@@ -306,8 +306,8 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& parameterId, f
     {
         const auto clip = project.findClip(clipId);
         if (!clip.isValid()) continue;
-        // A setting about words does nothing to a video clip.
-        if (TimingProject::kindOf(clip.getParent()) != LayerKind::text && !TimingLooks::appliesToVideo(*control)) continue;
+        // A setting about words does nothing to a video clip (nor visualizers to either).
+        if (!TimingLooks::appliesTo(*control, TimingProject::kindOf(clip.getParent()))) continue;
         // Keyframed: a key at the playhead.
         if (TimingProject::isKeyed(clip, control->id))
         {
@@ -370,7 +370,7 @@ void LyricVSTAudioProcessor::toggleKeyframe(const juce::String& param)
     {
         const auto clip = project.findClip(clipId);
         if (!clip.isValid()) continue;
-        if (control != nullptr && TimingProject::kindOf(clip.getParent()) != LayerKind::text && !TimingLooks::appliesToVideo(*control)) continue;
+        if (control != nullptr && !TimingLooks::appliesTo(*control, TimingProject::kindOf(clip.getParent()))) continue;
         if (control == nullptr && TimingProject::kindOf(clip.getParent()) == LayerKind::audio) continue; // (Placement: any picture.)
         const double local = keyTimeIn(clip, shown.get());
         const float now = control != nullptr ? control->get(project.keyedLook(clip, editPlayhead))
@@ -414,8 +414,7 @@ void LyricVSTAudioProcessor::applyLookToEditingClips(const LookParams& look, con
     {
         const auto clip = project.findClip(clipId);
         if (!clip.isValid()) continue;
-        const bool words = TimingProject::kindOf(clip.getParent()) == LayerKind::text;
-        project.setClipLook(clipId, TimingLooks::appliedTo(project.clipLook(clip), look, words));
+        project.setClipLook(clipId, TimingLooks::appliedTo(project.clipLook(clip), look, TimingProject::kindOf(clip.getParent())));
     }
     loadEditingLook();
 }
@@ -519,13 +518,8 @@ void LyricVSTAudioProcessor::projectChanged()
     refreshAssets();
     pullLyricsFromProject();
     loadEditingLook();
-    // The song is analysed for visualizers only when some clip shows one.
-    const auto snapshot = getSnapshot();
-    bool visuals = AudioVisual::active(snapshot->design.effects);
-    for (const auto& layer : snapshot->layers)
-        for (const auto& clip : layer.clips)
-            visuals = visuals || AudioVisual::active(clip.look.effects);
-    visualsShown.store(visuals, std::memory_order_relaxed);
+    // The song is analysed for visualizers only when a visualizer track shows one.
+    visualsShown.store(getSnapshot()->showsVisualizers(), std::memory_order_relaxed);
 }
 
 // --- Typeface and LUT -------------------------------------------------------------------------------------

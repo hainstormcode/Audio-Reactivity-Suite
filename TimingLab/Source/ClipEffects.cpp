@@ -1,5 +1,4 @@
 #include "ClipEffects.h"
-#include "AudioVisual.h"
 #include "MaterialMath.h"
 #include "RenderKit.h"
 #include <cmath>
@@ -8,12 +7,12 @@ using namespace RenderKit;
 
 namespace ClipEffects
 {
-bool changesPicture(const LookParams& p, bool withAudio)
+bool changesPicture(const LookParams& p)
 {
     const auto& e = p.effects;
     return p.glow > 0.01f || p.bloom > 0.01f || p.scanlines > 0.005f || p.warp > 0.005f || p.chromatic > 0.005f
         || p.noise > 0.005f || p.crtStatic > 0.01f || p.filmGrain > 0.001f || e.prismAmount > 0.001f
-        || e.echoAmount > 0.001f || p.opacity < 0.999f || (withAudio && AudioVisual::active(e));
+        || e.echoAmount > 0.001f || p.opacity < 0.999f;
 }
 
 namespace
@@ -30,7 +29,7 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
     if (!picture.isValid()) return picture;
     const int width = picture.getWidth(), height = picture.getHeight();
     if (matte != nullptr && matte->size() != (size_t)width * (size_t)height) matte = nullptr;
-    if (!changesPicture(look, frame.audio != nullptr))
+    if (!changesPicture(look))
     {
         if (matte == nullptr) return picture;
         // Nothing to do but the cut-out's matte.
@@ -117,19 +116,6 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
         downsampleBox(highlights, small, juce::jmax(1, height / 270), frame.threads);
         if (needGlow) computeGlowFloat(small, glowRgb, look.glow * 0.015f * (1.0f + specBass * sensitivity), threads);
         if (needBloom) computeBloomFloat(small, bloomRgb, look.bloom * 0.03f, threads);
-    }
-
-    // Visualizers: light over the picture, in their own colours.
-    FloatRgb vizRgb;
-    if (frame.audio != nullptr && AudioVisual::active(e))
-    {
-        juce::Image visuals(juce::Image::ARGB, width, height, true, RenderKit::LayerImageType());
-        drawInBands(visuals, [&](juce::Graphics& vg)
-        {
-            vg.fillAll(juce::Colours::black);
-            AudioVisual::draw(vg, width, height, e, *frame.audio, 1.0f, frame.time, AudioVisual::Layer::all);
-        }, renderThreadCount(frame.threads));
-        textImageToFloatRgb(visuals, vizRgb, 0, 0, frame.threads);
     }
 
     // The CRT texture's constants, as the lyric's (LookRenderer::prepareShading).
@@ -234,12 +220,6 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
                 float br, bg, bb;
                 bloomRgb.sampleBilinear(wu, wv, br, bg, bb);
                 r += br * bloomMul; g += bg * bloomMul; b += bb * bloomMul;
-            }
-            if (vizRgb.w > 0)
-            {
-                float vr, vg, vb;
-                vizRgb.sampleBilinear(wu, wv, vr, vg, vb);
-                r += vr; g += vg; b += vb;
             }
             r *= bassMul; g *= bassMul; b *= bassMul;
             // Light reaches past the picture's edge (a glow around a subject):

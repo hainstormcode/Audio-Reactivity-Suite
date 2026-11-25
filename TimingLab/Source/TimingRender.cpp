@@ -573,7 +573,6 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     effectsFrame.bass = request.bass;
     effectsFrame.mid = request.mid;
     effectsFrame.treble = request.treble;
-    effectsFrame.audio = request.audio;
     effectsFrame.quality = request.quality;
     effectsFrame.threads = request.threads;
     return ClipEffects::apply(picture, look, effectsFrame, masked ? &cover : nullptr);
@@ -620,9 +619,24 @@ juce::Image Renderer::textClip(const TimingSnapshot& snapshot, const LayerView& 
         context.wordsTransform = placement(clip, request.width, request.height, request.width, request.height);
         *placedInside = true;
     }
-    // (The chunk's Input gain, what its effects hear, is applied by LookRenderer::render.)
+    // (The chunk's Input gain, what its effects hear, is applied by
+    // LookRenderer::render. No visualizers: they are a visualizer track's.)
+    return LookRenderer::render(request.width, request.height, time, clip.text, TimingLooks::withoutVisualizers(look), request.bass, request.mid, request.treble,
+                                request.quality, request.threads, false, context);
+}
+
+juce::Image Renderer::visualizerClip(const TimingSnapshot& snapshot, const ClipView& clip, const FrameRequest& request)
+{
+    // As Audio Playground draws a frame: Lyric Video Maker's renderer with
+    // no words, its visualizers over a background keyed out (the project's
+    // background is under every layer). Its clock is the timeline's.
+    auto context = clipContext(snapshot, clip, request);
+    context.frameRate = request.frameRate;
+    context.opaque = false;
+    auto look = TimingLooks::merged(clip.look, snapshot.design);
+    look.effects.bgTransparent = 1.0f;
     if (AudioVisual::active(look.effects) && request.audio != nullptr) context.audio = request.audio;
-    return LookRenderer::render(request.width, request.height, time, clip.text, look, request.bass, request.mid, request.treble,
+    return LookRenderer::render(request.width, request.height, request.time, {}, look, request.bass, request.mid, request.treble,
                                 request.quality, request.threads, false, context);
 }
 
@@ -710,6 +724,7 @@ juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView
             picture = placed ? faded(picture, clip.alpha) : placedPicture(clip, picture, request.quality);
             break;
         }
+        case LayerKind::visualizer: picture = placedPicture(clip, visualizerClip(snapshot, clip, request), request.quality); break;
         case LayerKind::audio: return {}; // Sound: no picture.
         case LayerKind::video:
         default: picture = videoClip(snapshot, clip, request, clip.cutout && clip.id != request.unmaskedClip); break;

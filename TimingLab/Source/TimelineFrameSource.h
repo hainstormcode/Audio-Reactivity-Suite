@@ -16,11 +16,8 @@ public:
     explicit TimelineFrameSource(std::shared_ptr<const TimingSnapshot> project, std::shared_ptr<const std::atomic<bool>> cancel = {})
         : snapshot(std::move(project)), cancelled(std::move(cancel))
     {
-        // The audio is analysed for visualizers only when some clip shows one.
-        visuals = AudioVisual::active(snapshot->design.effects);
-        for (const auto& layer : snapshot->layers)
-            for (const auto& clip : layer.clips)
-                visuals = visuals || AudioVisual::active(clip.look.effects);
+        // The audio is analysed for visualizers only when a visualizer track shows one.
+        visuals = snapshot->showsVisualizers();
     }
 
     // Transparent background (Project Design).

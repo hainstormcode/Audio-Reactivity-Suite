@@ -128,7 +128,8 @@ is passed over (counted as done) once a step after it is done.
 - **Sliders never take the scroll wheel** (or a trackpad's scroll):
   scrolling over one scrolls the panel it is in.
 - **Layers** are added from the right-click menu of the layers' names (on
-  a layer: above or below it; below them all: a video, text or audio layer).
+  a layer: above or below it; below them all: a video, text, visualizer or
+  audio layer).
   Drag a name's top edge (as in DaVinci Resolve) to make its track taller or shorter
   (double-click the edge: its usual height). **S** solos a track: only the
   soloed tracks of its sort play (video and text: what shows; audio, with
@@ -181,8 +182,8 @@ is passed over (counted as done) once a step after it is done.
 
 - **Media:** the video files the project's clips use (each one once, however
   many clips use it).
-- **Layers:** video layers and text layers, stacked: a layer covers the ones
-  below it. Projects from before cut-outs had **subject layers**; they
+- **Layers:** video layers, text layers and visualizer tracks, stacked: a
+  layer covers the ones below it. Projects from before cut-outs had **subject layers**; they
   open as video tracks of cut-outs, each with its clip's media and timing.
 - **Clips:** a video clip is a stretch of a media file (its in and out
   points); a lyric chunk is a line of a text layer's lyric script. Each clip
@@ -191,9 +192,12 @@ is passed over (counted as done) once a step after it is done.
   its end is dragged).
 - **Clip Effects** are the look stack of Lyric Video Maker without the parts
   that belong to the whole video. Per clip: Quick, Words (lyric chunks),
-  Colour (the lyric's colour, brightness, opacity, keep readable),
-  Visualizers, Light and Lens, and for video clips their speed, in and out
-  points and what happens at their end (hold the last frame, or loop).
+  Colour (the lyric's colour, brightness, opacity, keep readable), Light
+  and Lens, and for video clips their speed, in and out points and what
+  happens at their end (hold the last frame, or loop). Visualizers are not
+  in a lyric chunk's or a video clip's Clip Effects: they are a visualizer
+  track's (below; in projects from before visualizer tracks, a chunk's or
+  a clip's visualizers no longer show).
   Where a clip sits is the Position page's. A video clip shows only the
   pages that do something to video. Lyric chunks have all of Lyric Video
   Maker's lyric effects, its Medium stage too (Watercolor, Cut-Paper
@@ -596,6 +600,24 @@ is passed over (counted as done) once a step after it is done.
   up to its moment and the samples just before it. The skyline, the
   loudness art and the waveform go back when the playhead does, and
   nothing moves while it does not (resizing the window).
+- **Visualizer tracks** (right-click the layers' names > Add a visualizer
+  track above, or Visualizer track below them all): Audio Playground on a
+  track, as a text layer is Lyric Video Maker. A new track has one clip,
+  from the start to the project's end, selected; right-click the track >
+  Add a visualizer clip at the playhead adds another. A visualizer clip
+  shows until the next clip of its track starts (the last, to the
+  project's end) unless its end is dragged, splits at the playhead, and
+  moves, trims, fades, copies and pastes as other clips do; it is in no
+  script, so Delete removes it. Its Clip Effects are Audio Playground's
+  look stack (Colour, the visualizers, Light, Lens: what is the project's
+  stays Project Design's), and Looks shows Audio Playground's looks (its
+  factory looks, and yours in its library; Save look keeps one there). It
+  is drawn over a see-through background, so what is under it shows, and
+  placed with Position as a lyric chunk is (its box is the whole frame;
+  the move tool takes it only where no clip under it is). The song is
+  analysed for visualizers only while a visualizer track shows one
+  (`TimingSnapshot::showsVisualizers`); its clips are named after what
+  they show ("Spectrum + Level meters"), in Audio Playground's magenta.
 - **Audio tracks** (right-click the layers' names > Audio track, at the bottom by the song): the sound of
   video files, in their own orange (the song is blue). Right-click a video
   clip > **Use its audio**: its sound goes onto the first audio track (one
@@ -624,9 +646,12 @@ is passed over (counted as done) once a step after it is done.
 2. Each layer from the bottom up: its clip at that moment (two, during a
    transition) is rendered and laid over what is below:
    - a video clip: the decoded frame, placed in the frame, through its Clip
-     Effects (light, lens, visualizers);
+     Effects (light, lens);
    - a lyric chunk: Lyric Video Maker's renderer with the chunk's look, its
      background keyed out;
+   - a visualizer clip: Audio Playground's frame (the same renderer, no
+     words) with the clip's look, drawn from the song, its background keyed
+     out, then placed as a lyric chunk is;
    - a cut-out: its frame through its tracked matte (nothing where it is
      not tracked yet), then its Clip Effects.
 3. Scene & frame over the whole picture: camera, light leak, scene tint,

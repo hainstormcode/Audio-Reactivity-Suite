@@ -42,9 +42,11 @@ inline constexpr std::array<StartupDefault, 11> audioLabStartupDefaults {{
     { "vignette_amount", 0.35f }, { "sp_colour", 0.8f }, { "sp_width", 0.35f }
 }};
 
-inline float startupDefaultValue(std::string_view id, float fallback)
+// Either product's startup default (Timing Lab's visualizer tracks start as
+// Audio Playground does).
+inline float startupDefaultValueOf(bool audioLabEdition, std::string_view id, float fallback)
 {
-    if constexpr (Edition::audioLab)
+    if (audioLabEdition)
     {
         for (const auto& parameter : audioLabStartupDefaults)
             if (parameter.id == id)
@@ -55,4 +57,9 @@ inline float startupDefaultValue(std::string_view id, float fallback)
         if (parameter.id == id)
             return parameter.value;
     return fallback; // Font and preview quality are not part of visual presets.
+}
+
+inline float startupDefaultValue(std::string_view id, float fallback)
+{
+    return startupDefaultValueOf(Edition::audioLab, id, fallback);
 }

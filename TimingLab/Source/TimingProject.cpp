@@ -253,7 +253,8 @@ juce::String TimingProject::addLayer(LayerKind layerKind, const juce::String& wa
     const auto layerId = newId();
     layer.setProperty(id, layerId, &undo);
     layer.setProperty(kind, TimingNames::layerKind(layerKind), &undo);
-    const auto fallback = layerKind == LayerKind::text ? "Text 1" : layerKind == LayerKind::audio ? "Audio 1" : "Video 1";
+    const auto fallback = layerKind == LayerKind::text ? "Text 1" : layerKind == LayerKind::audio ? "Audio 1"
+                        : layerKind == LayerKind::visualizer ? "Visualizer 1" : "Video 1";
     layer.setProperty(name, uniqueLayerName(wantedName.isNotEmpty() ? wantedName : juce::String(fallback)), &undo);
     layer.setProperty(visible, true, &undo);
     layer.setProperty(opacity, 1.0f, &undo);
@@ -345,7 +346,12 @@ juce::ValueTree TimingProject::findClip(const juce::String& wanted) const
 
 LookParams TimingProject::defaultLookFor(LayerKind layerKind)
 {
-    return layerKind == LayerKind::text ? TimingLooks::defaultTextLook() : TimingLooks::defaultVideoLook();
+    switch (layerKind)
+    {
+        case LayerKind::text: return TimingLooks::defaultTextLook();
+        case LayerKind::visualizer: return TimingLooks::defaultVisualizerLook();
+        default: return TimingLooks::defaultVideoLook();
+    }
 }
 
 juce::String TimingProject::addVideoClip(const juce::String& layerId, const juce::String& mediaId, double in, double out, int index)
@@ -451,10 +457,30 @@ const LookParams& TimingProject::firstLyricLook()
     {
         const auto base = TimingLooks::defaultTextLook();
         for (const auto& preset : PresetManager::getBuiltInPresets())
-            if (preset.name == "Tuff") return TimingLooks::appliedTo(base, preset.look, true);
+            if (preset.name == "Tuff") return TimingLooks::appliedTo(base, preset.look, LayerKind::text);
         return base;
     }();
     return look;
+}
+
+juce::String TimingProject::addVisualizerClip(const juce::String& layerId, double clipStart, double clipEnd)
+{
+    auto layer = findLayer(layerId);
+    if (!layer.isValid() || kindOf(layer) != LayerKind::visualizer) return {};
+    clipStart = std::isfinite(clipStart) ? juce::jmax(0.0, clipStart) : 0.0;
+    juce::ValueTree clip(Clip);
+    const auto clipId = newId();
+    clip.setProperty(id, clipId, &undo);
+    clip.setProperty(start, clipStart, &undo);
+    const bool ends = std::isfinite(clipEnd) && clipEnd > clipStart;
+    clip.setProperty(end, ends ? juce::jmax(clipEnd, clipStart + 0.01) : -1.0, &undo);
+    clip.setProperty(endSet, ends, &undo);
+    const int at = timeOrderIndex(layer, clipStart);
+    // The look of the clip before it, so a track keeps its look as it grows.
+    const auto before = at > 0 ? layer.getChild(at - 1).getChildWithName(Look) : juce::ValueTree();
+    clip.appendChild(before.isValid() ? before.createCopy() : juce::ValueTree(Look), &undo);
+    layer.addChild(clip, at, &undo);
+    return clipId;
 }
 
 juce::String TimingProject::addTextClip(const juce::String& layerId, const juce::String& words, int index)
@@ -533,8 +559,8 @@ std::vector<TimingProject::ClipCopy> TimingProject::copyClips(const juce::String
                 for (const auto& shown : view.clips)
                     if (shown.id == clipId) copy.duration = juce::jmax(0.01, shown.end - shown.start);
             if ((bool)clip[endSet]) copy.duration = juce::jmax(0.01, timeOf(clip, end) - copy.start);
-            // A lyric line that shows to the project's end (the last line): a line's usual length, for spacing.
-            else if (layerKind == LayerKind::text)
+            // A lyric line (or a visualizer clip) that shows to the project's end (the last): a line's usual length, for spacing.
+            else if (TimingNames::runsOn(layerKind))
             {
                 bool later = false;
                 for (const auto& other : layer)
@@ -569,13 +595,13 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
         if (!layer.isValid() || kindOf(layer) != copy.kind)
         {
             layer = firstLayerOf(copy.kind);
-            if (!layer.isValid() && (copy.kind == LayerKind::video || copy.kind == LayerKind::audio))
+            if (!layer.isValid() && (copy.kind == LayerKind::video || copy.kind == LayerKind::audio || copy.kind == LayerKind::visualizer))
                 layer = findLayer(addLayer(copy.kind, {}, copy.kind == LayerKind::audio ? 0 : -1));
             if (!layer.isValid()) continue;
         }
         // Its video file: the project's item of it.
         juce::String mediaId;
-        if (copy.kind == LayerKind::video || copy.kind == LayerKind::audio)
+        if (TimingNames::usesMedia(copy.kind))
         {
             auto item = copy.mediaItem.isValid() ? findMedia(copy.mediaItem[id].toString()) : juce::ValueTree();
             if (item.isValid() && item[path] != copy.mediaItem[path]) item = {};
@@ -595,9 +621,10 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
         if (mediaId.isNotEmpty()) clip.setProperty(media, mediaId, nullptr);
         const bool timed = copy.start >= 0.0 && first >= 0.0;
         const double clipStart = timed ? at + (copy.start - first) : -1.0;
-        // A video clip keeps the length it showed; a lyric line, as lines do,
-        // shows until the next starts (unless its end was set).
-        const bool ends = timed && (copy.kind != LayerKind::text || (bool)copy.clip[endSet]);
+        // A video clip keeps the length it showed; a lyric line (or a
+        // visualizer clip), as lines do, shows until the next starts (unless
+        // its end was set).
+        const bool ends = timed && (!TimingNames::runsOn(copy.kind) || (bool)copy.clip[endSet]);
         clip.setProperty(start, clipStart, nullptr);
         clip.setProperty(end, ends ? clipStart + copy.duration : -1.0, nullptr);
         clip.setProperty(endSet, ends, nullptr);
@@ -774,7 +801,10 @@ void TimingProject::setClipProperty(const juce::String& clipId, const juce::Iden
 LookParams TimingProject::clipLook(const juce::ValueTree& clip) const
 {
     const auto layerKind = kindOf(clip.getParent());
-    return TimingLooks::read(clip.getChildWithName(Look), defaultLookFor(layerKind));
+    const auto look = TimingLooks::read(clip.getChildWithName(Look), defaultLookFor(layerKind));
+    // Visualizers are a visualizer track's: a lyric chunk or a video clip
+    // from before visualizer tracks no longer draws them.
+    return layerKind == LayerKind::visualizer ? look : TimingLooks::withoutVisualizers(look);
 }
 
 void TimingProject::setClipLook(const juce::String& clipId, const LookParams& look)
@@ -819,7 +849,7 @@ juce::StringArray TimingProject::splitClips(const juce::StringArray& ids, const 
         auto clip = findClip(clipId);
         if (!clip.isValid() || second.count(clipId) > 0) continue;
         const auto layerKind = kindOf(clip.getParent());
-        if (layerKind != LayerKind::video && layerKind != LayerKind::audio) continue;
+        if (!TimingNames::usesMedia(layerKind) && layerKind != LayerKind::visualizer) continue;
         const ClipView* view = nullptr;
         for (const auto& layer : snapshot.layers)
             if (const int index = layer.clipIndex(clipId); index >= 0) view = &layer.clips[(size_t)index];
@@ -832,7 +862,7 @@ juce::StringArray TimingProject::splitClips(const juce::StringArray& ids, const 
         auto piece = clip.createCopy();
         const auto pieceId = newId();
         piece.setProperty(id, pieceId, nullptr);
-        piece.setProperty(TimingIds::in, into, nullptr);
+        if (TimingNames::usesMedia(layerKind)) piece.setProperty(TimingIds::in, into, nullptr);
         piece.setProperty(start, time, nullptr);
         // It ends where the clip ended (a set end, even if the clip's followed the next clip).
         piece.setProperty(end, view->end, nullptr);
@@ -1579,12 +1609,19 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
             c.fadeOut = juce::jmax(0.0, (double)clip.getProperty(fadeOut, 0.0));
             c.look = clipLook(clip);
             c.keys = clipKeys(clip);
+            // (Keys of visualizers on a lyric chunk or a video clip, from before
+            // visualizer tracks: they no longer draw any.)
+            if (view.kind != LayerKind::visualizer)
+                c.keys.erase(std::remove_if(c.keys.begin(), c.keys.end(), [](const KeyTrack& track)
+                             { return track.control != nullptr && TimingLooks::isVisualizerPage(track.control->page); }),
+                             c.keys.end());
             // Its placement (any picture: a video clip, a cut-out, a lyric chunk).
             for (const auto& setting : Placement::settings())
                 c.setPlacement(setting.id, numberOf(clip, juce::Identifier(setting.id), setting.neutral));
             c.flipX = (bool)clip[flipX];
             c.flipY = (bool)clip[flipY];
-            if (view.kind == LayerKind::text)
+            if (view.kind == LayerKind::visualizer) {} // (Its look and placement: all it has.)
+            else if (view.kind == LayerKind::text)
             {
                 c.text = clip[text].toString();
                 c.section = clip[section].toString();
@@ -1618,13 +1655,13 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
         }
         std::stable_sort(timed.begin(), timed.end(), [](const ClipView& a, const ClipView& b) { return a.start < b.start; });
         // Each clip ends where the next starts, where its end was set (not
-        // past the next), or when its media runs out (a lyric: never).
+        // past the next), or when its media runs out (a lyric or a visualizer: never).
         for (size_t i = 0; i < timed.size(); ++i)
         {
             auto& c = timed[i];
             const double next = i + 1 < timed.size() ? timed[i + 1].start : infinite;
             double natural = infinite;
-            if ((view.kind == LayerKind::video || view.kind == LayerKind::audio) && !c.loop)
+            if (TimingNames::usesMedia(view.kind) && !c.loop)
             {
                 const double mediaDuration = c.media >= 0 ? result->media[(size_t)c.media].info.duration : 0.0;
                 natural = clipSourceLength(c.in, c.out, mediaDuration) / c.speed;

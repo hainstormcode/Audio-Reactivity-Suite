@@ -15,7 +15,9 @@ struct AudioVisualFrame;
 // 1. each layer from the bottom up, its clip on show (two, combined, during
 //    a transition) laid over what is below: a video clip's picture placed in
 //    the frame through its Clip Effects; a lyric chunk through Lyric Video
-//    Maker's renderer, its background keyed out; a cut-out (a video clip
+//    Maker's renderer, its background keyed out; a visualizer clip through
+//    Audio Playground's (the same renderer, no words: its visualizers drawn
+//    from the song), its background keyed out; a cut-out (a video clip
 //    from Masking), only its subject, through its tracked matte;
 // 2. then Project Design over the whole picture: the background colour and
 //    backdrop under it, the camera, light leak, scene tint, vignette,
@@ -119,6 +121,9 @@ private:
     // unplaced frame, for placedPicture.
     juce::Image textClip(const TimingSnapshot& snapshot, const LayerView& layer, const ClipView& clip, const FrameRequest& request,
                          const TextInk* ink = nullptr, bool* placedInside = nullptr);
+    // A visualizer clip's picture: the frame as Audio Playground draws its
+    // look (unplaced, for placedPicture).
+    juce::Image visualizerClip(const TimingSnapshot& snapshot, const ClipView& clip, const FrameRequest& request);
     juce::Image textWatercolor(const TimingSnapshot& snapshot, const LayerView& layer, const TransitionView& transition,
                                const FrameRequest& request);
 };

@@ -2,6 +2,7 @@
 
 #include <array>
 #include "AudioVisual.h"
+#include "ChromaKey.h"
 #include "LayerKind.h"
 #include "LookControls.h"
 #include "LookParams.h"
@@ -325,6 +326,7 @@ struct ClipView
     double speed = 1.0;
     bool loop = false;               // When the media runs out: loop it (else hold its last frame).
     ClipFit fit = ClipFit::fill;
+    ChromaKeySettings key;           // Video clips: a colour of the picture made see-through (Clip Effects > Key).
     // Placement (Placement::settings: x, y as shares of the frame), for
     // pictures of any kind (a lyric chunk's is its whole rendered line).
     float scale = 1.0f, x = 0.0f, y = 0.0f, angle = 0.0f;

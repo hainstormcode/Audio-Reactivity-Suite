@@ -198,6 +198,22 @@ is passed over (counted as done) once a step after it is done.
   in a lyric chunk's or a video clip's Clip Effects: they are a visualizer
   track's (below; in projects from before visualizer tracks, a chunk's or
   a clip's visualizers no longer show).
+- **Key** (Clip Effects, under Playback, for video clips and cut-outs):
+  a colour of the clip made see-through, as a green or blue screen is
+  (`ChromaKey.h`). Key out a colour turns it on; Colour is the colour
+  keyed (its swatch: Green screen, Blue screen, Pick from the preview, or
+  any colour), and **Pick** is the eyedropper: the next click on the
+  preview takes the colour there off the selected clip as its file shows
+  it (no key, no effects, nothing over it), Escape lets it go.
+  **Tolerance** is how far from the key colour a colour still goes (raise
+  it until the screen is gone), **Softness** how soft the edge past that
+  is, and **Spill** how much of the key colour's tint is taken out of what
+  stays (the green a screen throws on hair and edges). A pixel is told
+  from the key by its chroma (Cb and Cr), and by its brightness the more,
+  the greyer the key (a white or black key goes by brightness alone). The
+  frame is keyed as it is decoded, before it is placed, so what is under
+  the clip shows where the screen was; Masking paints on the clip
+  unkeyed. Saved with the clip (only what differs from a key's defaults).
   Where a clip sits is the Position page's. A video clip shows only the
   pages that do something to video. Lyric chunks have all of Lyric Video
   Maker's lyric effects, its Medium stage too (Watercolor, Cut-Paper
@@ -645,8 +661,9 @@ is passed over (counted as done) once a step after it is done.
 1. The background colour (Project Design) and the backdrop gradient.
 2. Each layer from the bottom up: its clip at that moment (two, during a
    transition) is rendered and laid over what is below:
-   - a video clip: the decoded frame, placed in the frame, through its Clip
-     Effects (light, lens);
+   - a video clip: the decoded frame (its key colour made see-through, if
+     it has a key), placed in the frame, through its Clip Effects (light,
+     lens);
    - a lyric chunk: Lyric Video Maker's renderer with the chunk's look, its
      background keyed out;
    - a visualizer clip: Audio Playground's frame (the same renderer, no

@@ -93,6 +93,9 @@ public:
     std::function<bool(const juce::String& clipId, double time, juce::int64& frame)> shownFrameOf;
     // Masking: cuts a video clip's subject out (a cut-out: paints it) and opens Masking on it.
     std::function<void(const juce::String& clipId)> maskClip;
+    // Key's eyedropper: the next click on the preview picks the selected
+    // video clips' key colour from the clip there (Escape: not).
+    std::function<void()> pickKeyColour;
     // The Looks library (applies to the selected clips; `save`: names and keeps the primary one's look).
     std::function<void(bool save)> openLooks;
     // Shows a script (0 lyric, 1 media).

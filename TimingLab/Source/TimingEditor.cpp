@@ -316,6 +316,14 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     context.maskClip = [this](const juce::String& clipId) { startMasking(clipId); };
     context.shownFrameOf = [this](const juce::String& clipId, double time, juce::int64& frame) { return preview.shownFrameOf(clipId, time, frame); };
     context.openLooks = [this](bool save) { openLooks(save); };
+    context.pickKeyColour = [this] { startKeyPicker(); };
+    keyPicker.onDone = [this]
+    {
+        pickingKey = false;
+        juce::Component::SafePointer<TimingEditor> safe(this);
+        // (After the click that picked: the overlay goes then.)
+        juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->grabKeyboardFocus(); });
+    };
     context.showScript = [this](int tab) { scripts.showTab(tab); };
     context.openSubdivide = [this]
     {
@@ -354,6 +362,7 @@ TimingEditor::~TimingEditor()
     context.maskClip = nullptr;
     context.shownFrameOf = nullptr;
     context.openLooks = nullptr;
+    context.pickKeyColour = nullptr;
     context.showScript = nullptr;
     context.openSubdivide = nullptr;
     preview.setOverlay(nullptr);
@@ -772,6 +781,20 @@ void TimingEditor::showInspector(int tab)
     projectWindow.setVisible(!showExport && !focusMode && !showQuickStart && tab >= clipTabs);
 }
 
+void TimingEditor::startKeyPicker()
+{
+    if (projectWindow.isMasking() || showExport)
+    {
+        context.notice("Key colour: close Masking (or the export page) first, then pick");
+        return;
+    }
+    pickingKey = true;
+    setTimingArmed(false);
+    preview.setOverlay(&keyPicker);
+    keyPicker.grabKeyboardFocus();
+    context.notice("Click the colour to key out on the preview (the screen behind the subject); Escape: not");
+}
+
 void TimingEditor::setMoveTool(bool on)
 {
     moveButton.setToggleState(on, juce::dontSendNotification);
@@ -858,9 +881,11 @@ void TimingEditor::timerCallback()
         // An export running (the window was opened mid-export): its page shows how far it is.
         openExportPanel();
     }
-    // Masking: its outline editor over the preview; else the move tool, when on.
+    // Masking: its outline editor over the preview; else the key's eyedropper
+    // while it picks; else the move tool, when on.
     if (showExport) preview.setOverlay(nullptr);
     else if (projectWindow.isMasking()) preview.setOverlay(&projectWindow.getMaskEditor());
+    else if (pickingKey) preview.setOverlay(&keyPicker);
     else preview.setOverlay(moveButton.getToggleState() ? &transformTool : nullptr, true);
 }
 
@@ -896,6 +921,7 @@ void TimingEditor::feedPreview()
     inputs.snapshot = processor.getSnapshot();
     inputs.time = playhead;
     transformTool.setTime(playhead);
+    keyPicker.time = playhead;
     auto& analyzer = processor.getAnalyzer();
     inputs.bass = analyzer.getBassLevel();
     inputs.mid = analyzer.getMidLevel();

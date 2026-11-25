@@ -20,6 +20,7 @@
 #include "TimingPreview.h"
 #include "TimingWindow.h"
 #include "TransformTool.h"
+#include "KeyPicker.h"
 
 // The sound the song makes now, low to high (the status bar).
 class TimingMeters final : public juce::Component, public juce::SettableTooltipClient
@@ -182,6 +183,10 @@ private:
     // The move tool (its icon at the preview's bottom left): clips and
     // subjects dragged, scaled and turned on the preview.
     TransformTool transformTool { context };
+    // Clip Effects > Key's eyedropper, over the preview while picking.
+    KeyPicker keyPicker { context };
+    bool pickingKey = false;
+    void startKeyPicker();
     juce::TextButton moveButton;
     LayerTimeline timeline;
     TimingUI::TabStrip inspectorTabs { { "Clip Effects", "Position", "Transitions", "Project Design", "Masking" },

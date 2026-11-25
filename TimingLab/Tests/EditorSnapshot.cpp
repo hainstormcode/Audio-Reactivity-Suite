@@ -9,6 +9,7 @@
 // a new project with those clips in the media script, timed one after
 // another. SNAPSHOT_SONG=<audio>: with that song. SNAPSHOT_LYRICS=<a|b|c>:
 // lyric lines, timed two seconds apart. SNAPSHOT_TIME=<seconds>: the playhead.
+// SNAPSHOT_KEY=<RRGGBB>: the video clips keyed with that colour.
 #include "../Source/TimingEditor.h"
 #include "../Source/TimingRender.h"
 #include "../Source/AppEngine.h"
@@ -90,6 +91,16 @@ int main(int argc, char* argv[])
         return juce::String();
     };
     const auto video = firstClip(LayerKind::video);
+    if (const auto colour = get("SNAPSHOT_KEY"); colour.isNotEmpty())
+        for (const auto& layer : timing.getLayers())
+            if (TimingProject::kindOf(layer) == LayerKind::video)
+                for (const auto& clip : layer)
+                {
+                    ChromaKeySettings key;
+                    key.on = true;
+                    key.colour = juce::Colour((juce::uint32)(0xff000000u | (juce::uint32)colour.getHexValue32()));
+                    timing.setClipKey(clip[TimingIds::id].toString(), key);
+                }
     if (scenario == "effects" && video.isNotEmpty()) context.selectClips({ video });
     else if (scenario == "text") context.selectClips({ firstClip(LayerKind::text) });
     else if (scenario == "transitions" || scenario == "transitions-list")

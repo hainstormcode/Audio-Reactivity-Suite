@@ -15,6 +15,7 @@
 #include "../Source/TimingRender.h"
 #include "../Source/TimingTransitions.h"
 #include "../Source/ClipEffects.h"
+#include "../Source/ChromaKey.h"
 #include "../Source/TransformTool.h"
 #include "../Source/SubjectEntrances.h"
 #include "../Source/SubjectModel.h"
@@ -3991,6 +3992,82 @@ void checkVisualizerTracks()
     std::cout << "Passed: visualizer tracks (Audio Playground on a track)\n";
 }
 
+// Key (Clip Effects): a colour of a video clip made see-through.
+void checkChromaKey()
+{
+    ChromaKeySettings key;
+    key.on = true;
+    {
+        float r = 0.0f, g = 0.694f, b = 0.251f; // The key colour itself.
+        require(ChromaKey::keep(key, r, g, b) < 0.01f, "key: the key colour goes");
+        float sr = 0.92f, sg = 0.72f, sb = 0.6f; // Skin.
+        require(ChromaKey::keep(key, sr, sg, sb) > 0.99f, "key: skin stays");
+        float dr = 0.05f, dg = 0.55f, db = 0.2f; // A darker part of the screen.
+        require(ChromaKey::keep(key, dr, dg, db) < 0.05f, "key: the screen lit less goes too");
+        float pr = 0.75f, pg = 0.9f, pb = 0.72f; // Pale, with the screen's green spilled on it.
+        const float before = pg;
+        require(ChromaKey::keep(key, pr, pg, pb) > 0.5f && pg < before - 0.03f, "key: spill takes the green tint out of what stays");
+        auto off = key;
+        off.on = false;
+        float or_ = 0.0f, og = 0.694f, ob = 0.251f;
+        require(ChromaKey::keep(off, or_, og, ob) == 1.0f, "key: off, nothing goes");
+    }
+    {
+        // A grey key: told apart by brightness.
+        auto white = key;
+        white.colour = juce::Colours::white;
+        float wr = 1.0f, wg = 1.0f, wb = 1.0f, kr = 0.0f, kg = 0.0f, kb = 0.0f;
+        require(ChromaKey::keep(white, wr, wg, wb) < 0.01f && ChromaKey::keep(white, kr, kg, kb) > 0.99f,
+                "key: a white key takes white and leaves black");
+    }
+    {
+        // A picture: its green half see-through, its red half as it was.
+        juce::Image picture(juce::Image::ARGB, 40, 20, true);
+        {
+            juce::Graphics g(picture);
+            g.fillAll(juce::Colour(0xff00b140));
+            g.setColour(juce::Colour(0xffc03020));
+            g.fillRect(20, 0, 20, 20);
+        }
+        const auto keyed = ChromaKey::apply(picture, key, 2);
+        require(keyed.getPixelAt(5, 10).getAlpha() == 0 && keyed.getPixelAt(30, 10).getAlpha() == 255
+                    && keyed.getPixelAt(30, 10).getRed() > 180,
+                "key: the screen is see-through, the subject as it was");
+        require(ChromaKey::apply(picture, ChromaKeySettings(), 2).getPixelData() == picture.getPixelData(), "key: off, the picture as it is");
+        const auto picked = ChromaKey::sample(picture, { 5, 10 });
+        require(std::abs(picked.getGreen() - 0xb1) <= 2 && picked.getRed() <= 2, "key: the eyedropper picks the screen's colour");
+        require(ChromaKey::sample(keyed, { 5, 10 }).isTransparent(), "key: nothing to pick where nothing is");
+    }
+    {
+        // Kept with the clip, saved and opened again, in the snapshot.
+        TimingProject project;
+        const auto videoLayer = project.getLayers().getChild(0)[TimingIds::id].toString();
+        VideoInfo info;
+        info.duration = 5.0;
+        info.width = 640;
+        info.height = 360;
+        info.frameRate = 30.0;
+        const auto media = project.addMedia(juce::File("/tmp/screen.mov"), info);
+        const auto clip = project.addVideoClip(videoLayer, media);
+        project.setClipTiming(clip, 0.0);
+        require(!TimingProject::clipKey(project.findClip(clip)).on, "key: a new clip has none");
+        auto wanted = key;
+        wanted.colour = juce::Colour(0xff0047bb);
+        wanted.tolerance = 0.55f;
+        wanted.spill = 0.2f;
+        project.setClipKey(clip, wanted);
+        TimingProject reopened;
+        require(reopened.fromXml(*project.toXml()).wasOk(), "key: the project opens again");
+        require(TimingProject::clipKey(reopened.findClip(clip)) == wanted, "key: saved with the clip");
+        const auto snapshot = reopened.getSnapshot(5.0);
+        require(snapshot->layers[0].clips.size() == 1 && snapshot->layers[0].clips[0].key == wanted, "key: the render has it");
+        project.setClipKey(clip, ChromaKeySettings());
+        require(!project.findClip(clip).hasProperty(TimingIds::keyOn) && !project.findClip(clip).hasProperty(TimingIds::keyColour),
+                "key: a key at its defaults, off, leaves nothing in the file");
+    }
+    std::cout << "Passed: keying a colour out of video clips\n";
+}
+
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
 void checkChannelBounds()
 {
@@ -6312,6 +6389,7 @@ int main(int argc, char** argv)
         if (want("checkProjectModel")) checkProjectModel();
         if (want("checkSplit")) checkSplit();
         if (want("checkVisualizerTracks")) checkVisualizerTracks();
+        if (want("checkChromaKey")) checkChromaKey();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();

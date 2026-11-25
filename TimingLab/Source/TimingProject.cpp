@@ -1186,6 +1186,41 @@ bool TimingProject::isCutout(const juce::ValueTree& clip)
     return clip.getChildWithName(TimingIds::Mask).isValid() || clip.getChildWithName(TimingIds::Roto).isValid();
 }
 
+ChromaKeySettings TimingProject::clipKey(const juce::ValueTree& clip)
+{
+    ChromaKeySettings key;
+    const auto number = [&clip](const juce::Identifier& property, float fallback)
+    {
+        const float value = (float)(double)clip.getProperty(property, fallback);
+        return std::isfinite(value) ? juce::jlimit(0.0f, 1.0f, value) : fallback;
+    };
+    key.on = (bool)clip.getProperty(keyOn, false);
+    if (const auto hex = clip[keyColour].toString(); hex.isNotEmpty())
+        key.colour = juce::Colour((juce::uint32)hex.getHexValue64()).withAlpha((juce::uint8)255);
+    key.tolerance = number(keyTolerance, key.tolerance);
+    key.softness = number(keySoftness, key.softness);
+    key.spill = number(keySpill, key.spill);
+    return key;
+}
+
+void TimingProject::setClipKey(const juce::String& clipId, const ChromaKeySettings& key)
+{
+    auto clip = findClip(clipId);
+    if (!clip.isValid() || kindOf(clip.getParent()) != LayerKind::video) return;
+    const ChromaKeySettings plain;
+    // (Only what differs from a key's defaults is kept.)
+    const auto keep = [&](const juce::Identifier& property, const juce::var& value, bool same)
+    {
+        if (same) { if (clip.hasProperty(property)) clip.removeProperty(property, &undo); }
+        else if (clip[property] != value) clip.setProperty(property, value, &undo);
+    };
+    keep(keyOn, key.on, !key.on);
+    keep(keyColour, key.colour.withAlpha((juce::uint8)255).toString(), key.colour.withAlpha((juce::uint8)255) == plain.colour);
+    keep(keyTolerance, juce::jlimit(0.0f, 1.0f, key.tolerance), std::abs(key.tolerance - plain.tolerance) < 1.0e-6f);
+    keep(keySoftness, juce::jlimit(0.0f, 1.0f, key.softness), std::abs(key.softness - plain.softness) < 1.0e-6f);
+    keep(keySpill, juce::jlimit(0.0f, 1.0f, key.spill), std::abs(key.spill - plain.spill) < 1.0e-6f);
+}
+
 bool TimingProject::inScript(const juce::ValueTree& clip)
 {
     if (!clip.hasType(Clip)) return false;
@@ -1645,6 +1680,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 c.gain = juce::jlimit(0.0f, 4.0f, numberOf(clip, gain, 1.0f));
                 c.linked = (bool)clip[linked] && findClip(clip[partner].toString()).isValid();
                 c.fit = TimingNames::fit(clip[fit].toString());
+                if (view.kind == LayerKind::video) c.key = clipKey(clip);
                 if (view.kind == LayerKind::video && isCutout(clip))
                 {
                     c.cutout = true;

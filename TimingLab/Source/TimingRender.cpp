@@ -1,6 +1,7 @@
 #include "ColourGrade.h"
 #include "TimingRender.h"
 #include "AudioVisual.h"
+#include "ChromaKey.h"
 #include "ClipEffects.h"
 #include "LookModifiers.h"
 #include "LookRenderer.h"
@@ -513,6 +514,10 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     const double sourceTime = clip.sourceTimeAt(request.time, info.duration);
     juce::Image frame;
     if (!reader->readFrame(sourceTime, frame) || !frame.isValid()) return {};
+    // Its key: the colour made see-through in the frame as decoded, before
+    // it is placed (not while Masking paints on it: the subject is found in
+    // the video as it is).
+    if (clip.key.on && clip.id != request.unmaskedClip) frame = ChromaKey::apply(frame, clip.key, request.threads);
     // A cut-out's frame, by when the frame read starts (as the tracker numbers them).
     const auto frameIndex = Roto::frameStarting(reader->getFrameTime(), clip.roto != nullptr ? clip.roto->grid.fps : Roto::gridFor(info).fps);
     if (clip.cutout) shownFrames[clip.id] = frameIndex;

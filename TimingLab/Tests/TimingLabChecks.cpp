@@ -2569,6 +2569,38 @@ void checkAudioTracks()
                 "and its start, its partner's start");
     }
 
+    // An end dragged later runs over the clip after it, as video editors
+    // overwrite: that one's head is trimmed; one covered whole is taken off
+    // the timeline (still in its script), and the next trimmed in turn.
+    {
+        project.beginTransaction("Overrun");
+        const auto overLayer = project.addLayer(LayerKind::text, "Overrun");
+        juce::StringArray line;
+        for (int i = 0; i < 3; ++i)
+        {
+            line.add(project.addTextClip(overLayer, "line " + juce::String(i + 1)));
+            project.setClipTiming(line[i], 1.0 + 2.0 * i, 3.0 + 2.0 * i); // 1-3, 3-5, 5-7...
+        }
+        project.setClipTiming(line[0], 1.0, 2.6); // (...the first ending before the second starts, so its edge is its own.)
+        dispatch();
+        const auto firstEnd = timeline.pointFor(overLayer, 2.6).translated(-2, 0);
+        drag(firstEnd, firstEnd.translated(pixels(0.9), 0));
+        require(std::abs(endOf(line[0]) - 3.5) < 0.05 && near(startOf(line[1]), endOf(line[0]), 1.0e-6) && near(endOf(line[1]), 5.0, 1.0e-6),
+                "overrun: an end dragged past the next clip's start trims that one's head (" + juce::String(endOf(line[0]), 3) + " | "
+                    + juce::String(startOf(line[1]), 3) + " to " + juce::String(endOf(line[1]), 3) + ")");
+        project.getUndoManager().undo();
+        dispatch();
+        require(near(endOf(line[0]), 2.6, 1.0e-6) && near(startOf(line[1]), 3.0, 1.0e-6), "overrun: Undo gives the head back");
+        drag(firstEnd, firstEnd.translated(pixels(2.6), 0));
+        require(startOf(line[1]) < 0.0 && std::abs(endOf(line[0]) - 5.2) < 0.05 && near(startOf(line[2]), endOf(line[0]), 1.0e-6)
+                    && near(endOf(line[2]), 7.0, 1.0e-6),
+                "overrun: a clip covered whole is taken off the timeline, and the one after it trimmed ("
+                    + juce::String(startOf(line[1]), 3) + "; " + juce::String(startOf(line[2]), 3) + ")");
+        project.getUndoManager().undo();
+        dispatch();
+        require(near(startOf(line[1]), 3.0, 1.0e-6) && near(startOf(line[2]), 5.0, 1.0e-6), "overrun: Undo gives the covered clip back");
+    }
+
     // Lyric chunks keep their lengths when their edges move or they are
     // moved: a break opens between them, instead of a chunk stretching to fill it.
     {

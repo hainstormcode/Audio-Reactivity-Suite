@@ -158,7 +158,12 @@ is passed over (counted as done) once a step after it is done.
   before it (the picture stays where it is in time; a subdivided piece
   reveals the end of the piece before it), and stops at the file's
   beginning; dragged later it hides the start. Its end shows more or less
-  of what follows. **Command-drag** either edge to stretch the clip instead,
+  of what follows; dragged past the start of the clip after it, it runs
+  over that clip, as video editors overwrite: that one's head is trimmed
+  as far (its picture stays where it was in time), and a clip it covers
+  whole is taken off the timeline when the drag ends (a script's clip
+  stays in its script; Undo brings it back). Dragging back, before letting
+  go, gives them back. **Command-drag** either edge to stretch the clip instead,
   as Ableton warps one: the same stretch of its file over a longer time
   (slower) or a shorter one (faster), its speed shown by the pointer. Linked
   clips trim and stretch with it. Sound at another speed keeps its pitch:

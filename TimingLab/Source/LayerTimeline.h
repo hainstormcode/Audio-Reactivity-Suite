@@ -128,6 +128,21 @@ private:
     std::vector<Pin> lyricPins;
     // Clips buried under the ones dragged (beginMove): they move with them, out of sight.
     std::vector<Pin> buried;
+    // A clip's end dragged later (a trim or a stretch) runs over the clips
+    // after it on its track, as video editors overwrite: the one it runs
+    // into has its start trimmed as far (its picture staying where it was
+    // in time), and one it covers whole goes when the drag ends. Each as it
+    // was when the drag began, so dragging back gives them back.
+    struct Overrun
+    {
+        Moving was;                // As it showed.
+        double storedEnd = -1.0;   // Its end as set (endSet), to give back.
+        juce::String byClip;       // The clip running over it.
+        bool covered = false;      // Covered whole: it goes at the drag's end.
+    };
+    std::vector<Overrun> overrun;
+    void runOverFollowing();
+    void overwriteOverrun();
     int dragDrop = -1, layerTarget = -1;
     // Clips dragged off their track (onto another of their kind) leave the
     // transitions they shared with clips that stay behind: those are kept

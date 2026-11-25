@@ -2034,6 +2034,7 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
     }
     // Linked clips (an audio clip and its video) move, and trim, in time with them.
     const auto movingNow = moving;
+    // (Below, once they are all known: the clips their ends may run over.)
     for (const auto& m : movingNow)
         for (const auto& linkedId : context.project.linkedClips(m.clipId))
         {
@@ -2045,6 +2046,76 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
                     moving.push_back(movingFrom(partnerView, layer.kind == LayerKind::video || layer.kind == LayerKind::audio, true));
                 }
         }
+    // An end dragged later runs over the clips after it on its track.
+    overrun.clear();
+    if (drag == Drag::trimEnd)
+        for (const auto& m : moving)
+            for (const auto& layer : snapshot->layers)
+            {
+                if (layer.clipIndex(m.clipId) < 0) continue;
+                for (const auto& other : layer.clips)
+                {
+                    if (other.start < m.end - 1.0e-6) continue;
+                    if (std::any_of(moving.begin(), moving.end(), [&](const Moving& x) { return x.clipId == other.id; })) continue;
+                    if (std::any_of(overrun.begin(), overrun.end(), [&](const Overrun& x) { return x.was.clipId == other.id; })) continue;
+                    Overrun o;
+                    o.was = movingFrom(other, TimingNames::usesMedia(layer.kind), false);
+                    o.storedEnd = other.endSet ? (double)context.project.findClip(other.id).getProperty(TimingIds::end, -1.0) : -1.0;
+                    o.byClip = m.clipId;
+                    overrun.push_back(std::move(o));
+                }
+            }
+}
+
+void LayerTimeline::runOverFollowing()
+{
+    for (auto& o : overrun)
+    {
+        const auto by = context.project.findClip(o.byClip);
+        const double reach = (double)by.getProperty(TimingIds::start, -1.0) >= 0.0 ? (double)by.getProperty(TimingIds::end, -1.0) : -1.0;
+        const auto& was = o.was;
+        const double over = reach - was.start;
+        // Covered whole (less than a frame of it left): a sliver at its end
+        // while the drag goes on, gone when it ends.
+        o.covered = over > 1.0e-6 && reach >= was.end - 0.02;
+        const double shift = o.covered ? was.end - 0.01 - was.start : juce::jmax(0.0, over);
+        const double start = was.start + shift;
+        const double end = o.covered ? was.end : was.endSet ? o.storedEnd : -1.0;
+        const auto clip = context.project.findClip(was.clipId);
+        if (!clip.isValid()) continue;
+        if (std::abs((double)clip.getProperty(TimingIds::start, -1.0) - start) > 1.0e-9
+            || (bool)clip[TimingIds::endSet] != (end >= 0.0)
+            || (end >= 0.0 && std::abs((double)clip.getProperty(TimingIds::end, -1.0) - end) > 1.0e-9))
+            context.project.setClipTiming(was.clipId, start, end);
+        // Its head trimmed: its picture stays where it was in time (as a
+        // trim of its start keeps it), its keyframes with it.
+        if (was.media)
+        {
+            const double in = juce::jmax(0.0, was.in + shift * was.speed);
+            if (std::abs((double)clip.getProperty(TimingIds::in, 0.0) - in) > 1.0e-9) context.project.setClipProperty(was.clipId, TimingIds::in, in);
+            if (!was.keys.empty()) context.project.retimeClipKeys(was.clipId, was.keys, shift, 1.0);
+        }
+    }
+}
+
+void LayerTimeline::overwriteOverrun()
+{
+    juce::StringArray covered;
+    for (const auto& o : overrun)
+        if (o.covered) covered.add(o.was.clipId);
+    overrun.clear();
+    for (const auto& clipId : covered)
+    {
+        const auto clip = context.project.findClip(clipId);
+        if (!clip.isValid()) continue;
+        // A script's clip leaves the timeline (it stays in its script); any other goes.
+        if (TimingProject::inScript(clip)) context.project.setClipTiming(clipId, -1.0);
+        else context.project.removeClip(clipId);
+    }
+    if (covered.isEmpty()) return;
+    context.pruneSelection();
+    context.notice(covered.size() == 1 ? juce::String("Overwrote the clip it now covers (Undo brings it back)")
+                                       : "Overwrote " + juce::String(covered.size()) + " clips it now covers (Undo brings them back)");
 }
 
 juce::Point<int> LayerTimeline::volumeLinePoint(const juce::String& clipId, double seconds) const
@@ -2500,6 +2571,7 @@ void LayerTimeline::dragWarp(double mouseTime, bool snapping)
         // on. (Fades are lengths at its edges: they stay as long.)
         if (!m.keys.empty()) context.project.retimeClipKeys(m.clipId, m.keys, 0.0, factor);
     }
+    if (atEnd) runOverFollowing();
     warpLabel = juce::String(primary->speed / factor, 2) + "x";
     repaint();
 }
@@ -2557,6 +2629,8 @@ void LayerTimeline::dragTrim(double mouseTime, bool snapping)
                     context.project.setClipProperty(m.clipId, TimingIds::out, duration > 0.0 && out >= duration - 1.0e-3 ? -1.0 : out);
             }
         }
+        // Later than the clip after it starts: it runs over it.
+        runOverFollowing();
     }
     repaint();
 }
@@ -2677,6 +2751,9 @@ void LayerTimeline::mouseUp(const juce::MouseEvent& e)
     // Moved or trimmed onto another clip's start: that one is overwritten
     // (in the same undo step).
     if ((wasDrag == Drag::move || wasDrag == Drag::trimStart) && gestureOpen) overwriteCovered();
+    // Its end run over clips after it: those it covers whole are overwritten (in the same undo step).
+    if (wasDrag == Drag::trimEnd && gestureOpen) overwriteOverrun();
+    overrun.clear();
     endGesture();
     snappedTo = -1.0;
     snapTargetsTaken = false;

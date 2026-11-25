@@ -175,6 +175,12 @@ private:
     juce::AudioProcessorValueTreeState parameters;
     juce::StringArray editingClips;
     double editPlayhead = 0.0;
+    // Where a key at the playhead goes on a clip: the playhead's moment in it
+    // (seconds from its start), within the clip as `shown` shows it (with the
+    // playhead past its end, its last moment: a key further on could not be
+    // seen or reached on the timeline).
+    double keyTimeIn(const juce::ValueTree& clip, const TimingSnapshot* shown) const;
+    std::shared_ptr<const TimingSnapshot> shownSnapshot() const;
     bool loadingParameters = false;
     bool syncingLyrics = false;
     int lastProjectVersion = -1;

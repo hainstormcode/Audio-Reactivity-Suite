@@ -94,8 +94,10 @@ public:
         title.setText(juce::String(Edition::productName) + " " + JucePlugin_VersionString, juce::dontSendNotification);
         title.setFont(LyricTheme::ui(20.0f, true));
         title.setColour(juce::Label::textColourId, LyricTheme::text);
-        const auto about = juce::String(Edition::lyrics ? "Lyric videos, rendered from your song."
-                                                         : "Audio visualizer videos, rendered from your song.");
+        // (Timing Lab keeps Lyric Video Maker's lyrics, but is its own app: music videos and video projects.)
+        const auto about = juce::String(Edition::timingLab ? "Music videos and video projects: clips, lyrics and transitions, timed to your song."
+                                        : Edition::lyrics  ? "Lyric videos, rendered from your song."
+                                                           : "Audio visualizer videos, rendered from your song.");
         credits.setText("By Hainstorm.\n\n" + about + "\n\n"
                         "Built with JUCE, FFmpeg, ONNX Runtime with Meta's SAM 2, and whisper.cpp with OpenAI's Whisper. "
                         "These and other open-source and third-party components are used under their own licences: "

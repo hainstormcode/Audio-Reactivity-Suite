@@ -4953,6 +4953,310 @@ void checkTransitionsAcrossTracks()
     std::cout << "Passed: transitions follow clips onto another track (their own, and between clips moved together)\n";
 }
 
+// The timeline's edits that must not lose or spoil work: a dragged clip or
+// drop never catches on where it was a moment before; Delete while timing,
+// and Cut, leave a video's linked sound alone (and never untime an audio
+// clip, which no script could bring back); a dragged keyframe leaves those
+// it passes over; a trimmed or stretched clip keeps its keyframes on the
+// picture, and a new key stays within the clip; a clip wobbled onto another
+// track and back keeps its transitions; Clip Effects' speed and in point
+// carry a video's linked sound along.
+void checkTimelineEdits()
+{
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    require(editor != nullptr, "edits: the window is Timing Lab's");
+    editor->setSize(1440, 900);
+    dispatch();
+    auto& context = editor->getContext();
+    auto& project = processor->getProject();
+    auto& timeline = editor->getTimeline();
+    const auto layer = context.getMediaLayer();
+    VideoInfo info;
+    info.duration = 10.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    info.hasAudio = true;
+    project.beginTransaction("Clips");
+    const auto media = project.addMedia(juce::File("/tmp/edits.mov"), info);
+    // 1-3 (it ends where the next starts) and 3-13: for snapping.
+    const auto a = project.addVideoClip(layer, media);
+    project.setClipTiming(a, 1.0);
+    const auto b = project.addVideoClip(layer, media);
+    project.setClipTiming(b, 3.0);
+    // 16-18, with its sound linked: Delete, Cut and Clip Effects.
+    const auto v = project.addVideoClip(layer, media);
+    project.setClipTiming(v, 16.0, 18.0);
+    const auto sound = project.useClipAudio(v, 18.0);
+    // 20-28, keyed: a keyframe dragged over another.
+    const auto keyed = project.addVideoClip(layer, media);
+    project.setClipTiming(keyed, 20.0, 28.0);
+    project.setClipKey(keyed, "scale", 1.0, 1.0f);
+    project.setClipKey(keyed, "scale", 2.0, 1.5f);
+    project.setClipKey(keyed, "scale", 3.0, 2.0f);
+    // 30-38 from 2 s into its file, keyed: trimmed and stretched.
+    const auto trimmed = project.addVideoClip(layer, media, 2.0);
+    project.setClipTiming(trimmed, 30.0, 38.0);
+    project.setClipKey(trimmed, "scale", 1.0, 1.0f);
+    project.setClipKey(trimmed, "scale", 4.0, 2.0f);
+    // 40-42 and 42-44, a transition between them: wobbled across a track.
+    const auto p = project.addVideoClip(layer, media);
+    project.setClipTiming(p, 40.0, 42.0);
+    const auto q = project.addVideoClip(layer, media);
+    project.setClipTiming(q, 42.0, 44.0);
+    const auto cut = project.addTransition(layer, p, q, TransitionKind::dissolve, 0.5);
+    dispatch();
+    timeline.zoomToFit();
+    dispatch();
+    require(sound.isNotEmpty(), "edits: the video's sound is on an audio track");
+
+    const auto startOf = [&](const juce::String& clipId) { return (double)project.findClip(clipId).getProperty(TimingIds::start, -1.0); };
+    const auto shown = [&](const juce::String& clipId)
+    {
+        for (const auto& lane : processor->getSnapshot()->layers)
+            if (const int index = lane.clipIndex(clipId); index >= 0) return lane.clips[(size_t)index];
+        return ClipView();
+    };
+    const auto pixels = [&](double seconds) { return timeline.pointFor(layer, 1.0 + seconds).x - timeline.pointFor(layer, 1.0).x; };
+    // A drag in steps (the timeline taking in each, as it does between the
+    // pointer's moves), through `path`.
+    const auto drag = [&](std::vector<juce::Point<int>> path, int extra)
+    {
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto mods = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | extra);
+        const auto now = juce::Time::getCurrentTime();
+        const auto from = path.front();
+        const auto event = [&](juce::Point<int> at, bool dragged)
+        {
+            return juce::MouseEvent(source, at.toFloat(), mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, now, from.toFloat(), now, 1, dragged);
+        };
+        timeline.mouseDown(event(from, false));
+        for (size_t i = 1; i < path.size(); ++i)
+        {
+            timeline.mouseDrag(event(path[i], true));
+            dispatch(20);
+        }
+        timeline.mouseUp(event(path.back(), true));
+        dispatch();
+    };
+    // From a point, `steps` moves of `step` pixels sideways.
+    const auto stepped = [](juce::Point<int> from, int steps, int step)
+    {
+        std::vector<juce::Point<int>> path { from };
+        for (int i = 1; i <= steps; ++i) path.push_back(from.translated(step * i, 0));
+        return path;
+    };
+
+    // Snapping: a clip moved in small steps goes where it is dragged; the end
+    // of the clip before it (which follows it) never pulls it back.
+    {
+        const auto from = timeline.pointFor(layer, 5.0);
+        drag(stepped(from, 10, 3), 0);
+        const int moved = timeline.pointFor(layer, startOf(b)).x - timeline.pointFor(layer, 3.0).x;
+        require(std::abs(moved - 30) <= 1, "snapping: a clip dragged 30 pixels in steps goes 30 (" + juce::String(moved) + ")");
+        project.getUndoManager().undo();
+        dispatch();
+        require(near(startOf(b), 3.0), "snapping: undo puts it back");
+    }
+    // ... and a drop, never pulled back to where it just was.
+    {
+        project.beginTransaction("Drop");
+        project.setDrops({ DropMarker { 8.0, 0 } });
+        dispatch();
+        const auto from = juce::Point<int>(timeline.pointFor(layer, 8.0).x, LayerTimeline::headerHeight + LayerTimeline::rulerHeight / 2);
+        drag(stepped(from, 10, 3), 0);
+        const auto drops = project.getDrops();
+        require(drops.size() == 1, "snapping: the drop is dragged");
+        const int moved = timeline.pointFor(layer, drops[0].time).x - from.x;
+        require(std::abs(moved - 30) <= 1, "snapping: a drop dragged 30 pixels in steps goes 30 (" + juce::String(moved) + ")");
+        // A few pixels: it is not pulled back to where it was picked up.
+        const auto here = juce::Point<int>(timeline.pointFor(layer, drops[0].time).x, from.y);
+        drag(stepped(here, 1, 4), 0);
+        const int nudged = timeline.pointFor(layer, project.getDrops()[0].time).x - here.x;
+        require(std::abs(nudged - 4) <= 1, "snapping: a drop nudged 4 pixels goes 4 (" + juce::String(nudged) + ")");
+        project.beginTransaction("No drop");
+        project.setDrops({});
+        dispatch();
+    }
+
+    // Delete while timing: the video chosen leaves the timeline, its linked
+    // sound stays; the sound chosen keeps its timing (it is in no script).
+    {
+        timeline.setTimingArmed(true);
+        context.selectClips({ v });
+        require(context.getSelectedClips().contains(sound), "timing: the video selected with its sound");
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        dispatch();
+        require(startOf(v) < 0.0 && near(startOf(sound), 16.0), "timing: Delete untimes the video, its linked sound keeps its timing");
+        project.getUndoManager().undo();
+        dispatch();
+        require(near(startOf(v), 16.0), "timing: undo times it again");
+        context.selectClips({ sound });
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        dispatch();
+        require(near(startOf(sound), 16.0) && near(startOf(v), 16.0) && project.findClip(sound).isValid(),
+                "timing: an audio clip chosen keeps its timing, and so does its video");
+        timeline.setTimingArmed(false);
+    }
+    // Cut takes what Delete would: the video chosen, not its linked sound.
+    {
+        context.selectClips({ v });
+        require(editor->copyClips(true) && editor->canPaste(), "cut: the video is cut");
+        dispatch();
+        require(!project.findClip(v).isValid() && project.findClip(sound).isValid() && near(startOf(sound), 16.0),
+                "cut: the video goes, its linked sound stays");
+        require(context.getChosenClips() == juce::StringArray { sound }, "cut: the sound left is chosen on its own");
+        project.getUndoManager().undo();
+        dispatch();
+        require(project.findClip(v).isValid() && near(startOf(v), 16.0), "cut: undo brings the video back");
+    }
+    // Clip Effects' speed and in point reach the video's linked sound.
+    {
+        context.selectClips({ v });
+        dispatch();
+        std::function<juce::Slider*(juce::Component&, const juce::String&, bool)> findSlider;
+        findSlider = [&](juce::Component& root, const juce::String& title, bool inPlayback) -> juce::Slider*
+        {
+            const bool playback = inPlayback || root.getTitle() == "Playback";
+            if (auto* slider = dynamic_cast<juce::Slider*>(&root); slider != nullptr && playback && slider->getTitle() == title) return slider;
+            for (auto* child : root.getChildren())
+                if (auto* found = findSlider(*child, title, playback)) return found;
+            return nullptr;
+        };
+        auto* speed = findSlider(*editor, "Speed", false);
+        auto* in = findSlider(*editor, "In point", false);
+        require(speed != nullptr && in != nullptr, "clip effects: its playback sliders are there");
+        speed->setValue(2.0, juce::sendNotificationSync);
+        dispatch();
+        require(near((double)project.findClip(v)[TimingIds::speed], 2.0) && near((double)project.findClip(sound)[TimingIds::speed], 2.0),
+                "clip effects: its speed reaches its linked sound (" + project.findClip(sound)[TimingIds::speed].toString() + "x)");
+        require(std::abs(shown(sound).end - shown(v).end) < 1.0e-3, "clip effects: the sound still ends with the video");
+        in->setValue(1.0, juce::sendNotificationSync);
+        dispatch();
+        require(near((double)project.findClip(v)[TimingIds::in], 1.0) && near((double)project.findClip(sound)[TimingIds::in], 1.0),
+                "clip effects: its in point moves its linked sound's (" + project.findClip(sound)[TimingIds::in].toString() + ")");
+        project.getUndoManager().undo();
+        project.getUndoManager().undo();
+        dispatch();
+        require(near((double)project.findClip(sound)[TimingIds::speed], 1.0) && near((double)project.findClip(sound)[TimingIds::in], 0.0),
+                "clip effects: undo puts the sound back too");
+    }
+
+    // A keyframe dragged over another (here: snapped onto it, at another
+    // clip's start) leaves it be; let go on one, it replaces it.
+    {
+        project.beginTransaction("Marker");
+        const auto track = project.addLayer(LayerKind::video);
+        const auto marker = project.addVideoClip(track, media);
+        project.setClipTiming(marker, 22.0, 23.0); // (Its start: 2 s into the keyed clip.)
+        dispatch();
+        const auto keys = [&]()
+        {
+            std::vector<Keyframe> found;
+            for (const auto& keyTrack : TimingProject::clipKeys(project.findClip(keyed)))
+                if (keyTrack.param == "scale") found = keyTrack.keys;
+            return found;
+        };
+        const auto from = timeline.keyMarkPoint(keyed, 1.0);
+        require(from.y > 0, "keyframes: the key shows on the timeline");
+        drag(stepped(from, (int)std::ceil(pixels(1.5) / 3.0), 3), 0);
+        auto now = keys();
+        require(now.size() == 3 && near(now[0].time, 2.0, 1.0e-6) && near(now[0].value, 1.5, 1.0e-6),
+                "keyframes: the key it passed over is still there (" + juce::String((int)now.size()) + " keys)");
+        require(std::abs(timeline.getSelectedKeyTime() - 2.5) < 0.15, "keyframes: the dragged key is where it was let go ("
+                    + juce::String(timeline.getSelectedKeyTime(), 3) + ")");
+        // Back onto the one at 2 s, and let go there: that one is replaced.
+        const auto again = timeline.keyMarkPoint(keyed, timeline.getSelectedKeyTime());
+        drag({ again, again.translated(-pixels(0.25), 0), timeline.pointFor(layer, 22.0).withY(again.y) }, 0);
+        now = keys();
+        require(now.size() == 2 && near(now[0].time, 2.0, 1.0e-6) && near(now[0].value, 1.0, 1.0e-6) && near(now[1].time, 3.0, 1.0e-6),
+                "keyframes: let go on another key, it replaces it (" + juce::String((int)now.size()) + " keys)");
+        project.getUndoManager().undo();
+        project.getUndoManager().undo();
+        dispatch();
+        require(keys().size() == 3 && near(keys()[0].time, 1.0, 1.0e-6), "keyframes: undo puts both keys back");
+        project.beginTransaction("No marker");
+        project.removeLayer(track);
+        dispatch();
+    }
+
+    // Trimmed at its start, or stretched, a clip's keyframes stay on the picture.
+    {
+        const auto scaleAt = [&](double time) { return shown(trimmed).keyedAt(time).scale; };
+        std::vector<float> before;
+        const std::vector<double> moments { 32.0, 33.0, 34.0, 36.0, 37.9 };
+        for (const double at : moments) before.push_back(scaleAt(at));
+        const auto edge = timeline.pointFor(layer, 30.0).translated(2, 0);
+        drag({ edge, edge.translated(pixels(0.75), 0), edge.translated(pixels(1.5), 0) }, juce::ModifierKeys::altModifier);
+        const double start = startOf(trimmed);
+        require(start > 31.0 && start < 32.0, "keys: the clip's start is trimmed later (" + juce::String(start, 3) + ")");
+        for (size_t i = 0; i < moments.size(); ++i)
+            require(std::abs(scaleAt(moments[i]) - before[i]) < 1.0e-3,
+                    "keys: trimmed at its start, its keyed value at " + juce::String(moments[i]) + " s stays (" + juce::String(scaleAt(moments[i]), 4)
+                        + ", was " + juce::String(before[i], 4) + ")");
+        // Stretched by its end: the keys spread with the picture.
+        const double length = shown(trimmed).length();
+        std::vector<float> unstretched;
+        for (const double at : moments) unstretched.push_back(scaleAt(at));
+        const auto end = timeline.pointFor(layer, shown(trimmed).end).translated(-2, 0);
+        drag({ end, end.translated(pixels(0.6), 0), end.translated(pixels(1.2), 0) },
+             juce::ModifierKeys::altModifier | juce::ModifierKeys::commandModifier);
+        const double factor = shown(trimmed).length() / length;
+        require(factor > 1.05, "keys: the clip is stretched (" + juce::String(factor, 3) + "x as long)");
+        for (size_t i = 0; i < moments.size(); ++i)
+        {
+            const double there = start + (moments[i] - start) * factor;
+            require(std::abs(scaleAt(there) - unstretched[i]) < 1.0e-3,
+                    "keys: stretched, its keyed value moves with the picture (" + juce::String(scaleAt(there), 4) + ", was "
+                        + juce::String(unstretched[i], 4) + ")");
+        }
+        // A key set with the playhead past its end goes on its last moment, and a
+        // key past its end (from before an end was trimmed back) still shows, at its end.
+        project.beginTransaction("Key");
+        processor->setEditPlayhead(shown(trimmed).end + 3.0);
+        processor->setPlacement(trimmed, "scale", 3.0f);
+        dispatch();
+        double latest = 0.0;
+        for (const auto& keyTrack : TimingProject::clipKeys(project.findClip(trimmed)))
+            for (const auto& key : keyTrack.keys) latest = juce::jmax(latest, key.time);
+        require(near(latest, shown(trimmed).length(), 1.0e-6), "keys: one set past the clip's end goes on its end ("
+                    + juce::String(latest, 3) + " of " + juce::String(shown(trimmed).length(), 3) + ")");
+        project.setClipKey(trimmed, "scale", shown(trimmed).length() + 2.0, 1.0f);
+        dispatch();
+        require(timeline.keyMarkPoint(trimmed, shown(trimmed).length() + 2.0).y > 0, "keys: a key past the clip's end shows on the timeline");
+        processor->setEditPlayhead(0.0);
+    }
+
+    // A clip dragged onto another track and back, in one drag, keeps its transitions.
+    {
+        project.beginTransaction("Track");
+        const auto other = project.addLayer(LayerKind::video);
+        dispatch();
+        const auto from = timeline.pointFor(layer, 43.0);
+        drag({ from, timeline.pointFor(other, 43.0), timeline.pointFor(other, 43.0).translated(3, 0), from.translated(3, 0), from },
+             juce::ModifierKeys::altModifier);
+        const auto transition = project.findTransition(cut);
+        require(project.findClip(q).getParent()[TimingIds::id].toString() == layer && transition.isValid()
+                    && transition[TimingIds::layer].toString() == layer,
+                "tracks: a clip wobbled onto another track and back keeps its transition");
+        // Let go on the other track, it is left behind there (it belongs to the track).
+        drag({ from, timeline.pointFor(other, 43.0).translated(3, 0), timeline.pointFor(other, 43.0) }, juce::ModifierKeys::altModifier);
+        require(project.findClip(q).getParent()[TimingIds::id].toString() == other && !project.findTransition(cut).isValid(),
+                "tracks: let go on the other track, the clip goes and its transition to the clip left behind is removed");
+        project.getUndoManager().undo();
+        dispatch();
+        require(project.findClip(q).getParent()[TimingIds::id].toString() == layer && project.findTransition(cut).isValid(),
+                "tracks: one undo puts both back");
+    }
+    owner.reset();
+    std::cout << "Passed: timeline edits (snapping, timing and cutting linked sound, keyframes dragged, trimmed and stretched, "
+                 "transitions kept, Clip Effects on linked sound)\n";
+}
+
 // The quick start (QuickStart.h): eight steps, each ticked off when the
 // project shows it done; its transition step steps aside for Transitions
 // and comes back with the first transition placed.
@@ -5535,6 +5839,7 @@ int main(int argc, char** argv)
         if (want("checkSplit")) checkSplit();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
+        if (want("checkTimelineEdits")) checkTimelineEdits();
         if (want("checkLyricMacros")) checkLyricMacros();
         if (want("checkPlacedLyricLook")) checkPlacedLyricLook();
         if (want("checkChannelBounds")) checkChannelBounds();

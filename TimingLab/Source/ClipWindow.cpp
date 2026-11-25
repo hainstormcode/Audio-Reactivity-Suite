@@ -262,7 +262,7 @@ public:
         speed.setDoubleClickReturnValue(true, 1.0);
         speed.textFromValueFunction = [](double value) { return juce::String(value, 2) + "x"; };
         speed.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
-        speed.onValueChange = [this] { apply(TimingIds::speed, rows[speedRow]->getValue(), "Clip speed"); };
+        speed.onValueChange = [this] { applySpeed(rows[speedRow]->getValue()); };
         for (const int index : { (int)inRow, (int)outRow })
         {
             auto& slider = *rows[(size_t)index];
@@ -375,6 +375,70 @@ private:
         for (const auto& clipId : targets()) context.project.setClipProperty(clipId, property, value);
     }
 
+    // A video clip's linked sound (Use its audio) follows Speed and the in
+    // and out points as it follows a stretch or a trim on the timeline: at
+    // the same pace, from the same moment of its file, and still ending
+    // with the video where it did.
+    struct Sound
+    {
+        juce::String clipId;
+        double in = 0.0, out = -1.0, speed = 1.0, duration = 0.0;
+        bool endsWithVideo = false;
+    };
+    std::vector<Sound> linkedSounds(const juce::String& clipId) const
+    {
+        std::vector<Sound> sounds;
+        const double videoEnd = shownEnd(clipId);
+        for (const auto& other : context.project.linkedClips(clipId))
+        {
+            const auto clip = context.project.findClip(other);
+            if (!clip.isValid() || TimingProject::kindOf(clip.getParent()) != LayerKind::audio) continue;
+            Sound sound;
+            sound.clipId = other;
+            sound.in = juce::jmax(0.0, (double)clip.getProperty(TimingIds::in, 0.0));
+            sound.out = (double)clip.getProperty(TimingIds::out, -1.0);
+            sound.speed = juce::jmax(0.01, (double)clip.getProperty(TimingIds::speed, 1.0));
+            sound.duration = TimingProject::mediaInfo(context.mediaOf(clip)).duration;
+            sound.endsWithVideo = videoEnd >= 0.0 && std::abs(shownEnd(other) - videoEnd) < 1.0e-3;
+            sounds.push_back(sound);
+        }
+        return sounds;
+    }
+    // Where a clip ends on the timeline (-1: not on it).
+    double shownEnd(const juce::String& clipId) const
+    {
+        if (const auto snapshot = context.processor.getSnapshot())
+            for (const auto& layer : snapshot->layers)
+                if (const int index = layer.clipIndex(clipId); index >= 0) return layer.clips[(size_t)index].end;
+        return -1.0;
+    }
+    // After the video's change: a sound that ended with it ends with it still.
+    void endWithVideo(const juce::String& clipId, const std::vector<Sound>& sounds)
+    {
+        if (std::none_of(sounds.begin(), sounds.end(), [](const Sound& s) { return s.endsWithVideo; })) return;
+        const double videoEnd = shownEnd(clipId);
+        for (const auto& sound : sounds)
+        {
+            const double start = (double)context.project.findClip(sound.clipId).getProperty(TimingIds::start, -1.0);
+            if (sound.endsWithVideo && start >= 0.0 && videoEnd > start) context.project.setClipTiming(sound.clipId, start, videoEnd);
+        }
+    }
+
+    void applySpeed(double value)
+    {
+        if (!dragging) context.project.beginTransaction("Clip speed");
+        for (const auto& clipId : targets())
+        {
+            const auto sounds = linkedSounds(clipId);
+            const double before = juce::jmax(0.01, (double)context.project.findClip(clipId).getProperty(TimingIds::speed, 1.0));
+            context.project.setClipProperty(clipId, TimingIds::speed, value);
+            // Its sound's speed changed by the same share (as a stretch's).
+            for (const auto& sound : sounds)
+                context.project.setClipProperty(sound.clipId, TimingIds::speed, juce::jlimit(0.05, 16.0, sound.speed * value / before));
+            endWithVideo(clipId, sounds);
+        }
+    }
+
     void applyRange(int index)
     {
         auto& in = *rows[inRow];
@@ -384,19 +448,62 @@ private:
         {
             const auto clip = context.project.findClip(clipId);
             const double duration = TimingProject::mediaInfo(context.mediaOf(clip)).duration;
+            const double speed = juce::jmax(0.01, (double)clip.getProperty(TimingIds::speed, 1.0));
+            const auto sounds = linkedSounds(clipId);
             if (index == inRow)
             {
+                const double currentIn = juce::jmax(0.0, (double)clip.getProperty(TimingIds::in, 0.0));
                 const double currentOut = (double)clip.getProperty(TimingIds::out, -1.0);
                 const double limit = (currentOut >= 0.0 ? currentOut : duration) - 0.05;
-                context.project.setClipProperty(clipId, TimingIds::in, juce::jlimit(0.0, juce::jmax(0.0, limit), in.getValue()));
+                const double wanted = juce::jlimit(0.0, juce::jmax(0.0, limit), in.getValue());
+                // On the timeline's clock: its sound's in point moves by as
+                // much (at its own speed), no further than its file allows,
+                // and the video's no further than its sound can follow.
+                double delta = (wanted - currentIn) / speed;
+                for (const auto& sound : sounds)
+                {
+                    const double soundLimit = sound.out >= 0.0 ? sound.out - 0.05 : sound.duration > 0.0 ? sound.duration - 0.05 : 1.0e9;
+                    const double lowest = -sound.in / sound.speed;
+                    delta = juce::jlimit(lowest, juce::jmax(lowest, (soundLimit - sound.in) / sound.speed), delta);
+                }
+                context.project.setClipProperty(clipId, TimingIds::in, sounds.empty() ? wanted : juce::jmax(0.0, currentIn + delta * speed));
+                for (const auto& sound : sounds)
+                    context.project.setClipProperty(sound.clipId, TimingIds::in, juce::jmax(0.0, sound.in + delta * sound.speed));
             }
             else
             {
                 const double value = out.getValue();
                 const double currentIn = (double)clip.getProperty(TimingIds::in, 0.0);
                 const bool toEnd = value >= out.getMaximum() - 1.0e-3;
-                context.project.setClipProperty(clipId, TimingIds::out, toEnd ? -1.0 : juce::jmax(currentIn + 0.05, value));
+                double newOut = toEnd ? -1.0 : juce::jmax(currentIn + 0.05, value);
+                if (!sounds.empty() && duration > 0.0)
+                {
+                    // Its sound's out point moves by as much on the timeline's
+                    // clock (to its file's end at most), and the video's no
+                    // earlier than its sound's in point allows.
+                    const double currentOut = (double)clip.getProperty(TimingIds::out, -1.0);
+                    const double from = currentOut >= 0.0 ? juce::jmin(currentOut, duration) : duration;
+                    double delta = ((newOut >= 0.0 ? newOut : duration) - from) / speed;
+                    for (const auto& sound : sounds)
+                    {
+                        const double soundFrom = sound.out >= 0.0 ? sound.out : sound.duration;
+                        if (soundFrom > 0.0) delta = juce::jmax(delta, (sound.in + 0.05 - soundFrom) / sound.speed);
+                    }
+                    const double moved = from + delta * speed;
+                    newOut = moved >= duration - 1.0e-3 ? -1.0 : juce::jmax(currentIn + 0.05, moved);
+                    for (const auto& sound : sounds)
+                    {
+                        const double soundFrom = sound.out >= 0.0 ? sound.out : sound.duration;
+                        if (soundFrom <= 0.0) continue; // (Its file's length not known yet: left as it is.)
+                        const double soundOut = soundFrom + delta * sound.speed;
+                        context.project.setClipProperty(sound.clipId, TimingIds::out,
+                                                        sound.duration > 0.0 && soundOut >= sound.duration - 1.0e-3 ? -1.0
+                                                                                                                     : juce::jmax(sound.in + 0.05, soundOut));
+                    }
+                }
+                context.project.setClipProperty(clipId, TimingIds::out, newOut);
             }
+            endWithVideo(clipId, sounds);
         }
     }
 };

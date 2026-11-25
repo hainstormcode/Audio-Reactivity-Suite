@@ -301,6 +301,7 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& parameterId, f
         project.setDesignControl(*control, value);
         return;
     }
+    std::shared_ptr<const TimingSnapshot> shown; // (Taken before any key is set: the clips as they show now.)
     for (const auto& clipId : editingClips)
     {
         const auto clip = project.findClip(clipId);
@@ -309,7 +310,10 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& parameterId, f
         if (TimingProject::kindOf(clip.getParent()) != LayerKind::text && !TimingLooks::appliesToVideo(*control)) continue;
         // Keyframed: a key at the playhead.
         if (TimingProject::isKeyed(clip, control->id))
-            project.setClipKey(clipId, control->id, editPlayhead - juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0)), value);
+        {
+            if (shown == nullptr) shown = shownSnapshot();
+            project.setClipKey(clipId, control->id, keyTimeIn(clip, shown.get()), value);
+        }
         else
             project.setClipControl(clipId, *control, value);
     }
@@ -324,11 +328,27 @@ void LyricVSTAudioProcessor::setEditPlayhead(double seconds)
     if (primary.getChildWithName(TimingIds::Keys).getNumChildren() > 0) loadEditingLook();
 }
 
+double LyricVSTAudioProcessor::keyTimeIn(const juce::ValueTree& clip, const TimingSnapshot* shown) const
+{
+    const double local = juce::jmax(0.0, editPlayhead - juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0)));
+    if (shown != nullptr)
+        for (const auto& layer : shown->layers)
+            if (const int index = layer.clipIndex(clip[TimingIds::id].toString()); index >= 0)
+                return juce::jmin(local, juce::jmax(0.0, layer.clips[(size_t)index].length()));
+    return local;
+}
+
+std::shared_ptr<const TimingSnapshot> LyricVSTAudioProcessor::shownSnapshot() const
+{
+    return project.getSnapshot(appHost != nullptr ? appHost->getAudioLength() : 0.0, getCustomFont(), getLut());
+}
+
 int LyricVSTAudioProcessor::keyframeState(const juce::String& param) const
 {
     const auto primary = editingClips.isEmpty() ? juce::ValueTree() : project.findClip(editingClips[0]);
     if (!primary.isValid()) return 0;
-    const double local = editPlayhead - juce::jmax(0.0, (double)primary.getProperty(TimingIds::start, 0.0));
+    if (!primary.getChildWithName(TimingIds::Keys).isValid()) return 0; // (Not keyframed: no snapshot needed.)
+    const double local = keyTimeIn(primary, shownSnapshot().get());
     for (const auto& track : TimingProject::clipKeys(primary))
         if (track.param == param)
         {
@@ -345,13 +365,14 @@ void LyricVSTAudioProcessor::toggleKeyframe(const juce::String& param)
     const auto* control = ClipKeys::isPlacement(param) ? nullptr : findControl(param);
     if (!ClipKeys::isPlacement(param) && (control == nullptr || !ClipKeys::keyable(*control))) return;
     project.beginTransaction(state == 2 ? "Remove a keyframe" : "Add a keyframe");
+    const auto shown = shownSnapshot(); // (Before any key is set: the clips as they show now.)
     for (const auto& clipId : editingClips)
     {
         const auto clip = project.findClip(clipId);
         if (!clip.isValid()) continue;
         if (control != nullptr && TimingProject::kindOf(clip.getParent()) != LayerKind::text && !TimingLooks::appliesToVideo(*control)) continue;
         if (control == nullptr && TimingProject::kindOf(clip.getParent()) == LayerKind::audio) continue; // (Placement: any picture.)
-        const double local = editPlayhead - juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0));
+        const double local = keyTimeIn(clip, shown.get());
         const float now = control != nullptr ? control->get(project.keyedLook(clip, editPlayhead))
                                              : project.keyedPlacement(clip, param, editPlayhead);
         if (state == 2)
@@ -371,7 +392,7 @@ void LyricVSTAudioProcessor::setPlacement(const juce::String& clipId, const juce
     const auto clip = project.findClip(clipId);
     if (!clip.isValid()) return;
     if (TimingProject::isKeyed(clip, param))
-        project.setClipKey(clipId, param, editPlayhead - juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0)), value);
+        project.setClipKey(clipId, param, keyTimeIn(clip, shownSnapshot().get()), value);
     else
         project.setClipProperty(clipId, juce::Identifier(param), value);
 }

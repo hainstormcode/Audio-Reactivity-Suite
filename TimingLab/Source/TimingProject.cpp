@@ -1025,17 +1025,39 @@ void TimingProject::stopKeying(const juce::String& clipId, const juce::String& w
 
 void TimingProject::moveKeysAt(const juce::String& clipId, double from, double to)
 {
-    to = juce::jmax(0.0, to);
-    if (std::abs(to - from) < 1.0e-9) return;
-    for (auto track : findClip(clipId).getChildWithName(Keys))
+    if (std::abs(juce::jmax(0.0, to) - from) < 1.0e-9) return;
+    moveKeys(keysAt(clipId, from), to, true);
+}
+
+std::vector<juce::ValueTree> TimingProject::keysAt(const juce::String& clipId, double time) const
+{
+    std::vector<juce::ValueTree> found;
+    for (const auto& track : findClip(clipId).getChildWithName(Keys))
     {
-        juce::ValueTree moving;
+        juce::ValueTree nearest;
+        double distance = 0.01;
         for (const auto& key : track)
-            if (std::abs(timeOf(key, TimingIds::time, -1.0) - from) < 0.01) moving = key;
-        if (!moving.isValid()) continue;
-        for (int i = track.getNumChildren(); --i >= 0;)
-            if (track.getChild(i) != moving && std::abs(timeOf(track.getChild(i), TimingIds::time, -1.0) - to) < 0.01)
-                track.removeChild(i, &undo);
+            if (const double d = std::abs(timeOf(key, TimingIds::time, -1.0) - time); d < distance)
+            {
+                distance = d;
+                nearest = key;
+            }
+        if (nearest.isValid()) found.push_back(nearest);
+    }
+    return found;
+}
+
+void TimingProject::moveKeys(const std::vector<juce::ValueTree>& keys, double to, bool replacing)
+{
+    to = juce::jmax(0.0, to);
+    for (auto moving : keys)
+    {
+        auto track = moving.getParent();
+        if (!track.isValid()) continue;
+        if (replacing)
+            for (int i = track.getNumChildren(); --i >= 0;)
+                if (track.getChild(i) != moving && std::abs(timeOf(track.getChild(i), TimingIds::time, -1.0) - to) < 0.01)
+                    track.removeChild(i, &undo);
         moving.setProperty(TimingIds::time, to, &undo);
         // Kept in time order.
         int index = track.getNumChildren() - 1;
@@ -1048,6 +1070,45 @@ void TimingProject::moveKeysAt(const juce::String& clipId, double from, double t
         const int now = track.indexOf(moving);
         if (index > now) --index; // (Counted with it still there.)
         if (index != now) track.moveChild(now, juce::jlimit(0, track.getNumChildren() - 1, index), &undo);
+    }
+}
+
+void TimingProject::retimeClipKeys(const juce::String& clipId, const std::vector<KeyTrack>& original, double shift, double scale)
+{
+    if (scale <= 0.0) return;
+    for (auto track : findClip(clipId).getChildWithName(Keys))
+    {
+        const auto known = std::find_if(original.begin(), original.end(), [&](const KeyTrack& k) { return k.param == track[param].toString(); });
+        if (known == original.end() || known->keys.empty()) continue;
+        std::vector<Keyframe> wanted;
+        bool cut = false;
+        for (const auto& key : known->keys)
+        {
+            const double at = key.time * scale - shift;
+            if (at < 0.005) cut = true;
+            else wanted.push_back({ at, key.value });
+        }
+        // Trimmed past its first keys: the value where it now starts is its first.
+        if (cut) wanted.insert(wanted.begin(), Keyframe { 0.0, known->valueAt(shift / scale) });
+        if (wanted.size() == (size_t)track.getNumChildren())
+        {
+            // As many as there are: each takes its new moment (nothing changes where they are already).
+            for (int i = 0; i < track.getNumChildren(); ++i)
+            {
+                auto key = track.getChild(i);
+                key.setProperty(TimingIds::time, wanted[(size_t)i].time, &undo);
+                key.setProperty(value, wanted[(size_t)i].value, &undo);
+            }
+            continue;
+        }
+        track.removeAllChildren(&undo);
+        for (const auto& key : wanted)
+        {
+            juce::ValueTree node(Key);
+            node.setProperty(TimingIds::time, key.time, nullptr);
+            node.setProperty(value, key.value, nullptr);
+            track.appendChild(node, &undo);
+        }
     }
 }
 
@@ -1366,6 +1427,13 @@ juce::String TimingProject::addTransition(const juce::String& layerId, const juc
 void TimingProject::removeTransition(const juce::String& transitionId)
 {
     if (auto transition = findTransition(transitionId); transition.isValid()) getTransitions().removeChild(transition, &undo);
+}
+
+void TimingProject::restoreTransition(const juce::ValueTree& copy, int index)
+{
+    auto transitions = getTransitions();
+    if (!transitions.isValid() || !copy.isValid() || findTransition(copy[id].toString()).isValid()) return;
+    transitions.addChild(copy.createCopy(), juce::jlimit(0, transitions.getNumChildren(), index), &undo);
 }
 
 void TimingProject::setTransitionProperty(const juce::String& transitionId, const juce::Identifier& property, const juce::var& value)

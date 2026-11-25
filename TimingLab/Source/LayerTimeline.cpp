@@ -412,14 +412,19 @@ double LayerTimeline::snap(double time, const juce::StringArray& ignoring, bool 
     };
     consider(0.0);
     consider(playhead);
-    for (const auto& layer : snapshot->layers)
-        for (const auto& clip : layer.clips)
-            if (!ignoring.contains(clip.id))
-            {
-                consider(clip.start);
-                consider(clip.end);
-            }
-    for (const auto& drop : snapshot->drops) consider(drop.time);
+    if (snapTargetsTaken)
+        for (const double target : snapTargets) consider(target);
+    else
+    {
+        for (const auto& layer : snapshot->layers)
+            for (const auto& clip : layer.clips)
+                if (!ignoring.contains(clip.id))
+                {
+                    consider(clip.start);
+                    consider(clip.end);
+                }
+        for (const auto& drop : snapshot->drops) consider(drop.time);
+    }
     if (snappedTo >= 0.0) return best;
 
     // The magnet: the nearest beat.
@@ -431,6 +436,56 @@ double LayerTimeline::snap(double time, const juce::StringArray& ignoring, bool 
     if (beat < 0.0) beat += step * std::ceil(-beat / step - 1.0e-9);
     snappedTo = beat;
     return beat;
+}
+
+void LayerTimeline::takeSnapTargets(const juce::StringArray& dragged, int draggedDrop, bool projectEndMoves)
+{
+    snapTargets.clear();
+    snapTargetsTaken = true;
+    if (snapshot != nullptr)
+    {
+        // Where a clip would end were the clip after it not there: its set
+        // end, or its file's end (a lyric or a looping clip: none).
+        const auto ownEnd = [this](const LayerView& layer, const ClipView& clip)
+        {
+            if (clip.endSet) return (double)context.project.findClip(clip.id).getProperty(TimingIds::end, -1.0);
+            if ((layer.kind != LayerKind::video && layer.kind != LayerKind::audio) || clip.loop) return -1.0;
+            const auto* media = snapshot->mediaOf(clip);
+            const double duration = media != nullptr ? media->info.duration : 0.0;
+            const double last = clip.out >= 0.0 ? juce::jmin(clip.out, duration) : duration;
+            const double natural = juce::jmax(0.0, last - clip.in) / juce::jmax(0.01, clip.speed);
+            return clip.start + (natural > 1.0e-3 ? natural : 1.0);
+        };
+        // The project's end, which lyrics and looping clips run to, is the
+        // song's (being dragged) or may be a dragged clip's.
+        bool endMoves = projectEndMoves;
+        for (const auto& layer : snapshot->layers)
+            for (const auto& clip : layer.clips)
+                if (dragged.contains(clip.id)
+                    && (std::abs(clip.end - snapshot->duration) < 1.0e-6 || std::abs(clip.start + 1.0 - snapshot->duration) < 1.0e-6))
+                    endMoves = true;
+        for (const auto& layer : snapshot->layers)
+            for (size_t i = 0; i < layer.clips.size(); ++i)
+            {
+                const auto& clip = layer.clips[i];
+                if (dragged.contains(clip.id)) continue;
+                snapTargets.push_back(clip.start);
+                const bool last = i + 1 == layer.clips.size();
+                if (!last && dragged.contains(layer.clips[i + 1].id) && std::abs(clip.end - layer.clips[i + 1].start) < 1.0e-6)
+                {
+                    // It ends where a dragged clip starts only because that one
+                    // is there: the edge it has of its own instead, if any.
+                    if (const double end = ownEnd(layer, clip); end > clip.start + 1.0e-6) snapTargets.push_back(end);
+                    continue;
+                }
+                if (last && endMoves && (layer.kind == LayerKind::text || clip.loop) && std::abs(clip.end - snapshot->duration) < 1.0e-6)
+                    continue;
+                snapTargets.push_back(clip.end);
+            }
+    }
+    const auto drops = context.project.getDrops();
+    for (size_t i = 0; i < drops.size(); ++i)
+        if ((int)i != draggedDrop) snapTargets.push_back(drops[i].time);
 }
 
 double LayerTimeline::snapPlayhead(double time, bool allowed)
@@ -1583,6 +1638,7 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
     dragMoved = false;
     drag = Drag::none;
     snappedTo = -1.0;
+    snapTargetsTaken = false;
     const double time = juce::jmax(0.0, xToTime((float)pos.x));
     // The song selected: a click anywhere else lets it go.
     marqueeFromSong = false;
@@ -1793,7 +1849,6 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
         // with it; dragged, it moves (within its clip).
         selectedKey = mark;
         drag = Drag::keyframe;
-        keyDragFrom = mark.time;
         keyDragDownTime = time;
         keyClipStart = keyClipLength = 0.0;
         for (const auto& layer : snapshot->layers)
@@ -1802,6 +1857,8 @@ void LayerTimeline::mouseDown(const juce::MouseEvent& e)
                 keyClipStart = layer.clips[(size_t)index].start;
                 keyClipLength = layer.clips[(size_t)index].length();
             }
+        // (A key past the clip's end is drawn at its end: dragged from there.)
+        keyDragFrom = juce::jlimit(0.0, juce::jmax(0.0, keyClipLength), mark.time);
         if (!context.isSelected(mark.clipId)) context.selectClips({ mark.clipId });
         grabKeyboardFocus();
         repaint();
@@ -1896,7 +1953,9 @@ void LayerTimeline::updateMarquee()
 void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mouseTime)
 {
     dragClip = clip.id;
-    dragLayer = lane.layerId;
+    dragLayer = dragFromLayer = lane.layerId;
+    leftTransitions.clear();
+    transitionsKept = false;
     grabOffset = (drag == Drag::trimEnd ? mouseTime - clip.end : mouseTime - clip.start);
     moving.clear();
     const auto* view = layerView(lane.layerId);
@@ -1987,7 +2046,9 @@ std::vector<LayerTimeline::KeyMark> LayerTimeline::keyMarks(const Lane& lane, co
         {
             const auto already = std::find_if(marks.begin(), marks.end(), [&](const KeyMark& m) { return std::abs(m.time - key.time) < 0.01; });
             if (already != marks.end()) continue;
-            const float x = timeToX(clip.start + key.time);
+            // A key past the clip's end (its end trimmed back since) shows at
+            // its end, so it can still be selected, moved or removed.
+            const float x = timeToX(clip.start + juce::jmin(key.time, clip.length()));
             if (x < bounds.getX() - 1.0f || x > bounds.getRight() + 1.0f) continue;
             marks.push_back({ clip.id, key.time, { x, y } });
         }
@@ -2165,6 +2226,9 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
             {
                 context.project.beginGesture("Move a keyframe");
                 gestureOpen = true;
+                // The keys it moves, held on to: it passes over others on the
+                // way (they stay), and replaces only one where it is let go.
+                draggedKeys = context.project.keysAt(selectedKey.clipId, selectedKey.time);
             }
             // Snapped as clips are (the playhead, edges, beats; Alt: freely), within its clip.
             const double wanted = keyClipStart + keyDragFrom + (time - keyDragDownTime);
@@ -2172,7 +2236,7 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
             const double local = juce::jlimit(0.0, juce::jmax(0.0, keyClipLength), at - keyClipStart);
             if (std::abs(local - selectedKey.time) > 1.0e-6)
             {
-                context.project.moveKeysAt(selectedKey.clipId, selectedKey.time, local);
+                context.project.moveKeys(draggedKeys, local, false);
                 selectedKey.time = local;
                 repaint();
             }
@@ -2184,6 +2248,7 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
             {
                 context.project.beginGesture("Song length");
                 gestureOpen = true;
+                takeSnapTargets({}, -1, true);
             }
             auto* app = context.host();
             const double full = app != nullptr ? app->getAudioLength() : 0.0;
@@ -2258,6 +2323,10 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
             {
                 context.project.beginGesture(drag == Drag::move ? "Move clips" : warping ? "Stretch a clip" : "Trim a clip");
                 gestureOpen = true;
+                juce::StringArray dragged;
+                for (const auto& m : moving) dragged.add(m.clipId);
+                for (const auto& b : buried) dragged.add(b.clipId);
+                takeSnapTargets(dragged);
                 // (In the same undo step: the lyric ends as they showed.)
                 for (const auto& pin : lyricPins) context.project.setClipTiming(pin.clipId, pin.start, pin.end);
                 lyricPins.clear();
@@ -2286,6 +2355,7 @@ void LayerTimeline::mouseDrag(const juce::MouseEvent& e)
             {
                 context.project.beginGesture("Move a drop");
                 gestureOpen = true;
+                takeSnapTargets({}, dragDrop);
             }
             auto drops = context.project.getDrops();
             if (dragDrop < 0 || dragDrop >= (int)drops.size()) break;
@@ -2321,6 +2391,19 @@ void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
             for (const auto& m : moving)
                 if (!m.follower) going.add(m.clipId);
             for (const auto& b : buried) going.add(b.clipId); // (Buried under them: they go too.)
+            // Leaving their own track for the first time: the transitions
+            // touching them, as they are, in case the drag ends back there.
+            if (!transitionsKept)
+            {
+                transitionsKept = true;
+                const auto transitions = context.project.getTransitions();
+                for (int i = 0; i < transitions.getNumChildren(); ++i)
+                {
+                    const auto transition = transitions.getChild(i);
+                    if (going.contains(transition[TimingIds::from].toString()) || going.contains(transition[TimingIds::to].toString()))
+                        leftTransitions.emplace_back(i, transition.createCopy());
+                }
+            }
             // Together, so the transitions between them go with them.
             if (context.project.moveClipsToLayer(going, lane.layerId)) dragLayer = lane.layerId;
             else if (const auto clip = context.project.findClip(dragClip); clip.isValid())
@@ -2357,6 +2440,7 @@ LayerTimeline::Moving LayerTimeline::movingFrom(const ClipView& view, bool media
     m.speed = view.speed;
     m.out = view.out;
     m.loops = view.loop;
+    m.keys = view.keys;
     return m;
 }
 
@@ -2388,6 +2472,9 @@ void LayerTimeline::dragWarp(double mouseTime, bool snapping)
         // Its end set, so the stretch of the file it shows stays the same.
         if (atEnd) context.project.setClipTiming(m.clipId, m.start, m.start + newLength);
         else context.project.setClipTiming(m.clipId, juce::jmax(0.0, m.end - newLength), m.end);
+        // Its keyframes stretch with it, so each stays on the frame it was
+        // on. (Fades are lengths at its edges: they stay as long.)
+        if (!m.keys.empty()) context.project.retimeClipKeys(m.clipId, m.keys, 0.0, factor);
     }
     warpLabel = juce::String(primary->speed / factor, 2) + "x";
     repaint();
@@ -2417,6 +2504,12 @@ void LayerTimeline::dragTrim(double mouseTime, bool snapping)
         {
             if (m.media) context.project.setClipProperty(m.clipId, TimingIds::in, juce::jmax(0.0, m.in + delta * m.speed));
             context.project.setClipTiming(m.clipId, m.start + delta, m.endSet ? m.end : -1.0);
+            // The picture stays where it was in time, so its keyframes (from
+            // its start) do too: earlier by as much as it now starts later.
+            // Those it is trimmed past go, the value at its new start becoming
+            // its first. (A lyric's keys are its own animation, from its
+            // start: they move with it. Fades stay at the edges.)
+            if (m.media && !m.keys.empty()) context.project.retimeClipKeys(m.clipId, m.keys, delta, 1.0);
         }
         // (A clip buried under it stays under it.)
         for (const auto& b : buried) context.project.setClipTiming(b.clipId, juce::jmax(0.0, b.start + delta), b.end);
@@ -2548,11 +2641,23 @@ void LayerTimeline::mouseUp(const juce::MouseEvent& e)
         selectSong(true);
     marqueeFromSong = false;
     drag = Drag::none;
+    // A keyframe let go on another of its settings' keys: that one is
+    // replaced (only now; those it passed over stay).
+    if (wasDrag == Drag::keyframe && gestureOpen) context.project.moveKeys(draggedKeys, selectedKey.time, true);
+    draggedKeys.clear();
+    // Clips dragged onto another track and back onto their own: the
+    // transitions they shared with the clips there come back.
+    if (wasDrag == Drag::move && gestureOpen && transitionsKept && dragLayer == dragFromLayer)
+        for (const auto& [index, copy] : leftTransitions) context.project.restoreTransition(copy, index);
+    leftTransitions.clear();
+    transitionsKept = false;
     // Moved or trimmed onto another clip's start: that one is overwritten
     // (in the same undo step).
     if ((wasDrag == Drag::move || wasDrag == Drag::trimStart) && gestureOpen) overwriteCovered();
     endGesture();
     snappedTo = -1.0;
+    snapTargetsTaken = false;
+    snapTargets.clear();
     if (wasDrag == Drag::layer && dragMoved && layerTarget >= 0)
     {
         const int from = (int)std::distance(lanes.begin(), std::find_if(lanes.begin(), lanes.end(),
@@ -2904,8 +3009,19 @@ void LayerTimeline::removeSelected(bool ripple)
 
 void LayerTimeline::clearSelectedTiming()
 {
-    const auto selected = context.getSelectedClips();
-    if (selected.isEmpty()) return;
+    // The clips chosen (as Delete takes: not those that came along linked),
+    // but no audio clip: in no script, one untimed could never be seen or
+    // timed again.
+    juce::StringArray selected;
+    for (const auto& clipId : context.getChosenClips())
+        if (const auto clip = context.project.findClip(clipId); clip.isValid() && TimingProject::kindOf(clip.getParent()) != LayerKind::audio)
+            selected.add(clipId);
+    if (selected.isEmpty())
+    {
+        if (!context.getChosenClips().isEmpty())
+            context.notice("Audio clips keep their timing (they are in no script): stop timing, then Delete removes them");
+        return;
+    }
     context.project.beginTransaction("Clear timing");
     for (const auto& clipId : selected) context.project.setClipTiming(clipId, -1.0);
     context.notice(selected.size() == 1 ? juce::String("Cleared its timing: it is the next to time")
@@ -3086,8 +3202,13 @@ void LayerTimeline::showLayerMenu(const juce::String& layerId)
     menu.addItem(3, "Move up", index < count - 1);
     menu.addItem(4, "Move down", index > 0);
     menu.addSeparator();
-    menu.addItem(5, "Clear this layer's timing", layer.getNumChildren() > 0);
-    menu.addSeparator();
+    // (Not an audio track's: its clips are in no script, so untimed they
+    // could never be seen or timed again.)
+    if (TimingProject::kindOf(layer) != LayerKind::audio)
+    {
+        menu.addItem(5, "Clear this layer's timing", layer.getNumChildren() > 0);
+        menu.addSeparator();
+    }
     menu.addItem(6, "Add a video layer above");
     menu.addItem(7, "Add a text layer above");
     menu.addItem(9, "Add an audio track below");

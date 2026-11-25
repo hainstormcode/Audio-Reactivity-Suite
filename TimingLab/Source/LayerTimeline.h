@@ -115,6 +115,7 @@ private:
         double in = 0.0, speed = 1.0;    // Where in its file it starts, and how fast.
         double out = -1.0;               // Where in its file it ends (-1: the file's end).
         bool loops = false;
+        std::vector<KeyTrack> keys;      // Its keyframes as the drag began (a trim or a stretch keeps them with the picture).
     };
     static Moving movingFrom(const ClipView& view, bool media, bool follower);
     // Command held on an edge: the clip is stretched (its speed changes, its
@@ -128,6 +129,15 @@ private:
     // Clips buried under the ones dragged (beginMove): they move with them, out of sight.
     std::vector<Pin> buried;
     int dragDrop = -1, layerTarget = -1;
+    // Clips dragged off their track (onto another of their kind) leave the
+    // transitions they shared with clips that stay behind: those are kept
+    // here (copies, with where each was in the list), and put back if the
+    // drag ends on the track it began on (in the same undo step).
+    juce::String dragFromLayer;
+    std::vector<std::pair<int, juce::ValueTree>> leftTransitions;
+    bool transitionsKept = false;
+    // A keyframe dragged: the keys it took up (every setting's, at its moment).
+    std::vector<juce::ValueTree> draggedKeys;
     bool gestureOpen = false, dragMoved = false;
     bool wasPasteLayer = false; // The track's name clicked was the paste target already (a click clears it).
     double snappedTo = -1.0;
@@ -271,6 +281,16 @@ private:
     // tempo, to the nearest beat (or bar, zoomed far out). `allowed` false
     // (Alt held): where it is.
     double snap(double time, const juce::StringArray& ignoring, bool allowed);
+    // What a drag snaps to besides the start and the playhead (the clips'
+    // edges and the drops), taken once as it begins: what it moves, and any
+    // edge that follows it (the end of the clip before a dragged one, which
+    // shows until the next starts; a lyric's end at the project's end), would
+    // otherwise pull it back to where it was a moment before. `dragged`: the
+    // clips moved; `draggedDrop`: the drop moved; `projectEndMoves`: the song's
+    // end (the project's) is what moves.
+    void takeSnapTargets(const juce::StringArray& dragged, int draggedDrop = -1, bool projectEndMoves = false);
+    std::vector<double> snapTargets;
+    bool snapTargetsTaken = false;
     // The playhead, clicked or dragged on the ruler: near a clip's start or
     // end (within a few pixels) it goes there, while its magnet is on (the
     // project's "playheadSnap", on by default). Never to the beats. `allowed`

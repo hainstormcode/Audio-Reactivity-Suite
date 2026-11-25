@@ -92,7 +92,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     looksButton.setTooltip("The Looks library: dress the selected clips in a look");
     looksButton.onClick = [this] { openLooks(false); };
     LyricTheme::setStyle(exportButton, LyricTheme::ButtonStyle::primary, "export");
-    exportButton.setTooltip("Render the video (Command-E)");
+    exportButton.setTooltip("Render the video (Command-Shift-E)");
     exportButton.onClick = [this] { openExportPanel(); };
     qualityLabel.setText("Preview quality", juce::dontSendNotification);
     qualityLabel.setFont(LyricTheme::Type::label());
@@ -1148,7 +1148,10 @@ std::vector<TimingProject::ClipCopy>& TimingEditor::clipboard()
 bool TimingEditor::copyClips(bool cut)
 {
     auto& project = processor.getProject();
-    const auto selected = context.getSelectedClips();
+    // Cut takes the clips Delete would (those chosen: a linked clip that came
+    // along stays, as Delete leaves it); Copy takes the linked ones too, so
+    // the copies are linked to each other.
+    const auto selected = cut ? context.getChosenClips() : context.getSelectedClips();
     auto copies = project.copyClips(selected, *processor.getSnapshot());
     if (copies.empty())
     {
@@ -1162,7 +1165,12 @@ bool TimingEditor::copyClips(bool cut)
     {
         project.beginTransaction("Cut");
         for (const auto& copy : clipboard()) project.removeClip(copy.clip[TimingIds::id].toString());
-        context.pruneSelection();
+        // What is left selected (a linked clip that came along) is chosen on
+        // its own now, as after Delete.
+        juce::StringArray left;
+        for (const auto& clipId : context.getSelectedClips())
+            if (project.findClip(clipId).isValid()) left.add(clipId);
+        context.selectExactly(left);
         context.notice("Cut " + clips + ": paste them at the playhead (Cmd-V)");
     }
     else
@@ -1306,7 +1314,8 @@ void TimingEditor::clearAllTiming()
 {
     juce::Component::SafePointer<TimingEditor> safe(this);
     juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon, "Clear all timing?",
-        "Every clip and every lyric line leaves the timeline (they stay in their scripts, to time again). Undo brings the timing back.",
+        "Every video clip and every lyric line leaves the timeline (they stay in their scripts, to time again); audio clips stay where "
+        "they are. Undo brings the timing back.",
         "Clear timing", "Cancel", nullptr,
         juce::ModalCallbackFunction::create([safe](int result)
         {
@@ -1314,8 +1323,10 @@ void TimingEditor::clearAllTiming()
             auto& project = safe->processor.getProject();
             project.beginTransaction("Clear all timing");
             juce::StringArray clips;
+            // (Not audio clips: in no script, untimed they could never be seen or timed again.)
             for (const auto& layer : project.getLayers())
-                for (const auto& clip : layer) clips.add(clip[id].toString());
+                if (TimingProject::kindOf(layer) != LayerKind::audio)
+                    for (const auto& clip : layer) clips.add(clip[id].toString());
             for (const auto& clipId : clips) project.setClipTiming(clipId, -1.0);
             safe->context.notice("Cleared the timing of " + juce::String(clips.size()) + (clips.size() == 1 ? " clip" : " clips"));
         }));

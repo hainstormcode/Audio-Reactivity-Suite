@@ -237,6 +237,8 @@ public:
     static bool isKeyed(const juce::ValueTree& clip, const juce::String& param);
     // A key of a setting at `time` (seconds from the clip's start; one within
     // a hundredth of a second is replaced). Keys move in straight lines between them.
+    // Not before the clip's start; the caller keeps it within its end (how
+    // long a clip shows is the snapshot's to say: LyricVSTAudioProcessor::keyTimeIn).
     void setClipKey(const juce::String& id, const juce::String& param, double time, float value);
     void removeClipKey(const juce::String& id, const juce::String& param, double time);
     // A setting no longer keyframed: it keeps `value` (its value at the playhead).
@@ -247,6 +249,23 @@ public:
     // Every setting's key at a moment of the clip moved to another (one
     // already there, of the same setting, is replaced).
     void moveKeysAt(const juce::String& id, double from, double to);
+    // Every setting's key at a moment of the clip (the one nearest it, within
+    // a hundredth of a second), for moveKeys: a keyframe dragged on the
+    // timeline holds on to the keys it picked up, so it never takes another
+    // it passes over for its own.
+    std::vector<juce::ValueTree> keysAt(const juce::String& id, double time) const;
+    // Those keys moved to another moment, each kept in its setting's time
+    // order. `replacing`: a key already there (of the same setting, within a
+    // hundredth of a second) is removed, as where a drag lets go; without,
+    // the keys passed over on the way stay where they are.
+    void moveKeys(const std::vector<juce::ValueTree>& keys, double to, bool replacing);
+    // A clip's keys laid out again from `original` (its keys as a trim or a
+    // stretch began), each at `time * scale - shift`, so they stay with the
+    // picture: its start trimmed `shift` seconds later, or the clip
+    // stretched to `scale` times its length. Keys that would come before its
+    // start go, the value there becoming its first key (as Split does);
+    // keys past its end are kept, as a trimmed end always kept them.
+    void retimeClipKeys(const juce::String& id, const std::vector<KeyTrack>& original, double shift, double scale);
     // The clip's look at a moment of the timeline, its keyframed controls at their values then.
     LookParams keyedLook(const juce::ValueTree& clip, double timelineTime) const;
     // A placement setting's value at a moment of the timeline (keyed or not).
@@ -289,6 +308,9 @@ public:
     juce::String addTransition(const juce::String& layerId, const juce::String& from, const juce::String& to,
                                TransitionKind kind, double duration = 0.5);
     void removeTransition(const juce::String& id);
+    // A transition that was removed put back (a copy of it as it was, and
+    // where it was in the list), unless one with its id is there again.
+    void restoreTransition(const juce::ValueTree& copy, int index);
     void setTransitionProperty(const juce::String& id, const juce::Identifier& property, const juce::var& value);
 
     // --- Project Design ------------------------------------------------------------------------

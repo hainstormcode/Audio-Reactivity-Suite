@@ -261,7 +261,7 @@ int main()
             glowing.effects.luEdge = 1.0f;
             const auto dim = render(faint, audio), bright = render(glowing, audio);
             const auto brightness = [](const juce::Image& image, int x, int y) { return image.getPixelAt(x, y).getBrightness(); };
-            require(std::abs(brightness(dim, 160, 90) - brightness(bright, 160, 90)) < 0.02f, "Edge glow leaves the sun's centre alone");
+            require(std::abs(brightness(dim, 160, 90) - brightness(bright, 160, 90)) < 0.02f, "Edge glow leaves the sun's center alone");
             float ringLight = 0.0f, centreLight = 0.0f;
             for (int y = 0; y < 180; ++y)
                 for (int x = 0; x < 320; ++x)
@@ -308,7 +308,7 @@ int main()
                     "Glow sets how brightly the moon shines");
             // The moon's centre is covered by its shadow: a halo must not light it up.
             require(std::abs(brightness(render(moonHalo, audio), 160, 90) - brightness(moonUsual, 160, 90)) < 0.08f,
-                    "the moon's halo adds no bloom at its centre");
+                    "the moon's halo adds no bloom at its center");
         }
 
         // The editor: no script, timeline, timing or quick macros; the preview and Design.

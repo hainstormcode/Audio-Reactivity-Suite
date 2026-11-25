@@ -1,6 +1,5 @@
 #include "ClipWindow.h"
 #include "AppHost.h"
-#include "ColourPicker.h"
 #include "HoverHelp.h"
 #include "PluginProcessor.h"
 #include "TimingLooks.h"
@@ -62,7 +61,7 @@ juce::String transitionBlurb(TransitionKind kind)
         case TransitionKind::watercolor: return "Wet paint soaks the next clip in, with a ragged edge";
         case TransitionKind::chalk: return "A crime-scene chalk line traces the subject, then it fills in from the line: noir and true-crime intros";
         case TransitionKind::silkscreen: return "Pulled as a pop-art screen print, ink by ink into register, then the photo";
-        case TransitionKind::rotoscope: return "A boiling pencil sketch, hatched with flat colour, then real: the 80s rotoscoped music video";
+        case TransitionKind::rotoscope: return "A boiling pencil sketch, hatched with flat color, then real: the 80s rotoscoped music video";
         case TransitionKind::smoke: return "Curling smoke rises and condenses into the subject from its feet up: a genie, a demon";
         case TransitionKind::pixelSort: return "Its columns drip down pixel-sorted and settle into the picture: glitch art";
         case TransitionKind::neon: return "Its outline buzzes on as a neon tube, then lights it from within: night, synthwave";
@@ -72,17 +71,17 @@ juce::String transitionBlurb(TransitionKind kind)
         case TransitionKind::rorschach: return "A mirrored ink blot spreads from its middle line, then resolves into it: psychological thrillers";
         case TransitionKind::terminal: return "Typed in as green ASCII characters row by row behind a cursor: hackers, computers";
         case TransitionKind::filmBurn: return "A hole burns open in the celluloid from deep inside it, the edge glowing: old film, memories";
-        case TransitionKind::polaroid: return "It develops on an instant photo, murky to cold to warm colour, then the card goes: flashbacks";
+        case TransitionKind::polaroid: return "It develops on an instant photo, murky to cold to warm color, then the card goes: flashbacks";
         case TransitionKind::crossStitch: return "Embroidered in cross-stitches row by row up from its feet, then real: cosy, handmade";
         case TransitionKind::ransom: return "Scraps torn from magazines slap onto it, taped down, then flatten into it: zines, punk, kidnap thrillers";
         case TransitionKind::blueprint: return "Drafted on blueprint paper, guide lines, dimensions and hatching, then the blue drains: heists, engineering";
         case TransitionKind::ferrofluid: return "Iron filings swarm along field lines, spike into crowns and melt into glossy fluid: sci-fi, bass drops";
         case TransitionKind::shatter: return "Mirror shards spin in from all sides and lock together, cracks glowing, then heal: action, mind games";
-        case TransitionKind::vhs: return "Warped, eaten tape: bleeding colour, tracking bars and static until the picture locks: found footage, the 90s";
-        case TransitionKind::marbling: return "Ink drops of its colours bloom on water and are combed into marbling, then settle into it: art house, dreams";
+        case TransitionKind::vhs: return "Warped, eaten tape: bleeding color, tracking bars and static until the picture locks: found footage, the 90s";
+        case TransitionKind::marbling: return "Ink drops of its colors bloom on water and are combed into marbling, then settle into it: art house, dreams";
         case TransitionKind::lightning: return "Arcs crawl over it, strikes flash it white and burn branching figures in it: power-ups, drops, heroes";
         case TransitionKind::frost: return "Ice crystals branch in from its edges until it is frosted glass, then it thaws, beads running: winter, cold";
-        case TransitionKind::chrome: return "A pool of mercury rises up it, rippling and reflecting, then turns into its colour: robots, cold glamour";
+        case TransitionKind::chrome: return "A pool of mercury rises up it, rippling and reflecting, then turns into its color: robots, cold glamour";
         case TransitionKind::thermal: return "Seen through a heat camera, heat spreading from its core under sensor noise, then real: surveillance, hunters";
         case TransitionKind::dissolve:
         default: return "The next clip fades in over the last";
@@ -233,234 +232,6 @@ void paintIllustration(juce::Graphics& g, TransitionKind kind, juce::Rectangle<f
     }
 }
 }
-
-// --- A video clip's key ------------------------------------------------------------------------------------------
-
-// Clip Effects > Key: a colour of the selected video clips made see-through
-// (a green or blue screen), ChromaKey.h. Its colour is picked off the
-// preview (the eyedropper), or chosen.
-class ClipWindow::KeySettings final : public juce::Component
-{
-public:
-    explicit KeySettings(TimingContext& c) : context(c)
-    {
-        setTitle("Key");
-        LyricTheme::setStyle(onButton, LyricTheme::ButtonStyle::toggle);
-        onButton.setClickingTogglesState(false);
-        onButton.setTooltip("Make a colour of the clip see-through (a green or blue screen): what is under it shows there");
-        onButton.onClick = [this]
-        {
-            auto key = current();
-            key.on = !key.on;
-            apply(key, key.on ? "Key out a colour" : "Stop keying");
-        };
-        addAndMakeVisible(onButton);
-        swatch.colourNow = [this] { return current().colour; };
-        swatch.setTooltip("The colour made see-through: click for green, blue or any colour");
-        swatch.onClick = [this] { showColourMenu(); };
-        swatch.onMenu = [this] { showColourMenu(); };
-        addAndMakeVisible(swatch);
-        LyricTheme::setStyle(pickButton, LyricTheme::ButtonStyle::secondary);
-        pickButton.setTooltip("Then click the colour on the preview (the screen behind the subject); Escape: not");
-        pickButton.onClick = [this] { if (context.pickKeyColour) context.pickKeyColour(); };
-        addAndMakeVisible(pickButton);
-        const struct { const char* title; const char* tip; } rowInfo[] {
-            { "Tolerance", "How far from the key colour a colour still goes: raise it until the screen is gone, lower it if the subject thins" },
-            { "Softness", "How soft the edge is: colours a little past the tolerance fade, rather than cut off" },
-            { "Spill", "Takes the key colour's tint out of what stays (the green on hair and edges a green screen throws)" } };
-        for (const auto& info : rowInfo)
-        {
-            auto slider = std::make_unique<NonScrollSlider>();
-            styleSlider(*slider);
-            slider->setTitle(info.title);
-            slider->setTooltip(info.tip);
-            slider->setRange(0.0, 1.0, 0.001);
-            slider->textFromValueFunction = [](double value) { return percent(value); };
-            slider->valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
-            slider->onDragStart = [this] { context.project.beginGesture("Key"); dragging = true; };
-            slider->onDragEnd = [this] { dragging = false; context.project.endGesture(); };
-            slider->onValueChange = [this] { applySliders(); };
-            addAndMakeVisible(*slider);
-            rows.push_back(std::move(slider));
-        }
-        const ChromaKeySettings plain;
-        rows[toleranceRow]->setDoubleClickReturnValue(true, plain.tolerance);
-        rows[softnessRow]->setDoubleClickReturnValue(true, plain.softness);
-        rows[spillRow]->setDoubleClickReturnValue(true, plain.spill);
-    }
-
-    // The video clips it keys: those selected (cut-outs too).
-    juce::StringArray targets() const
-    {
-        juce::StringArray ids;
-        for (const auto& clipId : context.getChosenClips())
-        {
-            const auto clip = context.project.findClip(clipId);
-            if (clip.isValid() && TimingProject::kindOf(clip.getParent()) == LayerKind::video) ids.addIfNotAlreadyThere(clipId);
-        }
-        return ids;
-    }
-
-    void refresh()
-    {
-        if (dragging) return;
-        const auto key = current();
-        onButton.setButtonText(key.on ? "Keying on" : "Key out a colour");
-        onButton.setToggleState(key.on, juce::dontSendNotification);
-        rows[toleranceRow]->setValue(key.tolerance, juce::dontSendNotification);
-        rows[softnessRow]->setValue(key.softness, juce::dontSendNotification);
-        rows[spillRow]->setValue(key.spill, juce::dontSendNotification);
-        for (auto& row : rows) row->setEnabled(key.on);
-        swatch.repaint();
-        resized();
-        repaint();
-    }
-
-    int getIdealHeight() const { return sectionHeight + rowHeight * 5 + 6; }
-
-    void paint(juce::Graphics& g) override
-    {
-        int y = 0;
-        const int width = getWidth() - pad * 2;
-        drawSection(g, { pad, y, width, sectionHeight }, "KEY");
-        y += sectionHeight;
-        for (const auto* title : { "Key", "Colour", "Tolerance", "Softness", "Spill" })
-        {
-            drawRowLabel(g, { pad, y, width, rowHeight }, title);
-            y += rowHeight;
-        }
-    }
-
-    void resized() override
-    {
-        int y = sectionHeight;
-        const int controlX = pad + labelWidth, controlWidth = getWidth() - pad - controlX;
-        onButton.setBounds(controlX + 2, y + 4, controlWidth - 4, rowHeight - 8);
-        y += rowHeight;
-        auto colourRow = juce::Rectangle<int>(controlX, y + 2, controlWidth, rowHeight - 4);
-        pickButton.setBounds(colourRow.removeFromRight(juce::jmin(64, colourRow.getWidth() / 3)).reduced(2, 2));
-        swatch.setBounds(colourRow.reduced(2, 0));
-        y += rowHeight;
-        for (auto& row : rows)
-        {
-            row->setBounds(controlX, y + 3, controlWidth, rowHeight - 6);
-            y += rowHeight;
-        }
-    }
-
-private:
-    enum RowIndex { toleranceRow, softnessRow, spillRow };
-    TimingContext& context;
-    juce::TextButton onButton { "Key out a colour" }, pickButton { "Pick" };
-    ColourSwatchButton swatch;
-    std::vector<std::unique_ptr<NonScrollSlider>> rows;
-    bool dragging = false;
-
-    ChromaKeySettings current() const
-    {
-        return TimingProject::clipKey(context.project.findClip(targets()[0]));
-    }
-
-    // `key` on every clip it keys (each keeps what `change` does not touch).
-    void applyEach(const std::function<void(ChromaKeySettings&)>& change, const juce::String& step)
-    {
-        if (!dragging) context.project.beginTransaction(step);
-        for (const auto& clipId : targets())
-        {
-            auto key = TimingProject::clipKey(context.project.findClip(clipId));
-            change(key);
-            context.project.setClipKey(clipId, key);
-        }
-    }
-    void apply(const ChromaKeySettings& wanted, const juce::String& step)
-    {
-        applyEach([&wanted](ChromaKeySettings& key) { key.on = wanted.on; }, step);
-    }
-    void applySliders()
-    {
-        const float tolerance = (float)rows[toleranceRow]->getValue(), softness = (float)rows[softnessRow]->getValue(),
-                    spill = (float)rows[spillRow]->getValue();
-        applyEach([=](ChromaKeySettings& key)
-        {
-            key.tolerance = tolerance;
-            key.softness = softness;
-            key.spill = spill;
-        }, "Key");
-    }
-    void setColour(juce::Colour colour, const juce::String& step)
-    {
-        applyEach([colour](ChromaKeySettings& key)
-        {
-            key.colour = colour;
-            key.on = true; // (A colour chosen: keyed with it.)
-        }, step);
-    }
-
-    void showColourMenu()
-    {
-        juce::PopupMenu menu;
-        menu.addItem(1, "Green screen");
-        menu.addItem(2, "Blue screen");
-        menu.addItem(3, "Pick from the preview...");
-        menu.addItem(4, "Choose a colour...");
-        juce::Component::SafePointer<KeySettings> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&swatch), [safe](int choice)
-        {
-            if (safe == nullptr || choice == 0) return;
-            if (choice == 1) safe->setColour(juce::Colour(0xff00b140), "Key: green screen");
-            else if (choice == 2) safe->setColour(juce::Colour(0xff0047bb), "Key: blue screen");
-            else if (choice == 3) { if (safe->context.pickKeyColour) safe->context.pickKeyColour(); }
-            else safe->chooseColour();
-        });
-    }
-
-    // Any colour: JUCE's colour selector in a call-out, live while it is open (one Undo).
-    class Chooser final : public juce::ColourSelector
-    {
-    public:
-        explicit Chooser(KeySettings& owner)
-            : juce::ColourSelector(juce::ColourSelector::showColourspace | juce::ColourSelector::showSliders
-                                   | juce::ColourSelector::showColourAtTop),
-              settings(&owner), project(owner.context.project), clips(owner.targets())
-        {
-            setCurrentColour(owner.current().colour, juce::dontSendNotification);
-            setSize(280, 320);
-            project.beginGesture("Key colour");
-        }
-        ~Chooser() override { project.endGesture(); }
-        void changed()
-        {
-            const auto colour = getCurrentColour().withAlpha((juce::uint8)255);
-            for (const auto& clipId : clips)
-            {
-                auto key = TimingProject::clipKey(project.findClip(clipId));
-                key.colour = colour;
-                key.on = true;
-                project.setClipKey(clipId, key);
-            }
-            if (settings != nullptr) settings->refresh();
-        }
-
-    private:
-        juce::Component::SafePointer<KeySettings> settings;
-        ::TimingProject& project;
-        const juce::StringArray clips; // (The clips selected as it opened.)
-    };
-    struct ChooserListener final : juce::ChangeListener
-    {
-        void changeListenerCallback(juce::ChangeBroadcaster* source) override
-        {
-            if (auto* chooser = dynamic_cast<Chooser*>(source)) chooser->changed();
-        }
-    } chooserListener;
-
-    void chooseColour()
-    {
-        auto chooser = std::make_unique<Chooser>(*this);
-        chooser->addChangeListener(&chooserListener);
-        juce::CallOutBox::launchAsynchronously(std::move(chooser), swatch.getScreenBounds(), nullptr);
-    }
-};
 
 // --- A video clip's playback ---------------------------------------------------------------------------------------
 
@@ -785,12 +556,12 @@ public:
             double low, high, step, reset;
             bool skewed, degrees;
         } rowInfo[] {
-            { "x", "Position X", "Across the frame, from its centre (a share of the frame's width)", -1.0, 1.0, 0.001, 0.0, false, false },
-            { "y", "Position Y", "Up or down the frame, from its centre (a share of the frame's height)", -1.0, 1.0, 0.001, 0.0, false, false },
+            { "x", "Position X", "Across the frame, from its center (a share of the frame's width)", -1.0, 1.0, 0.001, 0.0, false, false },
+            { "y", "Position Y", "Up or down the frame, from its center (a share of the frame's height)", -1.0, 1.0, 0.001, 0.0, false, false },
             { "scale", "Scale", "How large the picture is, after its fit (both ways)", 0.05, 4.0, 0.001, 1.0, true, false },
             { "stretchX", "Width", "Stretches the picture across, over its scale", 0.05, 4.0, 0.001, 1.0, true, false },
             { "stretchY", "Height", "Stretches the picture up and down, over its scale", 0.05, 4.0, 0.001, 1.0, true, false },
-            { "angle", "Rotation", "Turns the picture about its centre (clockwise)", -180.0, 180.0, 0.1, 0.0, false, true },
+            { "angle", "Rotation", "Turns the picture about its center (clockwise)", -180.0, 180.0, 0.1, 0.0, false, true },
             { "alpha", "Opacity", "How see-through the picture is (100%: solid)", 0.0, 1.0, 0.001, 1.0, false, false },
             { "cropLeft", "Left", "Cuts off the picture's left side", 0.0, 0.95, 0.001, 0.0, false, false },
             { "cropRight", "Right", "Cuts off the picture's right side", 0.0, 0.95, 0.001, 0.0, false, false },
@@ -854,7 +625,7 @@ public:
         centreButton.setTooltip("Back to the middle of the frame");
         centreButton.onClick = [this]
         {
-            context.project.beginTransaction("Centre the clip");
+            context.project.beginTransaction("Center the clip");
             for (const auto& clipId : targets())
             {
                 context.processor.setPlacement(clipId, "x", 0.0f);
@@ -862,7 +633,7 @@ public:
             }
             refresh();
         };
-        resetButton.setTooltip("Filling the frame, at full size, centred, upright, solid, unflipped and uncropped (its keyframes go too)");
+        resetButton.setTooltip("Filling the frame, at full size, centered, upright, solid, unflipped and uncropped (its keyframes go too)");
         resetButton.onClick = [this]
         {
             context.project.beginTransaction("Reset position");
@@ -967,7 +738,7 @@ private:
     Content content { *this };
     std::vector<std::unique_ptr<juce::TextButton>> fitButtons;
     std::vector<Row> rows;
-    juce::TextButton flipXButton { "Horizontal" }, flipYButton { "Vertical" }, centreButton { "Centre" }, resetButton { "Reset position" };
+    juce::TextButton flipXButton { "Horizontal" }, flipYButton { "Vertical" }, centreButton { "Center" }, resetButton { "Reset position" };
     bool dragging = false, hasClip = false, isVideo = false;
     static constexpr int headerHeight = 58;
     static constexpr int cropFirst = 7; // Rows from here are the crop's.
@@ -1082,7 +853,7 @@ private:
 class ClipWindow::EffectsPage final : public juce::Component
 {
 public:
-    EffectsPage(ClipWindow& window, TimingContext& c) : owner(window), context(c), content(*this), settings(c), key(c)
+    EffectsPage(ClipWindow& window, TimingContext& c) : owner(window), context(c), content(*this), settings(c)
     {
         viewport.setViewedComponent(&content, false);
         viewport.setScrollBarsShown(true, false);
@@ -1090,14 +861,13 @@ public:
         viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
         addAndMakeVisible(viewport);
 
-        search.setTextToShowWhenEmpty("Search effects (glow, blur, colour...)", LyricTheme::muted);
+        search.setTextToShowWhenEmpty("Search effects (glow, blur, color...)", LyricTheme::muted);
         search.setTitle("Search the clip's effects");
         search.setTooltip("Type an effect's name to find it on any page (Command-F)");
         search.onTextChange = [this] { design.setSearchText(search.getText()); };
         search.onEscapeKey = [this] { search.clear(); design.setSearchText({}); };
         content.addAndMakeVisible(search);
         content.addAndMakeVisible(settings);
-        content.addAndMakeVisible(key);
 
         LyricTheme::setStyle(looksButton, LyricTheme::ButtonStyle::secondary, "looks");
         LyricTheme::setStyle(saveLookButton, LyricTheme::ButtonStyle::quiet);
@@ -1108,6 +878,7 @@ public:
         content.addAndMakeVisible(looksButton);
         content.addAndMakeVisible(saveLookButton);
 
+        design.setShowsImagePalette(false);
         design.attachToParameters(context.processor.getAPVTS());
         design.keyframeState = [this](const juce::String& controlId) { return context.processor.keyframeState(controlId); };
         design.onKeyframeClicked = [this](const juce::String& controlId)
@@ -1150,10 +921,15 @@ public:
             // The pages with something for the clip's kind: a lyric chunk's are
             // Lyric Video Maker's, a visualizer clip's Audio Playground's
             // (its visualizers among them), a video clip's its light and lens.
+            // (Listed where the lyric's Color page is.)
+            design.stageOf = [kind](LookPage page)
+            {
+                return kind == LayerKind::video && page == LookPage::grade ? LookStage::colour : pageInfo(page).stage;
+            };
+            // (A video clip's Colour grade is its own, in place of the lyric's Colour.)
             design.setFilter([kind](LookPage page)
                              {
                                  if (page == LookPage::quick) return kind == LayerKind::text; // (Input gain and the macros: a lyric chunk's.)
-                                 if (!TimingLooks::isClipPage(page)) return false;
                                  for (const auto& control : lookControls)
                                      if (control.page == page && !control.hidden && TimingLooks::appliesTo(control, kind)) return true;
                                  return false;
@@ -1162,7 +938,6 @@ public:
         }
         design.refreshKeyframes();
         settings.refresh();
-        key.refresh();
         layOut();
         content.repaint();
     }
@@ -1170,7 +945,6 @@ public:
     void projectChanged()
     {
         settings.refresh();
-        key.refresh();
         design.refreshKeyframes();
         content.repaint();
     }
@@ -1178,7 +952,6 @@ public:
     void playheadMoved()
     {
         settings.refresh();
-        key.refresh();
         design.refreshKeyframes();
     }
 
@@ -1215,7 +988,6 @@ private:
     Content content;
     ClickToFocusEditor search;
     ClipSettings settings;
-    KeySettings key;
     juce::TextButton looksButton { "Looks..." }, saveLookButton { "Save look..." };
     LayerKind shownKind = LayerKind::text;
     bool anySelected = false, filterSet = false;
@@ -1232,7 +1004,7 @@ private:
     {
         const int width = juce::jmax(120, viewport.getMaximumVisibleWidth());
         int y = headerHeight;
-        for (auto* component : std::initializer_list<juce::Component*> { &search, &settings, &key, &looksButton, &saveLookButton, &design })
+        for (auto* component : std::initializer_list<juce::Component*> { &search, &settings, &looksButton, &saveLookButton, &design })
             component->setVisible(anySelected && !soundOnly);
         if (!anySelected)
         {
@@ -1249,13 +1021,6 @@ private:
         {
             settings.setBounds(0, y, width, settings.getIdealHeight());
             y += settings.getHeight();
-        }
-        // A video clip's key (cut-outs too), after its playback.
-        key.setVisible(!key.targets().isEmpty());
-        if (key.isVisible())
-        {
-            key.setBounds(0, y, width, key.getIdealHeight());
-            y += key.getHeight();
         }
         y += 4;
         search.setBounds(pad, y + 2, width - pad * 2, 28);
@@ -1434,7 +1199,7 @@ private:
 class TransitionSwatch final : public juce::Button
 {
 public:
-    TransitionSwatch() : juce::Button("Colour") {}
+    TransitionSwatch() : juce::Button("Color") {}
     juce::Colour colour;
     bool own = true;                    // The kind's own colour (none chosen).
     bool fromPicture = false;           // Its own colour comes from the picture.
@@ -1554,7 +1319,7 @@ public:
         for (int slot = 0; slot < (int)swatches.size(); ++slot)
         {
             auto& swatch = swatches[(size_t)slot];
-            swatch.setTooltip("Click to choose this colour; right-click or double-click for the transition's own again");
+            swatch.setTooltip("Click to choose this color; right-click or double-click for the transition's own again");
             swatch.onPick = [this, slot](juce::Colour colour) { setColour(slot, colour); };
             swatch.onReset = [this, slot] { setColour(slot, juce::Colour()); };
             content.addChildComponent(swatch);
@@ -1663,7 +1428,7 @@ public:
                 swatch.own = palette[slot].getAlpha() == 0;
                 swatch.fromPicture = own[slot].argb == 0;
                 swatch.colour = TimingNames::transitionColour(palette, kind, (int)slot);
-                swatch.setTitle(juce::String(own[slot].name) + " colour");
+                swatch.setTitle(juce::String(own[slot].name) + " color");
                 swatch.repaint();
             }
         }
@@ -1760,7 +1525,7 @@ private:
         for (size_t i = 0; i < palette.size(); ++i)
             if (palette[i].getAlpha() > 0) pairs.add(juce::String((int)i) + ":" + palette[i].toString());
         // (A picker's drag is many changes: one undo step while it stays on this colour.)
-        if (lastColourSlot != slot || juce::Time::getMillisecondCounter() - lastColourMs > 1500) context.project.beginTransaction("Transition colour");
+        if (lastColourSlot != slot || juce::Time::getMillisecondCounter() - lastColourMs > 1500) context.project.beginTransaction("Transition color");
         lastColourSlot = slot;
         lastColourMs = juce::Time::getMillisecondCounter();
         context.project.setTransitionProperty(shown, TimingIds::colours, pairs.joinIntoString(" "));
@@ -1909,7 +1674,7 @@ private:
         if (shown.isEmpty())
         {
             g.setColour(LyricTheme::subtle);
-            g.drawFittedText("Click a transition on the timeline to set its length, strength, direction, timing and colours.",
+            g.drawFittedText("Click a transition on the timeline to set its length, strength, direction, timing and colors.",
                              pad, hintTop + 8, width - pad * 2, 32, juce::Justification::topLeft, 2);
         }
     }

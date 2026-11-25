@@ -177,6 +177,34 @@ juce::Image placedPicture(const ClipView& clip, const juce::Image& picture, floa
     return placed;
 }
 
+juce::Image gradedFrame(const juce::Image& frame, const CreativeEffects& effects, int threads)
+{
+    ColourGrade::Grade grade;
+    grade.prepare(effects, nullptr); // (No LUT: the LUT is the project's.)
+    if (!grade.active || !frame.isValid()) return frame;
+    const int width = frame.getWidth(), height = frame.getHeight();
+    juce::Image result(juce::Image::ARGB, width, height, false, RenderKit::LayerImageType());
+    const juce::Image::BitmapData in(frame, juce::Image::BitmapData::readOnly);
+    juce::Image::BitmapData out(result, juce::Image::BitmapData::writeOnly);
+    runRowsParallel([&](int y)
+    {
+        auto* row = reinterpret_cast<juce::PixelARGB*>(out.getLinePointer(y));
+        for (int x = 0; x < width; ++x)
+        {
+            // (Graded unpremultiplied, so a see-through pixel keeps its colour.)
+            const auto colour = in.pixelFormat == juce::Image::ARGB
+                                  ? reinterpret_cast<const juce::PixelARGB*>(in.getLinePointer(y))[x].getUnpremultiplied()
+                                  : in.getPixelColour(x, y).getPixelARGB();
+            float r = colour.getRed() / 255.0f, g = colour.getGreen() / 255.0f, b = colour.getBlue() / 255.0f;
+            const float a = colour.getAlpha() / 255.0f;
+            grade.apply(r, g, b);
+            const auto channel = [a](float value) { return (juce::uint8)juce::roundToInt(juce::jlimit(0.0f, 1.0f, value) * a * 255.0f); };
+            row[x].setARGB(colour.getAlpha(), channel(r), channel(g), channel(b));
+        }
+    }, height, threads);
+    return result;
+}
+
 // A picture at an opacity (0..1; 1: as it is).
 juce::Image faded(const juce::Image& picture, float alpha)
 {
@@ -518,6 +546,8 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     // it is placed (not while Masking paints on it: the subject is found in
     // the video as it is).
     if (clip.key.on && clip.id != request.unmaskedClip) frame = ChromaKey::apply(frame, clip.key, request.threads);
+    // Its own colour grade (Clip Effects; the project's goes over the whole frame later).
+    if (clip.id != request.unmaskedClip) frame = gradedFrame(frame, clip.look.effects, request.threads);
     // A cut-out's frame, by when the frame read starts (as the tracker numbers them).
     const auto frameIndex = Roto::frameStarting(reader->getFrameTime(), clip.roto != nullptr ? clip.roto->grid.fps : Roto::gridFor(info).fps);
     if (clip.cutout) shownFrames[clip.id] = frameIndex;

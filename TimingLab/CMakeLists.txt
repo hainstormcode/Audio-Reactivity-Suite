@@ -28,6 +28,14 @@ juce_add_plugin(TimingLab
     # Its project files open in it (Finder / Explorer double-click).
     DOCUMENT_EXTENSIONS timinglab
     ICON_BIG "${TIMINGLAB_ICON}"
+    # What the Mac says when it asks for access to a folder a project's files are in.
+    PLIST_TO_MERGE "<plist><dict>
+        <key>NSDownloadsFolderUsageDescription</key><string>Timing Lab opens the videos, pictures and songs your projects use from your Downloads folder.</string>
+        <key>NSDocumentsFolderUsageDescription</key><string>Timing Lab opens the videos, pictures and songs your projects use from your Documents folder.</string>
+        <key>NSDesktopFolderUsageDescription</key><string>Timing Lab opens the videos, pictures and songs your projects use from your Desktop.</string>
+        <key>NSRemovableVolumesUsageDescription</key><string>Timing Lab opens the videos, pictures and songs your projects use from removable disks.</string>
+        <key>NSNetworkVolumesUsageDescription</key><string>Timing Lab opens the videos, pictures and songs your projects use from network volumes.</string>
+    </dict></plist>"
 )
 
 file(GLOB TIMINGLAB_SOURCES CONFIGURE_DEPENDS

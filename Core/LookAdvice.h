@@ -132,7 +132,7 @@ inline juce::String interactionBadge(LookPage page, const ValueOf& value)
             return pulses > 0 ? juce::String(pulses) + (pulses == 1 ? " control moving" : " controls moving") : juce::String();
         }
         case LookPage::backdrop:
-            return material && value("gradient_amount") > 0.0f ? "Colours the paper" : juce::String();
+            return material && value("gradient_amount") > 0.0f ? "Colors the paper" : juce::String();
         default: return {};
     }
 }
@@ -166,7 +166,7 @@ inline std::vector<std::pair<juce::String, juce::String>> firstUseTips(const Val
                                            ? "Beat pulses follow the tempo set at the top of the timeline (BPM; 120 when it is empty)"
                                            : "Beat pulses follow your DAW's tempo while it plays (120 BPM when it has none)" });
     if (value("contrast_guard") >= 0.5f && contrastOf(value).adjusted())
-        tips.push_back({ "guard", "Keep readable adjusted the lyric colour so it reads: turn it off on the Colour page to use it as set" });
+        tips.push_back({ "guard", "Keep readable adjusted the lyric color so it reads: turn it off on the Color page to use it as set" });
     return tips;
 }
 

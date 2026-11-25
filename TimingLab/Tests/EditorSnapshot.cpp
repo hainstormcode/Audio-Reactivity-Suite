@@ -99,7 +99,7 @@ int main(int argc, char* argv[])
                     ChromaKeySettings key;
                     key.on = true;
                     key.colour = juce::Colour((juce::uint32)(0xff000000u | (juce::uint32)colour.getHexValue32()));
-                    timing.setClipKey(clip[TimingIds::id].toString(), key);
+                    timing.setClipChromaKey(clip[TimingIds::id].toString(), key);
                 }
     if (scenario == "effects" && video.isNotEmpty()) context.selectClips({ video });
     else if (scenario == "text") context.selectClips({ firstClip(LayerKind::text) });

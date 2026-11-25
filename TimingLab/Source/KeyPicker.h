@@ -5,7 +5,7 @@
 #include "TimingRender.h"
 #include "TimingWindow.h"
 
-// Clip Effects > Key's eyedropper, over the preview's frame: the next click
+// Masking > Key's eyedropper, over the preview's frame: the next click
 // takes the colour there, off the selected video clip as its file shows it
 // (no key, no effects, nothing over it), as the key colour of every selected
 // video clip. Escape, or a click where the clip is not, lets it go.
@@ -39,7 +39,7 @@ public:
     bool keyPressed(const juce::KeyPress& key) override
     {
         if (key != juce::KeyPress::escapeKey) return false;
-        context.notice("Key colour: not picked");
+        context.notice("Key color: not picked");
         finish();
         return true;
     }
@@ -50,19 +50,19 @@ public:
         const auto colour = colourAt({ e.position.x / (float)getWidth(), e.position.y / (float)getHeight() });
         if (colour.isTransparent())
         {
-            context.notice("Key colour: the selected video clip is not there on the preview (click on its picture)");
+            context.notice("Key color: the selected video clip is not there on the preview (click on its picture)");
             return finish();
         }
-        context.project.beginTransaction("Pick the key colour");
+        context.project.beginTransaction("Pick the key color");
         int keyed = 0;
         for (const auto& clipId : context.getChosenClips())
         {
             const auto clip = context.project.findClip(clipId);
             if (!clip.isValid() || TimingProject::kindOf(clip.getParent()) != LayerKind::video) continue;
-            auto key = TimingProject::clipKey(clip);
+            auto key = TimingProject::clipChromaKey(clip);
             key.colour = colour;
             key.on = true;
-            context.project.setClipKey(clipId, key);
+            context.project.setClipChromaKey(clipId, key);
             ++keyed;
         }
         context.notice("Keying out #" + colour.toDisplayString(false) + (keyed > 1 ? " on " + juce::String(keyed) + " clips" : juce::String())

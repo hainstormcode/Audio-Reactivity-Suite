@@ -817,15 +817,21 @@ void TimingProject::setClipLook(const juce::String& clipId, const LookParams& lo
         node = juce::ValueTree(Look);
         clip.appendChild(node, &undo);
     }
-    TimingLooks::write(node, look, defaultLookFor(kindOf(clip.getParent())), &undo,
-                       [](const LookControl& control) { return TimingLooks::isClipControl(control); });
+    // (A video clip's own grade too.)
+    const bool video = kindOf(clip.getParent()) == LayerKind::video;
+    TimingLooks::write(node, look, defaultLookFor(kindOf(clip.getParent())), &undo, [video](const LookControl& control)
+    {
+        return TimingLooks::isClipControl(control) || (video && TimingLooks::isClipGradeControl(control));
+    });
 }
 
 void TimingProject::setClipControl(const juce::String& clipId, const LookControl& control, float value)
 {
-    if (!TimingLooks::isClipControl(control)) return;
     auto clip = findClip(clipId);
     if (!clip.isValid()) return;
+    if (!TimingLooks::isClipControl(control)
+        && !(TimingLooks::isClipGradeControl(control) && kindOf(clip.getParent()) == LayerKind::video))
+        return;
     auto look = clipLook(clip);
     control.ref(look) = value;
     setClipLook(clipId, look);
@@ -975,13 +981,13 @@ std::vector<KeyTrack> TimingProject::clipKeys(const juce::ValueTree& clip)
         if (!node.hasType(Track)) continue;
         KeyTrack track;
         track.param = node[param].toString();
-        if (!ClipKeys::isPlacement(track.param))
+        if (!ClipKeys::isClipSetting(track.param))
         {
             track.control = findControl(track.param);
             if (track.control == nullptr || !ClipKeys::keyable(*track.control)) continue;
         }
         // (A key whose value is not a number has the setting's default.)
-        const float fallback = track.control != nullptr ? track.control->defaultValue : Placement::neutral(track.param);
+        const float fallback = track.control != nullptr ? track.control->defaultValue : ClipKeys::neutral(track.param);
         for (const auto& key : node)
             if (key.hasType(Key))
                 track.keys.push_back({ juce::jmax(0.0, timeOf(key, TimingIds::time, 0.0)), numberOf(key, value, fallback) });
@@ -1049,7 +1055,7 @@ void TimingProject::stopKeying(const juce::String& clipId, const juce::String& w
     auto keys = clip.getChildWithName(Keys);
     for (int i = keys.getNumChildren(); --i >= 0;)
         if (keys.getChild(i)[param].toString() == wanted) keys.removeChild(i, &undo);
-    if (ClipKeys::isPlacement(wanted)) setClipProperty(clipId, juce::Identifier(wanted), keptValue);
+    if (ClipKeys::isClipSetting(wanted)) setClipProperty(clipId, juce::Identifier(wanted), keptValue);
     else if (const auto* control = findControl(wanted)) setClipControl(clipId, *control, keptValue);
 }
 
@@ -1176,7 +1182,7 @@ float TimingProject::keyedPlacement(const juce::ValueTree& clip, const juce::Str
     const double local = timelineTime - juce::jmax(0.0, timeOf(clip, start, 0.0));
     for (const auto& track : clipKeys(clip))
         if (track.param == wanted) return track.valueAt(local);
-    return (float)clip.getProperty(juce::Identifier(wanted), Placement::neutral(wanted));
+    return (float)clip.getProperty(juce::Identifier(wanted), ClipKeys::neutral(wanted));
 }
 
 // --- Cut-outs (Masking) --------------------------------------------------------------------------------
@@ -1186,7 +1192,7 @@ bool TimingProject::isCutout(const juce::ValueTree& clip)
     return clip.getChildWithName(TimingIds::Mask).isValid() || clip.getChildWithName(TimingIds::Roto).isValid();
 }
 
-ChromaKeySettings TimingProject::clipKey(const juce::ValueTree& clip)
+ChromaKeySettings TimingProject::clipChromaKey(const juce::ValueTree& clip)
 {
     ChromaKeySettings key;
     const auto number = [&clip](const juce::Identifier& property, float fallback)
@@ -1203,7 +1209,7 @@ ChromaKeySettings TimingProject::clipKey(const juce::ValueTree& clip)
     return key;
 }
 
-void TimingProject::setClipKey(const juce::String& clipId, const ChromaKeySettings& key)
+void TimingProject::setClipChromaKey(const juce::String& clipId, const ChromaKeySettings& key)
 {
     auto clip = findClip(clipId);
     if (!clip.isValid() || kindOf(clip.getParent()) != LayerKind::video) return;
@@ -1680,7 +1686,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
                 c.gain = juce::jlimit(0.0f, 4.0f, numberOf(clip, gain, 1.0f));
                 c.linked = (bool)clip[linked] && findClip(clip[partner].toString()).isValid();
                 c.fit = TimingNames::fit(clip[fit].toString());
-                if (view.kind == LayerKind::video) c.key = clipKey(clip);
+                if (view.kind == LayerKind::video) c.key = clipChromaKey(clip);
                 if (view.kind == LayerKind::video && isCutout(clip))
                 {
                     c.cutout = true;

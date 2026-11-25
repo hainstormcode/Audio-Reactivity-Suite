@@ -49,7 +49,6 @@ public:
 
 private:
     class ClipSettings;
-    class KeySettings;
     class EffectsPage;
     class PositionPage;
     class TransitionTile;

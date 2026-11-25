@@ -197,6 +197,10 @@ public:
     // shows a clip's, Project Design the project's). Randomise, Vary and the
     // search keep to them too. Unset: every one.
     void setFilter(std::function<bool(LookPage)> pages, std::function<bool(const LookControl&)> controls);
+    // Timing Lab: the stage a page is listed under on the stack (unset: its own).
+    std::function<LookStage(LookPage)> stageOf;
+    // Timing Lab: no "Colours from an image" on the Colour page.
+    void setShowsImagePalette(bool shown) { showsImagePalette = shown; }
 
     // Timing Lab: keyframes. Set, each slider has a diamond before it (its
     // state: 0 none, 1 keyframed, 2 a key at the playhead); clicked, it is told.
@@ -216,6 +220,7 @@ private:
     std::function<bool(LookPage)> pageFilter;
     std::function<bool(const LookControl&)> controlFilter;
     bool pageShown(LookPage shown) const { return !pageFilter || pageFilter(shown); }
+    LookStage stageFor(LookPage shown) const;
     bool controlShown(const LookControl& control) const
     {
         return pageShown(control.page) && (!controlFilter || controlFilter(control));
@@ -235,7 +240,7 @@ private:
     static constexpr int curveEditorHeight = 190;
     ClickToFocusEditor search;
     int stackScroll = 0; // Where the look stack was scrolled, restored by Back.
-    juce::TextButton randomiseButton { "Randomise" }, varyButton { "Vary" };
+    juce::TextButton randomiseButton { "Randomize" }, varyButton { "Vary" };
     // Colour grade: load or clear the project's .cube LUT.
     juce::TextButton lutButton { "Load .cube LUT..." }, lutClearButton { "Clear" };
     // Font spam's list of fonts (its page): opens the font browser on it.
@@ -243,7 +248,8 @@ private:
     juce::String lutName;
     static constexpr int lutHeight = 34;
     // Colour page: a palette from an image.
-    juce::TextButton fromImageButton { "Colours from an image..." };
+    juce::TextButton fromImageButton { "Colors from an image..." };
+    bool showsImagePalette = true;
     std::unique_ptr<juce::FileChooser> imageChooser;
     void applyPalette(const struct PaletteTools::Palette& palette, const juce::String& what);
     void chooseImagePalette();

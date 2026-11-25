@@ -20,8 +20,8 @@ public:
 
     CurveEditor()
     {
-        setTitle("Colour curves");
-        setTooltip("The colour curves: pick Master, Red, Green or Blue, then drag a point up or down. Double-click a point to put it back.");
+        setTitle("Color curves");
+        setTooltip("The color curves: pick Master, Red, Green or Blue, then drag a point up or down. Double-click a point to put it back.");
     }
 
     int getChannel() const { return channel; } // 0 master, 1 red, 2 green, 3 blue.

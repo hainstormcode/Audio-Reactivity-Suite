@@ -284,7 +284,7 @@ int main(int argc, char* argv[])
         effectsPresent = blendTest ? error < 0.04 : error < 0.035 && pigmentPixels > 8
                       && (darkPaper ? frame.getPixelAt(5, 5).getBrightness() < 0.15f
                                     : frame.getPixelAt(5, 5).getBrightness() > 0.85f);
-        std::cout << "Encoded material mean colour error: " << error
+        std::cout << "Encoded material mean color error: " << error
                   << "; pigment pixels: " << pigmentPixels
                   << "; paper brightness: " << frame.getPixelAt(5, 5).getBrightness() << '\n';
     }

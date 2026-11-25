@@ -141,6 +141,10 @@ juce::Path placedOutline(const ClipView& clip, int sourceWidth, int sourceHeight
 // flipped, cropped and faded as its clip's placement says.
 juce::Image placedPicture(const ClipView& clip, const juce::Image& picture, float quality);
 
+// A video frame through a clip's own colour grade (its look's grade
+// controls; no LUT), premultiplied ARGB; as it was when the grade does nothing.
+juce::Image gradedFrame(const juce::Image& frame, const CreativeEffects& effects, int threads = 0);
+
 // Project Design over the layers (premultiplied, the frame's size).
 juce::Image projectPass(const juce::Image& layers, const LookParams& design, bool opaque, int threads);
 

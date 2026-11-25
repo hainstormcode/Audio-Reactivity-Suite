@@ -1,5 +1,6 @@
 #include "ProjectWindow.h"
 #include "AppHost.h"
+#include "ColourPicker.h"
 #include "HoverHelp.h"
 #include "PluginProcessor.h"
 #include "TimingLooks.h"
@@ -85,8 +86,8 @@ public:
         content.addAndMakeVisible(safeButton);
 
         auto& parameters = context.processor.getAPVTS();
-        background.setTitle("Background colour");
-        background.setTooltip("The colour under every layer, where nothing covers the frame. Click to choose it.");
+        background.setTitle("Background color");
+        background.setTooltip("The color under every layer, where nothing covers the frame. Click to choose it.");
         background.colourNow = [&parameters]
         {
             const auto value = [&parameters](const char* id) { return parameters.getRawParameterValue(id)->load(); };
@@ -216,17 +217,261 @@ private:
         y += rowHeight;
         drawSection(g, { pad, y, width, sectionHeight }, "BACKGROUND");
         y += sectionHeight;
-        drawRowLabel(g, { pad, y, width, rowHeight }, "Colour");
+        drawRowLabel(g, { pad, y, width, rowHeight }, "Color");
     }
 };
 
 // --- Masking -----------------------------------------------------------------------------------------------------
 
+// --- A video clip's key (Masking) ------------------------------------------------------------------------------------------
+
+// Masking > Key: a colour of the selected video clips made see-through (a
+// green or blue screen), ChromaKey.h. Its colour is picked off the preview
+// (the eyedropper), or chosen; Tolerance, Softness and Spill take keyframes
+// (their diamonds), as the Position page's settings do.
+class ProjectWindow::KeySection final : public juce::Component
+{
+public:
+    explicit KeySection(TimingContext& c) : context(c)
+    {
+        setTitle("Key");
+        LyricTheme::setStyle(onButton, LyricTheme::ButtonStyle::toggle);
+        onButton.setClickingTogglesState(false);
+        onButton.setTooltip("Make a color of the clip see-through (a green or blue screen): what is under it shows there");
+        onButton.onClick = [this]
+        {
+            auto key = current();
+            key.on = !key.on;
+            apply(key, key.on ? "Key out a color" : "Stop keying");
+        };
+        addAndMakeVisible(onButton);
+        swatch.colourNow = [this] { return current().colour; };
+        swatch.setTooltip("The color made see-through: click for green, blue or any color");
+        swatch.onClick = [this] { showColourMenu(); };
+        swatch.onMenu = [this] { showColourMenu(); };
+        addAndMakeVisible(swatch);
+        LyricTheme::setStyle(pickButton, LyricTheme::ButtonStyle::secondary);
+        pickButton.setTooltip("Then click the color on the preview (the screen behind the subject); Escape: not");
+        pickButton.onClick = [this] { if (context.pickKeyColour) context.pickKeyColour(); };
+        addAndMakeVisible(pickButton);
+        const struct { const char* param; const char* title; const char* tip; } rowInfo[] {
+            { "keyTolerance", "Tolerance", "How far from the key color a color still goes: raise it until the screen is gone, lower it if the subject thins" },
+            { "keySoftness", "Softness", "How soft the edge is: colors a little past the tolerance fade, rather than cut off" },
+            { "keySpill", "Spill", "Takes the key color's tint out of what stays (the green on hair and edges a green screen throws)" } };
+        for (const auto& info : rowInfo)
+        {
+            auto slider = std::make_unique<NonScrollSlider>();
+            styleSlider(*slider);
+            slider->setTitle(info.title);
+            slider->setTooltip(info.tip);
+            slider->setRange(0.0, 1.0, 0.001);
+            slider->textFromValueFunction = [](double value) { return juce::String(juce::roundToInt(value * 100.0)) + "%"; };
+            slider->valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue() / 100.0; };
+            slider->onDragStart = [this] { context.project.beginGesture("Key"); dragging = true; };
+            slider->onDragEnd = [this] { dragging = false; context.project.endGesture(); };
+            const juce::String param = info.param;
+            slider->onValueChange = [this, param, raw = slider.get()] { applySetting(param, (float)raw->getValue()); };
+            addAndMakeVisible(*slider);
+            rows.push_back(std::move(slider));
+            auto diamond = std::make_unique<KeyDiamond>();
+            diamond->setTooltip("Keyframe it: a key at the playhead (then a change elsewhere keys it there)");
+            diamond->onClick = [this, param]
+            {
+                context.processor.toggleKeyframe(param);
+                refresh();
+            };
+            addAndMakeVisible(*diamond);
+            diamonds.push_back(std::move(diamond));
+        }
+        const ChromaKeySettings plain;
+        rows[toleranceRow]->setDoubleClickReturnValue(true, plain.tolerance);
+        rows[softnessRow]->setDoubleClickReturnValue(true, plain.softness);
+        rows[spillRow]->setDoubleClickReturnValue(true, plain.spill);
+    }
+
+    // The video clips it keys: those selected (cut-outs too).
+    juce::StringArray targets() const
+    {
+        juce::StringArray ids;
+        for (const auto& clipId : context.getChosenClips())
+        {
+            const auto clip = context.project.findClip(clipId);
+            if (clip.isValid() && TimingProject::kindOf(clip.getParent()) == LayerKind::video) ids.addIfNotAlreadyThere(clipId);
+        }
+        return ids;
+    }
+
+    void refresh()
+    {
+        if (dragging) return;
+        const auto key = current();
+        onButton.setButtonText(key.on ? "Keying on" : "Key out a color");
+        onButton.setToggleState(key.on, juce::dontSendNotification);
+        // (Keyframed: their values at the playhead.)
+        const auto clip = context.project.findClip(targets()[0]);
+        const double at = context.processor.getEditPlayhead();
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            const auto& param = ClipKeys::keySettings()[(int)i];
+            rows[i]->setValue(clip.isValid() ? context.project.keyedPlacement(clip, param, at) : ClipKeys::neutral(param),
+                              juce::dontSendNotification);
+            rows[i]->setEnabled(key.on);
+            diamonds[i]->setState(context.processor.keyframeState(param));
+        }
+        swatch.repaint();
+        resized();
+        repaint();
+    }
+
+    int getIdealHeight() const { return sectionHeight + rowHeight * 5 + 6; }
+
+    void paint(juce::Graphics& g) override
+    {
+        int y = 0;
+        const int width = getWidth() - pad * 2;
+        drawSection(g, { pad, y, width, sectionHeight }, "KEY");
+        y += sectionHeight;
+        for (const auto* title : { "Key", "Color", "Tolerance", "Softness", "Spill" })
+        {
+            drawRowLabel(g, { pad, y, width, rowHeight }, title);
+            y += rowHeight;
+        }
+    }
+
+    void resized() override
+    {
+        int y = sectionHeight;
+        const int controlX = pad + labelWidth, controlWidth = getWidth() - pad - controlX;
+        onButton.setBounds(controlX + 2, y + 4, controlWidth - 4, rowHeight - 8);
+        y += rowHeight;
+        auto colourRow = juce::Rectangle<int>(controlX, y + 2, controlWidth, rowHeight - 4);
+        pickButton.setBounds(colourRow.removeFromRight(juce::jmin(64, colourRow.getWidth() / 3)).reduced(2, 2));
+        swatch.setBounds(colourRow.reduced(2, 0));
+        y += rowHeight;
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            diamonds[i]->setBounds(controlX - 4, y + 8, 18, 20);
+            rows[i]->setBounds(controlX + 16, y + 3, controlWidth - 16, rowHeight - 6);
+            y += rowHeight;
+        }
+    }
+
+private:
+    enum RowIndex { toleranceRow, softnessRow, spillRow };
+    TimingContext& context;
+    juce::TextButton onButton { "Key out a color" }, pickButton { "Pick" };
+    ColourSwatchButton swatch;
+    std::vector<std::unique_ptr<NonScrollSlider>> rows;
+    std::vector<std::unique_ptr<KeyDiamond>> diamonds;
+    bool dragging = false;
+
+    ChromaKeySettings current() const
+    {
+        return ::TimingProject::clipChromaKey(context.project.findClip(targets()[0]));
+    }
+
+    // `key` on every clip it keys (each keeps what `change` does not touch).
+    void applyEach(const std::function<void(ChromaKeySettings&)>& change, const juce::String& step)
+    {
+        if (!dragging) context.project.beginTransaction(step);
+        for (const auto& clipId : targets())
+        {
+            auto key = ::TimingProject::clipChromaKey(context.project.findClip(clipId));
+            change(key);
+            context.project.setClipChromaKey(clipId, key);
+        }
+    }
+    void apply(const ChromaKeySettings& wanted, const juce::String& step)
+    {
+        applyEach([&wanted](ChromaKeySettings& key) { key.on = wanted.on; }, step);
+    }
+    // A tolerance, softness or spill: at the playhead's key when it is keyframed.
+    void applySetting(const juce::String& param, float value)
+    {
+        if (!dragging) context.project.beginTransaction("Key");
+        for (const auto& clipId : targets()) context.processor.setPlacement(clipId, param, value);
+    }
+    void setColour(juce::Colour colour, const juce::String& step)
+    {
+        applyEach([colour](ChromaKeySettings& key)
+        {
+            key.colour = colour;
+            key.on = true; // (A colour chosen: keyed with it.)
+        }, step);
+    }
+
+    void showColourMenu()
+    {
+        juce::PopupMenu menu;
+        menu.addItem(1, "Green screen");
+        menu.addItem(2, "Blue screen");
+        menu.addItem(3, "Pick from the preview...");
+        menu.addItem(4, "Choose a color...");
+        juce::Component::SafePointer<KeySection> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&swatch), [safe](int choice)
+        {
+            if (safe == nullptr || choice == 0) return;
+            if (choice == 1) safe->setColour(juce::Colour(0xff00b140), "Key: green screen");
+            else if (choice == 2) safe->setColour(juce::Colour(0xff0047bb), "Key: blue screen");
+            else if (choice == 3) { if (safe->context.pickKeyColour) safe->context.pickKeyColour(); }
+            else safe->chooseColour();
+        });
+    }
+
+    // Any colour: JUCE's colour selector in a call-out, live while it is open (one Undo).
+    class Chooser final : public juce::ColourSelector
+    {
+    public:
+        explicit Chooser(KeySection& owner)
+            : juce::ColourSelector(juce::ColourSelector::showColourspace | juce::ColourSelector::showSliders
+                                   | juce::ColourSelector::showColourAtTop),
+              settings(&owner), project(owner.context.project), clips(owner.targets())
+        {
+            setCurrentColour(owner.current().colour, juce::dontSendNotification);
+            setSize(280, 320);
+            project.beginGesture("Key color");
+        }
+        ~Chooser() override { project.endGesture(); }
+        void changed()
+        {
+            const auto colour = getCurrentColour().withAlpha((juce::uint8)255);
+            for (const auto& clipId : clips)
+            {
+                auto key = ::TimingProject::clipChromaKey(project.findClip(clipId));
+                key.colour = colour;
+                key.on = true;
+                project.setClipChromaKey(clipId, key);
+            }
+            if (settings != nullptr) settings->refresh();
+        }
+
+    private:
+        juce::Component::SafePointer<KeySection> settings;
+        ::TimingProject& project;
+        const juce::StringArray clips; // (The clips selected as it opened.)
+    };
+    struct ChooserListener final : juce::ChangeListener
+    {
+        void changeListenerCallback(juce::ChangeBroadcaster* source) override
+        {
+            if (auto* chooser = dynamic_cast<Chooser*>(source)) chooser->changed();
+        }
+    } chooserListener;
+
+    void chooseColour()
+    {
+        auto chooser = std::make_unique<Chooser>(*this);
+        chooser->addChangeListener(&chooserListener);
+        juce::CallOutBox::launchAsynchronously(std::move(chooser), swatch.getScreenBounds(), nullptr);
+    }
+};
+
 class ProjectWindow::MaskingPage final : public juce::Component
 {
 public:
-    MaskingPage(ProjectWindow& window, TimingContext& c) : owner(window), context(c)
+    MaskingPage(ProjectWindow& window, TimingContext& c) : owner(window), context(c), keySection(c)
     {
+        content.addChildComponent(keySection);
         viewport.setViewedComponent(&content, false);
         viewport.setScrollBarsShown(true, false);
         viewport.setScrollBarThickness(6);
@@ -376,8 +621,18 @@ public:
                 for (const auto& clip : layer)
                     if (TimingProject::isCutout(clip)) cutouts.add(clip[id].toString());
         rebuildCutoutButtons(editing);
+        keySection.setVisible(!keySection.targets().isEmpty());
+        keySection.refresh();
         layOut();
         content.repaint();
+    }
+
+    // The playhead moved: keyframed key settings show their values there.
+    void playheadMoved(double seconds)
+    {
+        if (std::abs(seconds - shownAt) < 1.0e-6 || !keySection.isShowing()) return;
+        shownAt = seconds;
+        keySection.refresh();
     }
 
     void resized() override
@@ -396,6 +651,8 @@ private:
     NonScrollSlider brushSlider, spreadSlider, featherSlider, expandSlider;
     juce::TextButton invertButton { "Invert" }, aloneButton { "Show the cut-out alone" };
     juce::TextButton clearButton { "Clear all strokes" }, removeButton { "Delete the cut-out" };
+    KeySection keySection;
+    double shownAt = -1.0;
     juce::StringArray cutouts;
     std::vector<std::unique_ptr<juce::TextButton>> cutoutButtons;
     bool dragging = false;
@@ -486,6 +743,7 @@ private:
                 y += 34;
             }
             if (cutoutButtons.empty()) y += 24;
+            y = placeKey(y + 8, width);
             content.setSize(width, y + 12);
             return;
         }
@@ -526,7 +784,16 @@ private:
         clearButton.setBounds(pad, y, inner / 2 - 3, 30);
         removeButton.setBounds(pad + inner / 2 + 3, y, inner - inner / 2 - 3, 30);
         y += 42;
+        y = placeKey(y, width);
         content.setSize(width, y);
+    }
+
+    // The key (a video clip selected), from `y`; where it ends.
+    int placeKey(int y, int width)
+    {
+        if (!keySection.isVisible()) return y;
+        keySection.setBounds(0, y, width, keySection.getIdealHeight());
+        return y + keySection.getHeight();
     }
 
     void paintContent(juce::Graphics& g)
@@ -714,7 +981,11 @@ juce::String ProjectWindow::getSoloLayer() const
     return clip.isValid() ? clip.getParent()[id].toString() : juce::String();
 }
 
-void ProjectWindow::setPlayhead(double seconds) { maskEditor.setPlayhead(seconds); }
+void ProjectWindow::setPlayhead(double seconds)
+{
+    maskEditor.setPlayhead(seconds);
+    masking->playheadMoved(seconds);
+}
 
 void ProjectWindow::setTabsShown(bool shown)
 {

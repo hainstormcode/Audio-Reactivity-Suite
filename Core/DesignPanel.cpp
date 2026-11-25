@@ -326,10 +326,10 @@ DesignPanel::DesignPanel()
     varyButton.setTooltip("Nudge the look a little: the same idea, slightly different");
     varyButton.onClick = [this] { vary(); };
 
-    fromImageButton.setTooltip(Edition::lyrics ? "Take the background and word colours from a picture, such as the cover art; the words are kept readable"
-                                               : "Take the background and foreground colours from a picture, such as the cover art");
+    fromImageButton.setTooltip(Edition::lyrics ? "Take the background and word colors from a picture, such as the cover art; the words are kept readable"
+                                               : "Take the background and foreground colors from a picture, such as the cover art");
     fromImageButton.onClick = [this] { chooseImagePalette(); };
-    lutButton.setTooltip("Load a .cube colour lookup table (3D or 1D). It applies after the grade, at LUT strength, to every look in this project.");
+    lutButton.setTooltip("Load a .cube color lookup table (3D or 1D). It applies after the grade, at LUT strength, to every look in this project.");
     lutButton.onClick = [this] { if (onLoadLut) onLoadLut(); };
     lutClearButton.setTooltip("Remove the LUT from this project");
     lutClearButton.onClick = [this] { if (onClearLut) onClearLut(); };
@@ -441,7 +441,7 @@ void DesignPanel::addControl(const LookControl* control)
     {
         row->swatch = std::make_unique<ColourSwatchButton>();
         row->swatch->setTitle(control->name);
-        row->swatch->setTooltip(juce::String(controlTooltip(*control)) + " Click to choose the colour.");
+        row->swatch->setTooltip(juce::String(controlTooltip(*control)) + " Click to choose the color.");
         const auto spec = colourSpecFor(*control);
         row->swatch->colourNow = [this, spec] { return colourOf(spec, [this](const juce::String& part) { return valueOf(part); }); };
         row->swatch->onClick = [this, spec] { if (onPickColour) onPickColour(spec); };
@@ -746,8 +746,13 @@ bool DesignPanel::rowShown(const ControlRow& row) const
 bool DesignPanel::stageShown(LookStage stage) const
 {
     for (const auto& info : lookPages)
-        if (info.stage == stage && pageShown(info.page)) return true;
+        if (stageFor(info.page) == stage && pageShown(info.page)) return true;
     return false;
+}
+
+LookStage DesignPanel::stageFor(LookPage shown) const
+{
+    return stageOf ? stageOf(shown) : pageInfo(shown).stage;
 }
 
 void DesignPanel::setFilter(std::function<bool(LookPage)> pages, std::function<bool(const LookControl&)> controls)
@@ -782,8 +787,11 @@ void DesignPanel::updateVisibility()
     backButton->setVisible(!onStack());
     audioRoutes->setVisible(!onStack() && page() == LookPage::audio);
     curveEditor->setVisible(!onStack() && page() == LookPage::grade && pageShown(LookPage::grade));
-    fromImageButton.setVisible(!onStack() && page() == LookPage::colour);
-    lutButton.setVisible(!onStack() && page() == LookPage::grade);
+    fromImageButton.setVisible(showsImagePalette && !onStack() && page() == LookPage::colour);
+    // (Only where the LUT's strength shows: Timing Lab's clip grade has none, the LUT being the project's.)
+    const auto* lutAmount = findControl("grade_lut_amount");
+    lutButton.setVisible(!onStack() && page() == LookPage::grade
+                         && (!controlFilter || (lutAmount != nullptr && controlFilter(*lutAmount))));
     spamFontsButton.setVisible(!onStack() && page() == LookPage::fontSpam && pageShown(LookPage::fontSpam));
     if (spamFontsButton.isVisible()) showSpamFontCount();
     lutClearButton.setVisible(lutButton.isVisible() && lutName.isNotEmpty());
@@ -883,7 +891,7 @@ int DesignPanel::walk(const Layout& layout) const
             if (layout.stage) layout.stage(*header, full(stageHeight).reduced(4, 0));
             y += stageHeight;
             for (const auto& row : stackRows)
-                if (row->info.stage == header->info.stage && pageShown(row->info.page))
+                if (stageFor(row->info.page) == header->info.stage && pageShown(row->info.page))
                 {
                     if (layout.stackRow) layout.stackRow(*row, full(stackRowHeight).reduced(8, 0));
                     y += stackRowHeight;
@@ -900,7 +908,7 @@ int DesignPanel::walk(const Layout& layout) const
     y += backRowHeight;
     if (layout.description) layout.description(full(descriptionHeight).reduced(9, 0));
     y += descriptionHeight;
-    if (page() == LookPage::colour)
+    if (page() == LookPage::colour && showsImagePalette)
     {
         if (layout.palette) layout.palette(full(paletteHeight).reduced(9, 3));
         y += paletteHeight;
@@ -1233,8 +1241,8 @@ void DesignPanel::randomise(int stage)
         if (parameters != nullptr && pageShown(LookPage::type) && random.nextFloat() < 0.5f)
             setControl("font_choice", (float)randomFontChoice(random));
     if (onNotice)
-        onNotice(stage >= 0 ? juce::String("Randomised ") + stageInfo((LookStage)stage).name
-                            : juce::String("Randomised ") + juce::String(changedCount) + " controls");
+        onNotice(stage >= 0 ? juce::String("Randomized ") + stageInfo((LookStage)stage).name
+                            : juce::String("Randomized ") + juce::String(changedCount) + " controls");
 }
 
 void DesignPanel::vary()
@@ -1322,7 +1330,7 @@ void DesignPanel::applyPalette(const PaletteTools::Palette& palette, const juce:
 
 void DesignPanel::chooseImagePalette()
 {
-    imageChooser = std::make_unique<juce::FileChooser>("Choose a picture for the colours",
+    imageChooser = std::make_unique<juce::FileChooser>("Choose a picture for the colors",
         juce::File::getSpecialLocation(juce::File::userPicturesDirectory), "*.png;*.jpg;*.jpeg;*.gif");
     juce::Component::SafePointer<DesignPanel> safe(this);
     imageChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
@@ -1336,7 +1344,7 @@ void DesignPanel::chooseImagePalette()
                 if (safe->onNotice) safe->onNotice("Could not read that picture");
                 return;
             }
-            safe->applyPalette(PaletteTools::fromImage(image), "Colours from " + file.getFileName());
+            safe->applyPalette(PaletteTools::fromImage(image), "Colors from " + file.getFileName());
         });
 }
 

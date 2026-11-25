@@ -98,7 +98,7 @@ int main()
             AudioAnalyzer analyzer;
             prepare(analyzer, sampleRate, 127);
             feedTone(analyzer, sampleRate, 127, musicalFrequencies[band], -24.0f);
-            require(std::abs(levels(analyzer)[band] - 0.6f) < 0.01f, "non-bin-centred tone calibration");
+            require(std::abs(levels(analyzer)[band] - 0.6f) < 0.01f, "non-bin-centered tone calibration");
         }
 
     // Stereo processing must measure energy, not cancel opposite phases or

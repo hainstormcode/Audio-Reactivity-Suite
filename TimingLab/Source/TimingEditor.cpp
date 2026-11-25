@@ -290,7 +290,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     loadLabel.setTooltip("How busy the preview keeps the computer (lower Preview quality if it is high)");
     addAndMakeVisible(loadLabel);
     LyricTheme::setStyle(aboutButton, LyricTheme::ButtonStyle::quiet, "info");
-    aboutButton.setTooltip("Version, credits and licences");
+    aboutButton.setTooltip("Version, credits and licenses");
     aboutButton.onClick = [] { AboutNotices::showAbout(); };
     addAndMakeVisible(aboutButton);
 
@@ -777,22 +777,24 @@ void TimingEditor::showInspector(int tab)
     inspectorTabs.setCurrent(tab);
     if (tab < clipTabs) clipWindow.showTab(tab);
     else projectWindow.showTab(tab - clipTabs);
+    // The grade's controls: a video clip's own in the Clip window, the project's in Project Design.
+    processor.setClipGradeShown(tab < clipTabs);
     clipWindow.setVisible(!showExport && !focusMode && !showQuickStart && tab < clipTabs);
     projectWindow.setVisible(!showExport && !focusMode && !showQuickStart && tab >= clipTabs);
 }
 
 void TimingEditor::startKeyPicker()
 {
-    if (projectWindow.isMasking() || showExport)
+    if (showExport)
     {
-        context.notice("Key colour: close Masking (or the export page) first, then pick");
+        context.notice("Key color: close the export page first, then pick");
         return;
     }
     pickingKey = true;
     setTimingArmed(false);
     preview.setOverlay(&keyPicker);
     keyPicker.grabKeyboardFocus();
-    context.notice("Click the colour to key out on the preview (the screen behind the subject); Escape: not");
+    context.notice("Click the color to key out on the preview (the screen behind the subject); Escape: not");
 }
 
 void TimingEditor::setMoveTool(bool on)
@@ -804,7 +806,7 @@ void TimingEditor::setMoveTool(bool on)
         if (showQuickStart) setQuickStartOpen(false);
         showInspector(ClipWindow::positionTab);
         context.notice("Move tool: click a clip or subject on the preview, then drag it; corners scale, sides stretch, "
-                       "the circle above turns it (Shift: keep straight or in 15 degree steps; Alt: from its centre)");
+                       "the circle above turns it (Shift: keep straight or in 15 degree steps; Alt: from its center)");
     }
     if (!projectWindow.isMasking()) preview.setOverlay(on && !showExport ? &transformTool : nullptr, true);
     if (on) transformTool.grabKeyboardFocus();
@@ -881,11 +883,12 @@ void TimingEditor::timerCallback()
         // An export running (the window was opened mid-export): its page shows how far it is.
         openExportPanel();
     }
-    // Masking: its outline editor over the preview; else the key's eyedropper
-    // while it picks; else the move tool, when on.
+    // The key's eyedropper while it picks (Masking's brush steps aside for
+    // the click); else Masking's outline editor over the preview; else the
+    // move tool, when on.
     if (showExport) preview.setOverlay(nullptr);
-    else if (projectWindow.isMasking()) preview.setOverlay(&projectWindow.getMaskEditor());
     else if (pickingKey) preview.setOverlay(&keyPicker);
+    else if (projectWindow.isMasking()) preview.setOverlay(&projectWindow.getMaskEditor());
     else preview.setOverlay(moveButton.getToggleState() ? &transformTool : nullptr, true);
 }
 
@@ -1557,7 +1560,7 @@ void TimingEditor::chooseLut()
                              if (safe == nullptr || !file.existsAsFile()) return;
                              const auto error = safe->processor.setLutPath(file.getFullPathName());
                              safe->context.notice(error.isEmpty() ? "Loaded the LUT " + file.getFileNameWithoutExtension()
-                                                                        + ": set its strength on the Colour grade page"
+                                                                        + ": set its strength on the Color grade page"
                                                                   : "Could not load that LUT: " + error);
                          });
 }

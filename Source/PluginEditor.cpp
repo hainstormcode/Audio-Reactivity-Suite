@@ -349,7 +349,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     controlSearch.setIndents(12, 0);
     controlSearch.setJustification(juce::Justification::centredLeft);
     controlSearch.setTitle("Search controls");
-    controlSearch.setTooltip("Type a control's name (glow, blur, colour...) to find it on any Design page");
+    controlSearch.setTooltip("Type a control's name (glow, blur, color...) to find it on any Design page");
     controlSearch.onTextChange = [this]
     {
         // Results show on the look stack in the Design column.
@@ -388,7 +388,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
           [this] { setTimingArmed(true); resized(); } },
         { "Pick a look", "Browse the Looks library: each look shows a preview; apply one to this snapshot.",
           "Browse looks", [this] { return quickStartLookPicked; }, [this] { openLooksLibrary(false); } },
-        { "Make it yours", "The three quickest changes: how big, what colour, how lively.",
+        { "Make it yours", "The three quickest changes: how big, what color, how lively.",
           {}, [this] { return quickStart.tweaked; }, {} },
         { "A look per section",
           AppMode::pick("Give the chorus and verses their own snapshots; automate Blend in your DAW to move between them.",
@@ -409,7 +409,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addAndMakeVisible(statusLabel);
     addAndMakeVisible(aboutButton);
     LyricTheme::setStyle(aboutButton, LyricTheme::ButtonStyle::quiet);
-    aboutButton.setTooltip("Version, third-party notices and the licence agreement");
+    aboutButton.setTooltip("Version, third-party notices and the license agreement");
     aboutButton.onClick = [] { AboutNotices::showAbout(); };
     addAndMakeVisible(hoverHelp);
     hoverHelp.setDefaultText("Hover over a control to learn what it does.");
@@ -2465,7 +2465,7 @@ void LyricVSTAudioProcessorEditor::startTour()
           {}, {} },
         { "1. Write the script",
           "Every line becomes one cue on screen: type a line and press Return, or paste a whole verse. Right-click a line to "
-          "mark where a section starts, emphasise or hold a word, or split a line that goes by too fast.",
+          "mark where a section starts, emphasize or hold a word, or split a line that goes by too fast.",
           region(0), showScript },
         { "2. Time it to the song",
           AppMode::pick("Click Start timing above the script, play your DAW and press Down Arrow as each line is sung. Clear "
@@ -2482,7 +2482,7 @@ void LyricVSTAudioProcessorEditor::startTour()
                         "while you drag); LOAD, in the status bar, shows how heavy the look is."),
           region(1), {} },
         { "4. The look stack",
-          "Design lists every part of a look in the order it is built: Words, Colour, Medium, Visualizers, Light, Lens, Scene & "
+          "Design lists every part of a look in the order it is built: Words, Color, Medium, Visualizers, Light, Lens, Scene & "
           "frame, then Movement. A lit dot means that effect is on; click it to bypass, Alt-click to solo. The search above it "
           "finds any control, and the header names the snapshot you are editing.",
           region(2), showDesign(DesignPanel::stackPageId) },
@@ -2490,8 +2490,8 @@ void LyricVSTAudioProcessorEditor::startTour()
           "Type & layout sets the typeface, size and wrapping. Controls that currently do nothing say why, and clicking the "
           "hint fixes it. Right-click any control to reset it, pulse it on the beat or make it follow the bass.",
           region(2), showDesign(DesignPanel::pageId(LookPage::type)) },
-        { "Colour",
-          "The palette every medium and effect uses. Click a colour to open the picker, or take the colours from your "
+        { "Color",
+          "The palette every medium and effect uses. Click a color to open the picker, or take the colors from your "
           "cover art. Keep readable protects the words.",
           region(2), showDesign(DesignPanel::pageId(LookPage::colour)) },
         { "5. Looks",
@@ -2945,7 +2945,7 @@ void LyricVSTAudioProcessorEditor::chooseLut()
             if (safe == nullptr || !file.existsAsFile()) return;
             const auto error = safe->processor.setLutPath(file.getFullPathName());
             safe->hoverHelp.showNotice(error.isEmpty() ? "Loaded LUT " + file.getFileNameWithoutExtension()
-                                                         + ": set its strength on the Colour grade page"
+                                                         + ": set its strength on the Color grade page"
                                                        : "Could not load that LUT: " + error);
         });
 }

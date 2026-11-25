@@ -2,7 +2,7 @@
 
 #include <juce_graphics/juce_graphics.h>
 
-// A video clip's key (Clip Effects > Key, TIMING_LAB.md): a colour of its
+// A video clip's key (Masking > Key, TIMING_LAB.md): a colour of its
 // picture made see-through (a green or blue screen, or any colour). Each
 // pixel is compared with the key colour by its chroma (Cb and Cr), and by
 // its brightness the more, the greyer the key colour (white, black or grey

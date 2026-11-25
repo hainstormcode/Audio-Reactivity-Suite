@@ -166,7 +166,7 @@ void checkVisibleEffects()
         { "contrast", &CreativeEffects::gradeContrast, 1.5f },
         { "saturation", &CreativeEffects::gradeSaturation, 0.0f },
         { "warmth", &CreativeEffects::gradeWarmth, 0.7f },
-        { "colour split", &CreativeEffects::prismAmount, 0.65f },
+        { "color split", &CreativeEffects::prismAmount, 0.65f },
         { "offset echo", &CreativeEffects::echoAmount, 0.7f },
         { "gradient", &CreativeEffects::gradientAmount, 0.7f },
         { "vignette", &CreativeEffects::vignetteAmount, 0.75f },
@@ -190,7 +190,7 @@ void checkVisibleEffects()
     auto second = first;
     second.effects.prismAngle = 90.0f;
     require(differentPixels(render(first), render(second)) > 8,
-            "split direction changes active colour separation");
+            "split direction changes active color separation");
 
     first = baseline;
     first.effects.echoAmount = 0.7f;
@@ -204,7 +204,7 @@ void checkVisibleEffects()
     second = first;
     second.effects.gradientHue = 30.0f;
     require(differentPixels(render(first), render(second)) > 8,
-            "gradient hue changes active backdrop colour");
+            "gradient hue changes active backdrop color");
     second = first;
     second.effects.gradientAngle = 150.0f;
     require(differentPixels(render(first), render(second)) > 8,
@@ -225,7 +225,7 @@ void checkVisibleEffects()
             originalHasColour |= source.getRed() != source.getGreen()
                               || source.getGreen() != source.getBlue();
         }
-    require(originalHasColour, "grayscale test begins with a coloured frame");
+    require(originalHasColour, "grayscale test begins with a colored frame");
     require(everyPixelIsGray, "zero saturation produces equal RGB channels everywhere");
 
     auto letterboxed = baseline;
@@ -280,7 +280,7 @@ void checkMaterialCompatibility()
         const std::array<std::pair<const char*, float CreativeEffects::*>, 6> effects {{
             { "Melisma", &CreativeEffects::melAmount }, { "Decode", &CreativeEffects::decAmount },
             { "Ransom", &CreativeEffects::ranChaos }, { "Living Letters", &CreativeEffects::livAmount },
-            { "Oscilloscope", &CreativeEffects::scAmount }, { "Colour split", &CreativeEffects::prismAmount } }};
+            { "Oscilloscope", &CreativeEffects::scAmount }, { "Color split", &CreativeEffects::prismAmount } }};
         for (const auto& [effectName, member] : effects)
         {
             auto look = material;
@@ -766,7 +766,7 @@ void checkPaletteToolsAndFormats()
     }
     const auto fromArt = PaletteTools::fromImage(art);
     require(fromArt.backgroundValue < 0.4f && std::abs(fromArt.backgroundHue - 228.0f) < 20.0f,
-            "the image's main colour becomes the background");
+            "the image's main color becomes the background");
     require(fromArt.contrast() >= 4.5f, "a palette from an image keeps the words readable");
     for (int f = 0; f < FrameFormats::count; ++f)
     {
@@ -1073,7 +1073,7 @@ void checkHostileInput()
             {
                 const auto out = lut->apply(bad, 0.5f, bad);
                 require(std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]),
-                        "a colour that is not a number reads inside the LUT");
+                        "a color that is not a number reads inside the LUT");
             }
 
     // A project names its font and its LUT by path. A file there that is far
@@ -1416,7 +1416,7 @@ void checkWatercolor(const juce::String& galleryDirectory)
         const auto lowWeight = measureAddedLight(renderInk(p, start, w, h), renderInk(p, {}, w, h));
         require(std::abs(fullWeight.x - lowWeight.x) < 5.0
                     && std::abs(fullWeight.y - lowWeight.y) < 5.0,
-                "ink stays centred at reduced preview quality");
+                "ink stays centered at reduced preview quality");
         require(std::abs(fullWeight.spreadY - lowWeight.spreadY) < 3.0,
                 "ink footprint stays consistent at reduced preview quality");
     }
@@ -1579,7 +1579,7 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
                 require(std::abs(actual.getFloatRed() - expected.getFloatRed()) < 0.008f
                             && std::abs(actual.getFloatGreen() - expected.getFloatGreen()) < 0.008f
                             && std::abs(actual.getFloatBlue() - expected.getFloatBlue()) < 0.008f,
-                        "material blends leave the chosen background colour intact");
+                        "material blends leave the chosen background color intact");
             }
 
     p.effects.cutAmount = 1.0f;
@@ -1641,7 +1641,7 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
     graded.effects.gradeSaturation = 0;
     const auto gray = renderInk(graded);
     require(gray.getPixelAt(12, 12).getRed() == gray.getPixelAt(12, 12).getGreen(),
-            "final grayscale grading also grades a coloured paper background/vignette");
+            "final grayscale grading also grades a colored paper background/vignette");
 
     auto shortCue = cue; shortCue.duration = 0.12; shortCue.elapsed = 0.11;
     require(differentPixels(renderInk(clear), renderInk(p, shortCue)) > 100,
@@ -2202,7 +2202,7 @@ void checkAudioVisualization()
         };
         require(litWindows(orange) > 10, "orange buildings light with the mids");
         require(litWindows(yellow) == 0, "yellow buildings wait for the bass");
-        require(differentPixels(render(orange), render(plainWindows)) > 20, "diverse windows take their own colours");
+        require(differentPixels(render(orange), render(plainWindows)) > 20, "diverse windows take their own colors");
         // Bypassed visualizers never show as a ghost during a Blend: a
         // snapshot whose scope is bypassed blends like one with no scope.
         {
@@ -2313,8 +2313,8 @@ void checkTransparentBackground()
     const auto* control = findControl("bg_transparent");
     require(control != nullptr && control->unit == ControlUnit::toggle && control->page == LookPage::colour
                 && control->defaultValue == 0.0f,
-            "Transparent background is a Colour page checkbox, off by default");
-    require(control != nullptr && !LookAdvice::randomisable(*control), "randomise leaves Transparent background alone");
+            "Transparent background is a Color page checkbox, off by default");
+    require(control != nullptr && !LookAdvice::randomisable(*control), "randomize leaves Transparent background alone");
 
     // Every effect page switched on over a plain look, then every factory look.
     std::vector<std::pair<std::string, LookParams>> looks;
@@ -2326,7 +2326,7 @@ void checkTransparentBackground()
         auto grey = plain;
         grey.textSaturation = 0.0f;
         grey.effects.foregroundValue = 0.7f;
-        looks.push_back({ "grey words", grey });
+        looks.push_back({ "gray words", grey });
         auto lit = plain;
         lit.glow = 0.8f; lit.bloom = 0.6f; lit.shadowBrightness = 0.6f; lit.shadowOffsetY = 8.0f;
         looks.push_back({ "glow, bloom, shadow", lit });
@@ -2416,8 +2416,8 @@ void checkTransparentBackground()
                 sameColour += std::abs(pixel.getRed() - o.getRed()) <= 2 && std::abs(pixel.getGreen() - o.getGreen()) <= 2
                            && std::abs(pixel.getBlue() - o.getBlue()) <= 2;
             }
-        require(solid > 200 && sameColour == solid, std::string("full-strength words are solid in their own colour: ")
-                                                        + (saturation > 0.0f ? "orange" : "grey") + " ("
+        require(solid > 200 && sameColour == solid, std::string("full-strength words are solid in their own color: ")
+                                                        + (saturation > 0.0f ? "orange" : "gray") + " ("
                                                         + std::to_string(solid) + " solid, " + std::to_string(sameColour) + " same)");
     }
 
@@ -2777,7 +2777,7 @@ void checkColourCurves()
                             "curve_green_highlights", "curve_blue_shadows", "curve_blue_mids", "curve_blue_highlights" })
     {
         const auto* control = findControl(id);
-        require(control != nullptr && control->page == LookPage::grade && closeEnough(control->defaultValue, 0.0f), (juce::String("curves: ") + id + " is a Colour grade control, 0 at rest").toStdString());
+        require(control != nullptr && control->page == LookPage::grade && closeEnough(control->defaultValue, 0.0f), (juce::String("curves: ") + id + " is a Color grade control, 0 at rest").toStdString());
     }
     // The straight line stays straight.
     const auto straight = ColourGrade::masterCurve(flat);
@@ -2832,7 +2832,7 @@ void checkColourCurves()
         FrameRenderer::render(c, 160, 90, 1.0, "CURVES", look, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
     }
     require(differentPixels(plain, curved) > 0, "curves: the midtones point changes the rendered frame");
-    std::cout << "Passed: colour curves (monotone, bounded, per channel, in the frame)\n";
+    std::cout << "Passed: color curves (monotone, bounded, per channel, in the frame)\n";
 }
 
 void checkFontBrowser()

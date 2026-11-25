@@ -16,6 +16,7 @@
 #include "../Source/TimingTransitions.h"
 #include "../Source/ClipEffects.h"
 #include "../Source/ChromaKey.h"
+#include "ColourGrade.h"
 #include "../Source/TransformTool.h"
 #include "../Source/SubjectEntrances.h"
 #include "../Source/SubjectModel.h"
@@ -65,10 +66,10 @@ void checkIdentity()
     // Its third-party notices: the suite's, then its masking model's and its runtime's, with their licences.
     const auto notices = AboutNotices::textOf(AboutNotices::Document::thirdPartyNotices);
     require(notices.contains("# Third-party notices") && notices.contains("SAM 2.1 (Segment Anything Model 2)")
-                && notices.contains("Apache License") && notices.contains("ONNX Runtime's licence") && notices.contains("MIT License")
-                && notices.contains("FFmpeg's licence") && notices.contains("whisper.cpp's licence (MIT)")
+                && notices.contains("Apache License") && notices.contains("ONNX Runtime's license") && notices.contains("MIT License")
+                && notices.contains("FFmpeg's license") && notices.contains("whisper.cpp's license (MIT)")
                 && notices.contains("Jeffrey Quesnelle and Bowen Peng") && notices.contains("HarfBuzz is licensed"),
-            "its third-party notices name SAM 2, ONNX Runtime and whisper.cpp, with their licences and JUCE's libraries'");
+            "its third-party notices name SAM 2, ONNX Runtime and whisper.cpp, with their licenses and JUCE's libraries'");
     std::cout << "Passed: Timing Lab's name, title, project files and third-party notices\n";
 }
 
@@ -263,7 +264,7 @@ void checkProjectModel()
         if (view.id == ab)
             require(view.timing == TimingNames::TransitionTiming::easeOut && view.colours[1] == juce::Colour(0xff102030)
                         && view.colours[3] == juce::Colour(0xffabcdef) && view.colours[0].getAlpha() == 0,
-                    "a transition's timing and colours reach the render");
+                    "a transition's timing and colors reach the render");
     require(TimingNames::timedProgress(TimingNames::TransitionTiming::designed, 0.3f) == 0.3f
                 && TimingNames::timedProgress(TimingNames::TransitionTiming::easeIn, 0.5f) < 0.5f
                 && TimingNames::timedProgress(TimingNames::TransitionTiming::easeOut, 0.5f) > 0.5f
@@ -282,7 +283,7 @@ void checkProjectModel()
     {
         if (t.id == ab)
             require(t.kind == TransitionKind::watercolor && near(t.begin, 1.6) && near(t.finish, 2.4) && t.fromClip == 0 && t.toClip == 1,
-                    "a transition between clips is centred where they meet");
+                    "a transition between clips is centered where they meet");
         else if (t.id == intoA)
             require(t.fromClip < 0 && t.toClip == 0 && near(t.begin, 0.0) && near(t.finish, 0.6), "a clip can come in from nothing");
         else if (t.id == outOfC)
@@ -1163,7 +1164,7 @@ void checkRendering(const juce::File& video)
         project.setDesignControl(controlNamed("background_value"), 0.5f);
         const auto boxed = frameAt(1.5);
         require(std::abs(brightnessAt(boxed, width / 2, 3) - 0.5f) < 0.02f && std::abs(brightnessAt(boxed, width / 2, height - 3) - 0.5f) < 0.02f,
-                "letterbox bars are the background colour");
+                "letterbox bars are the background color");
         project.setDesignControl(controlNamed("letterbox_amount"), 0.0f);
         project.setDesignControl(controlNamed("background_value"), 0.0f);
         project.setDesignControl(controlNamed("grade_exposure"), 1.0f);
@@ -1818,9 +1819,9 @@ void checkRoto()
                   << " ms a frame at 320 x 180): cartoon first " << hard.firstCartoon << ", worst " << hard.worstCartoon << ", edge "
                   << hard.edgeCartoon << "; stripes first " << hard.firstStripes << ", worst " << hard.worstStripes << "\n";
         require(hard.firstCartoon > 0.97 && hard.worstCartoon > 0.97 && hard.edgeCartoon > 0.97,
-                "the masking brush hugs a flat-colour cartoon's edge, its ink outline in, painted on one frame and tracked through 40");
+                "the masking brush hugs a flat-color cartoon's edge, its ink outline in, painted on one frame and tracked through 40");
         require(hard.firstStripes > 0.85 && hard.worstStripes > 0.8,
-                "and keeps a subject whose colours are in the background too, as it crosses them");
+                "and keeps a subject whose colors are in the background too, as it crosses them");
         if (Roto::Model::installed())
         {
             require(Roto::Model::available(), "the masking model, installed, loads (" + Roto::Model::problem() + ")");
@@ -2360,7 +2361,7 @@ void checkAudioTracks()
     const auto clip = project.findClip(audioClip);
     require(near((double)clip[TimingIds::start], 1.0) && near((double)clip[TimingIds::end], 3.0), "at the same moment, as long");
     require(project.getMedia().getNumChildren() == 1, "the same media item");
-    require(TimingUI::kindColour(LayerKind::audio) != LyricTheme::audio, "audio tracks are coloured apart from the song");
+    require(TimingUI::kindColour(LayerKind::audio) != LyricTheme::audio, "audio tracks are colored apart from the song");
 
     // Played with the timeline (no song: the silent clock), only where the clip is.
     engine.setTimelineLength(4.0);
@@ -3726,15 +3727,15 @@ void checkSubjectEntrances()
             for (const float at : { 0.3f, 0.5f, 0.72f })
                 changed += differs(SubjectEntrances::render(kind, figure, at, 1.0f, 0.0f, at, 2, palette),
                                    SubjectEntrances::render(kind, figure, at, 1.0f, 0.0f, at, 2));
-            require(changed > 0, title + ": its " + own[slot].name + " colour changes it");
+            require(changed > 0, title + ": its " + own[slot].name + " color changes it");
             require(differs(SubjectEntrances::render(kind, figure, 1.0f, 1.0f, 0.0f, 1.0, 2, palette), figure) == 0,
-                    title + ": exactly the subject at its end, whatever its colours");
+                    title + ": exactly the subject at its end, whatever its colors");
         }
         {
             TimingNames::TransitionPalette same {};
             for (size_t slot = 0; slot < own.size(); ++slot) if (own[slot].argb != 0) same[slot] = juce::Colour(own[slot].argb);
             require(differs(SubjectEntrances::render(kind, figure, 0.5f, 1.0f, 0.0f, 0.5, 2, same), half) == 0,
-                    title + ": its own colours chosen are the same as none chosen");
+                    title + ": its own colors chosen are the same as none chosen");
         }
         require(alphaSum(half) > full * 0.05 && differs(half, figure) > 40, title + ": halfway, something of it, and not yet it ("
                     + juce::String(alphaSum(half) / full, 2) + " of its coverage)");
@@ -3891,7 +3892,7 @@ void checkVisualizerTracks()
         require(view.clips[0].look.effects.spAmount > 0.5f && near(view.clips[0].look.scanlines, 0.0) && near(view.clips[0].look.textBrightness, 1.0),
                 "visualizer: it starts as Audio Playground does (clean, full brightness), its spectrum turned up");
     }
-    require(snapshot->showsVisualizers(), "visualizer: the song is analysed for it");
+    require(snapshot->showsVisualizers(), "visualizer: the song is analyzed for it");
 
     // Saved and opened again.
     {
@@ -3908,7 +3909,7 @@ void checkVisualizerTracks()
     const auto applies = [](const char* id, LayerKind kind) { return TimingLooks::appliesTo(*findControl(id), kind); };
     require(applies("sp_amount", LayerKind::visualizer) && applies("sc_amount", LayerKind::visualizer) && applies("glow", LayerKind::visualizer)
                 && applies("scanlines", LayerKind::visualizer) && applies("text_hue", LayerKind::visualizer),
-            "visualizer: its clip has Audio Playground's visualizers, colour, light and lens");
+            "visualizer: its clip has Audio Playground's visualizers, color, light and lens");
     require(!applies("text_size", LayerKind::visualizer) && !applies("echo_amount", LayerKind::visualizer)
                 && !applies("ink_amount", LayerKind::visualizer) && !applies("input_gain", LayerKind::visualizer)
                 && !applies("vignette_amount", LayerKind::visualizer),
@@ -3932,7 +3933,7 @@ void checkVisualizerTracks()
         old.setClipTiming(chunk, 0.0, 4.0);
         old.findClip(chunk).getChildWithName(TimingIds::Look).setProperty("sc_amount", 1.0f, nullptr);
         require(near(old.clipLook(old.findClip(chunk)).effects.scAmount, 0.0) && !old.getSnapshot(10.0)->showsVisualizers(),
-                "visualizer: a chunk's own oscilloscope (an old project's) is gone, and nothing is analysed for it");
+                "visualizer: a chunk's own oscilloscope (an old project's) is gone, and nothing is analyzed for it");
     }
 
     // Drawn: visualizers over a see-through background, from the song.
@@ -3999,7 +4000,7 @@ void checkChromaKey()
     key.on = true;
     {
         float r = 0.0f, g = 0.694f, b = 0.251f; // The key colour itself.
-        require(ChromaKey::keep(key, r, g, b) < 0.01f, "key: the key colour goes");
+        require(ChromaKey::keep(key, r, g, b) < 0.01f, "key: the key color goes");
         float sr = 0.92f, sg = 0.72f, sb = 0.6f; // Skin.
         require(ChromaKey::keep(key, sr, sg, sb) > 0.99f, "key: skin stays");
         float dr = 0.05f, dg = 0.55f, db = 0.2f; // A darker part of the screen.
@@ -4035,7 +4036,7 @@ void checkChromaKey()
                 "key: the screen is see-through, the subject as it was");
         require(ChromaKey::apply(picture, ChromaKeySettings(), 2).getPixelData() == picture.getPixelData(), "key: off, the picture as it is");
         const auto picked = ChromaKey::sample(picture, { 5, 10 });
-        require(std::abs(picked.getGreen() - 0xb1) <= 2 && picked.getRed() <= 2, "key: the eyedropper picks the screen's colour");
+        require(std::abs(picked.getGreen() - 0xb1) <= 2 && picked.getRed() <= 2, "key: the eyedropper picks the screen's color");
         require(ChromaKey::sample(keyed, { 5, 10 }).isTransparent(), "key: nothing to pick where nothing is");
     }
     {
@@ -4050,22 +4051,94 @@ void checkChromaKey()
         const auto media = project.addMedia(juce::File("/tmp/screen.mov"), info);
         const auto clip = project.addVideoClip(videoLayer, media);
         project.setClipTiming(clip, 0.0);
-        require(!TimingProject::clipKey(project.findClip(clip)).on, "key: a new clip has none");
+        require(!TimingProject::clipChromaKey(project.findClip(clip)).on, "key: a new clip has none");
         auto wanted = key;
         wanted.colour = juce::Colour(0xff0047bb);
         wanted.tolerance = 0.55f;
         wanted.spill = 0.2f;
-        project.setClipKey(clip, wanted);
+        project.setClipChromaKey(clip, wanted);
         TimingProject reopened;
         require(reopened.fromXml(*project.toXml()).wasOk(), "key: the project opens again");
-        require(TimingProject::clipKey(reopened.findClip(clip)) == wanted, "key: saved with the clip");
+        require(TimingProject::clipChromaKey(reopened.findClip(clip)) == wanted, "key: saved with the clip");
         const auto snapshot = reopened.getSnapshot(5.0);
         require(snapshot->layers[0].clips.size() == 1 && snapshot->layers[0].clips[0].key == wanted, "key: the render has it");
-        project.setClipKey(clip, ChromaKeySettings());
+        project.setClipChromaKey(clip, ChromaKeySettings());
         require(!project.findClip(clip).hasProperty(TimingIds::keyOn) && !project.findClip(clip).hasProperty(TimingIds::keyColour),
                 "key: a key at its defaults, off, leaves nothing in the file");
     }
-    std::cout << "Passed: keying a colour out of video clips\n";
+    {
+        // Keyframed: its tolerance moves between keys (the colour and on/off do not take keys).
+        TimingProject project;
+        const auto videoLayer = project.getLayers().getChild(0)[TimingIds::id].toString();
+        VideoInfo info;
+        info.duration = 5.0;
+        info.width = 640;
+        info.height = 360;
+        info.frameRate = 30.0;
+        const auto clip = project.addVideoClip(videoLayer, project.addMedia(juce::File("/tmp/keyed.mov"), info));
+        project.setClipTiming(clip, 1.0);
+        project.setClipChromaKey(clip, key);
+        require(ClipKeys::isClipSetting("keyTolerance") && !ClipKeys::isClipSetting("keyColour") && near(ClipKeys::neutral("keySpill"), 0.5),
+                "key: tolerance, softness and spill take keyframes");
+        project.setClipKey(clip, "keyTolerance", 0.0, 0.2f);
+        project.setClipKey(clip, "keyTolerance", 2.0, 0.6f);
+        const auto view = project.getSnapshot(5.0)->layers[0].clips[0];
+        require(near(view.keyedAt(1.0).key.tolerance, 0.2, 1.0e-4) && near(view.keyedAt(2.0).key.tolerance, 0.4, 1.0e-4)
+                    && near(view.keyedAt(3.0).key.tolerance, 0.6, 1.0e-4) && view.keyedAt(2.0).key.on,
+                "key: a keyframed tolerance moves between its keys");
+        require(near(project.keyedPlacement(project.findClip(clip), "keyTolerance", 2.0), 0.4, 1.0e-4),
+                "key: the controls show the keyed value at the playhead");
+        project.stopKeying(clip, "keyTolerance", 0.33f);
+        require(!TimingProject::isKeyed(project.findClip(clip), "keyTolerance")
+                    && near(TimingProject::clipChromaKey(project.findClip(clip)).tolerance, 0.33, 1.0e-4),
+                "key: no longer keyframed, it keeps the value it had");
+    }
+    std::cout << "Passed: keying a color out of video clips\n";
+}
+
+// A video clip's own color grade (its Clip Effects, in place of the lyric's
+// Color page): kept with the clip, drawn on its picture, not the project's.
+void checkClipGrade()
+{
+    const auto& exposure = *findControl("grade_exposure");
+    const auto& lut = *findControl("grade_lut_amount");
+    require(TimingLooks::appliesTo(exposure, LayerKind::video) && !TimingLooks::appliesTo(exposure, LayerKind::text)
+                && !TimingLooks::appliesTo(lut, LayerKind::video) && !TimingLooks::appliesTo(*findControl("opacity"), LayerKind::video)
+                && TimingLooks::isProjectControl(exposure),
+            "grade: a video clip has its own grade (not the LUT, not the lyric's colors); words do not");
+    TimingProject project;
+    const auto videoLayer = project.getLayers().getChild(0)[TimingIds::id].toString();
+    VideoInfo info;
+    info.duration = 5.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    const auto clip = project.addVideoClip(videoLayer, project.addMedia(juce::File("/tmp/graded.mov"), info));
+    project.setClipTiming(clip, 0.0);
+    {
+        ColourGrade::Grade plain;
+        plain.prepare(TimingLooks::defaultVideoLook().effects, nullptr);
+        require(!plain.active, "grade: a new video clip's grade does nothing");
+    }
+    project.setClipControl(clip, exposure, 1.0f);
+    require(near(project.clipLook(project.findClip(clip)).effects.gradeExposure, 1.0) && near(project.getDesign().effects.gradeExposure, 0.0),
+            "grade: the clip's exposure is its own, the project's stays");
+    TimingProject reopened;
+    require(reopened.fromXml(*project.toXml()).wasOk()
+                && near(reopened.getSnapshot(5.0)->layers[0].clips[0].look.effects.gradeExposure, 1.0),
+            "grade: saved with the clip, and in the snapshot");
+    // Drawn on the picture: one stop brighter.
+    juce::Image frame(juce::Image::ARGB, 8, 8, true);
+    frame.clear(frame.getBounds(), juce::Colour::fromFloatRGBA(0.25f, 0.25f, 0.25f, 1.0f));
+    const auto graded = TimingRender::gradedFrame(frame, project.clipLook(project.findClip(clip)).effects, 1);
+    require(graded.getPixelAt(4, 4).getRed() > frame.getPixelAt(4, 4).getRed() + 30, "grade: the clip's picture is graded");
+    require(TimingRender::gradedFrame(frame, TimingLooks::defaultVideoLook().effects, 1).getPixelData() == frame.getPixelData(),
+            "grade: none, the picture as it is");
+    // A text chunk takes none.
+    const auto chunk = project.addTextClip(project.firstLayerOf(LayerKind::text)[TimingIds::id].toString(), "WORDS");
+    project.setClipControl(chunk, exposure, 1.0f);
+    require(near(project.clipLook(project.findClip(chunk)).effects.gradeExposure, 0.0), "grade: a lyric chunk has no grade of its own");
+    std::cout << "Passed: a video clip's own color grade\n";
 }
 
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
@@ -4466,7 +4539,7 @@ void checkPositioning()
             require(close(moved.at(1, 1), grabbed + (grabbed - start.at(0, 0)) * 0.5f, 1.0f), "the corner follows the pointer" + which);
             // Alt: about its centre.
             const auto centred = after(drag(start, Handle::bottomRight, grabbed, grabbed + (grabbed - start.at(0.5f, 0.5f)), alt));
-            require(close(centred.at(0.5f, 0.5f), start.at(0.5f, 0.5f)), "Alt scales it about its centre" + which);
+            require(close(centred.at(0.5f, 0.5f), start.at(0.5f, 0.5f)), "Alt scales it about its center" + which);
         }
         // A side: one way only, the other side held.
         {
@@ -4516,7 +4589,7 @@ void checkPositioning()
         require(placedAt(0, 0).getDistanceFrom({ 640, 0 }) < 0.01f, "flipped, its left is on the right");
         clip.flipX = false;
         clip.stretchX = 0.5f;
-        require(placedAt(0, 18).getDistanceFrom({ 160, 180 }) < 0.01f && placedAt(32, 0).y < 0.01f, "a width of 50% narrows it about its centre");
+        require(placedAt(0, 18).getDistanceFrom({ 160, 180 }) < 0.01f && placedAt(32, 0).y < 0.01f, "a width of 50% narrows it about its center");
         clip.stretchX = 1.0f;
         clip.cropLeft = 0.5f;
         const auto crop = TimingRender::cropOf(clip, 64, 36);
@@ -5986,7 +6059,7 @@ void checkPictures()
             const auto left = turned ? frame.getPixelAt(16, 16) : frame.getPixelAt(16, 20);
             const auto right = turned ? frame.getPixelAt(16, 48) : frame.getPixelAt(48, 16);
             require(near(corner, juce::Colour(0xff00ff00)) && near(left, juce::Colours::red) && near(right, juce::Colours::blue),
-                    file.getFileName() + " is upright and in its colours");
+                    file.getFileName() + " is upright and in its colors");
         }
         reader->setMaximumSize(16, 16);
         require(reader->readFrame(1.0, frame) && frame.getWidth() <= 16 && frame.getHeight() <= 16
@@ -6127,7 +6200,7 @@ void checkCutoutTracking()
     Roto::Model::setEnabled(true);
     require(withoutSnapshot != snapshot && without.roto != nullptr && !without.roto->model
                 && (!view.roto->model || without.roto->spans[0].hash != view.roto->spans[0].hash),
-            "the model not able to run: the snapshot is made again, its plans by colours and motion, cached apart");
+            "the model not able to run: the snapshot is made again, its plans by colors and motion, cached apart");
     require(subjectView().second.roto->model == Roto::Model::usable(), "and back with the model once it can");
     std::cout << "Passed: a cut-out is tracked as far as a transition out of it shows it, by the model only while it can run\n";
 }
@@ -6390,6 +6463,7 @@ int main(int argc, char** argv)
         if (want("checkSplit")) checkSplit();
         if (want("checkVisualizerTracks")) checkVisualizerTracks();
         if (want("checkChromaKey")) checkChromaKey();
+        if (want("checkClipGrade")) checkClipGrade();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();

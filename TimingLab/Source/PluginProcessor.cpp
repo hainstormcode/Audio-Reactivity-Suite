@@ -270,6 +270,22 @@ void LyricVSTAudioProcessor::setEditingClips(const juce::StringArray& clipIds)
     loadEditingLook();
 }
 
+void LyricVSTAudioProcessor::setClipGradeShown(bool shown)
+{
+    if (shown == clipGradeShown) return;
+    clipGradeShown = shown;
+    loadEditingLook();
+}
+
+bool LyricVSTAudioProcessor::gradesClips() const
+{
+    if (!clipGradeShown) return false;
+    for (const auto& clipId : editingClips)
+        if (const auto clip = project.findClip(clipId); clip.isValid() && TimingProject::kindOf(clip.getParent()) == LayerKind::video)
+            return true;
+    return false;
+}
+
 void LyricVSTAudioProcessor::loadEditingLook()
 {
     const juce::ScopedValueSetter<bool> guard(loadingParameters, true);
@@ -277,8 +293,13 @@ void LyricVSTAudioProcessor::loadEditingLook()
     const auto kind = primary.isValid() ? TimingProject::kindOf(primary.getParent()) : LayerKind::text;
     const auto clipLook = primary.isValid() ? project.keyedLook(primary, editPlayhead) : TimingProject::defaultLookFor(kind);
     const auto design = project.getDesign();
+    // (The grade: the video clip's own while the Clip window shows it.)
+    const bool clipGrade = clipGradeShown && kind == LayerKind::video;
     for (const auto& control : lookControls)
-        setParameterValue(parameters, control.id, TimingLooks::isProjectControl(control) ? control.get(design) : control.get(clipLook));
+    {
+        const bool fromDesign = TimingLooks::isProjectControl(control) && !(clipGrade && TimingLooks::isClipGradeControl(control));
+        setParameterValue(parameters, control.id, fromDesign ? control.get(design) : control.get(clipLook));
+    }
     setParameterValue(parameters, "font_choice", (float)clipLook.fontChoice);
 }
 
@@ -296,7 +317,7 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& parameterId, f
     }
     const auto* control = controlFor(parameterId);
     if (control == nullptr) return;
-    if (TimingLooks::isProjectControl(*control))
+    if (TimingLooks::isProjectControl(*control) && !(TimingLooks::isClipGradeControl(*control) && gradesClips()))
     {
         project.setDesignControl(*control, value);
         return;
@@ -362,8 +383,8 @@ int LyricVSTAudioProcessor::keyframeState(const juce::String& param) const
 void LyricVSTAudioProcessor::toggleKeyframe(const juce::String& param)
 {
     const auto state = keyframeState(param);
-    const auto* control = ClipKeys::isPlacement(param) ? nullptr : findControl(param);
-    if (!ClipKeys::isPlacement(param) && (control == nullptr || !ClipKeys::keyable(*control))) return;
+    const auto* control = ClipKeys::isClipSetting(param) ? nullptr : findControl(param);
+    if (!ClipKeys::isClipSetting(param) && (control == nullptr || !ClipKeys::keyable(*control))) return;
     project.beginTransaction(state == 2 ? "Remove a keyframe" : "Add a keyframe");
     const auto shown = shownSnapshot(); // (Before any key is set: the clips as they show now.)
     for (const auto& clipId : editingClips)
@@ -372,6 +393,7 @@ void LyricVSTAudioProcessor::toggleKeyframe(const juce::String& param)
         if (!clip.isValid()) continue;
         if (control != nullptr && !TimingLooks::appliesTo(*control, TimingProject::kindOf(clip.getParent()))) continue;
         if (control == nullptr && TimingProject::kindOf(clip.getParent()) == LayerKind::audio) continue; // (Placement: any picture.)
+        if (ClipKeys::isKeySetting(param) && TimingProject::kindOf(clip.getParent()) != LayerKind::video) continue; // (A key: video's.)
         const double local = keyTimeIn(clip, shown.get());
         const float now = control != nullptr ? control->get(project.keyedLook(clip, editPlayhead))
                                              : project.keyedPlacement(clip, param, editPlayhead);

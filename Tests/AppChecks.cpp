@@ -338,9 +338,9 @@ int main()
         require(notices.contains("based in part on the work of the Independent JPEG Group")
                     && notices.contains("HarfBuzz is licensed") && notices.contains("Xiph.Org Foundation")
                     && notices.contains("PNG Reference Library License") && notices.contains("Steinberg Media Technologies GmbH"),
-                "the notices carry the licences of the libraries inside JUCE");
+                "the notices carry the licenses of the libraries inside JUCE");
     }
-    require(AboutNotices::textOf(AboutNotices::Document::licence).contains("LICENCE AGREEMENT"), "the licence agreement is in the app");
+    require(AboutNotices::textOf(AboutNotices::Document::licence).contains("LICENCE AGREEMENT"), "the license agreement is in the app");
     {
         AboutNotices::AboutContent about;
         juce::Image picture(juce::Image::ARGB, about.getWidth(), about.getHeight(), true);
@@ -391,7 +391,7 @@ int main()
         require(engine->loadAudioFile(song), "the song loads");
         require(engine->hasAudio() && std::abs(engine->getAudioLength() - 3.0) < 0.01 && engine->getAudioVersion() != version
                     && changes == 1, "the audio track knows the song and its length");
-        require(engine->isProjectFile("/x/y" + AppProject::fileExtension()) && !engine->isProjectFile("/x/y.wav"), "project files are recognised");
+        require(engine->isProjectFile("/x/y" + AppProject::fileExtension()) && !engine->isProjectFile("/x/y.wav"), "project files are recognized");
 
         // Playback: the song plays through the plug-in, which follows its time.
         engine->prepare(48000.0, 512);
@@ -573,7 +573,7 @@ int main()
                 "the exported video has the whole song, with its audio (" + juce::String(info.seconds) + " s)");
         // Its colours are Rec. 709's and say so (unlabelled, players guess; Rec. 601's matrix shifts an HD video's colours).
         require(info.colourMatrix == "bt709" && info.colourPrimaries == "bt709" && info.colourTransfer == "bt709" && info.colourRange == "tv",
-                "the exported video is labelled Rec. 709, video range (" + info.colourMatrix + " " + info.colourPrimaries + " "
+                "the exported video is labeled Rec. 709, video range (" + info.colourMatrix + " " + info.colourPrimaries + " "
                     + info.colourTransfer + " " + info.colourRange + ")");
         require(cpu.encoder.isEmpty() || cpu.encoder == VideoExporter::describeEncoder(VideoExporter::systemEncoderName()),
                 "without hardware acceleration the system's encoder is used: " + cpu.encoder);
@@ -744,7 +744,7 @@ int main()
                                   + "\" version=\"1\"/>");
             require(AppProject::load(other, *fresh, freshEngine, missing).getErrorMessage().contains(Edition::productNameOf(!Edition::audioLab)),
                     "the other product's former projects are refused, naming the product as it is called now");
-            require(engine->isProjectFile("/x/y" + AppProject::formerFileExtension()), "projects with the former extension are recognised");
+            require(engine->isProjectFile("/x/y" + AppProject::formerFileExtension()), "projects with the former extension are recognized");
             other.replaceWithText("junk");
             require(AppProject::load(other, *fresh, freshEngine, missing).failed(), "junk is refused");
             // Project data that is there but cannot be read is refused, not
@@ -824,7 +824,7 @@ int main()
                 bar->refresh();
                 require(!blendSlider->isEnabled() && note->isVisible()
                             && note->getText() == "Blend Automation Active",
-                        "lane points command Blend: the slider is greyed out, with the note");
+                        "lane points command Blend: the slider is grayed out, with the note");
                 manager.setBlendLane({});
                 bar->refresh();
                 require(blendSlider->isEnabled() && !note->isVisible(), "clearing the lane frees the slider again");
@@ -1116,7 +1116,7 @@ int main()
         {
             const auto longSong = writeSong(scratch.getChildFile("long.wav"), 40.0);
             require(engine->loadAudioFile(longSong), "a long song loads");
-            const auto cancelled = scratch.getChildFile("cancelled.mp4");
+            const auto cancelled = scratch.getChildFile("canceled.mp4");
             LyricVSTAudioProcessorEditor editor(*processor);
             editor.setSize(1400, 900);
             editor.setVisible(true);
@@ -1146,7 +1146,7 @@ int main()
             for (int i = 0; i < 500 && engine->isRenderingExport(); ++i)
                 juce::Thread::sleep(20);
             engine->waitForExport();
-            require(!engine->isRenderingExport() && !processor->isExporting(), "cancelling stops the export");
+            require(!engine->isRenderingExport() && !processor->isExporting(), "canceling stops the export");
             require(processor->getExportProgress().state == VideoExporter::State::idle && !cancelled.existsAsFile(),
                     "and leaves no unfinished video");
             page->refresh();

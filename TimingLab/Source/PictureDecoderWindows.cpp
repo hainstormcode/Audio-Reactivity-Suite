@@ -83,7 +83,7 @@ std::string cannotRead(const std::string& path, HRESULT hr)
     // (Other failures of these sorts too: with the HEIF extension but not the
     // HEVC one, Windows opens a HEIC and then fails to decode it.)
     if (const auto needed = extensionNeeded(path); !needed.empty()) return noCodec ? needed : needed + " (" + hexOf(hr) + ")";
-    if (noCodec) return "Windows does not recognise it as a picture.";
+    if (noCodec) return "Windows does not recognize it as a picture.";
     return "Windows could not read the picture (" + hexOf(hr) + ").";
 }
 

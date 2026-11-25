@@ -18,7 +18,7 @@ ColourPickerOverlay::ColourPickerOverlay(juce::AudioProcessorValueTreeState& sta
                                          std::function<float(const juce::String&)> current)
     : parameters(state), spec(std::move(colourSpec)), currentValue(std::move(current)), panel(panelArea), clear(keepVisible)
 {
-    setTitle("Colour picker");
+    setTitle("Color picker");
     setWantsKeyboardFocus(true);
     for (const auto& id : { spec.hueId, spec.saturationId, spec.valueId, spec.mixId })
         if (id.isNotEmpty()) original[id] = read(id);
@@ -28,7 +28,7 @@ ColourPickerOverlay::ColourPickerOverlay(juce::AudioProcessorValueTreeState& sta
     if (spec.mixId.isNotEmpty()) mix = read(spec.mixId);
 
     addAndMakeVisible(hexEditor);
-    hexEditor.setTitle("Colour as hex");
+    hexEditor.setTitle("Color as hex");
     hexEditor.setFont(LyricTheme::ui(13.0f));
     hexEditor.setIndents(10, 8);
     hexEditor.setInputRestrictions(7, "#0123456789abcdefABCDEF");
@@ -36,7 +36,7 @@ ColourPickerOverlay::ColourPickerOverlay(juce::AudioProcessorValueTreeState& sta
     hexEditor.setColour(juce::TextEditor::textColourId, LyricTheme::text);
     hexEditor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
     hexEditor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
-    hexEditor.setTooltip("Type a colour as #RRGGBB and press Return");
+    hexEditor.setTooltip("Type a color as #RRGGBB and press Return");
     hexEditor.onReturnKey = [this]
     {
         const auto text = hexEditor.getText().trim().removeCharacters("#");
@@ -185,7 +185,7 @@ void ColourPickerOverlay::paint(juce::Graphics& g)
     g.drawRoundedRectangle(panel.toFloat().reduced(0.5f), 12.0f, 1.0f);
     g.setColour(LyricTheme::text);
     g.setFont(LyricTheme::ui(20.0f, true));
-    g.drawText("Choose a colour", panel.getX() + margin, panel.getY() + 16, panel.getWidth() - margin * 2, 26,
+    g.drawText("Choose a color", panel.getX() + margin, panel.getY() + 16, panel.getWidth() - margin * 2, 26,
                juce::Justification::centredLeft);
     g.setColour(LyricTheme::muted);
     g.setFont(LyricTheme::ui(12.0f));

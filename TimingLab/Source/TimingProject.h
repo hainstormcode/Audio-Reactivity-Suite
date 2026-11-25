@@ -277,6 +277,7 @@ public:
     // The clip's look at a moment of the timeline, its keyframed controls at their values then.
     LookParams keyedLook(const juce::ValueTree& clip, double timelineTime) const;
     // A placement setting's value at a moment of the timeline (keyed or not).
+    // (Or a key setting's: any ClipKeys::isClipSetting.)
     float keyedPlacement(const juce::ValueTree& clip, const juce::String& param, double timelineTime) const;
 
     // --- Cut-outs (Masking) -------------------------------------------------------------------
@@ -298,9 +299,10 @@ public:
     // Its edge (feather, expand, invert; and an outline drawn point by point
     // in projects from before the masking brush).
     static Mask clipMask(const juce::ValueTree& clip);
-    // A video clip's key (Clip Effects > Key): its colour made see-through.
-    static ChromaKeySettings clipKey(const juce::ValueTree& clip);
-    void setClipKey(const juce::String& id, const ChromaKeySettings& key);
+    // A video clip's key (Masking > Key): its colour made see-through.
+    // (Its tolerance, softness and spill take keyframes: ClipKeys::keySettings.)
+    static ChromaKeySettings clipChromaKey(const juce::ValueTree& clip);
+    void setClipChromaKey(const juce::String& id, const ChromaKeySettings& key);
     void setClipMask(const juce::String& id, const Mask& mask);
     // Its strokes.
     static Roto::Brush clipBrush(const juce::ValueTree& clip);

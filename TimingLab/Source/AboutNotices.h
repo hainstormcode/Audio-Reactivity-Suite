@@ -30,18 +30,18 @@ inline juce::String textOf(Document document)
     using namespace TimingLabNotices;
     return juce::String::fromUTF8(LegalNotices::THIRD_PARTY_NOTICES_md, LegalNotices::THIRD_PARTY_NOTICES_mdSize)
          + "\n\n---\n\n" + juce::String::fromUTF8(TimingLabNotices_md, TimingLabNotices_mdSize)
-         + "\n\n---\n\n# SAM 2's licence (Apache License 2.0)\n\n" + juce::String::fromUTF8(SAM2_LICENSE_txt, SAM2_LICENSE_txtSize)
-         + "\n\n---\n\n# ONNX Runtime's licence\n\n" + juce::String::fromUTF8(ONNXRuntime_LICENSE_txt, ONNXRuntime_LICENSE_txtSize)
+         + "\n\n---\n\n# SAM 2's license (Apache License 2.0)\n\n" + juce::String::fromUTF8(SAM2_LICENSE_txt, SAM2_LICENSE_txtSize)
+         + "\n\n---\n\n# ONNX Runtime's license\n\n" + juce::String::fromUTF8(ONNXRuntime_LICENSE_txt, ONNXRuntime_LICENSE_txtSize)
          + "\n\n---\n\n# ONNX Runtime's third-party notices\n\n"
          + juce::String::fromUTF8(ONNXRuntime_ThirdPartyNotices_txt, ONNXRuntime_ThirdPartyNotices_txtSize)
-         + "\n\n---\n\n# whisper.cpp's licence (MIT)\n\n" + juce::String::fromUTF8(Whisper_LICENSE_txt, Whisper_LICENSE_txtSize)
-         + "\n\n---\n\n# FFmpeg's licence\n\n"
+         + "\n\n---\n\n# whisper.cpp's license (MIT)\n\n" + juce::String::fromUTF8(Whisper_LICENSE_txt, Whisper_LICENSE_txtSize)
+         + "\n\n---\n\n# FFmpeg's license\n\n"
          + juce::String::fromUTF8(LegalNotices::FFmpeg_LGPL_txt, LegalNotices::FFmpeg_LGPL_txtSize)
-         + "\n\n---\n\n# The bundled fonts' licences\n\n## SIL Open Font License 1.1\n\n"
+         + "\n\n---\n\n# The bundled fonts' licenses\n\n## SIL Open Font License 1.1\n\n"
          + juce::String::fromUTF8(LegalNotices::OFL1_1_txt, LegalNotices::OFL1_1_txtSize)
          + "\n\n## Apache License 2.0\n\n"
          + juce::String::fromUTF8(LegalNotices::Apache2_0_txt, LegalNotices::Apache2_0_txtSize)
-         + "\n\n---\n\n# The licences of the libraries inside JUCE\n\n"
+         + "\n\n---\n\n# The licenses of the libraries inside JUCE\n\n"
          + juce::String::fromUTF8(LegalNotices::JUCE_components_txt, LegalNotices::JUCE_components_txtSize);
 }
 
@@ -79,7 +79,7 @@ private:
 inline void showDocument(Document document)
 {
     const auto title = document == Document::thirdPartyNotices ? juce::String("Third-Party Notices")
-                                                                : juce::String("Licence Agreement");
+                                                                : juce::String("License Agreement");
     auto* window = new DocumentWindow(juce::String(Edition::productName) + " - " + title, textOf(document));
     window->setVisible(true);
     window->toFront(true);
@@ -100,7 +100,7 @@ public:
                                                            : "Audio visualizer videos, rendered from your song.");
         credits.setText("By Hainstorm.\n\n" + about + "\n\n"
                         "Built with JUCE, FFmpeg, ONNX Runtime with Meta's SAM 2, and whisper.cpp with OpenAI's Whisper. "
-                        "These and other open-source and third-party components are used under their own licences: "
+                        "These and other open-source and third-party components are used under their own licenses: "
                         "see the notices below.\n\n(c) Hainstorm. All rights reserved.",
                         juce::dontSendNotification);
         credits.setJustificationType(juce::Justification::topLeft);
@@ -133,7 +133,7 @@ public:
 
 private:
     juce::Label title, credits;
-    juce::TextButton noticesButton { "Third-Party Notices" }, licenceButton { "Licence Agreement" };
+    juce::TextButton noticesButton { "Third-Party Notices" }, licenceButton { "License Agreement" };
 };
 
 inline void showAbout()

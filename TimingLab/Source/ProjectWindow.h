@@ -65,11 +65,13 @@ private:
     juce::String followedClip; // The selection Masking last followed.
 
     class DesignPage;
+    class KeySection;
     class MaskingPage;
     TimingContext& context;
     TimingUI::TabStrip tabs { { "Project Design", "Masking" },
                               { "What the whole video shares: its frame, background, scene and movement",
-                                "Cut a video clip's subject out (the masking brush): paint it, and it is tracked through the clip" } };
+                                "Cut a video clip's subject out (the masking brush): paint it, and it is tracked through the clip; "
+                                "or key a color out of it (a green screen)" } };
     MaskEditor maskEditor;
     std::unique_ptr<DesignPage> design;
     std::unique_ptr<MaskingPage> masking;

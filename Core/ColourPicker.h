@@ -33,8 +33,8 @@ inline ColourSpec colourSpecFor(const LookControl& control)
     spec.name = juce::String(pageInfo(control.page).name) + "  /  " + control.name;
     spec.hueId = control.id;
     const auto& id = spec.hueId;
-    if (id == "text_hue") { spec.saturationId = "text_saturation"; spec.valueId = "foreground_value"; spec.name = Edition::lyrics ? "Lyric colour" : "Foreground colour"; }
-    else if (id == "background_hue") { spec.saturationId = "background_saturation"; spec.valueId = "background_value"; spec.name = "Background colour"; }
+    if (id == "text_hue") { spec.saturationId = "text_saturation"; spec.valueId = "foreground_value"; spec.name = Edition::lyrics ? "Lyric color" : "Foreground color"; }
+    else if (id == "background_hue") { spec.saturationId = "background_saturation"; spec.valueId = "background_value"; spec.name = "Background color"; }
     else if (id == "liv_hue") spec.mixId = "liv_colour";
     else if (id == "sc_hue") spec.mixId = "sc_colour";
     else if (id == "lu_hue") spec.mixId = "lu_colour";
@@ -64,7 +64,7 @@ inline juce::Colour colourOf(const ColourSpec& spec, const std::function<float(c
 class ColourSwatchButton final : public juce::Button
 {
 public:
-    ColourSwatchButton() : juce::Button("Colour") { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+    ColourSwatchButton() : juce::Button("Color") { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
     std::function<juce::Colour()> colourNow;
     std::function<void()> onMenu;
 

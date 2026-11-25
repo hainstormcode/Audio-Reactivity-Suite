@@ -148,7 +148,7 @@ juce::Result decodeStarted(MediaFoundation& mf, const juce::File& source, const 
     ComPtr<IMFSourceReader> reader;
     HRESULT hr = mf.createSourceReader(source.getFullPathName().toWideCharPointer(), nullptr, reader.GetAddressOf());
     if (FAILED(hr) || reader == nullptr)
-        return juce::Result::fail(hr == MF_E_UNSUPPORTED_BYTESTREAM_TYPE ? juce::String("Windows does not recognise it as a song.")
+        return juce::Result::fail(hr == MF_E_UNSUPPORTED_BYTESTREAM_TYPE ? juce::String("Windows does not recognize it as a song.")
                                                                          : "Windows could not open it (" + describe(hr) + ").");
 
     const auto audio = (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM;

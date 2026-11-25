@@ -357,7 +357,7 @@ std::unique_ptr<Decoder> Decoder::open(const std::string& utf8Path, std::string&
     HRESULT hr = mf.createSourceReader(path.c_str(), nullptr, probe.GetAddressOf());
     if (FAILED(hr) || probe == nullptr)
     {
-        error = hr == MF_E_UNSUPPORTED_BYTESTREAM_TYPE ? "Windows does not recognise it as a video (try MP4 or MOV with H.264)."
+        error = hr == MF_E_UNSUPPORTED_BYTESTREAM_TYPE ? "Windows does not recognize it as a video (try MP4 or MOV with H.264)."
                                                        : "Windows could not open it (" + hexOf(hr) + ").";
         return nullptr;
     }

@@ -23,13 +23,13 @@ inline juce::String textOf(Document document)
     if (document == Document::licence)
         return juce::String::fromUTF8(LegalNotices::EULA_txt, LegalNotices::EULA_txtSize);
     return juce::String::fromUTF8(LegalNotices::THIRD_PARTY_NOTICES_md, LegalNotices::THIRD_PARTY_NOTICES_mdSize)
-         + "\n\n---\n\n# FFmpeg's licence\n\n"
+         + "\n\n---\n\n# FFmpeg's license\n\n"
          + juce::String::fromUTF8(LegalNotices::FFmpeg_LGPL_txt, LegalNotices::FFmpeg_LGPL_txtSize)
-         + "\n\n---\n\n# The bundled fonts' licences\n\n## SIL Open Font License 1.1\n\n"
+         + "\n\n---\n\n# The bundled fonts' licenses\n\n## SIL Open Font License 1.1\n\n"
          + juce::String::fromUTF8(LegalNotices::OFL1_1_txt, LegalNotices::OFL1_1_txtSize)
          + "\n\n## Apache License 2.0\n\n"
          + juce::String::fromUTF8(LegalNotices::Apache2_0_txt, LegalNotices::Apache2_0_txtSize)
-         + "\n\n---\n\n# The licences of the libraries inside JUCE\n\n"
+         + "\n\n---\n\n# The licenses of the libraries inside JUCE\n\n"
          + juce::String::fromUTF8(LegalNotices::JUCE_components_txt, LegalNotices::JUCE_components_txtSize);
 }
 
@@ -67,7 +67,7 @@ private:
 inline void showDocument(Document document)
 {
     const auto title = document == Document::thirdPartyNotices ? juce::String("Third-Party Notices")
-                                                                : juce::String("Licence Agreement");
+                                                                : juce::String("License Agreement");
     auto* window = new DocumentWindow(juce::String(Edition::productName) + " - " + title, textOf(document));
     window->setVisible(true);
     window->toFront(true);
@@ -86,7 +86,7 @@ public:
                                                          : "Audio visualizer videos, rendered from your song.");
         credits.setText("By Hainstorm.\n\n" + about + "\n\nAvailable as an app and as a VST3 and Audio Unit plug-in.\n\n"
                         "Built with JUCE and FFmpeg. These and other open-source and third-party components are used "
-                        "under their own licences: see the notices below. VST is a registered trademark of Steinberg "
+                        "under their own licenses: see the notices below. VST is a registered trademark of Steinberg "
                         "Media Technologies GmbH.\n\n(c) Hainstorm. All rights reserved.",
                         juce::dontSendNotification);
         credits.setJustificationType(juce::Justification::topLeft);
@@ -119,7 +119,7 @@ public:
 
 private:
     juce::Label title, credits;
-    juce::TextButton noticesButton { "Third-Party Notices" }, licenceButton { "Licence Agreement" };
+    juce::TextButton noticesButton { "Third-Party Notices" }, licenceButton { "License Agreement" };
 };
 
 inline void showAbout()

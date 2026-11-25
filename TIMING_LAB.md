@@ -194,17 +194,27 @@ is passed over (counted as done) once a step after it is done.
   that belong to the whole video. Per clip: Quick, Words (lyric chunks),
   Colour (the lyric's colour, brightness, opacity, keep readable), Light
   and Lens, and for video clips their speed, in and out points and what
-  happens at their end (hold the last frame, or loop). Visualizers are not
+  happens at their end (hold the last frame, or loop). A video clip has no
+  lyric colors: in their place (listed under Color) it has a **Color
+  grade** of its own, Project Design's grade page (exposure, tone, split
+  toning, curves; not the LUT, which is the project's), applied to its
+  picture as it is decoded, before the project's grade goes over the whole
+  frame. One set of controls serves both: while the Clip window shows, a
+  video clip's grade controls edit the clip's grade; in Project Design,
+  the project's. Lyric chunks' Color page has no "Colors from an image"
+  in Timing Lab. Visualizers are not
   in a lyric chunk's or a video clip's Clip Effects: they are a visualizer
   track's (below; in projects from before visualizer tracks, a chunk's or
   a clip's visualizers no longer show).
-- **Key** (Clip Effects, under Playback, for video clips and cut-outs):
+- **Key** (the Masking tab, under its cut-outs, for the selected video
+  clips and cut-outs):
   a colour of the clip made see-through, as a green or blue screen is
   (`ChromaKey.h`). Key out a colour turns it on; Colour is the colour
   keyed (its swatch: Green screen, Blue screen, Pick from the preview, or
   any colour), and **Pick** is the eyedropper: the next click on the
   preview takes the colour there off the selected clip as its file shows
-  it (no key, no effects, nothing over it), Escape lets it go.
+  it (no key, no effects, nothing over it), Escape lets it go (it works
+  while a cut-out is being painted too).
   **Tolerance** is how far from the key colour a colour still goes (raise
   it until the screen is gone), **Softness** how soft the edge past that
   is, and **Spill** how much of the key colour's tint is taken out of what
@@ -214,6 +224,15 @@ is passed over (counted as done) once a step after it is done.
   frame is keyed as it is decoded, before it is placed, so what is under
   the clip shows where the screen was; Masking paints on the clip
   unkeyed. Saved with the clip (only what differs from a key's defaults).
+  Tolerance, Softness and Spill take keyframes (their diamonds, as the
+  Position page's settings: `ClipKeys::keySettings`); the colour and
+  whether it is on do not.
+- **Opening a project** reads each folder its files are in once, first,
+  on the message thread (`AppProject::touchFolders`): the Mac asks for
+  access to a protected folder (Downloads, Desktop, Documents) on its
+  first read, and asked from many threads at once (video readers,
+  thumbnails, sound extraction) it asked once for every file. The app's
+  Info.plist says why it asks (`PLIST_TO_MERGE` in TimingLab/CMakeLists.txt).
   Where a clip sits is the Position page's. A video clip shows only the
   pages that do something to video. Lyric chunks have all of Lyric Video
   Maker's lyric effects, its Medium stage too (Watercolor, Cut-Paper

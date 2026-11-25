@@ -47,13 +47,13 @@ public:
         setUp(energyLabel, energySlider, "Energy", "macro_energy");
         sizeSlider.setTooltip("How big the words are");
         energySlider.setTooltip("One knob for how lively the look is: glow, audio response and beat pulses");
-        colourLabel.setText("Colour", juce::dontSendNotification);
+        colourLabel.setText("Color", juce::dontSendNotification);
         colourLabel.setFont(LyricTheme::ui(11.0f));
         colourLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
         addAndMakeVisible(colourLabel);
         addAndMakeVisible(colourSwatch);
-        colourSwatch.setTitle("Lyric colour");
-        colourSwatch.setTooltip("The words' colour: click to choose it");
+        colourSwatch.setTitle("Lyric color");
+        colourSwatch.setTooltip("The words' color: click to choose it");
         const auto spec = colourSpecFor(*findControl("text_hue"));
         colourSwatch.colourNow = [this, spec]
         {

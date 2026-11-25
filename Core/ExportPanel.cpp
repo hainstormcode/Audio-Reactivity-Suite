@@ -137,7 +137,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     configureFieldLabel(bitrateLabel, "Video bitrate");
     configureFieldLabel(formatLabel, "Format");
     configureFieldLabel(cpuLabel, "Render Effort");
-    configureFieldLabel(colourLabel, "Colour space");
+    configureFieldLabel(colourLabel, "Color space");
     configureFieldLabel(outputLabel, "Destination");
     configureFieldLabel(customResLabel, "Width  /  Height");
     customResLabel.setFont(LyricTheme::ui(10.5f));
@@ -160,11 +160,11 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     resolutionBox.setTooltip(juce::String("Choose the exported video size. Full HD is a useful starting point for most ") + (Edition::lyrics ? "lyric videos." : "videos."));
 
     configureCombo(colourBox);
-    colourBox.setTitle("Video colour space");
+    colourBox.setTitle("Video color space");
     for (int i = 0; i < VideoExporter::numColourSpaces; ++i)
         colourBox.addItem(VideoExporter::colourSpaceName((VideoExporter::ColourSpace)i), i + 1);
     colourBox.setSelectedId(1, juce::dontSendNotification);
-    colourBox.setTooltip("How the video's colours are written and labelled. Rec. 709 is the standard for HD and 4K video: "
+    colourBox.setTooltip("How the video's colors are written and labeled. Rec. 709 is the standard for HD and 4K video: "
                          "players, editors and upload sites show it as the preview does. Rec. 709 full range keeps every "
                          "level from black to white (for editing apps set to full range). sRGB labels it for computer "
                          "screens. Rec. 601 is standard-definition video.");
@@ -200,7 +200,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
     formatBox.addItem("MP4  -  H.264", 1);
     formatBox.addItem("MOV  -  H.264", 2);
     formatBox.setSelectedId(1, juce::dontSendNotification);
-    formatBox.setTooltip("MP4 plays everywhere. MOV suits editing apps; with Transparent background on (Colour > Background) "
+    formatBox.setTooltip("MP4 plays everywhere. MOV suits editing apps; with Transparent background on (Color > Background) "
                          "it is the only choice, and carries the transparency (" + VideoExporter::alphaFormatName() + " with alpha).");
 
     auto configureEditor = [this](juce::TextEditor& editor)
@@ -302,7 +302,7 @@ ExportPanel::ExportPanel() : progressBar(progressValue)
         if (processorPtr != nullptr && processorPtr->isExporting())
         {
             processorPtr->requestExportCancel();
-            stateDetailLabel.setText(app() ? "Cancelling..." : "Stopping safely...", juce::dontSendNotification);
+            stateDetailLabel.setText(app() ? "Canceling..." : "Stopping safely...", juce::dontSendNotification);
         }
         else
         {
@@ -955,7 +955,7 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
             break;
         case VideoExporter::State::idle:
             if (app() && progress.statusText == "Export disarmed")
-                detail = "Export cancelled. The unfinished video was deleted.";
+                detail = "Export canceled. The unfinished video was deleted.";
             else if (progress.statusText.isNotEmpty() && progress.statusText != "Ready")
                 detail = progress.statusText;
             break;

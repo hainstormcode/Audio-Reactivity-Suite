@@ -77,10 +77,20 @@ inline bool isVisualizerPage(LookPage page)
     }
 }
 
-// Video clips take the look's light, lens and the clip's opacity; the rest
-// is about words.
+// A video clip's own colour grade (its Clip Effects in place of the
+// lyric's Colour page): the Colour grade page's controls, but the LUT's
+// strength (the LUT is the project's). The project's grade still goes over
+// the whole frame after.
+inline bool isClipGradeControl(const LookControl& control)
+{
+    return control.page == LookPage::grade && juce::String(control.id) != "grade_lut_amount";
+}
+
+// Video clips take the look's light, lens and its own colour grade; the
+// rest is about words (the lyric's colours: video has none).
 inline bool appliesToVideo(const LookControl& control)
 {
+    if (isClipGradeControl(control)) return true;
     if (isProjectControl(control)) return false;
     switch (control.page)
     {
@@ -88,8 +98,6 @@ inline bool appliesToVideo(const LookControl& control)
             return true;
         case LookPage::light:
             return juce::String(control.id) == "glow" || juce::String(control.id) == "bloom";
-        case LookPage::colour:
-            return juce::String(control.id) == "opacity";
         default:
             return false;
     }
@@ -199,8 +207,9 @@ inline LookParams merged(const LookParams& clipLook, const LookParams& design)
 inline LookParams appliedTo(const LookParams& clipLook, const LookParams& look, LayerKind kind)
 {
     auto result = clipLook;
+    // (Not a video clip's grade: a look's grade is the project's design.)
     for (const auto& control : lookControls)
-        if (appliesTo(control, kind))
+        if (appliesTo(control, kind) && !isProjectControl(control))
             control.ref(result) = control.get(look);
     if (kind == LayerKind::text) result.fontChoice = look.fontChoice;
     return result;

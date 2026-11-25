@@ -105,6 +105,10 @@ public:
     // at it (the edit a key there).
     void setEditPlayhead(double seconds);
     double getEditPlayhead() const { return editPlayhead; }
+    // Whether the Clip window shows (else Project Design): the colour grade's
+    // controls edit the selected video clips' own grade then, else the
+    // project's (one set of controls for both).
+    void setClipGradeShown(bool shown);
     // Keyframes on a clip control or placement setting (Clip Effects' diamonds):
     // 0 none, 1 keyframed, 2 a key at the playhead (of the first clip edited).
     int keyframeState(const juce::String& param) const;
@@ -182,6 +186,9 @@ private:
     double keyTimeIn(const juce::ValueTree& clip, const TimingSnapshot* shown) const;
     std::shared_ptr<const TimingSnapshot> shownSnapshot() const;
     bool loadingParameters = false;
+    bool clipGradeShown = false;
+    // The grade's controls edit clips now: the Clip window shows and a video clip is edited.
+    bool gradesClips() const;
     bool syncingLyrics = false;
     int lastProjectVersion = -1;
     std::atomic<double> transportSeconds { 0.0 };

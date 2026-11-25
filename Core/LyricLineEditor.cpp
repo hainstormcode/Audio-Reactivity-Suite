@@ -1099,7 +1099,7 @@ void LyricLineEditorComponent::updateAccessibilityForRow(int index)
         juce::StringArray marked;
         for (int w = 0; w < words.size(); ++w)
             if (const auto flag = wordMark(event.marks, w); flag != 0)
-                marked.add((flag == 'e' ? "emphasise " : flag == 'h' ? "hold " : "hide ") + words[w]);
+                marked.add((flag == 'e' ? "emphasize " : flag == 'h' ? "hold " : "hide ") + words[w]);
         if (!marked.isEmpty()) tip << "  /  " << marked.joinIntoString(", ");
     }
     tip << "  /  Right-click for sections, word marks and split";
@@ -1149,11 +1149,11 @@ void LyricLineEditorComponent::addLineMenuItems(juce::PopupMenu& menu, int row)
     {
         const auto flag = wordMark(event.marks, w);
         juce::PopupMenu one;
-        one.addItem(menuBase + 1000 + w * 10 + 1, "Emphasise (bigger, brighter)", true, flag == 'e');
+        one.addItem(menuBase + 1000 + w * 10 + 1, "Emphasize (bigger, brighter)", true, flag == 'e');
         one.addItem(menuBase + 1000 + w * 10 + 2, "Hold the note (Melisma)", true, flag == 'h');
         one.addItem(menuBase + 1000 + w * 10 + 3, "Hide", true, flag == 'x');
         one.addItem(menuBase + 1000 + w * 10 + 4, "No mark", flag != 0);
-        const juce::String mark = flag == 'e' ? "  (emphasised)" : flag == 'h' ? "  (held)" : flag == 'x' ? "  (hidden)" : "";
+        const juce::String mark = flag == 'e' ? "  (emphasized)" : flag == 'h' ? "  (held)" : flag == 'x' ? "  (hidden)" : "";
         wordMenu.addSubMenu(words[w] + mark, one);
     }
     menu.addSubMenu("Mark a word", wordMenu, words.size() > 0);
@@ -1238,7 +1238,7 @@ void LyricLineEditorComponent::performLineMenuAction(int row, int id)
         updateAccessibilityForRow(row);
         listContent.repaint();
         if (onLyricsChanged) onLyricsChanged();
-        if (onNotice && flag == 'e') onNotice("Emphasised words grow and brighten: set how much under Type & layout > Emphasis");
+        if (onNotice && flag == 'e') onNotice("Emphasized words grow and brighten: set how much under Type & layout > Emphasis");
         if (onNotice && flag == 'h') onNotice("The held word stretches when Melisma is on (Words > Melisma)");
     }
     else if (item == 2000 && selectedRows.size() > 1 && isRowSelected(row))

@@ -53,6 +53,48 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
 
 namespace
 {
+// Every absolute path a project's XML names (its media, its song, its
+// font and LUT), into `paths`.
+void collectPaths(const juce::XmlElement& xml, juce::StringArray& paths)
+{
+    for (int i = 0; i < xml.getNumAttributes(); ++i)
+    {
+        const auto value = xml.getAttributeValue(i);
+        if (value.length() > 2 && value.length() < 4096 && (value.containsChar('/') || value.containsChar('\\'))
+            && juce::File::isAbsolutePath(value))
+            paths.addIfNotAlreadyThere(value);
+    }
+    for (const auto* child : xml.getChildIterator()) collectPaths(*child, paths);
+}
+
+// The folders a project reads from (beside it, and where its files are),
+// each read once here, on the message thread, before anything reads them
+// in the background. On the Mac, the first read of a protected folder
+// (Downloads, Desktop, Documents, a removable disk) asks for access, and
+// waits for the answer: asked here, it is asked once. Read first from many
+// threads at once (video readers, thumbnails, sound extraction), it was
+// asked once for every file.
+void touchFolders(const juce::File& projectFile, const juce::XmlElement* state)
+{
+    juce::StringArray paths;
+    paths.add(projectFile.getFullPathName());
+    if (state != nullptr) collectPaths(*state, paths);
+    juce::StringArray folders;
+    for (const auto& path : paths)
+        folders.addIfNotAlreadyThere(juce::File(path).getParentDirectory().getFullPathName());
+    for (const auto& path : folders)
+    {
+        const juce::File folder(path);
+        if (!folder.isDirectory()) continue;
+        // (Its first entry is enough: listing the folder is what asks.)
+        for (const auto& entry : juce::RangedDirectoryIterator(folder, false, "*", juce::File::findFiles))
+        {
+            juce::ignoreUnused(entry);
+            break;
+        }
+    }
+}
+
 juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, const juce::ValueTree& session)
 {
     juce::XmlElement root(rootTag.toString());
@@ -101,6 +143,13 @@ juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, App
     juce::String error;
     const auto root = readProject(file, state, error);
     if (root == nullptr) return juce::Result::fail(error);
+    // Access to its folders asked for once, before anything reads them.
+    {
+        const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
+        auto all = std::make_unique<juce::XmlElement>(*root);
+        if (wrapper != nullptr) all->addChildElement(new juce::XmlElement(*wrapper));
+        touchFolders(file, all.get());
+    }
     processor.setStateInformation(state.getData(), (int)state.getSize());
     if (const auto& problem = processor.getStateProblem(); problem.isNotEmpty())
         return juce::Result::fail(file.getFileName() + " could not be opened. " + problem);

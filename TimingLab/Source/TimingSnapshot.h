@@ -296,6 +296,25 @@ inline const juce::StringArray& placements()
     return names;
 }
 inline bool isPlacement(const juce::String& param) { return placements().contains(param); }
+// The key's settings that take keyframes (Masking > Key), by their clip
+// properties' names: its colour and whether it is on do not.
+inline const juce::StringArray& keySettings()
+{
+    static const juce::StringArray names { "keyTolerance", "keySoftness", "keySpill" };
+    return names;
+}
+inline bool isKeySetting(const juce::String& param) { return keySettings().contains(param); }
+// A clip's own setting that takes keyframes (not a look control's): a placement or a key setting.
+inline bool isClipSetting(const juce::String& param) { return isPlacement(param) || isKeySetting(param); }
+// Its value when the clip does not say.
+inline float neutral(const juce::String& param)
+{
+    const ChromaKeySettings plain;
+    if (param == "keyTolerance") return plain.tolerance;
+    if (param == "keySoftness") return plain.softness;
+    if (param == "keySpill") return plain.spill;
+    return Placement::neutral(param);
+}
 // Look controls that take keyframes: those with a slider (not toggles or choices).
 inline bool keyable(const LookControl& control) { return !control.stepped(); }
 }
@@ -326,7 +345,7 @@ struct ClipView
     double speed = 1.0;
     bool loop = false;               // When the media runs out: loop it (else hold its last frame).
     ClipFit fit = ClipFit::fill;
-    ChromaKeySettings key;           // Video clips: a colour of the picture made see-through (Clip Effects > Key).
+    ChromaKeySettings key;           // Video clips: a colour of the picture made see-through (Masking > Key).
     // Placement (Placement::settings: x, y as shares of the frame), for
     // pictures of any kind (a lyric chunk's is its whole rendered line).
     float scale = 1.0f, x = 0.0f, y = 0.0f, angle = 0.0f;
@@ -349,6 +368,15 @@ struct ClipView
         else if (id == "cropRight") cropRight = value;
         else if (id == "cropTop") cropTop = value;
         else if (id == "cropBottom") cropBottom = value;
+    }
+    // A setting that takes keyframes by its name (ClipKeys::isClipSetting): a placement or a key setting.
+    void setSetting(const juce::String& id, float value)
+    {
+        const auto share = [value](float fallback) { return std::isfinite(value) ? juce::jlimit(0.0f, 1.0f, value) : fallback; };
+        if (id == "keyTolerance") key.tolerance = share(key.tolerance);
+        else if (id == "keySoftness") key.softness = share(key.softness);
+        else if (id == "keySpill") key.spill = share(key.spill);
+        else setPlacement(id, value);
     }
     float getPlacement(const juce::String& id) const
     {
@@ -394,7 +422,7 @@ struct ClipView
         {
             const float value = track.valueAt(local);
             if (track.control != nullptr) track.control->ref(at.look) = value;
-            else at.setPlacement(track.param, value);
+            else at.setSetting(track.param, value);
         }
         return at;
     }

@@ -16,11 +16,12 @@ struct ChromaKeySettings
     float tolerance = 0.4f;             // How far from the key colour a pixel still goes (0..1).
     float softness = 0.3f;              // How wide the soft edge past that is (0..1).
     float spill = 0.5f;                 // How much of the key colour's tint is taken out of what stays (0..1).
+    bool invert = false;                // Only the key colour stays (all else see-through); no spill taken out.
 
     bool operator==(const ChromaKeySettings& other) const
     {
         return on == other.on && colour == other.colour && tolerance == other.tolerance && softness == other.softness
-            && spill == other.spill;
+            && spill == other.spill && invert == other.invert;
     }
 };
 

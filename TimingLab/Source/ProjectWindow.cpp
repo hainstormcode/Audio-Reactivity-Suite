@@ -245,6 +245,19 @@ public:
             apply(key, key.on ? "Key out a color" : "Stop keying");
         };
         addAndMakeVisible(onButton);
+        LyricTheme::setStyle(invertButton, LyricTheme::ButtonStyle::toggle);
+        invertButton.setClickingTogglesState(false);
+        invertButton.setTooltip("Keep only the key color instead: everything else goes see-through");
+        invertButton.onClick = [this]
+        {
+            const bool inverted = !current().invert;
+            applyEach([inverted](ChromaKeySettings& key)
+            {
+                key.invert = inverted;
+                key.on = true; // (Inverting a key turns it on.)
+            }, inverted ? "Invert the key" : "Key out the color again");
+        };
+        addAndMakeVisible(invertButton);
         swatch.colourNow = [this] { return current().colour; };
         swatch.setTooltip("The color made see-through: click for green, blue or any color");
         swatch.onClick = [this] { showColourMenu(); };
@@ -307,6 +320,7 @@ public:
         const auto key = current();
         onButton.setButtonText(key.on ? "Keying on" : "Key out a color");
         onButton.setToggleState(key.on, juce::dontSendNotification);
+        invertButton.setToggleState(key.invert, juce::dontSendNotification);
         // (Keyframed: their values at the playhead.)
         const auto clip = context.project.findClip(targets()[0]);
         const double at = context.processor.getEditPlayhead();
@@ -342,7 +356,9 @@ public:
     {
         int y = sectionHeight;
         const int controlX = pad + labelWidth, controlWidth = getWidth() - pad - controlX;
-        onButton.setBounds(controlX + 2, y + 4, controlWidth - 4, rowHeight - 8);
+        auto keyRow = juce::Rectangle<int>(controlX, y + 4, controlWidth, rowHeight - 8);
+        invertButton.setBounds(keyRow.removeFromRight(juce::jmin(72, keyRow.getWidth() / 3)).reduced(2, 0));
+        onButton.setBounds(keyRow.reduced(2, 0));
         y += rowHeight;
         auto colourRow = juce::Rectangle<int>(controlX, y + 2, controlWidth, rowHeight - 4);
         pickButton.setBounds(colourRow.removeFromRight(juce::jmin(64, colourRow.getWidth() / 3)).reduced(2, 2));
@@ -359,7 +375,7 @@ public:
 private:
     enum RowIndex { toleranceRow, softnessRow, spillRow };
     TimingContext& context;
-    juce::TextButton onButton { "Key out a color" }, pickButton { "Pick" };
+    juce::TextButton onButton { "Key out a color" }, invertButton { "Invert" }, pickButton { "Pick" };
     ColourSwatchButton swatch;
     std::vector<std::unique_ptr<NonScrollSlider>> rows;
     std::vector<std::unique_ptr<KeyDiamond>> diamonds;

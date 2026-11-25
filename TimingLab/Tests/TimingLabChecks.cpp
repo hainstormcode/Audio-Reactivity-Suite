@@ -16,6 +16,7 @@
 #include "../Source/TimingTransitions.h"
 #include "../Source/ClipEffects.h"
 #include "../Source/ChromaKey.h"
+#include "../Source/FrameCache.h"
 #include "ColourGrade.h"
 #include "../Source/TransformTool.h"
 #include "../Source/SubjectEntrances.h"
@@ -973,6 +974,20 @@ void checkRendering(const juce::File& video)
         require(picture.getWidth() == width && picture.getPixelAt(5, 5).getAlpha() == 255, "a frame is rendered, opaque");
         require(numberIn(picture) == expected, "at " + juce::String(time) + " s the clip shows frame " + juce::String(expected)
                                                    + " (shows " + juce::String(numberIn(picture)) + ")");
+    }
+    // The preview's frames from its cache: the same frames, played again from memory.
+    {
+        auto& cache = FrameCache::shared();
+        cache.clear();
+        request.cacheFrames = true;
+        for (int pass = 0; pass < 2; ++pass)
+            for (const auto& [time, expected] : { std::pair<double, int> { 1.25, 7 }, { 1.9, 27 }, { 2.4, 42 }, { 1.0, 0 }, { 1.27, 8 } })
+                require(numberIn(frameAt(time)) == expected, "cached (pass " + juce::String(pass + 1) + "): at " + juce::String(time)
+                                                                 + " s the clip shows frame " + juce::String(expected));
+        require(cache.getStores() == 5 && cache.getHits() == 5, "cached: the second pass is all from memory (stored "
+                    + juce::String(cache.getStores()) + ", found " + juce::String(cache.getHits()) + ")");
+        request.cacheFrames = false;
+        cache.clear();
     }
     // A fade in: the clip's picture halfway faded in, halfway through it.
     {
@@ -4008,6 +4023,12 @@ void checkChromaKey()
         float pr = 0.75f, pg = 0.9f, pb = 0.72f; // Pale, with the screen's green spilled on it.
         const float before = pg;
         require(ChromaKey::keep(key, pr, pg, pb) > 0.5f && pg < before - 0.03f, "key: spill takes the green tint out of what stays");
+        auto inverted = key;
+        inverted.invert = true;
+        float ir = 0.0f, ig = 0.694f, ib = 0.251f, jr = 0.92f, jg = 0.72f, jb = 0.6f;
+        require(ChromaKey::keep(inverted, ir, ig, ib) > 0.99f && ChromaKey::keep(inverted, jr, jg, jb) < 0.01f
+                    && near(ig, 0.694, 1.0e-4),
+                "key: inverted, only the key color stays (its tint untouched), the rest goes");
         auto off = key;
         off.on = false;
         float or_ = 0.0f, og = 0.694f, ob = 0.251f;
@@ -4056,6 +4077,7 @@ void checkChromaKey()
         wanted.colour = juce::Colour(0xff0047bb);
         wanted.tolerance = 0.55f;
         wanted.spill = 0.2f;
+        wanted.invert = true;
         project.setClipChromaKey(clip, wanted);
         TimingProject reopened;
         require(reopened.fromXml(*project.toXml()).wasOk(), "key: the project opens again");
@@ -4138,7 +4160,74 @@ void checkClipGrade()
     const auto chunk = project.addTextClip(project.firstLayerOf(LayerKind::text)[TimingIds::id].toString(), "WORDS");
     project.setClipControl(chunk, exposure, 1.0f);
     require(near(project.clipLook(project.findClip(chunk)).effects.gradeExposure, 0.0), "grade: a lyric chunk has no grade of its own");
-    std::cout << "Passed: a video clip's own color grade\n";
+    // A visualizer clip has one too (every picture but a lyric chunk's), drawn on its picture.
+    {
+        require(TimingLooks::appliesTo(exposure, LayerKind::visualizer) && TimingLooks::hasOwnGrade(LayerKind::visualizer)
+                    && !TimingLooks::hasOwnGrade(LayerKind::text),
+                "grade: a visualizer clip has its own grade, a lyric chunk none");
+        const auto visualizers = project.addLayer(LayerKind::visualizer);
+        const auto visualizer = project.addVisualizerClip(visualizers, 0.0);
+        TimingRender::Renderer renderer;
+        TimingRender::FrameRequest request;
+        request.width = 160;
+        request.height = 90;
+        request.threads = 2;
+        request.time = 1.0;
+        request.audio = AudioVisual::demoFrame();
+        const auto drawn = [&]
+        {
+            const auto snapshot = project.getSnapshot(5.0);
+            return renderer.renderLayer(*snapshot, snapshot->layers[(size_t)snapshot->layerIndex(visualizers)], request);
+        };
+        const auto plain = drawn();
+        project.setClipControl(visualizer, exposure, -2.0f);
+        require(near(project.clipLook(project.findClip(visualizer)).effects.gradeExposure, -2.0), "grade: kept with the visualizer clip");
+        const auto darker = drawn();
+        long long before = 0, after = 0;
+        for (int y = 0; y < plain.getHeight(); ++y)
+            for (int x = 0; x < plain.getWidth(); ++x)
+            {
+                before += plain.getPixelAt(x, y).getBrightness() * 1000.0f;
+                after += darker.getPixelAt(x, y).getBrightness() * 1000.0f;
+            }
+        require(before > 0 && after < before * 7 / 10, "grade: the visualizer clip's picture is graded (darker two stops)");
+    }
+    std::cout << "Passed: a video and a visualizer clip's own color grade\n";
+}
+
+// The preview's cache of decoded frames (FrameCache.h): kept by when they
+// show, found again, the ones used longest ago let go past its budget.
+void checkFrameCache()
+{
+    FrameCache cache;
+    cache.setBudget(64 * 64 * 4 * 10); // Ten 64 x 64 frames.
+    juce::Image frame(juce::Image::ARGB, 64, 64, true);
+    for (int i = 0; i < 5; ++i) cache.store("a.mp4", { 64, 64 }, i / 30.0, 1.0 / 30.0, frame);
+    juce::Image found;
+    double start = -1.0;
+    require(cache.find("a.mp4", { 64, 64 }, 2.5 / 30.0, found, start) && near(start, 2.0 / 30.0) && found == frame,
+            "cache: the frame on show at a moment is found (the one starting before it)");
+    require(!cache.find("a.mp4", { 64, 64 }, 5.5 / 30.0, found, start), "cache: past the frames kept, nothing");
+    require(!cache.find("a.mp4", { 128, 128 }, 2.5 / 30.0, found, start) && !cache.find("b.mp4", { 64, 64 }, 0.01, found, start),
+            "cache: another size or another file is another frame");
+    // Frames of uneven length: one never runs over the next.
+    cache.store("v.mp4", { 64, 64 }, 0.0, 1.0 / 30.0, frame);
+    cache.store("v.mp4", { 64, 64 }, 0.02, 1.0 / 30.0, frame);
+    require(cache.find("v.mp4", { 64, 64 }, 0.025, found, start) && near(start, 0.02) && cache.find("v.mp4", { 64, 64 }, 0.019, found, start)
+                && near(start, 0.0),
+            "cache: a frame shows until the next starts");
+    // Past the budget: the frames used longest ago go.
+    require(cache.find("a.mp4", { 64, 64 }, 0.5 / 30.0, found, start), "cache: the first frame used again");
+    for (int i = 0; i < 10; ++i) cache.store("c.mp4", { 64, 64 }, i / 30.0, 1.0 / 30.0, frame);
+    require(cache.getBytes() <= cache.getBudget() && cache.getFrames() <= 10, "cache: it stays within its budget");
+    require(cache.find("c.mp4", { 64, 64 }, 9.5 / 30.0, found, start) && !cache.find("a.mp4", { 64, 64 }, 3.5 / 30.0, found, start),
+            "cache: the newest are kept, the ones used longest ago are gone");
+    cache.clear();
+    require(cache.getFrames() == 0 && cache.getBytes() == 0, "cache: cleared");
+    // A picture's one frame shows all along.
+    cache.store("p.jpg", { 64, 64 }, 0.0, 1.0e9, frame);
+    require(cache.find("p.jpg", { 64, 64 }, 4000.0, found, start), "cache: a picture's frame shows all along");
+    std::cout << "Passed: the preview's frame cache\n";
 }
 
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
@@ -6464,6 +6553,7 @@ int main(int argc, char** argv)
         if (want("checkVisualizerTracks")) checkVisualizerTracks();
         if (want("checkChromaKey")) checkChromaKey();
         if (want("checkClipGrade")) checkClipGrade();
+        if (want("checkFrameCache")) checkFrameCache();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();

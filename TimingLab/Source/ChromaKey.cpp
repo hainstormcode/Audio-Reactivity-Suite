@@ -33,6 +33,7 @@ struct Prepared
     float dirCb = 0.0f, dirCr = 0.0f; // Its chroma's direction.
     float lumaWeight = 1.0f;     // How much brightness counts.
     float inner = 0.0f, outer = 0.0f, spill = 0.0f;
+    bool invert = false;
 };
 
 Prepared prepare(const ChromaKeySettings& settings)
@@ -52,6 +53,8 @@ Prepared prepare(const ChromaKeySettings& settings)
     p.outer = p.inner + 0.01f + juce::jlimit(0.0f, 1.0f, settings.softness) * 0.3f;
     // (No spill to take out of a grey key: it has no tint.)
     p.spill = juce::jlimit(0.0f, 1.0f, settings.spill) * juce::jlimit(0.0f, 1.0f, p.keyChroma / 0.1f);
+    p.invert = settings.invert;
+    if (p.invert) p.spill = 0.0f; // (What stays is the key colour itself: its tint is the point.)
     return p;
 }
 
@@ -60,7 +63,8 @@ float keepWith(const Prepared& p, float& r, float& g, float& b)
     auto c = chromaOf(r, g, b);
     const float dcb = c.cb - p.key.cb, dcr = c.cr - p.key.cr, dy = c.y - p.key.y;
     const float distance = std::sqrt(dcb * dcb + dcr * dcr + p.lumaWeight * dy * dy);
-    const float alpha = smoothstep(p.inner, p.outer, distance);
+    const float near = smoothstep(p.inner, p.outer, distance);
+    const float alpha = p.invert ? 1.0f - near : near;
     if (alpha > 0.0f && p.spill > 0.0f)
     {
         // The key's tint taken out: its share of the pixel's chroma, along

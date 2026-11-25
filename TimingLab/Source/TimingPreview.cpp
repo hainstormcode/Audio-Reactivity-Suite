@@ -1,4 +1,5 @@
 #include "TimingPreview.h"
+#include "FrameCache.h"
 #include "AudioVisual.h"
 #include "LyricLookAndFeel.h"
 #include "Transparency.h"
@@ -27,6 +28,7 @@ TimingPreview::~TimingPreview()
     wake.notify_all();
     if (thread.joinable()) thread.join();
     cancelPendingUpdate(); // A frame announced on its way out.
+    FrameCache::shared().clear(); // (Its project's frames: another project's preview starts afresh.)
 }
 
 void TimingPreview::setInputs(const Inputs& next)
@@ -241,6 +243,7 @@ void TimingPreview::run()
         request.frameRate = in.frameRate;
         request.threads = threads;
         request.unmaskedClip = in.unmaskedClip;
+        request.cacheFrames = true; // (Played again, its video comes from memory: FrameCache.h.)
         juce::Image frame;
         bool transparent = false;
         if (in.soloLayer.isNotEmpty())

@@ -817,11 +817,11 @@ void TimingProject::setClipLook(const juce::String& clipId, const LookParams& lo
         node = juce::ValueTree(Look);
         clip.appendChild(node, &undo);
     }
-    // (A video clip's own grade too.)
-    const bool video = kindOf(clip.getParent()) == LayerKind::video;
-    TimingLooks::write(node, look, defaultLookFor(kindOf(clip.getParent())), &undo, [video](const LookControl& control)
+    // (A video or visualizer clip's own grade too.)
+    const bool graded = TimingLooks::hasOwnGrade(kindOf(clip.getParent()));
+    TimingLooks::write(node, look, defaultLookFor(kindOf(clip.getParent())), &undo, [graded](const LookControl& control)
     {
-        return TimingLooks::isClipControl(control) || (video && TimingLooks::isClipGradeControl(control));
+        return TimingLooks::isClipControl(control) || (graded && TimingLooks::isClipGradeControl(control));
     });
 }
 
@@ -830,7 +830,7 @@ void TimingProject::setClipControl(const juce::String& clipId, const LookControl
     auto clip = findClip(clipId);
     if (!clip.isValid()) return;
     if (!TimingLooks::isClipControl(control)
-        && !(TimingLooks::isClipGradeControl(control) && kindOf(clip.getParent()) == LayerKind::video))
+        && !(TimingLooks::isClipGradeControl(control) && TimingLooks::hasOwnGrade(kindOf(clip.getParent()))))
         return;
     auto look = clipLook(clip);
     control.ref(look) = value;
@@ -1201,6 +1201,7 @@ ChromaKeySettings TimingProject::clipChromaKey(const juce::ValueTree& clip)
         return std::isfinite(value) ? juce::jlimit(0.0f, 1.0f, value) : fallback;
     };
     key.on = (bool)clip.getProperty(keyOn, false);
+    key.invert = (bool)clip.getProperty(keyInvert, false);
     if (const auto hex = clip[keyColour].toString(); hex.isNotEmpty())
         key.colour = juce::Colour((juce::uint32)hex.getHexValue64()).withAlpha((juce::uint8)255);
     key.tolerance = number(keyTolerance, key.tolerance);
@@ -1221,6 +1222,7 @@ void TimingProject::setClipChromaKey(const juce::String& clipId, const ChromaKey
         else if (clip[property] != value) clip.setProperty(property, value, &undo);
     };
     keep(keyOn, key.on, !key.on);
+    keep(keyInvert, key.invert, !key.invert);
     keep(keyColour, key.colour.withAlpha((juce::uint8)255).toString(), key.colour.withAlpha((juce::uint8)255) == plain.colour);
     keep(keyTolerance, juce::jlimit(0.0f, 1.0f, key.tolerance), std::abs(key.tolerance - plain.tolerance) < 1.0e-6f);
     keep(keySoftness, juce::jlimit(0.0f, 1.0f, key.softness), std::abs(key.softness - plain.softness) < 1.0e-6f);

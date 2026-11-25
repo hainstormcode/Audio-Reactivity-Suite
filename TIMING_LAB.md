@@ -199,9 +199,12 @@ is passed over (counted as done) once a step after it is done.
   grade** of its own, Project Design's grade page (exposure, tone, split
   toning, curves; not the LUT, which is the project's), applied to its
   picture as it is decoded, before the project's grade goes over the whole
-  frame. One set of controls serves both: while the Clip window shows, a
-  video clip's grade controls edit the clip's grade; in Project Design,
-  the project's. Lyric chunks' Color page has no "Colors from an image"
+  frame. Every picture but a lyric chunk's has one (`TimingLooks::hasOwnGrade`):
+  video clips, cut-outs and pictures, and visualizer clips (theirs listed
+  under Color beside the visualizers' own colors, applied to their drawn
+  picture). One set of controls serves both: while the Clip window shows,
+  a clip's grade controls edit the clip's grade; in Project Design, the
+  project's. Lyric chunks' Color page has no "Colors from an image"
   in Timing Lab. Visualizers are not
   in a lyric chunk's or a video clip's Clip Effects: they are a visualizer
   track's (below; in projects from before visualizer tracks, a chunk's or
@@ -224,7 +227,9 @@ is passed over (counted as done) once a step after it is done.
   frame is keyed as it is decoded, before it is placed, so what is under
   the clip shows where the screen was; Masking paints on the clip
   unkeyed. Saved with the clip (only what differs from a key's defaults).
-  Tolerance, Softness and Spill take keyframes (their diamonds, as the
+  **Invert** (beside the switch) keeps only the key color instead,
+  everything else see-through (its tint is left as it is: no spill taken
+  out). Tolerance, Softness and Spill take keyframes (their diamonds, as the
   Position page's settings: `ClipKeys::keySettings`); the color and
   whether it is on do not.
 - **Opening a project** reads each folder its files are in once, first,
@@ -707,6 +712,17 @@ and `CutDetection` (Subdivide Clips > Auto). The Windows decoder has been built 
 (November 2026); `TimingLabChecks` makes its test videos with the ffmpeg on
 the PATH. On the Mac a video's alpha channel is kept (ProRes 4444) and HDR or
 wide-gamut video is converted to Rec. 709 while decoding.
+The preview keeps the frames it decodes in memory (`FrameCache.h`), as
+DaVinci Resolve keeps what it has played: a stretch played again, with
+nothing changed in its files, is shown from memory instead of decoded
+again. It is light: a sixteenth of the computer's memory, between 256 MB
+and 1 GB, and past that the frames used longest ago go to make room. It
+keeps each file's frames as decoded (before a clip's key, grade and
+effects, so an edit never shows a stale picture), by when each starts and
+until the next starts, at the size decoded (in steps of 64 pixels, so a
+keyframed zoom reads the same frames); a file written over is another
+file. It is let go with the project's preview; the export decodes for
+itself and keeps nothing.
 MP4, MOV and M4V with H.264, HEVC or ProRes on the Mac; MP4, MOV, M4V and
 WMV with H.264 or HEVC on Windows (HEVC needs Microsoft's extension). Rotated
 phone videos are turned upright. A clip's own sound is not used: the song is

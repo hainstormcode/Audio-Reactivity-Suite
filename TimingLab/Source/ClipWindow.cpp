@@ -924,7 +924,7 @@ public:
             // (Listed where the lyric's Color page is.)
             design.stageOf = [kind](LookPage page)
             {
-                return kind == LayerKind::video && page == LookPage::grade ? LookStage::colour : pageInfo(page).stage;
+                return TimingLooks::hasOwnGrade(kind) && page == LookPage::grade ? LookStage::colour : pageInfo(page).stage;
             };
             // (A video clip's Colour grade is its own, in place of the lyric's Colour.)
             design.setFilter([kind](LookPage page)

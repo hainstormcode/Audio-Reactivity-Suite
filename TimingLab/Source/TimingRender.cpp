@@ -3,6 +3,7 @@
 #include "AudioVisual.h"
 #include "ChromaKey.h"
 #include "ClipEffects.h"
+#include "FrameCache.h"
 #include "LookModifiers.h"
 #include "LookRenderer.h"
 #include "RenderKit.h"
@@ -531,17 +532,47 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     if (media == nullptr) return {};
     // (Where in the file: the media's length from the snapshot, as the reader's is the same file's.)
     const double wanted = clip.sourceTimeAt(request.time, media->info.duration);
-    auto* reader = readerFor(clip.id, *media, wanted);
-    if (reader == nullptr) return {};
-    const auto& info = reader->getInfo();
-    // Decoded no larger than it shows.
+    // The preview's frames may come from its cache (FrameCache.h): then no
+    // reader is needed, and the file's facts are the snapshot's.
+    const bool caching = request.cacheFrames && media->info.width > 0 && media->info.height > 0;
+    VideoReader* reader = nullptr;
+    if (!caching)
+    {
+        reader = readerFor(clip.id, *media, wanted);
+        if (reader == nullptr) return {};
+    }
+    const auto& info = reader != nullptr ? reader->getInfo() : media->info;
+    // Decoded no larger than it shows (cached: in steps of 64 pixels, so a
+    // size that changes a little, a keyframed zoom, reads the same frames).
     const auto full = placement(clip, info.width, info.height, width, height);
     const float shown = std::sqrt(std::abs(full.getDeterminant()));
-    reader->setMaximumSize(juce::roundToInt(info.width * juce::jmin(1.0f, shown) + 2.0f),
-                           juce::roundToInt(info.height * juce::jmin(1.0f, shown) + 2.0f), true);
+    int boxWidth = juce::roundToInt(info.width * juce::jmin(1.0f, shown) + 2.0f);
+    int boxHeight = juce::roundToInt(info.height * juce::jmin(1.0f, shown) + 2.0f);
+    if (caching)
+    {
+        boxWidth = (boxWidth + 63) / 64 * 64;
+        boxHeight = (boxHeight + 63) / 64 * 64;
+    }
     const double sourceTime = clip.sourceTimeAt(request.time, info.duration);
     juce::Image frame;
-    if (!reader->readFrame(sourceTime, frame) || !frame.isValid()) return {};
+    double frameTime = 0.0;
+    // (The file's name and when it was last changed: a file written over is another.)
+    const auto cacheName = caching ? media->file.getFullPathName() + "|" + juce::String(media->file.getLastModificationTime().toMilliseconds())
+                                   : juce::String();
+    if (!caching || !FrameCache::shared().find(cacheName, { boxWidth, boxHeight }, sourceTime, frame, frameTime))
+    {
+        if (reader == nullptr) reader = readerFor(clip.id, *media, wanted);
+        if (reader == nullptr) return {};
+        reader->setMaximumSize(boxWidth, boxHeight, true);
+        if (!reader->readFrame(sourceTime, frame) || !frame.isValid()) return {};
+        frameTime = reader->getFrameTime();
+        if (caching)
+        {
+            // A picture shows its one frame all along.
+            const double length = info.still ? 1.0e9 : 1.0 / (info.frameRate > 1.0 ? info.frameRate : 30.0);
+            FrameCache::shared().store(cacheName, { boxWidth, boxHeight }, frameTime, length, frame);
+        }
+    }
     // Its key: the colour made see-through in the frame as decoded, before
     // it is placed (not while Masking paints on it: the subject is found in
     // the video as it is).
@@ -549,7 +580,7 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     // Its own colour grade (Clip Effects; the project's goes over the whole frame later).
     if (clip.id != request.unmaskedClip) frame = gradedFrame(frame, clip.look.effects, request.threads);
     // A cut-out's frame, by when the frame read starts (as the tracker numbers them).
-    const auto frameIndex = Roto::frameStarting(reader->getFrameTime(), clip.roto != nullptr ? clip.roto->grid.fps : Roto::gridFor(info).fps);
+    const auto frameIndex = Roto::frameStarting(frameTime, clip.roto != nullptr ? clip.roto->grid.fps : Roto::gridFor(info).fps);
     if (clip.cutout) shownFrames[clip.id] = frameIndex;
 
     auto picture = blank(width, height);
@@ -759,7 +790,11 @@ juce::Image Renderer::renderClip(const TimingSnapshot& snapshot, const LayerView
             picture = placed ? faded(picture, clip.alpha) : placedPicture(clip, picture, request.quality);
             break;
         }
-        case LayerKind::visualizer: picture = placedPicture(clip, visualizerClip(snapshot, clip, request), request.quality); break;
+        case LayerKind::visualizer:
+            // Its own colour grade, then placed (the project's grade goes over the whole frame later).
+            picture = placedPicture(clip, gradedFrame(visualizerClip(snapshot, clip, request), clip.look.effects, request.threads),
+                                    request.quality);
+            break;
         case LayerKind::audio: return {}; // Sound: no picture.
         case LayerKind::video:
         default: picture = videoClip(snapshot, clip, request, clip.cutout && clip.id != request.unmaskedClip); break;

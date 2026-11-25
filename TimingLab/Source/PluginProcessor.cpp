@@ -281,7 +281,7 @@ bool LyricVSTAudioProcessor::gradesClips() const
 {
     if (!clipGradeShown) return false;
     for (const auto& clipId : editingClips)
-        if (const auto clip = project.findClip(clipId); clip.isValid() && TimingProject::kindOf(clip.getParent()) == LayerKind::video)
+        if (const auto clip = project.findClip(clipId); clip.isValid() && TimingLooks::hasOwnGrade(TimingProject::kindOf(clip.getParent())))
             return true;
     return false;
 }
@@ -294,7 +294,7 @@ void LyricVSTAudioProcessor::loadEditingLook()
     const auto clipLook = primary.isValid() ? project.keyedLook(primary, editPlayhead) : TimingProject::defaultLookFor(kind);
     const auto design = project.getDesign();
     // (The grade: the video clip's own while the Clip window shows it.)
-    const bool clipGrade = clipGradeShown && kind == LayerKind::video;
+    const bool clipGrade = clipGradeShown && TimingLooks::hasOwnGrade(kind);
     for (const auto& control : lookControls)
     {
         const bool fromDesign = TimingLooks::isProjectControl(control) && !(clipGrade && TimingLooks::isClipGradeControl(control));

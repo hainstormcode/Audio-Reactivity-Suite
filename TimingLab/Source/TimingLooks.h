@@ -86,6 +86,10 @@ inline bool isClipGradeControl(const LookControl& control)
     return control.page == LookPage::grade && juce::String(control.id) != "grade_lut_amount";
 }
 
+// Clips with a colour grade of their own: every picture but a lyric chunk's
+// (video clips, cut-outs and pictures, and visualizer clips).
+inline bool hasOwnGrade(LayerKind kind) { return kind == LayerKind::video || kind == LayerKind::visualizer; }
+
 // Video clips take the look's light, lens and its own colour grade; the
 // rest is about words (the lyric's colours: video has none).
 inline bool appliesToVideo(const LookControl& control)
@@ -107,6 +111,7 @@ inline bool appliesToVideo(const LookControl& control)
 // pages and controls), but for what is the project's.
 inline bool appliesToVisualizer(const LookControl& control)
 {
+    if (isClipGradeControl(control)) return true; // (Its own grade, as a video clip's.)
     if (isProjectControl(control) || !EditionDetail::pageInAudioLab(control.page)) return false;
     for (const auto* id : EditionDetail::audioLabDropped)
         if (EditionDetail::same(id, control.id)) return false;

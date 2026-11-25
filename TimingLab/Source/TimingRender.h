@@ -39,6 +39,7 @@ struct FrameRequest
     int threads = 0;
     bool opaque = false;           // No alpha, whatever Project Design says (an export to MP4).
     juce::String unmaskedClip;     // A cut-out shown whole (Masking paints on it).
+    bool cacheFrames = false;      // Video frames kept in, and taken from, the preview's FrameCache.
     bool waitForTracking = false;  // A cut-out's frame not tracked yet: wait for it (the export).
     // Set when the export is cancelled: a frame waiting for tracking stops waiting.
     const std::atomic<bool>* cancelled = nullptr;

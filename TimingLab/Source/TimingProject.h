@@ -280,6 +280,12 @@ public:
     // track above holds the clip's cut-outs and is free then). Returns its id.
     juce::String cutOutClip(const juce::String& videoClipId, double shownEnd);
     static bool isCutout(const juce::ValueTree& clip);
+    // Whether a clip is one of a script's (a media script's video clip, a
+    // lyric script's line): untimed, it waits in its script to be timed again
+    // or dragged back onto the timeline. Cut-outs and audio clips are in no
+    // script, so clearing timing leaves them as they are (untimed, one could
+    // never be seen or timed again), and Delete removes them.
+    static bool inScript(const juce::ValueTree& clip);
     // Its edge (feather, expand, invert; and an outline drawn point by point
     // in projects from before the masking brush).
     static Mask clipMask(const juce::ValueTree& clip);

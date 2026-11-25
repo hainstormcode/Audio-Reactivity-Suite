@@ -1156,6 +1156,13 @@ bool TimingProject::isCutout(const juce::ValueTree& clip)
     return clip.getChildWithName(TimingIds::Mask).isValid() || clip.getChildWithName(TimingIds::Roto).isValid();
 }
 
+bool TimingProject::inScript(const juce::ValueTree& clip)
+{
+    if (!clip.hasType(Clip)) return false;
+    const auto kind = kindOf(clip.getParent());
+    return kind == LayerKind::text || (kind == LayerKind::video && !isCutout(clip));
+}
+
 juce::String TimingProject::cutOutClip(const juce::String& videoClipId, double shownEnd)
 {
     const auto clip = findClip(videoClipId);

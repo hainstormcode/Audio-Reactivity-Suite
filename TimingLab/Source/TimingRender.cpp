@@ -57,29 +57,66 @@ std::vector<juce::Point<float>> offsetPolygon(const std::vector<juce::Point<floa
 }
 
 // A box blur of a cover, run twice (close to a Gaussian), `radius` pixels.
-void blurCover(std::vector<float>& cover, int width, int height, int radius)
+// Each line is summed exactly as one thread summed it (the same additions in
+// the same order), so the cover is the same however the lines are shared:
+// the rows among the render threads, then the columns in strips side by
+// side, each strip's running sums carried down it together (which reads the
+// cover row by row rather than a column at a time). The scratch layer comes
+// from LayerMemory, where the same size is waiting from the frame before.
+void blurCover(float* cover, int width, int height, int radius, int threads)
 {
     if (radius < 1 || width <= 0 || height <= 0) return;
-    std::vector<float> scratch(cover.size());
-    const auto pass = [&](const std::vector<float>& from, std::vector<float>& to, bool horizontal)
+    const size_t stride = (size_t)width;
+    LayerChannel scratch;
+    scratch.resize(stride * (size_t)height); // (Written in full before it is read.)
+    const float across = (float)(2 * radius + 1);
+    const auto rows = [&](const float* from, float* to)
     {
-        const int lines = horizontal ? height : width, length = horizontal ? width : height;
-        for (int line = 0; line < lines; ++line)
+        runRowsParallel([&](int line)
         {
-            const auto at = [&](int i) { return horizontal ? (size_t)line * (size_t)width + (size_t)i : (size_t)i * (size_t)width + (size_t)line; };
+            const float* in = from + (size_t)line * stride;
+            float* out = to + (size_t)line * stride;
+            const auto at = [&](int i) { return in[juce::jlimit(0, width - 1, i)]; };
             float sum = 0.0f;
-            for (int i = -radius; i <= radius; ++i) sum += from[at(juce::jlimit(0, length - 1, i))];
-            for (int i = 0; i < length; ++i)
+            for (int i = -radius; i <= radius; ++i) sum += at(i);
+            for (int i = 0; i < width; ++i)
             {
-                to[at(i)] = sum / (float)(2 * radius + 1);
-                sum += from[at(juce::jlimit(0, length - 1, i + radius + 1))] - from[at(juce::jlimit(0, length - 1, i - radius))];
+                out[i] = sum / across;
+                sum += at(i + radius + 1) - at(i - radius);
             }
-        }
+        }, height, threads);
+    };
+    constexpr int strip = 32;
+    const auto columns = [&](const float* from, float* to)
+    {
+        runRowsParallel([&](int s)
+        {
+            const int x0 = s * strip, count = juce::jmin(strip, width - x0);
+            const auto line = [&](int i) { return from + (size_t)juce::jlimit(0, height - 1, i) * stride + (size_t)x0; };
+            float sum[strip];
+            for (int c = 0; c < count; ++c) sum[c] = 0.0f;
+            for (int i = -radius; i <= radius; ++i)
+            {
+                const float* in = line(i);
+                for (int c = 0; c < count; ++c) sum[c] += in[c];
+            }
+            for (int i = 0; i < height; ++i)
+            {
+                const float* ahead = line(i + radius + 1);
+                const float* behind = line(i - radius);
+                float* out = to + (size_t)i * stride + (size_t)x0;
+                for (int c = 0; c < count; ++c)
+                {
+                    out[c] = sum[c] / across;
+                    sum[c] += ahead[c] - behind[c];
+                }
+            }
+        }, (width + strip - 1) / strip, threads);
     };
     for (int iteration = 0; iteration < 2; ++iteration)
     {
-        pass(cover, scratch, true);
-        pass(scratch, cover, false);
+        rows(cover, scratch.data());
+        columns(scratch.data(), cover);
     }
 }
 
@@ -165,10 +202,10 @@ LookParams resolvedLook(const LookParams& clipLook, const LookParams& design, co
     return look;
 }
 
-std::vector<float> maskCover(const Mask& mask, double sourceTime, const juce::AffineTransform& frameToOutput,
-                             int frameWidth, int frameHeight, int width, int height)
+LayerChannel maskCover(const Mask& mask, double sourceTime, const juce::AffineTransform& frameToOutput,
+                       int frameWidth, int frameHeight, int width, int height, int threads)
 {
-    std::vector<float> cover((size_t)juce::jmax(1, width) * (size_t)juce::jmax(1, height), 0.0f);
+    LayerChannel cover((size_t)juce::jmax(1, width) * (size_t)juce::jmax(1, height), 0.0f);
     auto outline = mask.outlineAt(sourceTime);
     if (outline.size() >= 3)
     {
@@ -193,7 +230,7 @@ std::vector<float> maskCover(const Mask& mask, double sourceTime, const juce::Af
             for (int x = 0; x < width; ++x)
                 cover[(size_t)y * (size_t)width + (size_t)x] = row[(size_t)x * (size_t)pixels.pixelStride] / 255.0f;
         }
-        blurCover(cover, width, height, juce::roundToInt(mask.feather * (float)height));
+        blurCover(cover.data(), width, height, juce::roundToInt(mask.feather * (float)height), renderThreadCount(threads));
     }
     if (mask.invert)
         for (auto& value : cover) value = 1.0f - value;
@@ -202,81 +239,148 @@ std::vector<float> maskCover(const Mask& mask, double sourceTime, const juce::Af
 
 namespace
 {
-// The mean of each (2r+1)-square of `in` (`width` x `height`), its edges held.
-std::vector<float> boxMean(const std::vector<float>& in, int width, int height, int r)
+// The mean of each (2r+1)-square of the values `value(x, y)` gives over a
+// `w` x `h` area, its edges held, into `out` (row by row). By a summed-area
+// table in double (`sums`, (w + 1) x (h + 1)), built with the very additions
+// a single pass row by row makes, so every sum is the same to the last bit:
+// first each row's running sums (the rows shared among the render threads),
+// then each column's added down it (strips of columns shared likewise, each
+// strip going down the rows together), then each mean from four sums.
+template <typename Value>
+void boxMean(const Value& value, int w, int h, int r, double* sums, float* out, int threads)
 {
-    std::vector<double> sums((size_t)(width + 1) * (size_t)(height + 1), 0.0);
-    for (int y = 0; y < height; ++y)
+    const size_t stride = (size_t)w + 1;
+    std::fill(sums, sums + stride, 0.0);
+    runRowsParallel([&](int y)
     {
+        double* line = sums + (size_t)(y + 1) * stride;
+        line[0] = 0.0;
         double row = 0.0;
-        for (int x = 0; x < width; ++x)
+        for (int x = 0; x < w; ++x)
         {
-            row += in[(size_t)y * (size_t)width + (size_t)x];
-            sums[(size_t)(y + 1) * (size_t)(width + 1) + (size_t)(x + 1)] = sums[(size_t)y * (size_t)(width + 1) + (size_t)(x + 1)] + row;
+            row += value(x, y);
+            line[x + 1] = row;
         }
-    }
-    std::vector<float> out(in.size());
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x)
+    }, h, threads);
+    // (The first row's sums are its running sums as they are: 0 + a sum is that sum.)
+    constexpr int strip = 16;
+    runRowsParallel([&](int s)
+    {
+        const size_t x0 = 1 + (size_t)s * strip, x1 = juce::jmin(stride, x0 + strip);
+        for (int y = 1; y < h; ++y)
         {
-            const int x1 = juce::jmax(0, x - r), x2 = juce::jmin(width, x + r + 1);
-            const int y1 = juce::jmax(0, y - r), y2 = juce::jmin(height, y + r + 1);
-            const auto at = [&](int xx, int yy) { return sums[(size_t)yy * (size_t)(width + 1) + (size_t)xx]; };
-            out[(size_t)y * (size_t)width + (size_t)x] = (float)((at(x2, y2) - at(x1, y2) - at(x2, y1) + at(x1, y1)) / (double)((x2 - x1) * (y2 - y1)));
+            const double* above = sums + (size_t)y * stride;
+            double* line = sums + (size_t)(y + 1) * stride;
+            for (size_t x = x0; x < x1; ++x) line[x] = above[x] + line[x];
         }
-    return out;
+    }, (w + strip - 1) / strip, threads);
+    runRowsParallel([&](int y)
+    {
+        const int y1 = juce::jmax(0, y - r), y2 = juce::jmin(h, y + r + 1);
+        const double* top = sums + (size_t)y1 * stride;
+        const double* bottom = sums + (size_t)y2 * stride;
+        float* means = out + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; ++x)
+        {
+            const int x1 = juce::jmax(0, x - r), x2 = juce::jmin(w, x + r + 1);
+            means[x] = (float)((bottom[x2] - bottom[x1] - top[x2] + top[x1]) / (double)((x2 - x1) * (y2 - y1)));
+        }
+    }, h, threads);
 }
 
 // He, Sun and Tang's guided filter: `cover` follows the edges of `guide`
-// (both 0..1) within r pixels, where it is soft (only that part is worked).
-void guidedFilter(std::vector<float>& cover, const std::vector<float>& guide, int width, int height, int r, float eps)
+// (both 0..1, `width` x `height`) within r pixels, where it is soft (only
+// that part is worked). Its passes are shared among the render threads, and
+// its working layers come from LayerMemory sized for the whole frame (a
+// size that repeats from frame to frame, so they are waiting there; the
+// soft part uses the start of each).
+void guidedFilter(float* cover, const float* guide, int width, int height, int r, float eps, int threads)
 {
+    // The soft part's bounds: each row's, then the rows'.
+    std::vector<int> firsts((size_t)height), lasts((size_t)height);
+    runRowsParallel([&](int y)
+    {
+        int first = width, last = -1;
+        const float* line = cover + (size_t)y * (size_t)width;
+        for (int x = 0; x < width; ++x)
+            if (const float v = line[x]; v > 0.01f && v < 0.99f)
+            {
+                first = juce::jmin(first, x);
+                last = x;
+            }
+        firsts[(size_t)y] = first;
+        lasts[(size_t)y] = last;
+    }, height, threads);
     int x1 = width, y1 = height, x2 = -1, y2 = -1;
     for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x)
-            if (const float v = cover[(size_t)y * (size_t)width + (size_t)x]; v > 0.01f && v < 0.99f)
-            {
-                x1 = juce::jmin(x1, x); x2 = juce::jmax(x2, x);
-                y1 = juce::jmin(y1, y); y2 = juce::jmax(y2, y);
-            }
+        if (lasts[(size_t)y] >= 0)
+        {
+            x1 = juce::jmin(x1, firsts[(size_t)y]); x2 = juce::jmax(x2, lasts[(size_t)y]);
+            y1 = juce::jmin(y1, y); y2 = juce::jmax(y2, y);
+        }
     if (x2 < 0) return;
     const auto area = juce::Rectangle<int>(x1, y1, x2 - x1 + 1, y2 - y1 + 1).expanded(2 * r).getIntersection({ 0, 0, width, height });
-    const int w = area.getWidth(), h = area.getHeight();
-    const size_t n = (size_t)w * (size_t)h;
-    std::vector<float> I(n), p(n), II(n), Ip(n);
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x)
-        {
-            const size_t full = (size_t)(y + area.getY()) * (size_t)width + (size_t)(x + area.getX());
-            const size_t i = (size_t)y * (size_t)w + (size_t)x;
-            I[i] = guide[full];
-            p[i] = cover[full];
-            II[i] = I[i] * I[i];
-            Ip[i] = I[i] * p[i];
-        }
-    const auto meanI = boxMean(I, w, h, r), meanP = boxMean(p, w, h, r), meanII = boxMean(II, w, h, r), meanIp = boxMean(Ip, w, h, r);
-    std::vector<float> a(n), b(n);
-    for (size_t i = 0; i < n; ++i)
+    const int w = area.getWidth(), h = area.getHeight(), left = area.getX(), top = area.getY();
+    const size_t frame = (size_t)width * (size_t)height;
+    std::vector<double, LayerAllocator<double>> sums;
+    sums.resize(((size_t)width + 1) * ((size_t)height + 1)); // (Each written before it is read.)
+    LayerChannel meanI, meanP, meanII, meanIp;
+    for (auto* layer : { &meanI, &meanP, &meanII, &meanIp }) layer->resize(frame);
+    // The guide and the cover at a point of the soft part (and their
+    // products, as floats, as the sums have always taken them).
+    const auto I = [&](int x, int y) -> float { return guide[(size_t)(y + top) * (size_t)width + (size_t)(x + left)]; };
+    const auto p = [&](int x, int y) -> float { return cover[(size_t)(y + top) * (size_t)width + (size_t)(x + left)]; };
+    boxMean(I, w, h, r, sums.data(), meanI.data(), threads);
+    boxMean(p, w, h, r, sums.data(), meanP.data(), threads);
+    boxMean([&](int x, int y) -> float { const float i = I(x, y); return i * i; }, w, h, r, sums.data(), meanII.data(), threads);
+    boxMean([&](int x, int y) -> float { return I(x, y) * p(x, y); }, w, h, r, sums.data(), meanIp.data(), threads);
+    // Each point's a and b, in place of the means of II and Ip (each needs only its own point's).
+    float* a = meanII.data();
+    float* b = meanIp.data();
+    runRowsParallel([&](int y)
     {
-        const float variance = meanII[i] - meanI[i] * meanI[i];
-        a[i] = (meanIp[i] - meanI[i] * meanP[i]) / (variance + eps);
-        b[i] = meanP[i] - a[i] * meanI[i];
-    }
-    const auto meanA = boxMean(a, w, h, r), meanB = boxMean(b, w, h, r);
-    for (int y = 0; y < h; ++y)
+        for (size_t i = (size_t)y * (size_t)w, end = i + (size_t)w; i < end; ++i)
+        {
+            const float variance = meanII[i] - meanI[i] * meanI[i];
+            const float slope = (meanIp[i] - meanI[i] * meanP[i]) / (variance + eps);
+            b[i] = meanP[i] - slope * meanI[i];
+            a[i] = slope;
+        }
+    }, h, threads);
+    // Their means, in place of the means of I and p.
+    float* meanA = meanI.data();
+    float* meanB = meanP.data();
+    boxMean([&](int x, int y) { return a[(size_t)y * (size_t)w + (size_t)x]; }, w, h, r, sums.data(), meanA, threads);
+    boxMean([&](int x, int y) { return b[(size_t)y * (size_t)w + (size_t)x]; }, w, h, r, sums.data(), meanB, threads);
+    runRowsParallel([&](int y)
+    {
         for (int x = 0; x < w; ++x)
         {
             const size_t i = (size_t)y * (size_t)w + (size_t)x;
-            cover[(size_t)(y + area.getY()) * (size_t)width + (size_t)(x + area.getX())] = juce::jlimit(0.0f, 1.0f, meanA[i] * I[i] + meanB[i]);
+            cover[(size_t)(y + top) * (size_t)width + (size_t)(x + left)] = juce::jlimit(0.0f, 1.0f, meanA[i] * I(x, y) + meanB[i]);
         }
+    }, h, threads);
 }
 }
 
-std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, const juce::AffineTransform& frameToOutput,
-                              int frameWidth, int frameHeight, const juce::Image& picture, const Mask& edge, int width, int height)
+LayerChannel matteCover(const Roto::Matte& matte, const Roto::Grid& grid, const juce::AffineTransform& frameToOutput,
+                        int frameWidth, int frameHeight, const juce::Image& picture, const Mask& edge, int width, int height, int threads)
 {
-    std::vector<float> cover((size_t)juce::jmax(1, width) * (size_t)juce::jmax(1, height), 0.0f);
-    if ((int)matte.size() != grid.width * grid.height) return cover;
+    const size_t count = (size_t)juce::jmax(1, width) * (size_t)juce::jmax(1, height);
+    LayerChannel cover;
+    if ((int)matte.size() != grid.width * grid.height)
+    {
+        cover.assign(count, 0.0f);
+        return cover;
+    }
+    // (No frame: nothing is drawn, so only an inverted edge keeps anything.)
+    if (width < 1 || height < 1)
+    {
+        cover.assign(count, edge.invert ? 1.0f : 0.0f);
+        return cover;
+    }
+    threads = renderThreadCount(threads);
+    cover.resize(count); // (Written in full from the matte drawn below.)
     juce::Image small(juce::Image::SingleChannel, grid.width, grid.height, false, RenderKit::LayerImageType());
     {
         juce::Image::BitmapData pixels(small, juce::Image::BitmapData::writeOnly);
@@ -288,20 +392,23 @@ std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, 
     }
     const auto toOutput = juce::AffineTransform::scale((float)frameWidth / (float)grid.width, (float)frameHeight / (float)grid.height)
                               .followedBy(frameToOutput);
-    juce::Image big(juce::Image::SingleChannel, juce::jmax(1, width), juce::jmax(1, height), true, RenderKit::LayerImageType());
+    // Scaled up in bands at once (each band its own rows, drawn as one
+    // drawing of the whole frame draws them).
+    juce::Image big(juce::Image::SingleChannel, width, height, true, RenderKit::LayerImageType());
+    drawInBands(big, [&](juce::Graphics& g)
     {
-        juce::Graphics g(big);
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         g.setColour(juce::Colours::white);
         g.drawImageTransformed(small, toOutput, true);
-    }
+    }, threads);
     {
         const juce::Image::BitmapData pixels(big, juce::Image::BitmapData::readOnly);
-        for (int y = 0; y < height; ++y)
+        runRowsParallel([&](int y)
         {
             const auto* row = pixels.getLinePointer(y);
-            for (int x = 0; x < width; ++x) cover[(size_t)y * (size_t)width + (size_t)x] = row[(size_t)x * (size_t)pixels.pixelStride] / 255.0f;
-        }
+            float* line = cover.data() + (size_t)y * (size_t)width;
+            for (int x = 0; x < width; ++x) line[x] = row[(size_t)x * (size_t)pixels.pixelStride] / 255.0f;
+        }, height, threads);
     }
     // The edge snapped to the picture's (the matte is cut small): a guided
     // filter over the picture's brightness, as far as a grid pixel reaches.
@@ -309,31 +416,40 @@ std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, 
     const int reach = juce::jlimit(1, 24, juce::roundToInt(scaleUp * 1.5f));
     if (reach >= 2 && picture.isValid() && picture.getWidth() == width && picture.getHeight() == height)
     {
-        std::vector<float> guide(cover.size());
+        LayerChannel guide;
+        guide.resize(count); // (Written in full below.)
         const juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readOnly);
-        for (int y = 0; y < height; ++y)
+        runRowsParallel([&](int y)
         {
             const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
+            float* line = guide.data() + (size_t)y * (size_t)width;
             for (int x = 0; x < width; ++x)
-                guide[(size_t)y * (size_t)width + (size_t)x] = (0.299f * row[x].getRed() + 0.587f * row[x].getGreen() + 0.114f * row[x].getBlue()) / 255.0f;
-        }
-        guidedFilter(cover, guide, width, height, reach, 2.0e-3f);
+                line[x] = (0.299f * row[x].getRed() + 0.587f * row[x].getGreen() + 0.114f * row[x].getBlue()) / 255.0f;
+        }, height, threads);
+        guidedFilter(cover.data(), guide.data(), width, height, reach, 2.0e-3f, threads);
     }
+    // Each row of the cover changed value by value.
+    const auto eachValue = [&](auto change)
+    {
+        runRowsParallel([&](int y)
+        {
+            float* line = cover.data() + (size_t)y * (size_t)width;
+            for (int x = 0; x < width; ++x) line[x] = change(line[x]);
+        }, height, threads);
+    };
     // Grown or shrunk (as far as `expand`), then feathered.
     if (std::abs(edge.expand) > 1.0e-4f)
     {
         const int radius = juce::roundToInt(std::abs(edge.expand) * (float)height);
         if (radius >= 1)
         {
-            blurCover(cover, width, height, radius);
-            const bool grow = edge.expand > 0.0f;
-            for (auto& value : cover)
-                value = grow ? juce::jlimit(0.0f, 1.0f, value / 0.25f) : juce::jlimit(0.0f, 1.0f, (value - 0.75f) / 0.25f);
+            blurCover(cover.data(), width, height, radius, threads);
+            if (edge.expand > 0.0f) eachValue([](float value) { return juce::jlimit(0.0f, 1.0f, value / 0.25f); });
+            else eachValue([](float value) { return juce::jlimit(0.0f, 1.0f, (value - 0.75f) / 0.25f); });
         }
     }
-    blurCover(cover, width, height, juce::roundToInt(edge.feather * (float)height));
-    if (edge.invert)
-        for (auto& value : cover) value = 1.0f - value;
+    blurCover(cover.data(), width, height, juce::roundToInt(edge.feather * (float)height), threads);
+    if (edge.invert) eachValue([](float value) { return 1.0f - value; });
     return cover;
 }
 
@@ -417,7 +533,7 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
     // Masking paints on this clip: its picture as placed, without its Clip
     // Effects (the subject is found in the video itself, so it is painted on that).
     if (clip.id == request.unmaskedClip) return picture;
-    std::vector<float> cover;
+    LayerChannel cover;
     if (masked)
     {
         // A cut-out: only its subject, as the masking brush tracked it (nothing
@@ -439,7 +555,8 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
                 matte = tracker->matte(*clip.roto, frameIndex);
             }
             if (matte != nullptr)
-                cover = matteCover(*matte, clip.roto->grid, toOutput, frame.getWidth(), frame.getHeight(), picture, clip.mask, width, height);
+                cover = matteCover(*matte, clip.roto->grid, toOutput, frame.getWidth(), frame.getHeight(), picture, clip.mask, width, height,
+                                   request.threads);
             else
             {
                 cover.assign((size_t)width * (size_t)height, clip.mask.invert ? 1.0f : 0.0f);
@@ -447,7 +564,7 @@ juce::Image Renderer::videoClip(const TimingSnapshot& snapshot, const ClipView& 
             }
         }
         else
-            cover = maskCover(clip.mask, sourceTime, toOutput, frame.getWidth(), frame.getHeight(), width, height);
+            cover = maskCover(clip.mask, sourceTime, toOutput, frame.getWidth(), frame.getHeight(), width, height, request.threads);
     }
     const auto context = clipContext(snapshot, clip, request);
     const auto look = resolvedLook(clip.look, snapshot.design, context, request.bass, request.mid, request.treble);

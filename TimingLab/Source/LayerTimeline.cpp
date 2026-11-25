@@ -2563,8 +2563,7 @@ void LayerTimeline::overwriteCovered()
     {
         const auto clip = context.project.findClip(clipId);
         if (!clip.isValid()) continue;
-        const auto kind = TimingProject::kindOf(clip.getParent());
-        if (kind == LayerKind::text || (kind == LayerKind::video && !TimingProject::isCutout(clip))) context.project.setClipTiming(clipId, -1.0);
+        if (TimingProject::inScript(clip)) context.project.setClipTiming(clipId, -1.0);
         else context.project.removeClip(clipId);
     }
     buried.clear();
@@ -2973,8 +2972,7 @@ void LayerTimeline::removeSelected(bool ripple)
     {
         const auto clip = context.project.findClip(clipId);
         if (!clip.isValid()) continue;
-        const auto kind = TimingProject::kindOf(clip.getParent());
-        if (kind == LayerKind::text || (kind == LayerKind::video && !TimingProject::isCutout(clip)))
+        if (TimingProject::inScript(clip))
         {
             context.project.setClipTiming(clipId, -1.0);
             ++untimed;
@@ -3010,16 +3008,15 @@ void LayerTimeline::removeSelected(bool ripple)
 void LayerTimeline::clearSelectedTiming()
 {
     // The clips chosen (as Delete takes: not those that came along linked),
-    // but no audio clip: in no script, one untimed could never be seen or
-    // timed again.
+    // but only a script's: a cut-out or an audio clip, in no script, could
+    // never be seen or timed again once untimed.
     juce::StringArray selected;
     for (const auto& clipId : context.getChosenClips())
-        if (const auto clip = context.project.findClip(clipId); clip.isValid() && TimingProject::kindOf(clip.getParent()) != LayerKind::audio)
-            selected.add(clipId);
+        if (TimingProject::inScript(context.project.findClip(clipId))) selected.add(clipId);
     if (selected.isEmpty())
     {
         if (!context.getChosenClips().isEmpty())
-            context.notice("Audio clips keep their timing (they are in no script): stop timing, then Delete removes them");
+            context.notice("Cut-outs and audio clips keep their timing (they are in no script): stop timing, then Delete removes them");
         return;
     }
     context.project.beginTransaction("Clear timing");
@@ -3202,11 +3199,19 @@ void LayerTimeline::showLayerMenu(const juce::String& layerId)
     menu.addItem(3, "Move up", index < count - 1);
     menu.addItem(4, "Move down", index > 0);
     menu.addSeparator();
-    // (Not an audio track's: its clips are in no script, so untimed they
-    // could never be seen or timed again.)
-    if (TimingProject::kindOf(layer) != LayerKind::audio)
+    // (Not on an audio track, nor on a track of cut-outs alone: their clips
+    // are in no script, so untimed they could never be seen or timed again.
+    // An empty track shows it, dimmed.)
+    int clipCount = 0, scripted = 0;
+    for (const auto& clip : layer)
+        if (clip.hasType(Clip))
+        {
+            ++clipCount;
+            scripted += TimingProject::inScript(clip) ? 1 : 0;
+        }
+    if (TimingProject::kindOf(layer) != LayerKind::audio && (scripted > 0 || clipCount == 0))
     {
-        menu.addItem(5, "Clear this layer's timing", layer.getNumChildren() > 0);
+        menu.addItem(5, "Clear this layer's timing", scripted > 0);
         menu.addSeparator();
     }
     menu.addItem(6, "Add a video layer above");
@@ -3235,8 +3240,10 @@ void LayerTimeline::showLayerMenu(const juce::String& layerId)
             case 5:
             {
                 project.beginTransaction("Clear a layer's timing");
+                // (Its script's clips: a cut-out moved onto it keeps its timing.)
                 juce::StringArray clips;
-                for (const auto& clip : project.findLayer(layerId)) clips.add(clip[id].toString());
+                for (const auto& clip : project.findLayer(layerId))
+                    if (TimingProject::inScript(clip)) clips.add(clip[id].toString());
                 for (const auto& clipId : clips) project.setClipTiming(clipId, -1.0);
                 c.notice("Cleared the timing of " + juce::String(clips.size()) + (clips.size() == 1 ? " clip" : " clips"));
                 break;

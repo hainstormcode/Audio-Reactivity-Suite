@@ -2,6 +2,7 @@
 
 #include <juce_graphics/juce_graphics.h>
 #include "LyricRenderContext.h"
+#include "RenderKit.h"
 #include "TimingSnapshot.h"
 #include "VideoReader.h"
 #include <list>
@@ -146,12 +147,18 @@ LookParams resolvedLook(const LookParams& clipLook, const LookParams& design, co
 
 // A mask's cover at a moment (0..1 a pixel, `width` x `height`), its outline
 // placed by `frameToOutput` (from the upright picture's pixels, which are
-// `frameWidth` x `frameHeight`).
-std::vector<float> maskCover(const Mask& mask, double sourceTime, const juce::AffineTransform& frameToOutput,
-                             int frameWidth, int frameHeight, int width, int height);
+// `frameWidth` x `frameHeight`). `threads`: the most render threads it may
+// use (0: all).
+RenderKit::LayerChannel maskCover(const Mask& mask, double sourceTime, const juce::AffineTransform& frameToOutput,
+                                  int frameWidth, int frameHeight, int width, int height, int threads = 0);
 // A tracked matte's cover: scaled up from its grid onto the frame placed by
 // `frameToOutput`, its edge snapped to `picture` (the placed frame), then
-// grown or shrunk, feathered and inverted as `edge` says.
-std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, const juce::AffineTransform& frameToOutput,
-                              int frameWidth, int frameHeight, const juce::Image& picture, const Mask& edge, int width, int height);
+// grown or shrunk, feathered and inverted as `edge` says. Its passes go row
+// by row (and column strip by column strip) on the render threads, at most
+// `threads` (0: all), and give the same cover however many there are; its
+// layers come from LayerMemory, so a frame of the same size as the last
+// takes no fresh memory.
+RenderKit::LayerChannel matteCover(const Roto::Matte& matte, const Roto::Grid& grid, const juce::AffineTransform& frameToOutput,
+                                   int frameWidth, int frameHeight, const juce::Image& picture, const Mask& edge, int width, int height,
+                                   int threads = 0);
 }

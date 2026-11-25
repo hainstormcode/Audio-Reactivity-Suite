@@ -128,6 +128,11 @@ public:
     bool isMoveToolOn() const { return moveButton.getToggleState(); }
     TransformTool& getTransformTool() { return transformTool; }
     bool isTimingArmed() const { return timingArmed; }
+    // Project > Clear all timing, once it is confirmed: every clip of a
+    // script (video clips, lyric lines) leaves the timeline, to be timed
+    // again; cut-outs and audio clips, in no script, keep their timing. One
+    // undo step; the status bar says how many clips it cleared.
+    void clearScriptTiming();
     void setTimingArmed(bool armed);
     // Down Arrow while timing is armed (the window, or the app's content
     // around it, was sent the key): times the next line or clip, once per

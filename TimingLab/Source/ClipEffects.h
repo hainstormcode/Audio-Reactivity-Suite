@@ -2,6 +2,7 @@
 
 #include <juce_graphics/juce_graphics.h>
 #include "LookParams.h"
+#include "RenderKit.h"
 #include <memory>
 #include <vector>
 
@@ -38,5 +39,5 @@ bool changesPicture(const LookParams& look, bool withAudio);
 // spreads (the split's colour fringes, echo, glow) reaches out from the
 // subject only. Glow and bloom are of the subject's own highlights.
 juce::Image apply(const juce::Image& picture, const LookParams& look, const Frame& frame,
-                  const std::vector<float>* matte = nullptr);
+                  const RenderKit::LayerChannel* matte = nullptr);
 }

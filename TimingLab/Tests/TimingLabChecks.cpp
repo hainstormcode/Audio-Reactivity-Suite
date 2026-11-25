@@ -34,6 +34,7 @@
 #include "../Source/TimingPreview.h"
 #include "../Source/AppUndo.h"
 #include "../../Core/LyricLineEditor.h"
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
@@ -3908,7 +3909,7 @@ void checkCutoutEffects()
         g.setColour(juce::Colours::white);
         for (int x = 0; x < w; x += 12) g.fillRect(x, 0, 3, h);
     }
-    std::vector<float> matte((size_t)w * h, 0.0f);
+    RenderKit::LayerChannel matte((size_t)w * h, 0.0f);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
             matte[(size_t)y * w + x] = std::hypot((float)x - 160.0f, (float)y - 90.0f) < 50.0f ? 1.0f : 0.0f;
@@ -3938,6 +3939,288 @@ void checkCutoutEffects()
                             + " pixels differ)");
     require(fringe > 0 && far == 0, "its fringes reach just past the subject, and nothing far from it");
     std::cout << "Passed: a cut-out's effects match the clip under it (no seam at its edge)\n";
+}
+
+// The cut-out matte's cover as TimingRender::matteCover made it before it was
+// shared among the render threads (November 2026), kept word for word to
+// check the faster one against: one thread, a fresh buffer for each step,
+// double-precision summed-area tables for the guided filter's means.
+namespace OriginalMatte
+{
+void blurCover(std::vector<float>& cover, int width, int height, int radius)
+{
+    if (radius < 1 || width <= 0 || height <= 0) return;
+    std::vector<float> scratch(cover.size());
+    const auto pass = [&](const std::vector<float>& from, std::vector<float>& to, bool horizontal)
+    {
+        const int lines = horizontal ? height : width, length = horizontal ? width : height;
+        for (int line = 0; line < lines; ++line)
+        {
+            const auto at = [&](int i) { return horizontal ? (size_t)line * (size_t)width + (size_t)i : (size_t)i * (size_t)width + (size_t)line; };
+            float sum = 0.0f;
+            for (int i = -radius; i <= radius; ++i) sum += from[at(juce::jlimit(0, length - 1, i))];
+            for (int i = 0; i < length; ++i)
+            {
+                to[at(i)] = sum / (float)(2 * radius + 1);
+                sum += from[at(juce::jlimit(0, length - 1, i + radius + 1))] - from[at(juce::jlimit(0, length - 1, i - radius))];
+            }
+        }
+    };
+    for (int iteration = 0; iteration < 2; ++iteration)
+    {
+        pass(cover, scratch, true);
+        pass(scratch, cover, false);
+    }
+}
+
+std::vector<float> boxMean(const std::vector<float>& in, int width, int height, int r)
+{
+    std::vector<double> sums((size_t)(width + 1) * (size_t)(height + 1), 0.0);
+    for (int y = 0; y < height; ++y)
+    {
+        double row = 0.0;
+        for (int x = 0; x < width; ++x)
+        {
+            row += in[(size_t)y * (size_t)width + (size_t)x];
+            sums[(size_t)(y + 1) * (size_t)(width + 1) + (size_t)(x + 1)] = sums[(size_t)y * (size_t)(width + 1) + (size_t)(x + 1)] + row;
+        }
+    }
+    std::vector<float> out(in.size());
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            const int x1 = juce::jmax(0, x - r), x2 = juce::jmin(width, x + r + 1);
+            const int y1 = juce::jmax(0, y - r), y2 = juce::jmin(height, y + r + 1);
+            const auto at = [&](int xx, int yy) { return sums[(size_t)yy * (size_t)(width + 1) + (size_t)xx]; };
+            out[(size_t)y * (size_t)width + (size_t)x] = (float)((at(x2, y2) - at(x1, y2) - at(x2, y1) + at(x1, y1)) / (double)((x2 - x1) * (y2 - y1)));
+        }
+    return out;
+}
+
+void guidedFilter(std::vector<float>& cover, const std::vector<float>& guide, int width, int height, int r, float eps)
+{
+    int x1 = width, y1 = height, x2 = -1, y2 = -1;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (const float v = cover[(size_t)y * (size_t)width + (size_t)x]; v > 0.01f && v < 0.99f)
+            {
+                x1 = juce::jmin(x1, x); x2 = juce::jmax(x2, x);
+                y1 = juce::jmin(y1, y); y2 = juce::jmax(y2, y);
+            }
+    if (x2 < 0) return;
+    const auto area = juce::Rectangle<int>(x1, y1, x2 - x1 + 1, y2 - y1 + 1).expanded(2 * r).getIntersection({ 0, 0, width, height });
+    const int w = area.getWidth(), h = area.getHeight();
+    const size_t n = (size_t)w * (size_t)h;
+    std::vector<float> I(n), p(n), II(n), Ip(n);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const size_t full = (size_t)(y + area.getY()) * (size_t)width + (size_t)(x + area.getX());
+            const size_t i = (size_t)y * (size_t)w + (size_t)x;
+            I[i] = guide[full];
+            p[i] = cover[full];
+            II[i] = I[i] * I[i];
+            Ip[i] = I[i] * p[i];
+        }
+    const auto meanI = boxMean(I, w, h, r), meanP = boxMean(p, w, h, r), meanII = boxMean(II, w, h, r), meanIp = boxMean(Ip, w, h, r);
+    std::vector<float> a(n), b(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const float variance = meanII[i] - meanI[i] * meanI[i];
+        a[i] = (meanIp[i] - meanI[i] * meanP[i]) / (variance + eps);
+        b[i] = meanP[i] - a[i] * meanI[i];
+    }
+    const auto meanA = boxMean(a, w, h, r), meanB = boxMean(b, w, h, r);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const size_t i = (size_t)y * (size_t)w + (size_t)x;
+            cover[(size_t)(y + area.getY()) * (size_t)width + (size_t)(x + area.getX())] = juce::jlimit(0.0f, 1.0f, meanA[i] * I[i] + meanB[i]);
+        }
+}
+
+std::vector<float> matteCover(const Roto::Matte& matte, const Roto::Grid& grid, const juce::AffineTransform& frameToOutput,
+                              int frameWidth, int frameHeight, const juce::Image& picture, const Mask& edge, int width, int height)
+{
+    std::vector<float> cover((size_t)juce::jmax(1, width) * (size_t)juce::jmax(1, height), 0.0f);
+    if ((int)matte.size() != grid.width * grid.height) return cover;
+    juce::Image small(juce::Image::SingleChannel, grid.width, grid.height, false, RenderKit::LayerImageType());
+    {
+        juce::Image::BitmapData pixels(small, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < grid.height; ++y)
+        {
+            auto* row = pixels.getLinePointer(y);
+            for (int x = 0; x < grid.width; ++x) row[(size_t)x * (size_t)pixels.pixelStride] = matte[(size_t)y * (size_t)grid.width + (size_t)x];
+        }
+    }
+    const auto toOutput = juce::AffineTransform::scale((float)frameWidth / (float)grid.width, (float)frameHeight / (float)grid.height)
+                              .followedBy(frameToOutput);
+    juce::Image big(juce::Image::SingleChannel, juce::jmax(1, width), juce::jmax(1, height), true, RenderKit::LayerImageType());
+    {
+        juce::Graphics g(big);
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.setColour(juce::Colours::white);
+        g.drawImageTransformed(small, toOutput, true);
+    }
+    {
+        const juce::Image::BitmapData pixels(big, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < height; ++y)
+        {
+            const auto* row = pixels.getLinePointer(y);
+            for (int x = 0; x < width; ++x) cover[(size_t)y * (size_t)width + (size_t)x] = row[(size_t)x * (size_t)pixels.pixelStride] / 255.0f;
+        }
+    }
+    const float scaleUp = std::sqrt(std::abs(toOutput.getDeterminant()));
+    const int reach = juce::jlimit(1, 24, juce::roundToInt(scaleUp * 1.5f));
+    if (reach >= 2 && picture.isValid() && picture.getWidth() == width && picture.getHeight() == height)
+    {
+        std::vector<float> guide(cover.size());
+        const juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < height; ++y)
+        {
+            const auto* row = reinterpret_cast<const juce::PixelARGB*>(pixels.getLinePointer(y));
+            for (int x = 0; x < width; ++x)
+                guide[(size_t)y * (size_t)width + (size_t)x] = (0.299f * row[x].getRed() + 0.587f * row[x].getGreen() + 0.114f * row[x].getBlue()) / 255.0f;
+        }
+        guidedFilter(cover, guide, width, height, reach, 2.0e-3f);
+    }
+    if (std::abs(edge.expand) > 1.0e-4f)
+    {
+        const int radius = juce::roundToInt(std::abs(edge.expand) * (float)height);
+        if (radius >= 1)
+        {
+            blurCover(cover, width, height, radius);
+            const bool grow = edge.expand > 0.0f;
+            for (auto& value : cover)
+                value = grow ? juce::jlimit(0.0f, 1.0f, value / 0.25f) : juce::jlimit(0.0f, 1.0f, (value - 0.75f) / 0.25f);
+        }
+    }
+    blurCover(cover, width, height, juce::roundToInt(edge.feather * (float)height));
+    if (edge.invert)
+        for (auto& value : cover) value = 1.0f - value;
+    return cover;
+}
+}
+
+namespace
+{
+// A picture with edges everywhere for the guided filter to snap to: two
+// gradients, stripes and a little noise.
+juce::Image mattePicture(int width, int height)
+{
+    juce::Image picture(juce::Image::ARGB, width, height, true);
+    juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::writeOnly);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            const auto noise = (int)((((juce::uint32)x * 374761393u) ^ ((juce::uint32)y * 668265263u)) >> 27);
+            const int red = (x * 255) / juce::jmax(1, width - 1), green = (y * 255) / juce::jmax(1, height - 1);
+            const int blue = ((x / 9 + y / 13) % 2 == 0 ? 210 : 40) + noise;
+            pixels.setPixelColour(x, y, juce::Colour((juce::uint8)juce::jlimit(0, 255, red + noise), (juce::uint8)green, (juce::uint8)juce::jlimit(0, 255, blue)));
+        }
+    return picture;
+}
+
+// A subject on the matte's grid: an ellipse with a soft edge, a small blob
+// beside it, and (when `speckled`) specks of noise around them.
+Roto::Matte subjectMatte(const Roto::Grid& grid, bool speckled)
+{
+    Roto::Matte matte((size_t)grid.width * (size_t)grid.height, 0);
+    for (int y = 0; y < grid.height; ++y)
+        for (int x = 0; x < grid.width; ++x)
+        {
+            const float u = ((float)x + 0.5f) / (float)grid.width, v = ((float)y + 0.5f) / (float)grid.height;
+            const float body = std::hypot((u - 0.5f) / 0.22f, (v - 0.55f) / 0.38f);
+            const float blob = std::hypot((u - 0.8f) / 0.06f, (v - 0.25f) / 0.08f);
+            float cover = juce::jlimit(0.0f, 1.0f, (1.0f - juce::jmin(body, blob)) * 6.0f);
+            if (speckled && ((x * 7 + y * 13) % 29) == 0) cover = 1.0f - cover * 0.5f;
+            matte[(size_t)y * (size_t)grid.width + (size_t)x] = (juce::uint8)juce::roundToInt(cover * 255.0f);
+        }
+    return matte;
+}
+
+// The median of `runs` timings of `work`, in milliseconds.
+double medianMilliseconds(int runs, const std::function<void()>& work)
+{
+    std::vector<double> times;
+    for (int run = 0; run < runs; ++run)
+    {
+        const double started = juce::Time::getMillisecondCounterHiRes();
+        work();
+        times.push_back(juce::Time::getMillisecondCounterHiRes() - started);
+    }
+    std::sort(times.begin(), times.end());
+    return times[times.size() / 2];
+}
+}
+
+// A cut-out's matte cover (TimingRender::matteCover: scaled up from its
+// grid, its edge snapped to the picture by a guided filter, grown or shrunk,
+// feathered, inverted) is the same, to the last bit, as the one-thread
+// original kept above, on one thread and on several, at frame sizes odd and
+// even, one pixel high, three across and one pixel, turned, and with every
+// edge setting. With TIMINGLAB_MATTE_TIMING set it also times both at 1080p
+// and 4K (the median of seven).
+void checkMatteCover()
+{
+    struct Case { int width, height, gridWidth, gridHeight; float feather, expand; bool invert, turned, speckled; };
+    const Case cases[] {
+        { 1920, 1080, 640, 360, 0.006f, 0.0f, false, false, false },
+        { 1920, 1080, 640, 360, 0.004f, 0.012f, false, false, true },
+        { 333, 187, 107, 61, 0.01f, 0.02f, false, true, true },
+        { 401, 225, 64, 36, 0.0f, -0.015f, true, true, false },
+        { 257, 1, 16, 16, 2.0f, 0.8f, false, false, true },
+        { 3, 301, 16, 16, 0.01f, -0.005f, true, false, true },
+        { 1, 1, 16, 16, 0.5f, 0.5f, true, false, false },
+    };
+    for (const auto& c : cases)
+    {
+        const Roto::Grid grid { c.gridWidth, c.gridHeight, 30.0 };
+        const auto matte = subjectMatte(grid, c.speckled);
+        const auto picture = mattePicture(c.width, c.height);
+        Mask edge;
+        edge.feather = c.feather;
+        edge.expand = c.expand;
+        edge.invert = c.invert;
+        // The frame placed as a clip would be: filling the output, or turned and enlarged a little.
+        const auto placed = c.turned ? juce::AffineTransform::rotation(0.07f, (float)c.width * 0.5f, (float)c.height * 0.5f)
+                                           .scaled(1.08f, 1.08f, (float)c.width * 0.5f, (float)c.height * 0.5f)
+                                     : juce::AffineTransform();
+        const auto original = OriginalMatte::matteCover(matte, grid, placed, c.width, c.height, picture, edge, c.width, c.height);
+        const auto label = juce::String(c.width) + "x" + juce::String(c.height);
+        for (const int threads : { 0, 1, 3 })
+        {
+            const auto cover = TimingRender::matteCover(matte, grid, placed, c.width, c.height, picture, edge, c.width, c.height, threads);
+            require(cover.size() == original.size(), "matte cover " + label + ": as many values as before");
+            size_t differ = 0;
+            float largest = 0.0f;
+            for (size_t i = 0; i < cover.size(); ++i)
+                if (std::memcmp(&cover[i], &original[i], sizeof(float)) != 0)
+                {
+                    ++differ;
+                    largest = juce::jmax(largest, std::abs(cover[i] - original[i]));
+                }
+            require(differ == 0, "matte cover " + label + " on " + juce::String(threads) + " threads: the same as before to the last bit ("
+                                     + juce::String((juce::int64)differ) + " values differ, by up to " + juce::String(largest) + ")");
+        }
+    }
+    if (juce::SystemStats::getEnvironmentVariable("TIMINGLAB_MATTE_TIMING", {}).isNotEmpty())
+        for (const auto& [width, height] : { std::pair { 1920, 1080 }, std::pair { 3840, 2160 } })
+            for (const float expand : { 0.0f, 0.01f })
+            {
+                const Roto::Grid grid { 640, 360, 30.0 };
+                const auto matte = subjectMatte(grid, false);
+                const auto picture = mattePicture(width, height);
+                Mask edge;
+                edge.expand = expand;
+                const auto before = medianMilliseconds(7, [&] { OriginalMatte::matteCover(matte, grid, {}, width, height, picture, edge, width, height); });
+                const auto all = medianMilliseconds(7, [&] { TimingRender::matteCover(matte, grid, {}, width, height, picture, edge, width, height); });
+                const auto four = medianMilliseconds(7, [&] { TimingRender::matteCover(matte, grid, {}, width, height, picture, edge, width, height, 4); });
+                const auto one = medianMilliseconds(7, [&] { TimingRender::matteCover(matte, grid, {}, width, height, picture, edge, width, height, 1); });
+                std::cout << "matteCover " << width << "x" << height << (expand > 0.0f ? " expanded" : "") << ": before " << before
+                          << " ms, now " << all << " ms (all threads), " << four << " ms (4 threads), " << one << " ms (1 thread)\n";
+            }
+    std::cout << "Passed: a cut-out's matte cover is the same as the one-thread original, to the last bit\n";
 }
 
 // Positioning: the move tool's drags (each handle, on a clip turned and
@@ -5257,6 +5540,76 @@ void checkTimelineEdits()
                  "transitions kept, Clip Effects on linked sound)\n";
 }
 
+// Clearing timing never untimes a cut-out: in no script, one untimed could
+// never be seen or timed again. Delete while timing passes over it (chosen
+// alone, or with the clip it came from, which leaves the timeline), and so
+// does Clear all timing, which untimes the scripts' clips (the video clip,
+// the lyric line) around it.
+void checkClearTimingKeepsCutouts()
+{
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    engine.prepare(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> owner(processor->createEditor());
+    auto* editor = dynamic_cast<TimingEditor*>(owner.get());
+    require(editor != nullptr, "clear timing: the window is Timing Lab's");
+    editor->setSize(1440, 900);
+    dispatch();
+    auto& context = editor->getContext();
+    auto& project = processor->getProject();
+    auto& timeline = editor->getTimeline();
+    const auto layer = context.getMediaLayer();
+    VideoInfo info;
+    info.duration = 10.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    project.beginTransaction("Clips");
+    const auto media = project.addMedia(juce::File("/tmp/cutout-timing.mov"), info);
+    const auto video = project.addVideoClip(layer, media);
+    project.setClipTiming(video, 2.0, 6.0);
+    const auto cutout = project.cutOutClip(video, 6.0);
+    const auto words = project.addTextClip(context.getLyricLayer(), "a line");
+    project.setClipTiming(words, 3.0);
+    dispatch();
+    timeline.zoomToFit();
+    dispatch();
+    const auto startOf = [&](const juce::String& clipId) { return (double)project.findClip(clipId).getProperty(TimingIds::start, -1.0); };
+    require(cutout.isNotEmpty() && near(startOf(cutout), 2.0), "clear timing: the cut-out is timed with its clip");
+    require(TimingProject::inScript(project.findClip(video)) && TimingProject::inScript(project.findClip(words))
+                && !TimingProject::inScript(project.findClip(cutout)),
+            "clear timing: the video clip and the lyric line are in their scripts, the cut-out in none");
+
+    timeline.setTimingArmed(true);
+    // The cut-out chosen alone: it keeps its timing, and so does its clip.
+    context.selectClips({ cutout });
+    timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+    dispatch();
+    require(project.findClip(cutout).isValid() && near(startOf(cutout), 2.0) && near(startOf(video), 2.0),
+            "clear timing: Delete while timing leaves a cut-out chosen timed (and its clip)");
+    // Its clip chosen: the clip leaves the timeline, the cut-out stays.
+    context.selectClips({ video });
+    timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+    dispatch();
+    require(startOf(video) < 0.0 && near(startOf(cutout), 2.0), "clear timing: Delete while timing untimes the clip, not its cut-out");
+    project.getUndoManager().undo();
+    dispatch();
+    require(near(startOf(video), 2.0), "clear timing: undo times the clip again");
+    timeline.setTimingArmed(false);
+
+    // Clear all timing: the scripts' clips leave the timeline, the cut-out stays.
+    editor->clearScriptTiming();
+    dispatch();
+    require(startOf(video) < 0.0 && startOf(words) < 0.0, "clear timing: Clear all timing untimes the video clip and the lyric line");
+    require(project.findClip(cutout).isValid() && near(startOf(cutout), 2.0), "clear timing: Clear all timing leaves the cut-out timed");
+    project.getUndoManager().undo();
+    dispatch();
+    require(near(startOf(video), 2.0) && near(startOf(words), 3.0) && near(startOf(cutout), 2.0),
+            "clear timing: one undo times them all again");
+    owner.reset();
+    std::cout << "Passed: clearing timing leaves cut-outs timed (Delete while timing, Clear all timing)\n";
+}
+
 // The quick start (QuickStart.h): eight steps, each ticked off when the
 // project shows it done; its transition step steps aside for Transitions
 // and comes back with the first transition placed.
@@ -5840,10 +6193,12 @@ int main(int argc, char** argv)
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();
+        if (want("checkClearTimingKeepsCutouts")) checkClearTimingKeepsCutouts();
         if (want("checkLyricMacros")) checkLyricMacros();
         if (want("checkPlacedLyricLook")) checkPlacedLyricLook();
         if (want("checkChannelBounds")) checkChannelBounds();
         if (want("checkCutoutEffects")) checkCutoutEffects();
+        if (want("checkMatteCover")) checkMatteCover();
         if (want("checkPositioning")) checkPositioning();
         if (want("checkCutoutTransitions")) checkCutoutTransitions();
         if (want("checkRoto")) checkRoto();

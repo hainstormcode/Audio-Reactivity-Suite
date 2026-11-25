@@ -25,7 +25,7 @@ float smoothstep(float edge0, float edge1, float x)
 }
 }
 
-juce::Image apply(const juce::Image& picture, const LookParams& look, const Frame& frame, const std::vector<float>* matte)
+juce::Image apply(const juce::Image& picture, const LookParams& look, const Frame& frame, const LayerChannel* matte)
 {
     if (!picture.isValid()) return picture;
     const int width = picture.getWidth(), height = picture.getHeight();
@@ -61,10 +61,13 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
     const float specBass = shaped(frame.bass * look.bassSens), specMid = shaped(frame.mid * look.midSens);
     const float specTreble = shaped(frame.treble * look.trebleSens);
 
-    // The picture as float channels (premultiplied), and its alpha.
+    // The picture as float channels (premultiplied), and its alpha (a layer
+    // of one channel: only its first is made, as only that one is sampled).
     FloatRgb colour, cover;
-    colour.resize(width, height);
-    cover.resize(width, height);
+    colour.resizeForOverwrite(width, height);
+    cover.w = width;
+    cover.h = height;
+    cover.r.resize((size_t)width * (size_t)height); // (Written in full below.)
     {
         const juce::Image::BitmapData pixels(picture, juce::Image::BitmapData::readOnly);
         runRowsParallel([&](int y)
@@ -81,19 +84,12 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
             }
         }, height, threads);
     }
-    // A cut-out's matte, sampled where the effects look.
-    FloatRgb keep;
-    if (matte != nullptr)
-    {
-        keep.resize(width, height);
-        std::copy(matte->begin(), matte->end(), keep.r.begin());
-    }
+    // A cut-out's matte, sampled where the effects look: as the alpha is
+    // (the same size, so the same footprint), from the matte itself.
     const auto keepAt = [&](float u, float v)
     {
         if (matte == nullptr) return 1.0f;
-        float k;
-        keep.sampleBilinearR(u, v, k);
-        return k;
+        return FloatRgb::channel(*matte, cover.tapAt(u, v));
     };
 
     // Light: the picture's highlights, blurred into a glow and a bloom.
@@ -104,16 +100,19 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
     if (needGlow || needBloom)
     {
         FloatRgb highlights;
-        highlights.resize(width, height);
-        for (size_t i = 0; i < highlights.r.size(); ++i)
+        highlights.resizeForOverwrite(width, height);
+        runRowsParallel([&](int y)
         {
-            const float luma = 0.2126f * colour.r[i] + 0.7152f * colour.g[i] + 0.0722f * colour.b[i];
-            // (A cut-out: its subject's highlights alone.)
-            const float keep = smoothstep(0.45f, 1.0f, luma) * (matte != nullptr ? (*matte)[i] : 1.0f);
-            highlights.r[i] = colour.r[i] * keep;
-            highlights.g[i] = colour.g[i] * keep;
-            highlights.b[i] = colour.b[i] * keep;
-        }
+            for (size_t i = (size_t)y * (size_t)width, end = i + (size_t)width; i < end; ++i)
+            {
+                const float luma = 0.2126f * colour.r[i] + 0.7152f * colour.g[i] + 0.0722f * colour.b[i];
+                // (A cut-out: its subject's highlights alone.)
+                const float keep = smoothstep(0.45f, 1.0f, luma) * (matte != nullptr ? (*matte)[i] : 1.0f);
+                highlights.r[i] = colour.r[i] * keep;
+                highlights.g[i] = colour.g[i] * keep;
+                highlights.b[i] = colour.b[i] * keep;
+            }
+        }, height, threads);
         FloatRgb small;
         downsampleBox(highlights, small, juce::jmax(1, height / 270), frame.threads);
         if (needGlow) computeGlowFloat(small, glowRgb, look.glow * 0.015f * (1.0f + specBass * sensitivity), threads);

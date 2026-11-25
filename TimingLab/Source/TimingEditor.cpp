@@ -1314,22 +1314,26 @@ void TimingEditor::clearAllTiming()
 {
     juce::Component::SafePointer<TimingEditor> safe(this);
     juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon, "Clear all timing?",
-        "Every video clip and every lyric line leaves the timeline (they stay in their scripts, to time again); audio clips stay where "
-        "they are. Undo brings the timing back.",
+        "Every video clip and every lyric line leaves the timeline (they stay in their scripts, to time again); cut-outs and audio "
+        "clips, in no script, stay where they are. Undo brings the timing back.",
         "Clear timing", "Cancel", nullptr,
         juce::ModalCallbackFunction::create([safe](int result)
         {
-            if (safe == nullptr || result == 0) return;
-            auto& project = safe->processor.getProject();
-            project.beginTransaction("Clear all timing");
-            juce::StringArray clips;
-            // (Not audio clips: in no script, untimed they could never be seen or timed again.)
-            for (const auto& layer : project.getLayers())
-                if (TimingProject::kindOf(layer) != LayerKind::audio)
-                    for (const auto& clip : layer) clips.add(clip[id].toString());
-            for (const auto& clipId : clips) project.setClipTiming(clipId, -1.0);
-            safe->context.notice("Cleared the timing of " + juce::String(clips.size()) + (clips.size() == 1 ? " clip" : " clips"));
+            if (safe != nullptr && result != 0) safe->clearScriptTiming();
         }));
+}
+
+void TimingEditor::clearScriptTiming()
+{
+    auto& project = processor.getProject();
+    project.beginTransaction("Clear all timing");
+    juce::StringArray clips;
+    // (Not cut-outs or audio clips: in no script, untimed they could never be seen or timed again.)
+    for (const auto& layer : project.getLayers())
+        for (const auto& clip : layer)
+            if (TimingProject::inScript(clip)) clips.add(clip[id].toString());
+    for (const auto& clipId : clips) project.setClipTiming(clipId, -1.0);
+    context.notice("Cleared the timing of " + juce::String(clips.size()) + (clips.size() == 1 ? " clip" : " clips"));
 }
 
 void TimingEditor::setPlayheadSnap(bool on)

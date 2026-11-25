@@ -574,8 +574,8 @@ is passed over (counted as done) once a step after it is done.
   untimed, to time again or drag back onto the timeline from the script.
   Cut-outs and audio clips, in no script, are removed. Clearing timing
   (Delete while timing is armed, a track's "Clear this layer's timing",
-  Clear all timing) never untimes an audio clip, which no script could
-  show again, nor a video's linked sound along with it.
+  Clear all timing) never untimes a cut-out or an audio clip, which no
+  script could show again, nor a video's linked sound along with it.
 - **Extending a clip** (its end dragged later) plays on into its file: its
   out point moves on with the end, as far as the file goes, instead of the
   clip holding its last frame. (Its start dragged earlier shows what comes

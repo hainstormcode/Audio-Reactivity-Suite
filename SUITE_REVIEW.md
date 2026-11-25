@@ -439,6 +439,7 @@ Built and tested on the Mac only. The Windows code paths touched (the shared sou
 | E11 (part) | The tone grade skips its `pow` when Midtones is at rest. |
 | E1 (part) | The render decodes video at a few size steps (with hysteresis), so a keyframed or pulsed scale no longer restarts the decoder every frame. Masking still reads at exact sizes (its caches depend on them). No frame cache yet. |
 | E8 | The blur keeps its horizontal tap table per thread between calls and allocates nothing per row. |
+| E2 | Cut-out mattes (cover, guided filter, blurs) run on the row pool with reused memory, bit for bit as before: about 6 ms a frame at 1080p (31 before), 25 ms at 4K (190). |
 | H3 (part) | The apps write a copy of a project with unsaved changes every minute (`Core/Autosave.h`) and offer it at the next launch after a crash. No backups of earlier saved versions. |
 
 **New features**
@@ -455,7 +456,7 @@ Built and tested on the Mac only. The Windows code paths touched (the shared sou
 
 - B5 (levels once per block), the rest of B3.
 - S2 (network paths), S3, S4 (Timing Lab project fuzz), S5.
-- E1, E2, E3, E4, E6, E7, E8, E9, E10, E12, E13, E14, E15.
+- E1, E3, E4, E6, E7, E9, E10, E12, E13, E14, E15.
 - H3 (backups), H4 (formats), H5, H6, H7, H8, H9, H11, H12, H13.
 - D2 to D14 beyond what is listed above: undo, project files and relinking, keyframes, tempo detection and the preview are still each product's own (`PluginProcessor`, `AppEngine`, `AppProject`, `LookLibrary`, `StandaloneApp`).
 - Suggestions: new transitions and subject entrances are declined (section 6, section 7's entrances); direction and length per transition in Lyric Video Maker; the user matte; the subject effects in section 7; every animation system in section 8; every product feature in section 9.

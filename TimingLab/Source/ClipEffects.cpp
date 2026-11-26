@@ -12,7 +12,7 @@ bool changesPicture(const LookParams& p)
     const auto& e = p.effects;
     return p.glow > 0.01f || p.bloom > 0.01f || p.scanlines > 0.005f || p.warp > 0.005f || p.chromatic > 0.005f
         || p.noise > 0.005f || p.crtStatic > 0.01f || p.filmGrain > 0.001f || e.prismAmount > 0.001f
-        || e.echoAmount > 0.001f || p.opacity < 0.999f;
+        || e.echoAmount > 0.001f || p.opacity < 0.999f || e.blur > 0.001f;
 }
 
 namespace
@@ -256,6 +256,8 @@ juce::Image apply(const juce::Image& picture, const LookParams& look, const Fram
             row[px].setARGB((juce::uint8)juce::roundToInt(a * 255.0f), channel(r), channel(g), channel(b));
         }
     }, height, threads);
+    // Blur (Light): the whole picture, last (as the lyric's: LookRenderer).
+    if (e.blur > 0.001f) gaussianBlur(result, blurSigma(e.blur, height), threads);
     return result;
 }
 }

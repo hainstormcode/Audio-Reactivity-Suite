@@ -41,12 +41,28 @@ inline const std::vector<Target>& targets()
     {
         std::vector<Target> result;
         result.push_back({ "", "None" });
-        for (const auto& control : lookControls)
+        // Saved looks keep their targets by index: a control added later goes
+        // at the end (whatever its place in the stack), so none moves.
+        static constexpr const char* addedLater[] { "blur" };
+        const auto later = [](const char* id)
         {
-            if (control.stepped() || control.hidden || control.page == LookPage::beat) continue;
+            for (const auto* added : addedLater)
+                if (juce::String(added) == id) return true;
+            return false;
+        };
+        const auto add = [&result](const LookControl& control)
+        {
             result.push_back({ control.id, juce::String(pageInfo(control.page).name) + " > " + control.name, &control,
                                control.minimum, control.maximum, control.circular() });
+        };
+        for (const auto& control : lookControls)
+        {
+            if (control.stepped() || control.hidden || control.page == LookPage::beat || later(control.id)) continue;
+            add(control);
         }
+        for (const auto* id : addedLater)
+            for (const auto& control : lookControls)
+                if (juce::String(control.id) == id) add(control);
         return result;
     }();
     return list;

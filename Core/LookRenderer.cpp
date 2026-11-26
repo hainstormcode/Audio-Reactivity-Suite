@@ -1498,6 +1498,8 @@ juce::Image LookFrame::shade() const
         }
     };
     runRowsParallel(processRow, height, numThreads);
+    // Blur (Light): the whole picture, last.
+    if (effects.blur > 0.001f) RenderKit::gaussianBlur(outputImg, RenderKit::blurSigma(effects.blur, height), numThreads);
     return outputImg;
 }
 }

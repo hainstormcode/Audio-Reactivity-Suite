@@ -568,6 +568,9 @@ inline constexpr auto allLookControls = std::to_array<LookControl>({
     { "bloom", "Bloom", LookPage::light, "",
       "A wider, fainter halo around bright areas",
       0.0f, 1.0f, 0.3f, ControlUnit::percent, &LookParams::bloom, nullptr, nullptr, false },
+    { "blur", "Blur", LookPage::light, "BLUR",
+      "A Gaussian blur of the whole picture: soft focus at low values, out of focus at high ones",
+      0.0f, 1.0f, 0.0f, ControlUnit::percent, nullptr, &CreativeEffects::blur, nullptr, false },
     { "shadow_brightness", "Shadow", LookPage::light, "SHADOW",
       "How strong the lyric shadow is. Zero turns it off.",
       0.0f, 1.0f, 0.3f, ControlUnit::percent, &LookParams::shadowBrightness, nullptr, nullptr, false },
@@ -957,6 +960,7 @@ constexpr Wording audioLabWording[] {
     { "sp_colour", nullptr, nullptr, "0%: foreground color. 100%: fully in the color above." },
     { "st_colour", nullptr, nullptr, "0%: foreground color. 100%: fully in the color above." },
     { "glow", nullptr, nullptr, "Soft light around the visualizers. Values above 100% intensify it." },
+    { "blur", nullptr, nullptr, "A Gaussian blur of the whole picture, visualizers and background alike" },
     { "gradient_amount", nullptr, nullptr, "Add a colored gradient behind the visualizers. Zero leaves the existing background unchanged." },
     { "bg_rotation", nullptr, nullptr, "Rotates the light leak around the frame center" },
     { "bg_scale", nullptr, nullptr, "Magnifies the light leak; 1x is the original scale" },
@@ -1098,7 +1102,7 @@ inline constexpr LookPageInfo allLookPages[] {
     { LookPage::loudness, LookStage::artwork, "Loudness art", "Sun, skyline and aurora", "byp_loud", "lu_amount,sk_amount,au_amount" },
     { LookPage::spectrum, LookStage::artwork, "Spectrum", "Frequency spectrum across the frame", "byp_spec", "sp_amount" },
     { LookPage::stereometer, LookStage::artwork, "Stereometer", "How wide the sound is, and its phase", "byp_stereo", "st_amount" },
-    { LookPage::light, LookStage::light, "Glow, bloom & shadow", "Light around the letters and their shadow", nullptr, "" },
+    { LookPage::light, LookStage::light, "Glow, bloom, blur & shadow", "Light around the letters, blur and their shadow", nullptr, "" },
     { LookPage::crt, LookStage::lens, "CRT texture", "Scanlines, curvature, noise and static", "byp_crt",
       "scanlines,warp,noise,crt_static,chromatic,film_grain" },
     { LookPage::prism, LookStage::lens, "Prism & echo", "Color split and offset echoes", "byp_prism", "prism_amount,echo_amount" },
@@ -1121,7 +1125,7 @@ constexpr bool pageInEdition(LookPage page) { return !Edition::audioLab || pageI
 struct PageWording { LookPage page; const char* name; const char* blurb; };
 constexpr PageWording audioLabPages[] {
     { LookPage::colour, nullptr, "Foreground and background colors" },
-    { LookPage::light, "Glow & bloom", "Light around the visualizers" },
+    { LookPage::light, "Glow, bloom & blur", "Light around the visualizers, and blur" },
     { LookPage::prism, "Prism", "Color split" },
 };
 

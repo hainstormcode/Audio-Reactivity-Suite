@@ -197,6 +197,14 @@ is passed over (counted as done) once a step after it is done.
   has its own look (Clip Effects) and its own place in time: it starts where
   it was timed and lasts until the next clip of its layer starts (or until
   its end is dragged).
+- **Blur** (Light, right after Glow and Bloom, in all three apps): a
+  Gaussian blur of the whole picture, its sigma up to 2% of the frame's
+  height (`RenderKit::gaussianBlur`), last in the look (LookRenderer, and
+  ClipEffects for video). Words, visualizers and video clips each have it.
+  It is listed last among Beat choreography's targets, so the targets
+  saved in older looks keep pointing at the same controls; hosts see it
+  as a parameter of a later version (2), so their automation of the
+  others is kept.
 - **Clip Effects** are the look stack of Lyric Video Maker without the parts
   that belong to the whole video. Per clip: Quick, Words (lyric chunks),
   Color (the lyric's color, brightness, opacity, keep readable), Light

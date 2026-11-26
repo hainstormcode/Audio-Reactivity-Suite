@@ -18,6 +18,7 @@
 #include "../Source/ChromaKey.h"
 #include "../Source/FrameCache.h"
 #include "ColourGrade.h"
+#include "LookModifiers.h"
 #include "../Source/TransformTool.h"
 #include "../Source/SubjectEntrances.h"
 #include "../Source/SubjectModel.h"
@@ -4323,6 +4324,91 @@ void checkKeyframeFrames()
     std::cout << "Passed: keyframe diamonds follow the frame a key shows on; clearing a setting's keys\n";
 }
 
+// Blur (Light, beside Glow and Bloom): a Gaussian blur of the whole picture,
+// on words, visualizers and video alike.
+void checkBlur()
+{
+    const auto* blur = findControl("blur");
+    require(blur != nullptr && blur->page == LookPage::light && near(blur->defaultValue, 0.0), "blur: on the Light page, off to begin with");
+    // Right after Bloom on its page.
+    int bloomAt = -1, blurAt = -1, index = 0;
+    for (const auto& control : lookControls)
+    {
+        if (juce::String(control.id) == "bloom") bloomAt = index;
+        if (juce::String(control.id) == "blur") blurAt = index;
+        ++index;
+    }
+    require(blurAt == bloomAt + 1, "blur: next to Glow and Bloom");
+    // Saved beat targets keep their controls: Blur is the last target.
+    require(LookModifiers::targets().back().id == "blur", "blur: added at the end of the beat targets (saved targets keep theirs)");
+    require(TimingLooks::appliesTo(*blur, LayerKind::text) && TimingLooks::appliesTo(*blur, LayerKind::video)
+                && TimingLooks::appliesTo(*blur, LayerKind::visualizer),
+            "blur: lyric chunks, video clips and visualizer clips each have it");
+    // The blur: a hard edge goes soft, nothing lost or gained.
+    juce::Image picture(juce::Image::ARGB, 80, 40, true);
+    {
+        juce::Graphics g(picture);
+        g.fillAll(juce::Colours::black);
+        g.setColour(juce::Colours::white);
+        g.fillRect(40, 0, 40, 40);
+    }
+    auto soft = picture.createCopy();
+    RenderKit::gaussianBlur(soft, 4.0f, 2);
+    const auto brightness = [](const juce::Image& image)
+    {
+        double sum = 0.0;
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 0; x < image.getWidth(); ++x) sum += image.getPixelAt(x, y).getRed();
+        return sum;
+    };
+    require(soft.getPixelAt(39, 20).getRed() > 60 && soft.getPixelAt(40, 20).getRed() < 200 && soft.getPixelAt(5, 20).getRed() == 0
+                && soft.getPixelAt(75, 20).getRed() == 255 && std::abs(brightness(soft) - brightness(picture)) < brightness(picture) * 0.01,
+            "blur: the edge goes soft, far from it nothing changes, and no light is lost");
+    auto same = picture.createCopy();
+    RenderKit::gaussianBlur(same, 0.0f, 2);
+    require(same.getPixelData() == picture.getPixelData() || brightness(same) == brightness(picture), "blur: none, the picture as it is");
+    // A video clip's picture.
+    auto look = TimingLooks::defaultVideoLook();
+    require(!ClipEffects::changesPicture(look), "blur: a plain video look leaves the picture be");
+    look.effects.blur = 0.5f; // (A sigma of 1% of the picture's height: 4 pixels here.)
+    ClipEffects::Frame frame;
+    frame.threads = 2;
+    juce::Image tall(juce::Image::ARGB, 400, 400, true);
+    {
+        juce::Graphics g(tall);
+        g.fillAll(juce::Colours::black);
+        g.setColour(juce::Colours::white);
+        g.fillRect(200, 0, 200, 400);
+    }
+    require(ClipEffects::changesPicture(look) && ClipEffects::apply(tall, look, frame).getPixelAt(198, 200).getRed() > 40,
+            "blur: a video clip's picture is blurred");
+    // A lyric chunk's words.
+    TimingProject project;
+    const auto lyrics = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto chunk = project.addTextClip(lyrics, "SHARP");
+    project.setClipTiming(chunk, 0.0, 4.0);
+    TimingRender::Renderer renderer;
+    TimingRender::FrameRequest request;
+    request.width = 320;
+    request.height = 180;
+    request.threads = 2;
+    request.time = 1.0;
+    const auto edges = [](const juce::Image& image)
+    {
+        double sum = 0.0;
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 1; x < image.getWidth(); ++x)
+                sum += std::abs(image.getPixelAt(x, y).getBrightness() - image.getPixelAt(x - 1, y).getBrightness());
+        return sum;
+    };
+    const auto sharp = renderer.render(*project.getSnapshot(5.0), request);
+    project.setClipControl(chunk, *blur, 0.6f);
+    const auto blurred = renderer.render(*project.getSnapshot(5.0), request);
+    require(edges(blurred) < edges(sharp) * 0.7, "blur: a lyric chunk's words are blurred (" + juce::String(edges(sharp), 1) + " to "
+                                                     + juce::String(edges(blurred), 1) + ")");
+    std::cout << "Passed: Blur beside Glow and Bloom\n";
+}
+
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
 void checkChannelBounds()
 {
@@ -6648,6 +6734,7 @@ int main(int argc, char** argv)
         if (want("checkClipGrade")) checkClipGrade();
         if (want("checkFrameCache")) checkFrameCache();
         if (want("checkKeyframeFrames")) checkKeyframeFrames();
+        if (want("checkBlur")) checkBlur();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();

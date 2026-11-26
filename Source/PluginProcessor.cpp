@@ -878,7 +878,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
         else if (page.bypassId != nullptr && !id.startsWith("byp_"))
             name = juce::String(page.name) + " " + name;
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID { control.id, 1 }, name,
+            // (Controls added after release are a later version: hosts keep the others' automation.)
+            juce::ParameterID { control.id, id == "blur" ? 2 : 1 }, name,
             juce::NormalisableRange<float> { control.minimum, control.maximum, control.stepped() ? 1.0f : 0.0f },
             startupDefaultValue(control.id, control.defaultValue),
             // Font spam's list is ticked on its page (Fonts in the cycle), not automated.

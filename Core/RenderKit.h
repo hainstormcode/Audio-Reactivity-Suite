@@ -767,6 +767,92 @@ void separableBlur(const FloatRgb& src, FloatRgb& dst, float frameReachX, float 
     }, sh, numThreads);
 }
 
+// A Gaussian blur of a picture in place (premultiplied ARGB; another format
+// is made ARGB), of standard deviation `sigma` pixels: three box blurs each
+// way (Wells' boxes for a Gaussian), edges held. Rows, then strips of
+// columns, on the render threads (at most `maxThreads`, 0: all).
+inline void gaussianBlur(juce::Image& image, float sigma, int maxThreads)
+{
+    if (!image.isValid() || !(sigma >= 0.3f)) return;
+    if (image.getFormat() != juce::Image::ARGB) image = image.convertedToFormat(juce::Image::ARGB);
+    const int w = image.getWidth(), h = image.getHeight();
+    const int threads = renderThreadCount(maxThreads);
+    // The three boxes' radii.
+    const float wanted = std::sqrt(12.0f * sigma * sigma / 3.0f + 1.0f);
+    int lower = (int)std::floor(wanted);
+    if (lower % 2 == 0) --lower;
+    const int upper = lower + 2;
+    const int lowerCount = juce::roundToInt((12.0f * sigma * sigma - 3.0f * (float)(lower * lower) - 12.0f * (float)lower - 9.0f)
+                                            / (-4.0f * (float)lower - 4.0f));
+    int radii[3];
+    for (int i = 0; i < 3; ++i) radii[i] = ((i < lowerCount ? lower : upper) - 1) / 2;
+    std::vector<juce::uint8> a((size_t)w * (size_t)h * 4), b(a.size());
+    {
+        const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < h; ++y) std::memcpy(a.data() + (size_t)y * (size_t)w * 4, pixels.getLinePointer(y), (size_t)w * 4);
+    }
+    const auto across = [&](const juce::uint8* from, juce::uint8* to, int r)
+    {
+        runRowsParallel([&](int y)
+        {
+            const auto* in = from + (size_t)y * (size_t)w * 4;
+            auto* out = to + (size_t)y * (size_t)w * 4;
+            const int span = 2 * r + 1, half = span / 2;
+            int sum[4] { 0, 0, 0, 0 };
+            const auto at = [&](int x, int c) { return (int)in[(size_t)juce::jlimit(0, w - 1, x) * 4 + (size_t)c]; };
+            for (int i = -r; i <= r; ++i)
+                for (int c = 0; c < 4; ++c) sum[c] += at(i, c);
+            for (int x = 0; x < w; ++x)
+            {
+                for (int c = 0; c < 4; ++c)
+                {
+                    out[(size_t)x * 4 + (size_t)c] = (juce::uint8)((sum[c] + half) / span);
+                    sum[c] += at(x + r + 1, c) - at(x - r, c);
+                }
+            }
+        }, h, threads);
+    };
+    constexpr int strip = 32;
+    const auto down = [&](const juce::uint8* from, juce::uint8* to, int r)
+    {
+        runRowsParallel([&](int s)
+        {
+            const int x0 = s * strip, count = juce::jmin(strip, w - x0);
+            const int span = 2 * r + 1, half = span / 2;
+            int sum[strip * 4];
+            std::fill(sum, sum + count * 4, 0);
+            const auto line = [&](int y) { return from + ((size_t)juce::jlimit(0, h - 1, y) * (size_t)w + (size_t)x0) * 4; };
+            for (int i = -r; i <= r; ++i)
+            {
+                const auto* in = line(i);
+                for (int k = 0; k < count * 4; ++k) sum[k] += in[k];
+            }
+            for (int y = 0; y < h; ++y)
+            {
+                auto* out = to + ((size_t)y * (size_t)w + (size_t)x0) * 4;
+                const auto* ahead = line(y + r + 1);
+                const auto* behind = line(y - r);
+                for (int k = 0; k < count * 4; ++k)
+                {
+                    out[k] = (juce::uint8)((sum[k] + half) / span);
+                    sum[k] += ahead[k] - behind[k];
+                }
+            }
+        }, (w + strip - 1) / strip, threads);
+    };
+    for (const int r : radii)
+    {
+        if (r < 1) continue;
+        across(a.data(), b.data(), r);
+        down(b.data(), a.data(), r);
+    }
+    juce::Image::BitmapData pixels(image, juce::Image::BitmapData::writeOnly);
+    for (int y = 0; y < h; ++y) std::memcpy(pixels.getLinePointer(y), a.data() + (size_t)y * (size_t)w * 4, (size_t)w * 4);
+}
+
+// The blur a look's Blur amount (0..1) gives a picture `height` pixels tall.
+inline float blurSigma(float amount, int height) { return juce::jlimit(0.0f, 1.0f, amount) * 0.02f * (float)height; }
+
 // Box glow reaching 3 radii each way.
 inline void computeGlowFloat(const FloatRgb& src, FloatRgb& dst, float glowRadius, int numThreads)
 {

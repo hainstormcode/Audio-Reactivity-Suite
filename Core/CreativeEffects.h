@@ -8,6 +8,9 @@
 // to a neutral result.
 struct CreativeEffects
 {
+    // Light > Blur: a Gaussian blur of the whole picture (0..1: its sigma
+    // up to 2% of the frame's height).
+    float blur = 0.0f;
     float gradeExposure = 0.0f;
     float gradeContrast = 1.0f;
     float gradeSaturation = 1.0f;

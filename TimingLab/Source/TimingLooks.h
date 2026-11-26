@@ -101,7 +101,7 @@ inline bool appliesToVideo(const LookControl& control)
         case LookPage::crt: case LookPage::prism:
             return true;
         case LookPage::light:
-            return juce::String(control.id) == "glow" || juce::String(control.id) == "bloom";
+            return juce::String(control.id) == "glow" || juce::String(control.id) == "bloom" || juce::String(control.id) == "blur";
         default:
             return false;
     }

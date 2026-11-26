@@ -7,7 +7,7 @@
 #include <vector>
 
 // Clip Effects on a video clip (TIMING_LAB.md): its light (glow and bloom
-// from the picture's highlights, and a Gaussian blur), lens (CRT texture:
+// from the picture's highlights, a Gaussian blur and a sharpen), lens (CRT texture:
 // curvature, RGB split, scanlines, noise, static, film grain; prism and
 // echo) and opacity, laid on
 // the clip's picture where it sits in the frame. (Visualizers are a

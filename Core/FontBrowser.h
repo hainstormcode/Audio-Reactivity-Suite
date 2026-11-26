@@ -13,7 +13,9 @@
 // effect instead (Setup::spamList), it is that effect's list: each font's
 // checkbox puts it in the cycle or leaves it out (a heading's box: its whole
 // section; Space, Return or a double-click: the selected font's), and no
-// font is picked. The arrow keys go from font to font, over the headings.
+// font is picked; Done closes it. A checkbox clicked ticks its font without
+// selecting it (the still stays the font clicked by its name). The arrow
+// keys go from font to font, over the headings.
 // One file serves all three products (Core/).
 class FontBrowser final : public juce::Component, public juce::ListBoxModel
 {
@@ -56,6 +58,8 @@ public:
     void selectChoice(int choice);
     bool showsFallback() const { return stillInFallback; }
     const juce::Image& getStill() const { return still; }
+    // How many stills have been drawn (the checks: a checkbox draws none).
+    int getStillsDrawn() const { return stillsDrawn; }
     void chooseSelected();
     // Font spam's list, as the checkboxes show it.
     std::uint64_t getSpamLeftOut() const { return setup.spamLeftOut; }
@@ -77,10 +81,16 @@ public:
     void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override;
     void selectedRowsChanged(int lastRow) override;
     void listBoxItemClicked(int row, const juce::MouseEvent&) override;
+    // Font spam's list: rows of its own (a checkbox click is not a selection).
+    juce::Component* refreshComponentForRow(int row, bool selected, juce::Component* existing) override;
     void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override;
     void returnKeyPressed(int lastRow) override;
 
 private:
+    class SpamRow;
+    // A click at `position` in a row: on its checkbox (with room around it, as it is small).
+    bool onCheckbox(juce::Point<int> position) const;
+    void showSpamLine(int choice);
     struct Item
     {
         juce::String text;
@@ -94,6 +104,7 @@ private:
     juce::Label nameLabel, sourceLabel, detailLabel;
     juce::Image still, blank;
     bool stillInFallback = false;
+    int stillsDrawn = 0;
     int lastFontRow = -1; // The font row selected last (a heading is stepped over from it).
     juce::Rectangle<int> stillArea;
     std::shared_ptr<juce::FileChooser> chooser;

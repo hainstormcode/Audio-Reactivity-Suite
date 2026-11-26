@@ -43,7 +43,7 @@ inline const std::vector<Target>& targets()
         result.push_back({ "", "None" });
         // Saved looks keep their targets by index: a control added later goes
         // at the end (whatever its place in the stack), so none moves.
-        static constexpr const char* addedLater[] { "blur" };
+        static constexpr const char* addedLater[] { "blur", "sharpen" };
         const auto later = [](const char* id)
         {
             for (const auto* added : addedLater)

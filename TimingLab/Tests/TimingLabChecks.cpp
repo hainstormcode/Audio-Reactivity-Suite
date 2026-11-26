@@ -4340,7 +4340,8 @@ void checkBlur()
     }
     require(blurAt == bloomAt + 1, "blur: next to Glow and Bloom");
     // Saved beat targets keep their controls: Blur is the last target.
-    require(LookModifiers::targets().back().id == "blur", "blur: added at the end of the beat targets (saved targets keep theirs)");
+    require(LookModifiers::targets()[LookModifiers::targets().size() - 2].id == "blur",
+            "blur: added at the end of the beat targets, before Sharpen (saved targets keep theirs)");
     require(TimingLooks::appliesTo(*blur, LayerKind::text) && TimingLooks::appliesTo(*blur, LayerKind::video)
                 && TimingLooks::appliesTo(*blur, LayerKind::visualizer),
             "blur: lyric chunks, video clips and visualizer clips each have it");
@@ -4406,7 +4407,55 @@ void checkBlur()
     const auto blurred = renderer.render(*project.getSnapshot(5.0), request);
     require(edges(blurred) < edges(sharp) * 0.7, "blur: a lyric chunk's words are blurred (" + juce::String(edges(sharp), 1) + " to "
                                                      + juce::String(edges(blurred), 1) + ")");
-    std::cout << "Passed: Blur beside Glow and Bloom\n";
+    // Sharpen, right after Blur: edges crisper, flat areas as they were.
+    {
+        const auto* sharpen = findControl("sharpen");
+        int sharpenAt = -1, at = 0;
+        for (const auto& control : lookControls)
+        {
+            if (juce::String(control.id) == "sharpen") sharpenAt = at;
+            ++at;
+        }
+        const auto& targets = LookModifiers::targets();
+        require(sharpen != nullptr && sharpen->page == LookPage::light && near(sharpen->defaultValue, 0.0) && sharpenAt == blurAt + 1
+                    && targets.back().id == "sharpen" && targets[targets.size() - 2].id == "blur",
+                "sharpen: on the Light page right after Blur, off to begin with, the last beat target");
+        require(TimingLooks::appliesTo(*sharpen, LayerKind::video) && TimingLooks::appliesTo(*sharpen, LayerKind::text)
+                    && TimingLooks::appliesTo(*sharpen, LayerKind::visualizer),
+                "sharpen: words, visualizers and video each have it");
+        juce::Image soft(juce::Image::ARGB, 400, 100, true);
+        {
+            juce::Graphics g(soft);
+            g.fillAll(juce::Colour::fromFloatRGBA(0.3f, 0.3f, 0.3f, 1.0f));
+            g.setColour(juce::Colour::fromFloatRGBA(0.7f, 0.7f, 0.7f, 1.0f));
+            g.fillRect(200, 0, 200, 100);
+        }
+        RenderKit::gaussianBlur(soft, 2.0f, 2);
+        auto crisp = soft.createCopy();
+        RenderKit::sharpenImage(crisp, 2.0f, 2.0f, 2);
+        // The slope across the edge's middle (two pixels).
+        const auto slope = [](const juce::Image& image) { return image.getPixelAt(200, 50).getRed() - image.getPixelAt(199, 50).getRed(); };
+        require(slope(crisp) > slope(soft) + 5 && crisp.getPixelAt(20, 50) == soft.getPixelAt(20, 50)
+                    && crisp.getPixelAt(380, 50) == soft.getPixelAt(380, 50),
+                "sharpen: the edge is steeper, far from it nothing changes (" + juce::String(slope(soft)) + " to "
+                    + juce::String(slope(crisp)) + ")");
+        auto videoLook = TimingLooks::defaultVideoLook();
+        videoLook.effects.sharpen = 1.0f;
+        ClipEffects::Frame videoFrame;
+        videoFrame.threads = 2;
+        const auto video = ClipEffects::apply(soft, videoLook, videoFrame);
+        int changed = 0;
+        for (int x = 190; x < 210; ++x) changed += std::abs(video.getPixelAt(x, 50).getRed() - soft.getPixelAt(x, 50).getRed()) >= 2 ? 1 : 0;
+        require(ClipEffects::changesPicture(videoLook) && changed >= 4 && slope(video) >= slope(soft),
+                "sharpen: a video clip's picture is sharpened");
+        project.setClipControl(chunk, *blur, 0.0f);
+        const auto plain = renderer.render(*project.getSnapshot(5.0), request);
+        project.setClipControl(chunk, *sharpen, 1.0f);
+        const auto sharpened = renderer.render(*project.getSnapshot(5.0), request);
+        require(edges(sharpened) > edges(plain) * 1.1, "sharpen: a lyric chunk's words are sharpened (" + juce::String(edges(plain), 1) + " to "
+                                                          + juce::String(edges(sharpened), 1) + ")");
+    }
+    std::cout << "Passed: Blur and Sharpen beside Glow and Bloom\n";
 }
 
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
@@ -5225,6 +5274,39 @@ void checkFontBrowser()
         require(spam != nullptr, "Fonts in the cycle opens the font browser as Font spam's list");
         if (spam == nullptr) return;
         paintWindow(*editor, "Font spam's list of fonts");
+        {
+            // Done closes the list (the boxes tick as they are clicked); a
+            // box clicked ticks its font and leaves the selection, and the
+            // still, as they are.
+            auto* done = dynamic_cast<juce::TextButton*>(find(*spam, [](juce::Component& c)
+            {
+                auto* b = dynamic_cast<juce::TextButton*>(&c);
+                return b != nullptr && b->getButtonText() == "Done";
+            }));
+            require(done != nullptr && done->isVisible(), "Font spam's list has Done (no Put in or Leave out)");
+            spam->selectChoice(1);
+            dispatch();
+            const int drawn = spam->getStillsDrawn();
+            const int row = spam->rowOf(5);
+            spam->getList().scrollToEnsureRowIsOnscreen(row);
+            auto* holder = spam->getList().getComponentForRowNumber(row);
+            auto* rowComponent = holder != nullptr && holder->getNumChildComponents() > 0 ? holder->getChildComponent(0) : holder;
+            require(rowComponent != nullptr, "Font spam's rows are there to click");
+            if (rowComponent != nullptr)
+            {
+                const bool before = spam->inSpam(5);
+                const auto box = juce::Point<int>(spam->getList().getVisibleRowWidth() - 26, spam->getList().getRowHeight() / 2);
+                auto source = juce::Desktop::getInstance().getMainMouseSource();
+                const auto now = juce::Time::getCurrentTime();
+                const juce::MouseEvent click(source, box.toFloat(), juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f,
+                                             0.0f, 0.0f, 0.0f, rowComponent, rowComponent, now, box.toFloat(), now, 1, false);
+                rowComponent->mouseDown(click);
+                dispatch();
+                require(spam->inSpam(5) != before && spam->selectedChoice() == 1 && spam->getStillsDrawn() == drawn,
+                        "a font's box ticks it without selecting it or drawing the still again");
+                spam->setInSpam(5, before);
+            }
+        }
         spam->setInSpam(2, false);
         spam->selectChoice(FontLibrary::lastChoice);
         spam->chooseSelected(); // (Return: in or out, never the Typeface.)

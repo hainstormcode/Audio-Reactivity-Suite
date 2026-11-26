@@ -48,7 +48,10 @@ FontBrowser::FontBrowser(Setup s) : setup(std::move(s))
         setTitle("Font spam fonts");
         list.setTitle("Font spam fonts");
         fileButton.setVisible(false); // (The custom font is chosen in Type & layout.)
-        useButton.setTooltip("Put the selected font in Font spam's cycle, or leave it out (Space, Return, or double-click it)");
+        // Done: the boxes tick fonts as they are clicked, so there is nothing more to do.
+        useButton.setButtonText("Done");
+        useButton.setTooltip("Close the list (each font's box puts it in the cycle or leaves it out as you click it; Space ticks the selected font)");
+        useButton.onClick = [this] { close(); };
     }
     for (auto* label : { &nameLabel, &sourceLabel, &detailLabel })
     {
@@ -124,7 +127,8 @@ void FontBrowser::sendSpam(std::uint64_t leftOut)
     setup.spamLeftOut = leftOut;
     list.repaint();
     if (setup.onSpamFontsChanged) setup.onSpamFontsChanged(leftOut);
-    selectedRowsChanged(list.getSelectedRow()); // (The button and the line under the still say which it is now.)
+    // (The line under the still says which it is now; the still stays as it is.)
+    if (const int choice = selectedChoice(); choice >= 0) showSpamLine(choice);
 }
 
 void FontBrowser::setInSpam(int choice, bool included) { sendSpam(FontLibrary::spamWith(setup.spamLeftOut, choice, included)); }
@@ -195,6 +199,7 @@ void FontBrowser::renderStill(int choice)
     still = {};
     stillInFallback = false;
     if (choice < 0 || !setup.renderStill) return;
+    ++stillsDrawn;
     // The look the font is for, if the words can be read in it; otherwise Tuff.
     still = setup.renderStill(withFont(setup.look, choice), true);
     if (!blank.isValid()) blank = setup.renderStill(withFont(setup.look, choice), false);
@@ -301,7 +306,7 @@ void FontBrowser::selectedRowsChanged(int)
     const int choice = selectedChoice();
     const bool shown = choice >= 0;
     for (auto* component : std::initializer_list<juce::Component*> { &nameLabel, &sourceLabel, &detailLabel, &useButton })
-        component->setVisible(shown);
+        component->setVisible(shown || (component == &useButton && setup.spamList)); // (Done always shows.)
     if (!shown)
     {
         still = {};
@@ -317,28 +322,81 @@ void FontBrowser::selectedRowsChanged(int)
                         juce::dontSendNotification);
     renderStill(choice);
     if (setup.spamList)
-    {
-        useButton.setButtonText(inSpam(choice) ? "Leave out" : "Put in");
-        detailLabel.setText(inSpam(choice) ? "In Font spam's cycle (Space leaves it out)" : "Left out of Font spam (Space puts it in)",
-                            juce::dontSendNotification);
-    }
+        showSpamLine(choice);
     else
         detailLabel.setText(choice == setup.current ? "The font in use" : "Use font (or double-click) to use it", juce::dontSendNotification);
     repaint();
+}
+
+void FontBrowser::showSpamLine(int choice)
+{
+    detailLabel.setText(inSpam(choice) ? "In Font spam's cycle (Space leaves it out)" : "Left out of Font spam (Space puts it in)",
+                        juce::dontSendNotification);
+}
+
+bool FontBrowser::onCheckbox(juce::Point<int> position) const
+{
+    return checkArea(list.getVisibleRowWidth(), list.getRowHeight()).expanded(8, 10).contains(position);
+}
+
+// A row of Font spam's list: drawn as the list draws one; a click on its
+// checkbox ticks the font (or a heading's section) and leaves the selection,
+// and so the still, as it is; a click elsewhere selects it.
+class FontBrowser::SpamRow final : public juce::Component
+{
+public:
+    explicit SpamRow(FontBrowser& browser) : owner(browser) {}
+    int row = -1;
+    bool selected = false;
+
+    void paint(juce::Graphics& g) override { owner.paintListBoxItem(row, g, getWidth(), getHeight(), selected); }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (owner.onCheckbox(e.getPosition()))
+        {
+            owner.listBoxItemClicked(row, e);
+            return;
+        }
+        owner.list.selectRowsBasedOnModifierKeys(row, e.mods, false);
+        owner.list.grabKeyboardFocus();
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override { owner.listBoxItemDoubleClicked(row, e); }
+
+private:
+    FontBrowser& owner;
+};
+
+juce::Component* FontBrowser::refreshComponentForRow(int row, bool selected, juce::Component* existing)
+{
+    if (!setup.spamList)
+    {
+        delete existing;
+        return nullptr;
+    }
+    auto* spamRow = dynamic_cast<SpamRow*>(existing);
+    if (spamRow == nullptr)
+    {
+        delete existing;
+        spamRow = new SpamRow(*this);
+    }
+    spamRow->row = row;
+    spamRow->selected = selected;
+    spamRow->repaint();
+    return spamRow;
 }
 
 void FontBrowser::listBoxItemClicked(int row, const juce::MouseEvent& e)
 {
     if (row < 0 || row >= items.size() || !setup.spamList) return;
     // The checkbox (with room around it, as it is small).
-    if (!checkArea(list.getVisibleRowWidth(), list.getRowHeight()).expanded(8, 10).contains(e.getPosition())) return;
+    if (!onCheckbox(e.getPosition())) return;
     if (isHeading(row)) toggleSection(row);
     else setInSpam(items.getReference(row).choice, !inSpam(items.getReference(row).choice));
 }
 
 void FontBrowser::listBoxItemDoubleClicked(int row, const juce::MouseEvent& e)
 {
-    if (setup.spamList && checkArea(list.getVisibleRowWidth(), list.getRowHeight()).expanded(8, 10).contains(e.getPosition())) return;
+    if (setup.spamList && onCheckbox(e.getPosition())) return;
     if (row >= 0 && row < items.size() && items.getReference(row).choice >= 0) chooseSelected();
 }
 

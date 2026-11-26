@@ -11,6 +11,9 @@ struct CreativeEffects
     // Light > Blur: a Gaussian blur of the whole picture (0..1: its sigma
     // up to 2% of the frame's height).
     float blur = 0.0f;
+    // Light > Sharpen: an unsharp mask of the whole picture, after the blur
+    // (0..1: up to twice the detail it finds, about a pixel in 1080 wide).
+    float sharpen = 0.0f;
     float gradeExposure = 0.0f;
     float gradeContrast = 1.0f;
     float gradeSaturation = 1.0f;

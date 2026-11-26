@@ -197,6 +197,11 @@ is passed over (counted as done) once a step after it is done.
   has its own look (Clip Effects) and its own place in time: it starts where
   it was timed and lasts until the next clip of its layer starts (or until
   its end is dragged).
+- **Sharpen** (Light, right after Blur, in all three apps): an unsharp
+  mask of the whole picture after the blur (`RenderKit::sharpenImage`):
+  each pixel pushed away from a blur of it, about a pixel wide at 1080,
+  up to twice the detail it finds. Like Blur, it is a later Beat target
+  and a version 2 parameter.
 - **Blur** (Light, right after Glow and Bloom, in all three apps): a
   Gaussian blur of the whole picture, its sigma up to 2% of the frame's
   height (`RenderKit::gaussianBlur`), last in the look (LookRenderer, and

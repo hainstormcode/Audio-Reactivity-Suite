@@ -850,6 +850,39 @@ inline void gaussianBlur(juce::Image& image, float sigma, int maxThreads)
     for (int y = 0; y < h; ++y) std::memcpy(pixels.getLinePointer(y), a.data() + (size_t)y * (size_t)w * 4, (size_t)w * 4);
 }
 
+// An unsharp mask of a picture in place (premultiplied ARGB): each pixel
+// pushed away from a Gaussian blur of it (`sigma` pixels) by `strength`
+// times the difference, kept within its alpha.
+inline void sharpenImage(juce::Image& image, float strength, float sigma, int maxThreads)
+{
+    if (!image.isValid() || !(strength > 1.0e-3f)) return;
+    if (image.getFormat() != juce::Image::ARGB) image = image.convertedToFormat(juce::Image::ARGB);
+    auto soft = image.createCopy();
+    gaussianBlur(soft, sigma, maxThreads);
+    const int w = image.getWidth(), h = image.getHeight();
+    juce::Image::BitmapData out(image, juce::Image::BitmapData::readWrite);
+    const juce::Image::BitmapData blurred(soft, juce::Image::BitmapData::readOnly);
+    runRowsParallel([&](int y)
+    {
+        auto* row = reinterpret_cast<juce::PixelARGB*>(out.getLinePointer(y));
+        const auto* smooth = reinterpret_cast<const juce::PixelARGB*>(blurred.getLinePointer(y));
+        for (int x = 0; x < w; ++x)
+        {
+            const auto o = row[x], b = smooth[x];
+            const auto push = [strength](int value, int around) { return (float)value + strength * (float)(value - around); };
+            const float a = juce::jlimit(0.0f, 255.0f, push(o.getAlpha(), b.getAlpha()));
+            const auto channel = [a](float value) { return (juce::uint8)juce::roundToInt(juce::jlimit(0.0f, a, value)); };
+            row[x].setARGB((juce::uint8)juce::roundToInt(a), channel(push(o.getRed(), b.getRed())), channel(push(o.getGreen(), b.getGreen())),
+                           channel(push(o.getBlue(), b.getBlue())));
+        }
+    }, h, renderThreadCount(maxThreads));
+}
+
+// What a look's Sharpen amount (0..1) does to a picture `height` pixels tall:
+// how strongly, and how wide the detail it finds (about a pixel at 1080).
+inline float sharpenStrength(float amount) { return juce::jlimit(0.0f, 1.0f, amount) * 2.0f; }
+inline float sharpenSigma(int height) { return juce::jmax(0.6f, (float)height / 1080.0f); }
+
 // The blur a look's Blur amount (0..1) gives a picture `height` pixels tall.
 inline float blurSigma(float amount, int height) { return juce::jlimit(0.0f, 1.0f, amount) * 0.02f * (float)height; }
 

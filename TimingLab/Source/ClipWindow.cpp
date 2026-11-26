@@ -601,6 +601,12 @@ public:
                 context.processor.toggleKeyframe(param);
                 refresh();
             };
+            row.key->onClearAll = [this, param]
+            {
+                context.processor.clearKeyframes(param);
+                refresh();
+                context.notice("Cleared its keyframes: it keeps the value it had at the playhead");
+            };
             content.addAndMakeVisible(*row.key);
             slider.updateText();
             rows.push_back(std::move(row));
@@ -885,6 +891,12 @@ public:
         {
             context.processor.toggleKeyframe(controlId);
             design.refreshKeyframes();
+        };
+        design.onKeyframesCleared = [this](const juce::String& controlId)
+        {
+            context.processor.clearKeyframes(controlId);
+            design.refreshKeyframes();
+            context.notice("Cleared its keyframes: it keeps the value it had at the playhead");
         };
         design.onSearchCleared = [this] { search.clear(); };
         design.onLayoutChanged = [this]

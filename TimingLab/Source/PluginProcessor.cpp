@@ -3,6 +3,7 @@
 #include "TimelineFrameSource.h"
 #include "LookControls.h"
 #include "FontLibrary.h"
+#include <limits>
 #include "LyricText.h"
 #include "TimingEditor.h"
 #include "TimingLooks.h"
@@ -333,7 +334,7 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& parameterId, f
         if (TimingProject::isKeyed(clip, control->id))
         {
             if (shown == nullptr) shown = shownSnapshot();
-            project.setClipKey(clipId, control->id, keyTimeIn(clip, shown.get()), value);
+            project.setClipKey(clipId, control->id, keyTimeFor(clip, control->id, shown.get()), value);
         }
         else
             project.setClipControl(clipId, *control, value);
@@ -364,20 +365,65 @@ std::shared_ptr<const TimingSnapshot> LyricVSTAudioProcessor::shownSnapshot() co
     return project.getSnapshot(appHost != nullptr ? appHost->getAudioLength() : 0.0, getCustomFont(), getLut());
 }
 
+void LyricVSTAudioProcessor::setFrameRate(double framesPerSecond)
+{
+    if (std::isfinite(framesPerSecond) && framesPerSecond > 1.0) frameRate = framesPerSecond;
+}
+
+juce::int64 LyricVSTAudioProcessor::frameOf(double seconds) const
+{
+    // The first frame at or after it: where a key's value first shows whole.
+    // (A thousandth of a frame's grace: a moment on a frame's start is that frame.)
+    return (juce::int64)std::ceil(seconds * frameRate - 1.0e-3);
+}
+
+double LyricVSTAudioProcessor::keyInPlayheadFrame(const juce::ValueTree& clip, const juce::String& param) const
+{
+    const double start = juce::jmax(0.0, (double)clip.getProperty(TimingIds::start, 0.0));
+    const auto here = frameOf(editPlayhead);
+    double found = -1.0, nearest = std::numeric_limits<double>::max();
+    for (const auto& track : TimingProject::clipKeys(clip))
+        if (track.param == param)
+            for (const auto& key : track.keys)
+                if (frameOf(start + key.time) == here && std::abs(start + key.time - editPlayhead) < nearest)
+                {
+                    nearest = std::abs(start + key.time - editPlayhead);
+                    found = key.time;
+                }
+    return found;
+}
+
+double LyricVSTAudioProcessor::keyTimeFor(const juce::ValueTree& clip, const juce::String& param, const TimingSnapshot* shown) const
+{
+    // A key already in this frame is the one changed (never a second beside it).
+    if (const double there = keyInPlayheadFrame(clip, param); there >= 0.0) return there;
+    return keyTimeIn(clip, shown);
+}
+
 int LyricVSTAudioProcessor::keyframeState(const juce::String& param) const
 {
     const auto primary = editingClips.isEmpty() ? juce::ValueTree() : project.findClip(editingClips[0]);
     if (!primary.isValid()) return 0;
-    if (!primary.getChildWithName(TimingIds::Keys).isValid()) return 0; // (Not keyframed: no snapshot needed.)
-    const double local = keyTimeIn(primary, shownSnapshot().get());
-    for (const auto& track : TimingProject::clipKeys(primary))
-        if (track.param == param)
-        {
-            for (const auto& key : track.keys)
-                if (std::abs(key.time - local) < 0.01) return 2;
-            return 1;
-        }
-    return 0;
+    if (!primary.getChildWithName(TimingIds::Keys).isValid()) return 0;
+    // A key here: one whose value first shows whole on the frame the playhead is on.
+    if (!TimingProject::isKeyed(primary, param)) return 0;
+    return keyInPlayheadFrame(primary, param) >= 0.0 ? 2 : 1;
+}
+
+void LyricVSTAudioProcessor::clearKeyframes(const juce::String& param)
+{
+    const auto* control = ClipKeys::isClipSetting(param) ? nullptr : findControl(param);
+    project.beginTransaction("Clear keyframes");
+    for (const auto& clipId : editingClips)
+    {
+        const auto clip = project.findClip(clipId);
+        if (!clip.isValid() || !TimingProject::isKeyed(clip, param)) continue;
+        // It keeps the value it has at the playhead.
+        const float now = control != nullptr ? control->get(project.keyedLook(clip, editPlayhead))
+                                             : project.keyedPlacement(clip, param, editPlayhead);
+        project.stopKeying(clipId, param, now);
+    }
+    loadEditingLook();
 }
 
 void LyricVSTAudioProcessor::toggleKeyframe(const juce::String& param)
@@ -394,17 +440,17 @@ void LyricVSTAudioProcessor::toggleKeyframe(const juce::String& param)
         if (control != nullptr && !TimingLooks::appliesTo(*control, TimingProject::kindOf(clip.getParent()))) continue;
         if (control == nullptr && TimingProject::kindOf(clip.getParent()) == LayerKind::audio) continue; // (Placement: any picture.)
         if (ClipKeys::isKeySetting(param) && TimingProject::kindOf(clip.getParent()) != LayerKind::video) continue; // (A key: video's.)
-        const double local = keyTimeIn(clip, shown.get());
         const float now = control != nullptr ? control->get(project.keyedLook(clip, editPlayhead))
                                              : project.keyedPlacement(clip, param, editPlayhead);
         if (state == 2)
         {
-            project.removeClipKey(clipId, param, local);
+            // The key in this frame (the one the diamond showed).
+            if (const double there = keyInPlayheadFrame(clip, param); there >= 0.0) project.removeClipKey(clipId, param, there);
             // The last key gone: no longer keyframed (it keeps the value it had here).
             if (!TimingProject::isKeyed(project.findClip(clipId), param)) project.stopKeying(clipId, param, now);
         }
         else
-            project.setClipKey(clipId, param, local, now);
+            project.setClipKey(clipId, param, keyTimeFor(clip, param, shown.get()), now);
     }
     loadEditingLook();
 }
@@ -414,7 +460,7 @@ void LyricVSTAudioProcessor::setPlacement(const juce::String& clipId, const juce
     const auto clip = project.findClip(clipId);
     if (!clip.isValid()) return;
     if (TimingProject::isKeyed(clip, param))
-        project.setClipKey(clipId, param, keyTimeIn(clip, shownSnapshot().get()), value);
+        project.setClipKey(clipId, param, keyTimeFor(clip, param, shownSnapshot().get()), value);
     else
         project.setClipProperty(clipId, juce::Identifier(param), value);
 }

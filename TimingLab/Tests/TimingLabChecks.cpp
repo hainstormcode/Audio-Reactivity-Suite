@@ -2599,6 +2599,22 @@ void checkAudioTracks()
         project.getUndoManager().undo();
         dispatch();
         require(near(startOf(line[1]), 3.0, 1.0e-6) && near(startOf(line[2]), 5.0, 1.0e-6), "overrun: Undo gives the covered clip back");
+        // A start dragged earlier runs over the clip before it likewise: that one ends there.
+        const auto thirdStart = timeline.pointFor(overLayer, 5.0).translated(2, 0);
+        drag(thirdStart, thirdStart.translated(-pixels(0.6), 0));
+        require(std::abs(startOf(line[2]) - 4.4) < 0.05 && near(endOf(line[1]), startOf(line[2]), 1.0e-6) && near(startOf(line[1]), 3.0, 1.0e-6)
+                    && (bool)project.findClip(line[1])[TimingIds::endSet],
+                "overrun: a start dragged before the clip before it ends cuts that one's tail (" + juce::String(startOf(line[1]), 3) + " to "
+                    + juce::String(endOf(line[1]), 3) + " | " + juce::String(startOf(line[2]), 3) + ")");
+        project.getUndoManager().undo();
+        dispatch();
+        drag(thirdStart, thirdStart.translated(-pixels(2.2), 0));
+        require(startOf(line[1]) < 0.0 && std::abs(startOf(line[2]) - 2.8) < 0.05 && near(endOf(line[0]), 2.6, 1.0e-6),
+                "overrun: a clip its start covers whole is taken off; the one before that, not reached, stays ("
+                    + juce::String(startOf(line[1]), 3) + "; " + juce::String(startOf(line[2]), 3) + ")");
+        project.getUndoManager().undo();
+        dispatch();
+        require(near(startOf(line[1]), 3.0, 1.0e-6) && near(startOf(line[2]), 5.0, 1.0e-6), "overrun: Undo gives it back");
     }
 
     // Lyric chunks keep their lengths when their edges move or they are
@@ -4260,6 +4276,51 @@ void checkFrameCache()
     cache.store("p.jpg", { 64, 64 }, 0.0, 1.0e9, frame);
     require(cache.find("p.jpg", { 64, 64 }, 4000.0, found, start), "cache: a picture's frame shows all along");
     std::cout << "Passed: the preview's frame cache\n";
+}
+
+// Keyframe diamonds: a key is at the playhead on the frame its value first
+// shows whole (a key a hair after a frame's start is the next frame's), and
+// right-click clears a setting's keys.
+void checkKeyframeFrames()
+{
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    auto& project = processor->getProject();
+    const auto lyrics = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto chunk = project.addTextClip(lyrics, "KEYS");
+    project.setClipTiming(chunk, 1.0, 4.0);
+    processor->setEditingClips({ chunk });
+    processor->setFrameRate(30.0);
+    project.setClipKey(chunk, "glow", 1.004, 0.5f); // At 2.004 s: a hair after frame 60 starts.
+    const auto stateAt = [&](double seconds)
+    {
+        processor->setEditPlayhead(seconds);
+        return processor->keyframeState("glow");
+    };
+    require(stateAt(2.0) == 1 && stateAt(61.0 / 30.0) == 2 && stateAt(62.0 / 30.0) == 1,
+            "keys: the diamond is full on the frame the key's value first shows (61), not the frame before (60)");
+    // A key set on that frame changes that key (never a second beside it).
+    processor->setEditPlayhead(61.0 / 30.0);
+    processor->toggleKeyframe("glow");
+    require(!TimingProject::isKeyed(project.findClip(chunk), "glow"), "keys: clicking the full diamond removes the key it shows");
+    // Keyed again with a key a hair into frame 61, then the playhead on frame 61 and the slider moved: that key changes.
+    project.setClipKey(chunk, "glow", 1.004, 0.5f);
+    processor->setEditPlayhead(61.0 / 30.0);
+    auto* glow = processor->getAPVTS().getParameter("glow");
+    glow->setValueNotifyingHost(glow->convertTo0to1(0.8f));
+    const auto tracks = TimingProject::clipKeys(project.findClip(chunk));
+    require(tracks.size() == 1 && tracks[0].keys.size() == 1 && near(tracks[0].keys[0].time, 1.004, 1.0e-6)
+                && near(tracks[0].keys[0].value, 0.8, 1.0e-3),
+            "keys: a change on the key's frame changes that key (one key a frame)");
+    // Right-click > Clear: every key of it gone, the value at the playhead kept.
+    project.setClipKey(chunk, "glow", 0.0, 0.1f);
+    project.setClipKey(chunk, "glow", 2.0, 0.9f);
+    processor->setEditPlayhead(2.0); // 1 s into it.
+    const float here = project.keyedLook(project.findClip(chunk), 2.0).glow;
+    processor->clearKeyframes("glow");
+    require(!TimingProject::isKeyed(project.findClip(chunk), "glow") && processor->keyframeState("glow") == 0
+                && near(project.clipLook(project.findClip(chunk)).glow, here, 1.0e-4),
+            "keys: cleared, it is no longer keyframed and keeps its value at the playhead");
+    std::cout << "Passed: keyframe diamonds follow the frame a key shows on; clearing a setting's keys\n";
 }
 
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
@@ -6586,6 +6647,7 @@ int main(int argc, char** argv)
         if (want("checkChromaKey")) checkChromaKey();
         if (want("checkClipGrade")) checkClipGrade();
         if (want("checkFrameCache")) checkFrameCache();
+        if (want("checkKeyframeFrames")) checkKeyframeFrames();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();

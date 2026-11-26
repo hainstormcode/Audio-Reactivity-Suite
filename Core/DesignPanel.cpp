@@ -997,6 +997,7 @@ void DesignPanel::resized()
                 row.key = std::make_unique<KeyDiamond>();
                 const juce::String controlId = row.control->id;
                 row.key->onClick = [this, controlId] { if (onKeyframeClicked) onKeyframeClicked(controlId); };
+                row.key->onClearAll = [this, controlId] { if (onKeyframesCleared) onKeyframesCleared(controlId); };
                 addChildComponent(*row.key);
                 row.key->setState(keyframeState(controlId));
             }

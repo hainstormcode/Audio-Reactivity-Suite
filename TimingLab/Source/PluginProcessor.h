@@ -111,7 +111,14 @@ public:
     void setClipGradeShown(bool shown);
     // Keyframes on a clip control or placement setting (Clip Effects' diamonds):
     // 0 none, 1 keyframed, 2 a key at the playhead (of the first clip edited).
+    // (A key is "at the playhead" when its value first shows whole on the
+    // frame the playhead is on: frameOf, at the video's frame rate.)
     int keyframeState(const juce::String& param) const;
+    // Every key of a setting on the clips edited removed (the diamond's
+    // right-click): each keeps the value it has at the playhead.
+    void clearKeyframes(const juce::String& param);
+    // The video's frame rate (the export page's), for which frame a key is on.
+    void setFrameRate(double framesPerSecond);
     // A diamond clicked: keyframes started (a key at the playhead with the
     // value now), a key added at the playhead, or the key there removed
     // (the last one gone: no longer keyframed). For the clips being edited.
@@ -187,6 +194,13 @@ private:
     std::shared_ptr<const TimingSnapshot> shownSnapshot() const;
     bool loadingParameters = false;
     bool clipGradeShown = false;
+    double frameRate = 30.0;
+    // The frame a moment of the timeline first shows whole on (the first at or after it).
+    juce::int64 frameOf(double seconds) const;
+    // A setting's key (seconds from the clip's start) on the playhead's frame, or -1.
+    double keyInPlayheadFrame(const juce::ValueTree& clip, const juce::String& param) const;
+    // Where a key set now goes: onto the key in this frame, else at the playhead.
+    double keyTimeFor(const juce::ValueTree& clip, const juce::String& param, const TimingSnapshot* shown) const;
     // The grade's controls edit clips now: the Clip window shows and a video clip is edited.
     bool gradesClips() const;
     bool syncingLyrics = false;

@@ -851,8 +851,11 @@ void TimingEditor::timerCallback()
     playhead = now;
     playing = isPlaying;
     timeline.setPlayhead(now, isPlaying);
-    projectWindow.setPlayhead(now);
+    // (The Clip window first: it moves the playhead keyframes are read at,
+    // which Masking's key diamonds read too.)
+    processor.setFrameRate((double)exportPanel.getFrameRate());
     clipWindow.setPlayhead(now);
+    projectWindow.setPlayhead(now);
     feedPreview();
     updateTransport();
     updateTempo();

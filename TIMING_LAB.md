@@ -162,8 +162,10 @@ is passed over (counted as done) once a step after it is done.
   over that clip, as video editors overwrite: that one's head is trimmed
   as far (its picture stays where it was in time), and a clip it covers
   whole is taken off the timeline when the drag ends (a script's clip
-  stays in its script; Undo brings it back). Dragging back, before letting
-  go, gives them back. **Command-drag** either edge to stretch the clip instead,
+  stays in its script; Undo brings it back). Its start dragged earlier
+  than the clip before it ends runs over that one likewise: it ends there
+  (and one covered whole is taken off). Dragging back, before letting go,
+  gives them back. **Command-drag** either edge to stretch the clip instead,
   as Ableton warps one: the same stretch of its file over a longer time
   (slower) or a shorter one (faster), its speed shown by the pointer. Linked
   clips trim and stretch with it. Sound at another speed keeps its pitch:
@@ -294,7 +296,12 @@ is passed over (counted as done) once a step after it is done.
   setting (a key at the playhead with its value now); then any change at
   another moment keys it there, and the controls show the keyed values as
   the playhead moves (a filled diamond: a key here; click it to remove it;
-  the last one gone, the setting keeps its value). Keys are kept from the
+  the last one gone, the setting keeps its value). A key is "at the playhead" on
+  the frame its value first shows whole (a key a hair after a frame starts
+  belongs to the next frame), and a change made there changes that key
+  rather than adding a second; right-click a diamond > Clear all keyframes
+  of this setting (it keeps the value it has at the playhead). Clicking the
+  ruler snaps the playhead to the selected clips' keyframes too. Keys are kept from the
   clip's start, so they move with it. Between keys values move in straight
   lines; on the timeline a clip's keys show as purple diamonds near its top
   (Masking's painted frames stay ticks at its bottom): click one to select

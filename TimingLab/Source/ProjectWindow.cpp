@@ -293,6 +293,12 @@ public:
                 context.processor.toggleKeyframe(param);
                 refresh();
             };
+            diamond->onClearAll = [this, param]
+            {
+                context.processor.clearKeyframes(param);
+                refresh();
+                context.notice("Cleared its keyframes: it keeps the value it had at the playhead");
+            };
             addAndMakeVisible(*diamond);
             diamonds.push_back(std::move(diamond));
         }

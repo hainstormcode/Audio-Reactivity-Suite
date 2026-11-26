@@ -131,13 +131,16 @@ private:
     // A clip's end dragged later (a trim or a stretch) runs over the clips
     // after it on its track, as video editors overwrite: the one it runs
     // into has its start trimmed as far (its picture staying where it was
-    // in time), and one it covers whole goes when the drag ends. Each as it
-    // was when the drag began, so dragging back gives them back.
+    // in time), and one it covers whole goes when the drag ends. Its start
+    // dragged earlier runs over the clips before it likewise: the one it
+    // runs into ends there. Each as it was when the drag began, so dragging
+    // back gives them back.
     struct Overrun
     {
         Moving was;                // As it showed.
         double storedEnd = -1.0;   // Its end as set (endSet), to give back.
         juce::String byClip;       // The clip running over it.
+        bool before = false;       // Before that clip (its start runs over it), else after it (its end does).
         bool covered = false;      // Covered whole: it goes at the drag's end.
     };
     std::vector<Overrun> overrun;

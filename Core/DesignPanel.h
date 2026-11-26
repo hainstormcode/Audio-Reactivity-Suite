@@ -32,13 +32,31 @@ class KeyDiamond final : public juce::Button
 {
 public:
     KeyDiamond() : juce::Button("Keyframe") { setTooltip("Keyframes: click to key this setting at the playhead (or remove the key there)"); }
+    // Right-click: a menu to clear every key of the setting (set: shown when keyframed).
+    std::function<void()> onClearAll;
     void setState(int newState)
     {
         if (newState == state) return;
         state = newState;
         setTooltip(state == 0 ? "Keyframe this setting: a key at the playhead (then each change at another moment keys it there)"
-                   : state == 2 ? "A key at the playhead: click to remove it" : "Keyframed: click to add a key at the playhead");
+                   : state == 2 ? "A key at the playhead: click to remove it (right-click: clear all its keyframes)"
+                                : "Keyframed: click to add a key at the playhead (right-click: clear all its keyframes)");
         repaint();
+    }
+    void clicked(const juce::ModifierKeys& modifiers) override
+    {
+        if (!modifiers.isPopupMenu())
+        {
+            if (onClick) onClick();
+            return;
+        }
+        juce::PopupMenu menu;
+        menu.addItem(1, "Clear all keyframes of this setting", state != 0 && onClearAll != nullptr);
+        juce::Component::SafePointer<KeyDiamond> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [safe](int choice)
+        {
+            if (safe != nullptr && choice == 1 && safe->onClearAll) safe->onClearAll();
+        });
     }
     int getState() const { return state; }
     void paintButton(juce::Graphics& g, bool over, bool down) override
@@ -206,6 +224,8 @@ public:
     // state: 0 none, 1 keyframed, 2 a key at the playhead); clicked, it is told.
     std::function<int(const juce::String& id)> keyframeState;
     std::function<void(const juce::String& id)> onKeyframeClicked;
+    // Right-click > Clear all keyframes of this setting.
+    std::function<void(const juce::String& id)> onKeyframesCleared;
     // The diamonds' states again (the playhead moved, a key changed).
     void refreshKeyframes();
 

@@ -197,6 +197,18 @@ is passed over (counted as done) once a step after it is done.
   has its own look (Clip Effects) and its own place in time: it starts where
   it was timed and lasts until the next clip of its layer starts (or until
   its end is dragged).
+- **Copy settings / Paste settings** (a clip's right-click, or Edit >
+  Copy Settings and Paste Settings, Command-Option-C and V): one clip's
+  settings onto the selected clips, to make them alike
+  (`TimingProject::pasteClipSettings`). Across kinds as far as they share
+  them: Clip Effects' settings both kinds have (a video clip's glow onto
+  words, words' colors onto a visualizer; a video clip's grade only onto
+  what has a grade of its own), the typeface (words to words), Position
+  and the flips (any picture), the fades (any clip, audio too), the key
+  and the fit (video to video), the volume (audio to audio). Each comes
+  with its keyframes (a setting pasted without keys loses the target's;
+  the target's keys of what is not pasted stay). What the target is, its
+  file, words and timing, stays; one Undo takes it back.
 - **Sharpen** (Light, right after Blur, in all three apps): an unsharp
   mask of the whole picture after the blur (`RenderKit::sharpenImage`):
   each pixel pushed away from a blur of it, about a pixel wide at 1080,

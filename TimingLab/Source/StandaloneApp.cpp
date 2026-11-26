@@ -33,6 +33,8 @@ enum CommandIds
     copyClips,
     pasteClips,
     duplicateClips,
+    copySettingsCommand,
+    pasteSettingsCommand,
     quantizeClips,
     splitClipsCommand,
     generateSubtitlesCommand,
@@ -709,6 +711,9 @@ private:
             menu.addCommandItem(&commandManager, pasteClips);
             menu.addCommandItem(&commandManager, duplicateClips);
             menu.addSeparator();
+            menu.addCommandItem(&commandManager, copySettingsCommand);
+            menu.addCommandItem(&commandManager, pasteSettingsCommand);
+            menu.addSeparator();
             menu.addCommandItem(&commandManager, quantizeClips);
             menu.addCommandItem(&commandManager, splitClipsCommand);
             menu.addSeparator();
@@ -738,8 +743,8 @@ private:
     {
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, importMedia, exportVideo,
-                            audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, quantizeClips, splitClipsCommand, generateSubtitlesCommand,
-                            playPause, goToStart, quickStartCommand, showAbout });
+                            audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, copySettingsCommand, pasteSettingsCommand, quantizeClips,
+                            splitClipsCommand, generateSubtitlesCommand, playPause, goToStart, quickStartCommand, showAbout });
     }
 
     void getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info) override
@@ -831,6 +836,17 @@ private:
                 info.addDefaultKeypress('d', command);
                 info.setActive(idle);
                 break;
+            case copySettingsCommand:
+                info.setInfo("Copy Settings", "Copy the selected clip's settings (effects, position, fades...), to paste onto other clips",
+                             "Edit", 0);
+                info.addDefaultKeypress('c', command | juce::ModifierKeys::altModifier);
+                info.setActive(idle);
+                break;
+            case pasteSettingsCommand:
+                info.setInfo("Paste Settings", "Paste the copied settings onto the selected clips (what each kind of clip has)", "Edit", 0);
+                info.addDefaultKeypress('v', command | juce::ModifierKeys::altModifier);
+                info.setActive(idle);
+                break;
             case quantizeClips:
                 info.setInfo("Quantize to the Beat", "Move the selected clips (or the script's) onto the song's beats", "Edit", 0);
                 info.addDefaultKeypress('u', command);
@@ -906,6 +922,8 @@ private:
                 else if (auto* editor = currentEditor()) editor->pasteClips();
                 return true;
             case duplicateClips: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->duplicateClips(); return true;
+            case copySettingsCommand: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->copyClipSettings(); return true;
+            case pasteSettingsCommand: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->pasteClipSettings(); return true;
             case quantizeClips: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->quantizeClips(); return true;
             case splitClipsCommand: if (auto* editor = currentEditor(); editor != nullptr && focusedText == nullptr) editor->splitClips(); return true;
             case generateSubtitlesCommand: if (auto* editor = currentEditor()) editor->generateSubtitles(); return true;

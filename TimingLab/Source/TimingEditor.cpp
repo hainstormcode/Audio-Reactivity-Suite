@@ -172,6 +172,8 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
         else if (command == "duplicate") duplicateClips();
         else if (command == "quantize") quantizeClips();
         else if (command == "split") splitClips();
+        else if (command == "copySettings") copyClipSettings();
+        else if (command == "pasteSettings") pasteClipSettings();
     };
     timeline.onRemoveSong = [this] { if (auto* app = processor.getAppHost()) app->removeAudio(); };
     addAndMakeVisible(timeline);
@@ -1172,6 +1174,51 @@ std::vector<TimingProject::ClipCopy>& TimingEditor::clipboard()
 {
     static std::vector<TimingProject::ClipCopy> copied;
     return copied;
+}
+
+bool TimingEditor::copyClipSettings()
+{
+    const auto clip = processor.getProject().findClip(context.getPrimaryClip());
+    if (!clip.isValid())
+    {
+        context.notice("Copy settings: select the clip whose settings to copy first");
+        return false;
+    }
+    context.copiedSettings = clip.createCopy();
+    context.copiedSettingsKind = TimingProject::kindOf(clip.getParent());
+    context.copiedSettingsName = context.clipName(clip);
+    context.notice("Copied the settings of " + context.copiedSettingsName.quoted()
+                   + ": select clips, then right-click > Paste settings (Command-Option-V)");
+    return true;
+}
+
+bool TimingEditor::pasteClipSettings()
+{
+    if (!context.copiedSettings.isValid())
+    {
+        context.notice("Paste settings: right-click a clip > Copy settings first");
+        return false;
+    }
+    auto& project = processor.getProject();
+    const auto targets = context.getChosenClips();
+    if (targets.isEmpty())
+    {
+        context.notice("Paste settings: select the clips to paste onto first");
+        return false;
+    }
+    project.beginTransaction("Paste settings");
+    int pasted = 0;
+    for (const auto& clipId : targets)
+        if (project.pasteClipSettings(context.copiedSettings, context.copiedSettingsKind, clipId)) ++pasted;
+    if (pasted == 0)
+    {
+        context.notice("Paste settings: these are the clip they were copied from");
+        return false;
+    }
+    processor.setEditingClips(context.getChosenClips()); // (The controls show the settings now.)
+    context.notice("Pasted the settings of " + context.copiedSettingsName.quoted() + " onto " + juce::String(pasted)
+                   + (pasted == 1 ? " clip" : " clips") + " (what each kind of clip has; Undo takes them back)");
+    return true;
 }
 
 bool TimingEditor::copyClips(bool cut)

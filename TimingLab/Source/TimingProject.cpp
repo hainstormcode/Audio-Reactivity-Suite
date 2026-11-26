@@ -649,6 +649,77 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
     return pasted;
 }
 
+// --- Copy and paste settings -------------------------------------------------------------------------------
+
+bool TimingProject::pasteClipSettings(const juce::ValueTree& source, LayerKind sourceKind, const juce::String& targetId)
+{
+    auto target = findClip(targetId);
+    if (!target.isValid() || !source.isValid() || target[id] == source[id]) return false;
+    const auto targetKind = kindOf(target.getParent());
+    const bool pictures = sourceKind != LayerKind::audio && targetKind != LayerKind::audio;
+    juce::StringArray pasted; // The settings pasted (their keyframes go with them).
+    // Clip Effects: the settings both kinds have.
+    {
+        const auto from = TimingLooks::read(source.getChildWithName(Look), defaultLookFor(sourceKind));
+        auto look = clipLook(target);
+        bool any = false;
+        for (const auto& control : lookControls)
+            if (TimingLooks::appliesTo(control, targetKind) && TimingLooks::appliesTo(control, sourceKind))
+            {
+                control.ref(look) = control.get(from);
+                pasted.add(control.id);
+                any = true;
+            }
+        if (sourceKind == LayerKind::text && targetKind == LayerKind::text) look.fontChoice = from.fontChoice;
+        if (any || targetKind == LayerKind::text) setClipLook(targetId, look);
+    }
+    const auto copyProperty = [&](const juce::Identifier& property, const juce::var& fallback)
+    {
+        const auto value = source.getProperty(property, fallback);
+        if (target.getProperty(property, fallback) != value) target.setProperty(property, value, &undo);
+    };
+    // Position (any picture).
+    if (pictures)
+    {
+        for (const auto& setting : Placement::settings())
+        {
+            copyProperty(juce::Identifier(setting.id), setting.neutral);
+            pasted.add(setting.id);
+        }
+        copyProperty(flipX, false);
+        copyProperty(flipY, false);
+    }
+    // Fades (any clip).
+    copyProperty(fadeIn, 0.0);
+    copyProperty(fadeOut, 0.0);
+    // Video to video: the key and the fit.
+    if (sourceKind == LayerKind::video && targetKind == LayerKind::video)
+    {
+        setClipChromaKey(targetId, clipChromaKey(source));
+        pasted.addArray(ClipKeys::keySettings());
+        copyProperty(fit, "fill");
+    }
+    // Audio to audio: the volume.
+    if (sourceKind == LayerKind::audio && targetKind == LayerKind::audio) copyProperty(gain, 1.0f);
+    // The keyframes of what was pasted: the source's (none: the target's go too).
+    auto keys = target.getChildWithName(Keys);
+    if (keys.isValid())
+        for (int i = keys.getNumChildren(); --i >= 0;)
+            if (pasted.contains(keys.getChild(i)[param].toString())) keys.removeChild(i, &undo);
+    for (const auto& track : source.getChildWithName(Keys))
+    {
+        if (!pasted.contains(track[param].toString())) continue;
+        if (!keys.isValid())
+        {
+            keys = juce::ValueTree(Keys);
+            target.appendChild(keys, &undo);
+        }
+        keys.appendChild(track.createCopy(), &undo);
+    }
+    if (keys.isValid() && keys.getNumChildren() == 0) target.removeChild(keys, &undo);
+    return true;
+}
+
 // --- Quantize -----------------------------------------------------------------------------------------------
 
 int TimingProject::closeGap(const juce::String& layerId, double at)

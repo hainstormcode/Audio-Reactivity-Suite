@@ -3202,6 +3202,15 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
     }
     // (Cut, copy, paste and duplicate: the Edit menu and their keys.)
     menu.addSeparator();
+    // Its settings onto other clips (any kind, as far as they share them).
+    menu.addItem(20, "Copy settings\tCmd-Opt-C");
+    const int targets = context.getChosenClips().size();
+    menu.addItem(21, context.copiedSettings.isValid()
+                         ? "Paste settings of " + context.copiedSettingsName.substring(0, 32).quoted()
+                               + (targets > 1 ? " onto " + juce::String(targets) + " clips" : juce::String()) + "\tCmd-Opt-V"
+                         : juce::String("Paste settings\tCmd-Opt-V"),
+                 context.copiedSettings.isValid());
+    menu.addSeparator();
     menu.addItem(12, "Quantize to the beat\tCmd-U", context.host() != nullptr && context.host()->getTempo() > 0.0);
     if (kind == LayerKind::video || kind == LayerKind::audio || kind == LayerKind::visualizer)
         menu.addItem(15, "Split at the playhead\tCmd-E");
@@ -3240,6 +3249,14 @@ void LayerTimeline::showClipMenu(const juce::String& clipId)
             }
             case 12:
                 if (c.editClips) c.editClips("quantize");
+                break;
+            case 20:
+                if (!c.getSelectedClips().contains(clipId)) c.selectClips({ clipId });
+                if (c.editClips) c.editClips("copySettings");
+                break;
+            case 21:
+                if (!c.getSelectedClips().contains(clipId)) c.selectClips({ clipId });
+                if (c.editClips) c.editClips("pasteSettings");
                 break;
             case 15:
                 if (!c.getSelectedClips().contains(clipId)) c.selectClips({ clipId });

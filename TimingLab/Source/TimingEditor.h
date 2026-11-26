@@ -113,6 +113,9 @@ public:
     bool copyClips(bool cut);
     bool pasteClips();
     bool duplicateClips();
+    // The selected clip's settings (the first chosen), and pasted onto the selected clips.
+    bool copyClipSettings();
+    bool pasteClipSettings();
     bool quantizeClips();
     // Edit > Split at Playhead (Cmd-E): the selected video and audio clips
     // under the playhead each become two clips there (only the selected

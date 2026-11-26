@@ -219,6 +219,18 @@ public:
     // its kind go there instead.
     std::vector<juce::String> pasteClips(const std::vector<ClipCopy>& copies, double at, const juce::String& intoLayer = {});
 
+    // --- Copy and paste settings (a clip's right-click) -----------------------------------------
+    // A clip's settings onto another, so clips can be made alike, across
+    // kinds as far as they share them: Clip Effects' settings both kinds have
+    // (TimingLooks::appliesTo), the typeface (text to text), Position and
+    // the flips (any picture), the fades (any clip), the key and the fit
+    // (video to video), the volume (audio to audio); each with its keyframes
+    // (a setting pasted without keys loses the target's). `source` is a copy
+    // of the clip as it was copied (its tree), of `sourceKind`. What the
+    // target is (its media, its words, its timing) stays. False: nothing
+    // applies (the target is gone, or nothing is shared).
+    bool pasteClipSettings(const juce::ValueTree& source, LayerKind sourceKind, const juce::String& targetId);
+
     // --- Quantize ------------------------------------------------------------------------------
     // Moves the clips' starts (and their ends, where set) to the nearest
     // line of a grid: `offset` + k * `step` seconds (a song's beats). Linked

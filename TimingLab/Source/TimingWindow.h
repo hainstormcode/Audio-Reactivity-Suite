@@ -102,7 +102,13 @@ public:
     std::function<void(int)> showScript;
     // The media script's Subdivide Clips (on the selected clips).
     std::function<void()> openSubdivide;
-    // Edit's clip commands: "cut", "copy", "paste", "duplicate", "quantize".
+    // A clip's settings copied (Copy settings), to paste onto others: a copy
+    // of the clip's tree as it was, and its kind (invalid: none copied).
+    juce::ValueTree copiedSettings;
+    LayerKind copiedSettingsKind = LayerKind::video;
+    juce::String copiedSettingsName;
+    // Edit's clip commands: "cut", "copy", "paste", "duplicate", "quantize",
+    // "split", "copySettings", "pasteSettings".
     std::function<void(const juce::String& command)> editClips;
     void notice(const juce::String& text);
 

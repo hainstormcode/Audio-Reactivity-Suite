@@ -4458,6 +4458,99 @@ void checkBlur()
     std::cout << "Passed: Blur and Sharpen beside Glow and Bloom\n";
 }
 
+// Copy settings / Paste settings (a clip's right-click): one clip's settings
+// onto others, across kinds as far as they share them.
+void checkClipSettings()
+{
+    TimingProject project;
+    const auto videoLayer = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto lyrics = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    VideoInfo info;
+    info.duration = 5.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    const auto mediaA = project.addMedia(juce::File("/tmp/a.mov"), info), mediaB = project.addMedia(juce::File("/tmp/b.mov"), info);
+    const auto a = project.addVideoClip(videoLayer, mediaA), b = project.addVideoClip(videoLayer, mediaB);
+    project.setClipTiming(a, 0.0, 2.0);
+    project.setClipTiming(b, 2.0, 4.0);
+    const auto& glow = *findControl("glow");
+    const auto& exposure = *findControl("grade_exposure");
+    const auto& size = *findControl("text_size");
+    const auto& hue = *findControl("text_hue");
+    project.setClipControl(a, glow, 0.4f);
+    project.setClipControl(a, exposure, 1.0f);
+    project.setClipProperty(a, TimingIds::x, 0.2f);
+    project.setClipProperty(a, TimingIds::fadeIn, 0.5);
+    project.setClipKey(a, "scale", 0.0, 1.0f);
+    project.setClipKey(a, "scale", 1.0, 2.0f);
+    ChromaKeySettings key;
+    key.on = true;
+    key.tolerance = 0.6f;
+    project.setClipChromaKey(a, key);
+    project.setClipKey(b, "x", 0.0, -0.3f);     // (Of something pasted: replaced by A's, which has none: gone.)
+    const auto source = project.findClip(a).createCopy();
+
+    // Video to video: all of it; what B is (its file) stays.
+    project.beginTransaction("Paste settings");
+    require(project.pasteClipSettings(source, LayerKind::video, b), "settings: pasted onto a video clip");
+    {
+        const auto clip = project.findClip(b);
+        const auto look = project.clipLook(clip);
+        require(near(look.glow, 0.4) && near(look.effects.gradeExposure, 1.0) && near((float)clip[TimingIds::x], 0.2)
+                    && near((double)clip[TimingIds::fadeIn], 0.5) && TimingProject::clipChromaKey(clip) == key
+                    && clip[TimingIds::media].toString() == mediaB && near((double)clip[TimingIds::start], 2.0),
+                "settings: video to video, its effects, grade, position, fade and key (its file and timing its own)");
+        require(TimingProject::isKeyed(clip, "scale") && !TimingProject::isKeyed(clip, "x"),
+                "settings: the keyframes of what is pasted come too (a setting pasted without keys loses the target's)");
+    }
+    project.getUndoManager().undo();
+    require(near(project.clipLook(project.findClip(b)).glow, TimingLooks::defaultVideoLook().glow) && TimingProject::isKeyed(project.findClip(b), "x"),
+            "settings: Undo takes them back");
+
+    // Video to a lyric chunk: what both have (glow, position, fades), not the video's grade or key.
+    const auto chunk = project.addTextClip(lyrics, "WORDS");
+    project.setClipTiming(chunk, 0.0, 2.0);
+    project.setClipControl(chunk, size, 90.0f);
+    project.setClipFont(chunk, 5);
+    project.setClipKey(chunk, "text_size", 0.0, 90.0f); // (Its own keys of what video has not stay.)
+    project.setClipKey(chunk, "text_size", 1.0, 120.0f);
+    require(project.pasteClipSettings(source, LayerKind::video, chunk), "settings: pasted onto a lyric chunk");
+    {
+        const auto clip = project.findClip(chunk);
+        const auto look = project.clipLook(clip);
+        require(near(look.glow, 0.4) && near(look.effects.gradeExposure, 0.0) && near((float)clip[TimingIds::x], 0.2)
+                    && near(look.textSize, 90.0) && look.fontChoice == 5 && TimingProject::isKeyed(clip, "scale")
+                    && TimingProject::isKeyed(clip, "text_size")
+                    && !clip.hasProperty(TimingIds::keyOn),
+                "settings: video to words, what both have (glow, position, its scale's keys), the words' own size and font kept");
+    }
+    // Lyric to lyric: the typeface too.
+    const auto other = project.addTextClip(lyrics, "MORE");
+    project.setClipTiming(other, 2.0, 4.0);
+    project.setClipControl(chunk, hue, 120.0f);
+    require(project.pasteClipSettings(project.findClip(chunk).createCopy(), LayerKind::text, other)
+                && project.clipLook(project.findClip(other)).fontChoice == 5 && near(project.clipLook(project.findClip(other)).textSize, 90.0)
+                && project.findClip(other)[TimingIds::text].toString() == "MORE",
+            "settings: words to words, the typeface and size too (its words its own)");
+    // Lyric to a visualizer: the colors both have, not the words' size.
+    const auto visualizers = project.addLayer(LayerKind::visualizer);
+    const auto visualizer = project.addVisualizerClip(visualizers, 0.0);
+    require(project.pasteClipSettings(project.findClip(chunk).createCopy(), LayerKind::text, visualizer)
+                && near(project.clipLook(project.findClip(visualizer)).textHue, 120.0)
+                && near(project.clipLook(project.findClip(visualizer)).textSize, TimingLooks::defaultVisualizerLook().textSize),
+            "settings: words to a visualizer, its colors (not the words' size)");
+    // Onto audio: the fades alone.
+    const auto track = project.addLayer(LayerKind::audio);
+    const auto sound = project.addAudioClip(track, mediaA);
+    project.setClipTiming(sound, 0.0, 2.0);
+    require(project.pasteClipSettings(source, LayerKind::video, sound) && near((double)project.findClip(sound)[TimingIds::fadeIn], 0.5)
+                && !project.findClip(sound).hasProperty(TimingIds::x),
+            "settings: onto an audio clip, its fades");
+    require(!project.pasteClipSettings(source, LayerKind::video, a), "settings: not onto the clip they came from");
+    std::cout << "Passed: copy and paste a clip's settings, across kinds\n";
+}
+
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
 void checkChannelBounds()
 {
@@ -6817,6 +6910,7 @@ int main(int argc, char** argv)
         if (want("checkFrameCache")) checkFrameCache();
         if (want("checkKeyframeFrames")) checkKeyframeFrames();
         if (want("checkBlur")) checkBlur();
+        if (want("checkClipSettings")) checkClipSettings();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();

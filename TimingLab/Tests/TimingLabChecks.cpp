@@ -2616,6 +2616,25 @@ void checkAudioTracks()
         project.getUndoManager().undo();
         dispatch();
         require(near(startOf(line[1]), 3.0, 1.0e-6) && near(startOf(line[2]), 5.0, 1.0e-6), "overrun: Undo gives it back");
+
+    // Clips selected on several tracks move together: dragging one moves them all.
+    {
+        const auto lyricLayerNow = project.findClip(line[0]).getParent()[TimingIds::id].toString();
+        const double lineStart = startOf(line[0]), videoStart = startOf(videoClip), audioStart = startOf(audioClip);
+        context.selectClips({ line[0], videoClip });
+        dispatch();
+        const auto inLine = timeline.pointFor(lyricLayerNow, lineStart + 0.3);
+        drag(inLine, inLine.translated(pixels(0.5), 0));
+        require(std::abs(startOf(line[0]) - (lineStart + 0.5)) < 0.05 && near(startOf(videoClip) - videoStart, startOf(line[0]) - lineStart, 1.0e-6)
+                    && near(startOf(audioClip) - audioStart, startOf(line[0]) - lineStart, 1.0e-6),
+                "selected on two tracks (and the video's linked audio): one dragged, all move by as much ("
+                    + juce::String(startOf(line[0]) - lineStart, 3) + ", " + juce::String(startOf(videoClip) - videoStart, 3) + ")");
+        require(project.findClip(line[0]).getParent()[TimingIds::id].toString() == lyricLayerNow
+                    && project.findClip(videoClip).getParent()[TimingIds::id].toString() == videoLayer,
+                "each stays on its own track");
+        project.getUndoManager().undo();
+        dispatch();
+    }
     }
 
     // Lyric chunks keep their lengths when their edges move or they are
@@ -4549,6 +4568,42 @@ void checkClipSettings()
             "settings: onto an audio clip, its fades");
     require(!project.pasteClipSettings(source, LayerKind::video, a), "settings: not onto the clip they came from");
     std::cout << "Passed: copy and paste a clip's settings, across kinds\n";
+}
+
+// Pasting clips copied from several tracks: onto the same tracks (none
+// chosen), or from the chosen track down, keeping their order.
+void checkPasteTrackOrder()
+{
+    TimingProject project;
+    // Bottom first: Video 1, Lyrics (the new project's), then Video 2 and Lyrics 2 above.
+    const auto videoA = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto textA = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto videoB = project.addLayer(LayerKind::video, "Video 2");
+    const auto textB = project.addLayer(LayerKind::text, "Lyrics 2");
+    VideoInfo info;
+    info.duration = 5.0;
+    info.width = 640;
+    info.height = 360;
+    info.frameRate = 30.0;
+    const auto media = project.addMedia(juce::File("/tmp/order.mov"), info);
+    const auto video = project.addVideoClip(videoB, media);
+    project.setClipTiming(video, 1.0, 3.0);
+    const auto words = project.addTextClip(textB, "TOP");
+    project.setClipTiming(words, 1.5, 2.5);
+    const auto copies = project.copyClips({ video, words }, *project.getSnapshot(10.0));
+    const auto layerOf = [&](const juce::String& clipId) { return project.findClip(clipId).getParent()[TimingIds::id].toString(); };
+    // None chosen: on the same tracks, later.
+    auto pasted = project.pasteClips(copies, 6.0);
+    require(pasted.size() == 2 && layerOf(pasted[0]) == videoB && layerOf(pasted[1]) == textB
+                && near((double)project.findClip(pasted[0])[TimingIds::start], 6.0) && near((double)project.findClip(pasted[1])[TimingIds::start], 6.5),
+            "paste: no track chosen, on the tracks they came from, as they were (later)");
+    // Lyrics chosen (one below the top copied from): the top (words) goes there, the video one below it (Video 1).
+    pasted = project.pasteClips(copies, 10.0, textA);
+    require(pasted.size() == 2 && layerOf(pasted[1]) == textA && layerOf(pasted[0]) == videoA,
+            "paste: a track chosen, the topmost copied goes onto it, the others as far below it");
+    require(project.pasteTargets(copies, textB, false).at(textB) == textB && project.pasteTargets(copies, textB, false).at(videoB) == videoB,
+            "paste: the topmost track chosen is the same as none");
+    std::cout << "Passed: pasting clips from several tracks keeps their order\n";
 }
 
 // CRT channel on a cut-out: its static only on the subject, none past its edges.
@@ -6911,6 +6966,7 @@ int main(int argc, char** argv)
         if (want("checkKeyframeFrames")) checkKeyframeFrames();
         if (want("checkBlur")) checkBlur();
         if (want("checkClipSettings")) checkClipSettings();
+        if (want("checkPasteTrackOrder")) checkPasteTrackOrder();
         if (want("checkScriptSelection")) checkScriptSelection();
         if (want("checkTransitionsAcrossTracks")) checkTransitionsAcrossTracks();
         if (want("checkTimelineEdits")) checkTimelineEdits();

@@ -213,6 +213,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     lyricEditor.onSelectionChanged = [this](int index)
     {
         timeline.selectEvent(index);
+        timeline.setSelectedEvents(lyricEditor.getSelectedRows());
         const auto& events = processor.getLyricManager().getEvents();
         if (!transportPlaying && index >= 0 && index < (int)events.size())
         {
@@ -228,6 +229,19 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     };
     timeline.onEventSelected = [this](int idx) {
         lyricEditor.selectRow(idx, false);
+        timeline.setSelectedEvents(lyricEditor.getSelectedRows());
+    };
+    // Command or Shift on a cue, and a rectangle dragged over cues: the
+    // script's lines selected as the script selects them.
+    timeline.onEventClicked = [this](int idx, const juce::ModifierKeys& mods) {
+        lyricEditor.clickRow(idx, mods);
+        timeline.selectEvent(lyricEditor.getSelectedRow());
+        timeline.setSelectedEvents(lyricEditor.getSelectedRows());
+    };
+    timeline.onEventsSelected = [this](const std::vector<int>& rows) {
+        lyricEditor.selectRows(rows);
+        timeline.selectEvent(lyricEditor.getSelectedRow());
+        timeline.setSelectedEvents(lyricEditor.getSelectedRows());
     };
     timeline.onEventMenu = [this](int idx) { lyricEditor.showLineMenu(idx); };
     timeline.beatGrid = [this] { return processor.getBeatGrid(); };

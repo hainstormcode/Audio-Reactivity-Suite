@@ -578,9 +578,65 @@ std::vector<TimingProject::ClipCopy> TimingProject::copyClips(const juce::String
     return copies;
 }
 
+std::map<juce::String, juce::String> TimingProject::pasteTargets(const std::vector<ClipCopy>& copies, const juce::String& intoLayer, bool make)
+{
+    std::map<juce::String, juce::String> targets;
+    const auto chosen = findLayer(intoLayer);
+    // The tracks copied from, and the kind of each.
+    std::map<juce::String, LayerKind> sources;
+    for (const auto& copy : copies)
+        if (copy.clip.isValid()) sources.emplace(copy.layerId, copy.kind);
+    if (!chosen.isValid())
+    {
+        for (const auto& [layerId, layerKind] : sources)
+            if (const auto own = findLayer(layerId); own.isValid() && kindOf(own) == layerKind) targets[layerId] = layerId;
+        return targets;
+    }
+    const auto layers = getLayers();
+    const auto indexOf = [&layers, this](const juce::String& layerId) { return layers.indexOf(findLayer(layerId)); };
+    // Top first (a higher index is higher on the timeline); a track no longer there, last.
+    std::vector<std::pair<juce::String, LayerKind>> order(sources.begin(), sources.end());
+    std::stable_sort(order.begin(), order.end(), [&](const auto& a, const auto& b) { return indexOf(a.first) > indexOf(b.first); });
+    const int top = order.empty() ? -1 : indexOf(order.front().first);
+    juce::StringArray used;
+    int cursor = layers.indexOf(chosen); // Where the last one went: the next goes below it.
+    bool first = true;
+    for (const auto& [layerId, layerKind] : order)
+    {
+        const int own = indexOf(layerId);
+        // As far below the chosen track as it was below the topmost copied from.
+        int wanted = first ? layers.indexOf(chosen) : (own >= 0 && top >= 0 ? layers.indexOf(chosen) - (top - own) : cursor - 1);
+        if (!first) wanted = juce::jmin(wanted, cursor - 1);
+        first = false;
+        juce::String found;
+        for (int i = juce::jmin(wanted, layers.getNumChildren() - 1); i >= 0 && found.isEmpty(); --i)
+        {
+            const auto layer = layers.getChild(i);
+            const auto candidate = layer[id].toString();
+            if (kindOf(layer) == layerKind && !used.contains(candidate))
+            {
+                found = candidate;
+                cursor = i;
+            }
+        }
+        if (found.isEmpty() && make)
+        {
+            // None of its kind further down: one made below the last placed (audio: at the bottom).
+            const int at = layerKind == LayerKind::audio ? 0 : juce::jmax(0, cursor);
+            found = addLayer(layerKind, {}, at);
+            cursor = getLayers().indexOf(findLayer(found));
+        }
+        if (found.isEmpty()) continue;
+        used.add(found);
+        targets[layerId] = found;
+    }
+    return targets;
+}
+
 std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>& copies, double at, const juce::String& intoLayer)
 {
-    const auto chosen = findLayer(intoLayer);
+    // Where each track's copies go (from the chosen track down, keeping their order).
+    const auto targets = pasteTargets(copies, intoLayer, true);
     std::map<juce::String, juce::String> renamed; // A copied clip's id: its copy's.
     std::vector<juce::String> pasted;
     double first = -1.0;
@@ -590,8 +646,9 @@ std::vector<juce::String> TimingProject::pasteClips(const std::vector<ClipCopy>&
     for (const auto& copy : copies)
     {
         if (!copy.clip.isValid()) continue;
-        // Its layer: the one chosen, else its own.
-        auto layer = chosen.isValid() && kindOf(chosen) == copy.kind ? chosen : findLayer(copy.layerId);
+        // Its layer: as pasteTargets placed its track, else its own.
+        const auto placed = targets.find(copy.layerId);
+        auto layer = placed != targets.end() ? findLayer(placed->second) : findLayer(copy.layerId);
         if (!layer.isValid() || kindOf(layer) != copy.kind)
         {
             layer = firstLayerOf(copy.kind);

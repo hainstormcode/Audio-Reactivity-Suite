@@ -1297,14 +1297,14 @@ bool TimingEditor::pasteClips()
     // On the clips copied (the playhead still where they are): just after
     // them, so a copy never lands on its own original. (Lyric lines show
     // until the next: on one only at its start.)
-    // (Onto another track than theirs, they cannot land on themselves.)
-    const auto target = context.getPasteLayer();
+    // (Onto other tracks than theirs, they cannot land on themselves.)
+    const auto targets = processor.getProject().pasteTargets(copies, context.getPasteLayer(), false);
     double first = -1.0, last = -1.0;
     bool lines = false;
     for (const auto& copy : copies)
-        if (copy.start >= 0.0 && processor.getProject().findClip(copy.clip[TimingIds::id].toString()).isValid()
-            && (target.isEmpty() || target == copy.layerId
-                || TimingProject::kindOf(processor.getProject().findLayer(target)) != copy.kind))
+        if (const auto placed = targets.find(copy.layerId);
+            copy.start >= 0.0 && processor.getProject().findClip(copy.clip[TimingIds::id].toString()).isValid()
+            && (placed == targets.end() || placed->second == copy.layerId))
         {
             first = first < 0.0 ? copy.start : juce::jmin(first, copy.start);
             last = juce::jmax(last, copy.start + copy.duration);

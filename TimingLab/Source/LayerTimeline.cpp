@@ -1987,42 +1987,47 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
     transitionsKept = false;
     grabOffset = (drag == Drag::trimEnd ? mouseTime - clip.end : mouseTime - clip.start);
     moving.clear();
-    const auto* view = layerView(lane.layerId);
-    if (view == nullptr) return;
-    // The selected clips of this layer move together (a trim is the one clip's).
-    for (const auto& other : view->clips)
-        if (other.id == clip.id || (drag == Drag::move && context.isSelected(other.id)))
-            moving.push_back(movingFrom(other, lane.kind == LayerKind::video || lane.kind == LayerKind::audio, false));
+    if (layerView(lane.layerId) == nullptr || snapshot == nullptr) return;
+    // The selected clips move together, on every track (a trim is the one
+    // clip's): the clip dragged and those chosen with it. (Clips selected
+    // only as linked partners follow below, in time alone.)
+    // The track each moving clip is on, by its id.
+    std::map<juce::String, const LayerView*> layerOfMoving;
+    for (const auto& layer : snapshot->layers)
+        for (const auto& other : layer.clips)
+            if (other.id == clip.id || (drag == Drag::move && context.getChosenClips().contains(other.id)))
+            {
+                moving.push_back(movingFrom(other, TimingNames::usesMedia(layer.kind), false));
+                layerOfMoving[other.id] = &layer;
+            }
+    const auto isMoving = [this](const juce::String& id)
+    {
+        return std::any_of(moving.begin(), moving.end(), [&](const Moving& m) { return m.clipId == id; });
+    };
     // Lyric chunks keep their lengths: one that shows until the next starts
     // gets its end as shown (so moving its start, or the chunk, leaves a
     // break rather than stretching it), and so does the chunk before each
     // (which would otherwise stretch into the gap). Set when the drag begins.
     // A clip buried under one being moved or trimmed (it starts at the same
     // moment and shows for less than a frame: overwritten) goes along with
-    // it, so it never surfaces where the clip was.
+    // it, so it never surfaces where the clip was. Each on its own track.
     buried.clear();
-    if (lane.kind != LayerKind::text && (drag == Drag::move || drag == Drag::trimStart))
-        for (const auto& m : moving)
-        {
-            if (m.follower) continue;
-            for (const auto& other : view->clips)
+    lyricPins.clear();
+    for (auto& m : moving)
+    {
+        const auto* own = layerOfMoving[m.clipId];
+        if (own == nullptr) continue;
+        if (own->kind != LayerKind::text && (drag == Drag::move || drag == Drag::trimStart))
+            for (const auto& other : own->clips)
             {
                 if (std::abs(other.start - m.start) > 1.0e-6 || other.end - other.start >= 0.02) continue;
-                if (std::any_of(moving.begin(), moving.end(), [&](const Moving& x) { return x.clipId == other.id; })) continue;
+                if (isMoving(other.id)) continue;
                 if (std::any_of(buried.begin(), buried.end(), [&](const Pin& x) { return x.clipId == other.id; })) continue;
                 const auto stored = context.project.findClip(other.id);
                 const bool ends = (bool)stored[TimingIds::endSet];
                 buried.push_back({ other.id, other.start, ends ? (double)stored.getProperty(TimingIds::end, -1.0) : -1.0 });
             }
-        }
-    lyricPins.clear();
-    if (TimingNames::runsOn(lane.kind) && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd))
-    {
-        const auto isMoving = [this](const juce::String& id)
-        {
-            return std::any_of(moving.begin(), moving.end(), [&](const Moving& m) { return m.clipId == id; });
-        };
-        for (auto& m : moving)
+        if (TimingNames::runsOn(own->kind) && (drag == Drag::move || drag == Drag::trimStart || drag == Drag::trimEnd))
         {
             if (!m.endSet && m.end > m.start)
             {
@@ -2030,10 +2035,11 @@ void LayerTimeline::beginMove(const ClipView& clip, const Lane& lane, double mou
                 lyricPins.push_back({ m.clipId, m.start, m.end });
             }
             const ClipView* before = nullptr;
-            for (const auto& other : view->clips)
+            for (const auto& other : own->clips)
                 if (other.start < m.start - 1.0e-9 && other.start >= 0.0 && !isMoving(other.id) && (before == nullptr || other.start > before->start))
                     before = &other;
-            if (before != nullptr && !before->endSet && before->end > before->start)
+            if (before != nullptr && !before->endSet && before->end > before->start
+                && std::none_of(lyricPins.begin(), lyricPins.end(), [&](const Pin& x) { return x.clipId == before->id; }))
                 lyricPins.push_back({ before->id, before->start, before->end });
         }
     }
@@ -2508,33 +2514,65 @@ void LayerTimeline::dragMove(double mouseTime, int y, bool snapping)
     const auto primary = std::find_if(moving.begin(), moving.end(), [this](const Moving& m) { return m.clipId == dragClip; });
     if (primary == moving.end()) return;
     // Up or down onto another track of their kind: the clips go onto it.
+    // Clips on several tracks move by as many tracks each (all of them, or
+    // none: each must land on a track of its own kind).
     if (const int index = laneAt(y); index >= 0)
     {
-        const auto& lane = lanes[(size_t)index];
-        const auto from = context.project.findLayer(dragLayer);
-        if (lane.layerId != dragLayer && from.isValid() && lane.kind == TimingProject::kindOf(from))
+        const auto laneIndexOf = [this](const juce::String& layerId)
         {
-            juce::StringArray going;
-            for (const auto& m : moving)
-                if (!m.follower) going.add(m.clipId);
-            for (const auto& b : buried) going.add(b.clipId); // (Buried under them: they go too.)
-            // Leaving their own track for the first time: the transitions
-            // touching them, as they are, in case the drag ends back there.
-            if (!transitionsKept)
+            for (size_t i = 0; i < lanes.size(); ++i)
+                if (lanes[i].layerId == layerId) return (int)i;
+            return -1;
+        };
+        const int fromIndex = laneIndexOf(dragLayer);
+        if (lanes[(size_t)index].layerId != dragLayer && fromIndex >= 0)
+        {
+            // The clips going, by the track each is on now.
+            std::map<juce::String, juce::StringArray> byLayer;
+            const auto add = [this, &byLayer](const juce::String& clipId)
             {
-                transitionsKept = true;
-                const auto transitions = context.project.getTransitions();
-                for (int i = 0; i < transitions.getNumChildren(); ++i)
+                if (const auto clip = context.project.findClip(clipId); clip.isValid())
+                    byLayer[clip.getParent()[TimingIds::id].toString()].addIfNotAlreadyThere(clipId);
+            };
+            for (const auto& m : moving)
+                if (!m.follower) add(m.clipId);
+            for (const auto& b : buried) add(b.clipId); // (Buried under them: they go too.)
+            const int offset = index - fromIndex;
+            std::vector<std::pair<juce::StringArray, juce::String>> plan;
+            bool fits = true;
+            for (const auto& [layerId, ids] : byLayer)
+            {
+                const int target = laneIndexOf(layerId) + offset;
+                const auto from = context.project.findLayer(layerId);
+                if (target < 0 || target >= (int)lanes.size() || !from.isValid() || lanes[(size_t)target].kind != TimingProject::kindOf(from))
                 {
-                    const auto transition = transitions.getChild(i);
-                    if (going.contains(transition[TimingIds::from].toString()) || going.contains(transition[TimingIds::to].toString()))
-                        leftTransitions.emplace_back(i, transition.createCopy());
+                    fits = false;
+                    break;
                 }
+                plan.emplace_back(ids, lanes[(size_t)target].layerId);
             }
-            // Together, so the transitions between them go with them.
-            if (context.project.moveClipsToLayer(going, lane.layerId)) dragLayer = lane.layerId;
-            else if (const auto clip = context.project.findClip(dragClip); clip.isValid())
-                dragLayer = clip.getParent()[TimingIds::id].toString();
+            if (fits && !plan.empty())
+            {
+                juce::StringArray going;
+                for (const auto& [ids, target] : plan) going.addArray(ids);
+                // Leaving their own tracks for the first time: the transitions
+                // touching them, as they are, in case the drag ends back there.
+                if (!transitionsKept)
+                {
+                    transitionsKept = true;
+                    const auto transitions = context.project.getTransitions();
+                    for (int i = 0; i < transitions.getNumChildren(); ++i)
+                    {
+                        const auto transition = transitions.getChild(i);
+                        if (going.contains(transition[TimingIds::from].toString()) || going.contains(transition[TimingIds::to].toString()))
+                            leftTransitions.emplace_back(i, transition.createCopy());
+                    }
+                }
+                // Each track's clips together, so the transitions between them go with them.
+                for (const auto& [ids, target] : plan) context.project.moveClipsToLayer(ids, target);
+                if (const auto clip = context.project.findClip(dragClip); clip.isValid())
+                    dragLayer = clip.getParent()[TimingIds::id].toString();
+            }
         }
     }
     juce::StringArray ids;

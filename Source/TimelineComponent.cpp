@@ -124,7 +124,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (eventBounds.isEmpty() || !eventBounds.intersects(trackArea))
             return;
 
-        const bool isSelected = index == selectedEventIndex;
+        const bool isSelected = isEventSelected(index);
         const bool isHovered = index == hoveredEventIndex;
         const bool isActive = index == activeEvent;
 
@@ -193,6 +193,15 @@ void TimelineComponent::paint(juce::Graphics& g)
     paintSections(g);
     paintBlendLane(g);
     paintDrops(g);
+    // A rectangle being dragged: what it selects.
+    if (marqueeActive)
+    {
+        const auto box = marqueeBounds().toFloat();
+        g.setColour(LyricTheme::accent.withAlpha(0.12f));
+        g.fillRect(box);
+        g.setColour(LyricTheme::accent.withAlpha(0.8f));
+        g.drawRect(box, 1.0f);
+    }
     paintAudioLane(g);
 
     const int playheadX = trackArea.getX()
@@ -371,31 +380,83 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         if (onTransitionClick) onTransitionClick(transition);
         return;
     }
+    const bool adding = e.mods.isShiftDown() || e.mods.isCommandDown();
     if (getBlendLaneArea().contains(position))
     {
-        int key = keyAt(position);
-        lyricManager.beginEdit();
+        const int key = keyAt(position);
         if (key < 0)
         {
-            auto keys = lyricManager.getBlendLane();
-            const BlendKey added { juce::jmax(0.0, getTimeAtX(position.x)), blendAtY(position.y, !e.mods.isAltDown()) };
-            keys.push_back(added);
-            lyricManager.setBlendLane(keys);
-            const auto& sorted = lyricManager.getBlendLane();
-            key = (int)(std::find(sorted.begin(), sorted.end(), added) - sorted.begin());
+            // Empty: a rectangle if dragged, else a point added there (when let go).
+            marqueePending = true;
+            marqueeAddsKey = true;
+            marqueeSnaps = !e.mods.isAltDown();
+            marqueeFrom = marqueeTo = position;
+            return;
         }
+        if (adding)
+        {
+            // Shift or Command: added to the points selected, or taken out.
+            if (isKeySelected(key)) selectedKeys.erase(std::find(selectedKeys.begin(), selectedKeys.end(), key));
+            else selectedKeys.push_back(key);
+            repaint();
+            return;
+        }
+        if (!isKeySelected(key)) selectedKeys = { key };
+        lyricManager.beginEdit();
         dragMode = DragMode::MoveKey;
         dragKeyIndex = key;
+        // The points selected move together.
+        groupKeys.clear();
+        const auto& keys = lyricManager.getBlendLane();
+        for (const int k : selectedKeys)
+            if (k >= 0 && k < (int)keys.size()) groupKeys.push_back(keys[(size_t)k]);
+        groupFrom = position;
         repaint();
         return;
     }
 
     const int eventIndex = getEventAtPosition(e.getPosition());
+    if (eventIndex >= 0 && adding && onEventClicked)
+    {
+        // Command: added to the lines selected, or taken out; Shift: a range (the script's way).
+        onEventClicked(eventIndex, e.mods);
+        repaint();
+        return;
+    }
     if (eventIndex >= 0)
     {
-        selectedEventIndex = eventIndex;
-        if (onEventSelected)
-            onEventSelected(eventIndex);
+        // One of several selected: they stay selected, and move together.
+        const bool ofSeveral = selectedEvents.size() > 1 && isEventSelected(eventIndex);
+        if (!ofSeveral)
+        {
+            selectedEventIndex = eventIndex;
+            if (onEventSelected)
+                onEventSelected(eventIndex);
+        }
+        selectedKeys.clear();
+        groupCues.clear();
+        if (ofSeveral && getDragModeAtPosition(e.getPosition(), eventIndex) == DragMode::MoveEvent)
+        {
+            // Each as it is, and how far they may go: no cue past a line
+            // (timed, not moving) before or after it in the script.
+            const auto& events = lyricManager.getEvents();
+            groupMinDelta = -std::numeric_limits<double>::max();
+            groupMaxDelta = std::numeric_limits<double>::max();
+            for (const int index : selectedEvents)
+            {
+                if (index < 0 || index >= (int)events.size() || events[(size_t)index].startTime < 0.0) continue;
+                const double start = events[(size_t)index].startTime;
+                groupCues.emplace_back(index, start);
+                groupMinDelta = juce::jmax(groupMinDelta, -start);
+                for (int j = 0; j < (int)events.size(); ++j)
+                {
+                    if (isEventSelected(j) || events[(size_t)j].startTime < 0.0) continue;
+                    if (j < index) groupMinDelta = juce::jmax(groupMinDelta, events[(size_t)j].startTime + 0.001 - start);
+                    else groupMaxDelta = juce::jmin(groupMaxDelta, events[(size_t)j].startTime - 0.001 - start);
+                }
+            }
+            if (groupMaxDelta < groupMinDelta) groupMaxDelta = groupMinDelta = 0.0;
+        }
 
         dragMode = getDragModeAtPosition(e.getPosition(), eventIndex);
         dragEventIndex = eventIndex;
@@ -410,9 +471,58 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    // Empty: a rectangle if dragged, else the playhead there (when let go).
     dragMode = DragMode::None;
     dragEventIndex = -1;
-    setPlayheadPosition(getTimeAtX(e.getPosition().getX()));
+    marqueePending = true;
+    marqueeAddsKey = false;
+    marqueeFrom = marqueeTo = position;
+}
+
+bool TimelineComponent::isEventSelected(int index) const
+{
+    return index >= 0 && (index == selectedEventIndex || std::find(selectedEvents.begin(), selectedEvents.end(), index) != selectedEvents.end());
+}
+
+bool TimelineComponent::isKeySelected(int index) const
+{
+    return std::find(selectedKeys.begin(), selectedKeys.end(), index) != selectedKeys.end();
+}
+
+void TimelineComponent::setSelectedEvents(const std::vector<int>& indices)
+{
+    if (indices == selectedEvents) return;
+    selectedEvents = indices;
+    repaint();
+}
+
+juce::Rectangle<int> TimelineComponent::marqueeBounds() const
+{
+    // (Both corners in it: a flat drag along a row still touches what it crosses.)
+    return juce::Rectangle<int>::leftTopRightBottom(juce::jmin(marqueeFrom.x, marqueeTo.x), juce::jmin(marqueeFrom.y, marqueeTo.y),
+                                                    juce::jmax(marqueeFrom.x, marqueeTo.x) + 1, juce::jmax(marqueeFrom.y, marqueeTo.y) + 1);
+}
+
+void TimelineComponent::updateMarquee()
+{
+    const auto box = marqueeBounds();
+    // The cues it touches.
+    auto cues = marqueeBaseEvents;
+    if (showsCues)
+        for (int i = 0; i < (int)lyricManager.getEvents().size(); ++i)
+            if (getEventBounds(i).intersects(box) && std::find(cues.begin(), cues.end(), i) == cues.end()) cues.push_back(i);
+    // The Blend points in it.
+    selectedKeys = marqueeBaseKeys;
+    if (showsBlendLane())
+    {
+        const auto& keys = lyricManager.getBlendLane();
+        for (int i = 0; i < (int)keys.size(); ++i)
+        {
+            const juce::Point<int> point { getXAtTime(keys[(size_t)i].time), yAtBlend(keys[(size_t)i].blend) };
+            if (box.expanded(4).contains(point) && !isKeySelected(i)) selectedKeys.push_back(i);
+        }
+    }
+    if (cues != selectedEvents && !cues.empty() && onEventsSelected) onEventsSelected(cues);
     repaint();
 }
 
@@ -453,6 +563,49 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         seekTo(e.getPosition().x);
         return;
     }
+    if (marqueePending)
+    {
+        marqueeTo = e.getPosition();
+        if (!marqueeActive && marqueeFrom.getDistanceFrom(marqueeTo) < 4) return;
+        if (!marqueeActive)
+        {
+            // Shift or Command: added to what is selected; else it starts afresh.
+            marqueeActive = true;
+            const bool adding = e.mods.isShiftDown() || e.mods.isCommandDown();
+            marqueeBaseEvents = adding ? selectedEvents : std::vector<int> {};
+            marqueeBaseKeys = adding ? selectedKeys : std::vector<int> {};
+        }
+        updateMarquee();
+        return;
+    }
+    if (dragMode == DragMode::MoveKey && groupKeys.size() > 1)
+    {
+        // Several points: all by as much (in time, and in Blend).
+        const double dt = getTimeAtX(e.getPosition().x) - getTimeAtX(groupFrom.x);
+        const float dBlend = blendAtY(e.getPosition().y, false) - blendAtY(groupFrom.y, false);
+        auto keys = lyricManager.getBlendLane();
+        std::vector<BlendKey> moved;
+        for (const auto& was : groupKeys)
+        {
+            const auto it = std::find(keys.begin(), keys.end(), was);
+            if (it != keys.end()) keys.erase(it);
+        }
+        double earliest = std::numeric_limits<double>::max();
+        for (const auto& was : groupKeys) earliest = juce::jmin(earliest, was.time);
+        const double shift = juce::jmax(dt, -earliest); // (None before 0.)
+        for (const auto& was : groupKeys)
+            moved.push_back({ was.time + shift, juce::jlimit(0.0f, 1.0f, was.blend + dBlend) });
+        keys.insert(keys.end(), moved.begin(), moved.end());
+        lyricManager.setBlendLane(keys);
+        const auto& sorted = lyricManager.getBlendLane();
+        selectedKeys.clear();
+        for (const auto& key : moved)
+            if (const auto it = std::find(sorted.begin(), sorted.end(), key); it != sorted.end()) selectedKeys.push_back((int)(it - sorted.begin()));
+        groupKeys = moved;
+        groupFrom = e.getPosition();
+        repaint();
+        return;
+    }
     if (dragMode == DragMode::MoveKey && dragKeyIndex >= 0)
     {
         auto keys = lyricManager.getBlendLane();
@@ -462,6 +615,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         lyricManager.setBlendLane(keys);
         const auto& sorted = lyricManager.getBlendLane();
         dragKeyIndex = (int)(std::find(sorted.begin(), sorted.end(), moved) - sorted.begin());
+        selectedKeys = { dragKeyIndex };
         setTooltip("Blend " + juce::String(juce::roundToInt(moved.blend * 100.0f)) + "% at " + formatTime(moved.time, true));
         repaint();
         return;
@@ -490,7 +644,14 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     const double currentTime = getTimeAtX(e.getPosition().getX());
     const double delta = currentTime - dragStartTime;
 
-    if (dragMode == DragMode::MoveEvent)
+    if (dragMode == DragMode::MoveEvent && !groupCues.empty())
+    {
+        // Several cues: all by as much, each keeping its length.
+        const double shift = juce::jlimit(groupMinDelta, groupMaxDelta, delta);
+        for (const auto& [index, start] : groupCues)
+            if (onEventTimingChanged) onEventTimingChanged(index, start + shift);
+    }
+    else if (dragMode == DragMode::MoveEvent)
     {
         // Later: the whole cue moves, its start and end together. Earlier:
         // its end stays on the next line's start (no gap opens between them).
@@ -531,6 +692,31 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
         scrubbing = false;
         return;
     }
+    if (marqueePending)
+    {
+        const bool dragged = marqueeActive;
+        marqueePending = marqueeActive = false;
+        if (!dragged)
+        {
+            selectedKeys.clear();
+            if (marqueeAddsKey)
+            {
+                // A click on the empty lane: a point there.
+                lyricManager.beginEdit();
+                auto keys = lyricManager.getBlendLane();
+                const BlendKey added { juce::jmax(0.0, getTimeAtX(marqueeFrom.x)), blendAtY(marqueeFrom.y, marqueeSnaps) };
+                keys.push_back(added);
+                lyricManager.setBlendLane(keys);
+                lyricManager.endEdit();
+                const auto& sorted = lyricManager.getBlendLane();
+                selectedKeys = { (int)(std::find(sorted.begin(), sorted.end(), added) - sorted.begin()) };
+            }
+            else
+                setPlayheadPosition(getTimeAtX(marqueeFrom.x));
+        }
+        repaint();
+        return;
+    }
     if (dragChangedTiming
         && (dragMode == DragMode::MoveEvent || dragMode == DragMode::ResizeStart || dragMode == DragMode::ResizeEnd))
     {
@@ -544,10 +730,32 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
     dragEventIndex = -1;
     dragKeyIndex = -1;
     dragDropIndex = -1;
+    groupCues.clear();
+    groupKeys.clear();
     repaint();
     dragChangedTiming = false;
     updateHover(e.getPosition());
     updateMouseCursor();
+}
+
+bool TimelineComponent::keyPressed(const juce::KeyPress& key)
+{
+    // Delete (or Backspace): the Blend points selected go.
+    if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && !selectedKeys.empty())
+    {
+        auto keys = lyricManager.getBlendLane();
+        auto doomed = selectedKeys;
+        std::sort(doomed.rbegin(), doomed.rend());
+        lyricManager.beginEdit();
+        for (const int index : doomed)
+            if (index >= 0 && index < (int)keys.size()) keys.erase(keys.begin() + index);
+        lyricManager.setBlendLane(keys);
+        lyricManager.endEdit();
+        selectedKeys.clear();
+        repaint();
+        return true;
+    }
+    return juce::Component::keyPressed(key);
 }
 
 void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
@@ -1251,8 +1459,9 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
             const auto centre = juce::Point<float>(xAt(keys[(size_t)i].time), (float)yAtBlend(blend));
             g.setColour(LyricTheme::canvas);
             g.fillEllipse(juce::Rectangle<float>(9.0f, 9.0f).withCentre(centre));
-            g.setColour(i == dragKeyIndex ? LyricTheme::accent : LyricTheme::snapshotColour(juce::roundToInt(blend * steps)));
+            g.setColour(i == dragKeyIndex || isKeySelected(i) ? LyricTheme::accent : LyricTheme::snapshotColour(juce::roundToInt(blend * steps)));
             g.drawEllipse(juce::Rectangle<float>(7.5f, 7.5f).withCentre(centre), 1.6f);
+            if (isKeySelected(i)) g.drawEllipse(juce::Rectangle<float>(12.5f, 12.5f).withCentre(centre), 1.2f); // (Selected.)
         }
     }
     else

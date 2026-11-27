@@ -925,6 +925,38 @@ void LyricLineEditorComponent::clickRow(int row, const juce::ModifierKeys& mods)
     if (selectedRow != before && onSelectionChanged) onSelectionChanged(selectedRow);
 }
 
+void LyricLineEditorComponent::selectRows(const std::vector<int>& lines)
+{
+    std::vector<int> wanted;
+    for (const int line : lines)
+        if (line >= 0 && line < (int)rows.size()) wanted.push_back(line);
+    std::sort(wanted.begin(), wanted.end());
+    wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+    if (wanted.empty()) return;
+    if (wanted.size() == 1)
+    {
+        selectRow(wanted.front(), false);
+        return;
+    }
+    commitPendingText();
+    const int before = selectedRow;
+    selectedRows.clear();
+    for (const int line : wanted)
+        if (line < (int)rows.size()) selectedRows.push_back(line);
+    if (selectedRows.empty()) return;
+    selectedRow = selectedRows.front();
+    anchorRow = selectedRow;
+    // Typing goes nowhere while several lines are selected: the script has the keys.
+    if (!hasKeyboardFocus(false))
+    {
+        const juce::ScopedValueSetter<bool> keep(keepingSelection, true);
+        grabKeyboardFocus();
+    }
+    updateRowHighlights();
+    scrollRowIntoView(selectedRow);
+    if (selectedRow != before && onSelectionChanged) onSelectionChanged(selectedRow);
+}
+
 void LyricLineEditorComponent::selectAllRows()
 {
     if (rows.empty()) return;

@@ -215,9 +215,19 @@ public:
     // clip's stored timing changes (one under a pasted clip shows until it
     // starts, as video editors overwrite). Untimed copies go at the end of
     // their script, untimed. Returns the new clips' ids.
-    // `intoLayer`: a layer chosen for them (a track clicked): the copies of
-    // its kind go there instead.
+    // `intoLayer`: a layer chosen for them (a track clicked): the copies go
+    // onto tracks from there down, in the order they were copied from
+    // (pasteTargets).
     std::vector<juce::String> pasteClips(const std::vector<ClipCopy>& copies, double at, const juce::String& intoLayer = {});
+    // Where pasted copies go, by the track each came from (its id: the
+    // track it goes onto). No track chosen: each onto its own (if it is
+    // still there and of its kind). A track chosen: the topmost track copied
+    // from goes onto it, and each one below onto a track below that, as far
+    // down from it as it was from the topmost (else the next one further
+    // down of its kind): so clips copied from several tracks keep their
+    // order. A track of a kind there is none of (further down) is made when
+    // `make`, else left out.
+    std::map<juce::String, juce::String> pasteTargets(const std::vector<ClipCopy>& copies, const juce::String& intoLayer, bool make);
 
     // --- Copy and paste settings (a clip's right-click) -----------------------------------------
     // A clip's settings onto another, so clips can be made alike, across

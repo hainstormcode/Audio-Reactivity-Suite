@@ -430,8 +430,57 @@ void checkTimelineLanes()
     require(std::abs(earlier.startTime - (from - 1.0)) < 0.05
                 && std::abs(earlier.startTime + earlier.duration - nextStart) < 1.0e-6,
             "Moving a cue earlier keeps its end on the next line's start");
+
+    // Selecting as Timing Lab does: a rectangle over empty space selects the cues it touches.
+    {
+        std::vector<int> picked;
+        timeline.onEventsSelected = [&picked, &timeline](const std::vector<int>& rows)
+        {
+            picked = rows;
+            timeline.setSelectedEvents(rows);
+        };
+        const auto dragAcross = [&](juce::Point<int> from, juce::Point<int> to)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            const auto event = [&](juce::Point<int> p, bool dragged)
+            {
+                return juce::MouseEvent { juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(),
+                    juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, now,
+                    from.toFloat(), now, 1, dragged };
+            };
+            timeline.mouseDown(event(from, false));
+            timeline.mouseDrag(event(from + (to - from) / 2, true));
+            timeline.mouseDrag(event(to, true));
+            timeline.mouseUp(event(to, true));
+        };
+        const auto& events = manager.getEvents();
+        const int emptyX = timeline.getXAtTime(events[0].startTime * 0.5);
+        const int pastSecond = timeline.getXAtTime(events[1].startTime + 0.3);
+        dragAcross({ emptyX, middle.y }, { pastSecond, middle.y });
+        require(picked == std::vector<int> { 0, 1 }, "A rectangle dragged over empty space selects the cues it touches");
+        // Dragging one of the selected cues moves both, by as much.
+        const double firstStart = events[0].startTime, secondStart = events[1].startTime;
+        const int inFirst = timeline.getXAtTime(firstStart + 0.2);
+        timeline.mouseDown(at({ inFirst, middle.y }));
+        timeline.mouseDrag(at({ timeline.getXAtTime(firstStart + 0.2 + 0.4), middle.y }));
+        timeline.mouseUp(at({ timeline.getXAtTime(firstStart + 0.2 + 0.4), middle.y }));
+        require(std::abs(events[0].startTime - (firstStart + 0.4)) < 0.05
+                    && std::abs((events[1].startTime - secondStart) - (events[0].startTime - firstStart)) < 1.0e-6,
+                "Dragging one of the selected cues moves every one selected by as much");
+        // Blend points: a rectangle selects them, Delete removes them.
+        AppMode::setStandalone(true);
+        manager.setBlendLane({ { 3.0, 0.0f }, { 4.0, 1.0f }, { 9.0, 0.5f } });
+        timeline.repaint();
+        dragAcross({ timeline.getXAtTime(2.5), laneY - 30 }, { timeline.getXAtTime(4.5), 149 - 14 });
+        require(timeline.getSelectedKeys().size() == 2, "A rectangle over the Blend lane selects the points in it ("
+                    + juce::String((int)timeline.getSelectedKeys().size()) + ")");
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        require(manager.getBlendLane().size() == 1 && std::abs(manager.getBlendLane().front().time - 9.0) < 1.0e-6,
+                "Delete removes the selected Blend points");
+        AppMode::setStandalone(false);
+    }
     timeline.setLookAndFeel(nullptr);
-    std::cout << "Passed: section band, Blend lane points and drops\n";
+    std::cout << "Passed: section band, Blend lane points and drops; selecting by rectangle, moving several\n";
 }
 
 // The editor (and then its processor) can go while the Quick call-out is

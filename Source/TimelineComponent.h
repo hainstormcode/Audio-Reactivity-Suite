@@ -25,6 +25,7 @@ public:
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    bool keyPressed(const juce::KeyPress& key) override;
 
     void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
 
@@ -38,6 +39,17 @@ public:
     double getTimeAtX(int x) const;
     int getXAtTime(double time) const;
     int getSelectedEventIndex() const { return selectedEventIndex; }
+    // Selecting as Timing Lab does: a rectangle dragged over empty space
+    // selects the cues and Blend points it touches (Shift or Command: added
+    // to those selected); Command or Shift on a cue adds it, or a range (the
+    // script decides: onEventClicked); a selected cue or point dragged moves
+    // every one selected with it; Delete removes the selected points.
+    // The script's selected lines, shown selected here (the editor keeps them in step).
+    void setSelectedEvents(const std::vector<int>& indices);
+    const std::vector<int>& getSelectedEvents() const { return selectedEvents; }
+    const std::vector<int>& getSelectedKeys() const { return selectedKeys; }
+    std::function<void(int eventIndex, const juce::ModifierKeys& mods)> onEventClicked; // Command or Shift on a cue.
+    std::function<void(const std::vector<int>& eventIndices)> onEventsSelected;       // A rectangle's cues.
 
     std::function<void(int eventIndex, double newStartTime)> onEventTimingChanged;
     std::function<void(int eventIndex)> onEventSelected;
@@ -95,6 +107,25 @@ private:
     mutable bool sectionsShown = false;
     bool dragChangedTiming = false;
     int dragKeyIndex = -1, dragDropIndex = -1;
+
+    // Selection (setSelectedEvents, the rectangle).
+    std::vector<int> selectedEvents, selectedKeys;
+    bool isEventSelected(int index) const;
+    bool isKeySelected(int index) const;
+    // A press on empty space: a rectangle once it is dragged; let go
+    // without one, what a click there did (a Blend point added, or the
+    // playhead moved).
+    bool marqueePending = false, marqueeActive = false, marqueeAddsKey = false, marqueeSnaps = true;
+    juce::Point<int> marqueeFrom, marqueeTo;
+    std::vector<int> marqueeBaseEvents, marqueeBaseKeys;
+    juce::Rectangle<int> marqueeBounds() const;
+    void updateMarquee();
+    // Several cues or points dragged together: each as the drag began, and
+    // how far the cues may go (none past a line that is not moving).
+    std::vector<std::pair<int, double>> groupCues; // Index, start.
+    double groupMinDelta = 0.0, groupMaxDelta = 0.0;
+    std::vector<BlendKey> groupKeys;
+    juce::Point<int> groupFrom;
 
     AppHost* appHost = nullptr;
     bool showsCues = true;

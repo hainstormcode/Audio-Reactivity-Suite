@@ -34,6 +34,9 @@ public:
     // or taken out; with Shift, every line from the one clicked last to it.
     void clickRow(int row, const juce::ModifierKeys& mods);
     void selectAllRows();
+    // Exactly these lines selected (a rectangle dragged over their cues on
+    // the timeline); none valid: as it is.
+    void selectRows(const std::vector<int>& lines);
     // Split words (the button) and Split line > In two, evenly, on the
     // selected lines only; one undo takes back the whole split.
     bool splitSelectedWords();

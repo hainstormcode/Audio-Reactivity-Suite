@@ -171,6 +171,16 @@ is passed over (counted as done) once a step after it is done.
   clips trim and stretch with it. Sound at another speed keeps its pitch:
   it is stretched in time (WSOLA) once in the background and kept beside
   its extraction; until then it plays resampled.
+- **Several clips selected** move together: dragging one moves every one
+  chosen, on whatever track each is, by as much (linked clips follow); up
+  or down, each moves by as many tracks, as long as every one lands on a
+  track of its own kind.
+- **Pasting clips copied from several tracks** keeps their tracks: with no
+  track chosen they go back onto the tracks they came from, as they were,
+  at the playhead (`TimingProject::pasteTargets`). With a track chosen
+  (its name clicked), the topmost track copied from goes onto it, and each
+  one below goes as far below it as it was (else onto the next track of
+  its kind further down; one is made when there is none).
 - **Moving clips between tracks:** drag a clip (or the selected clips) up
   or down onto another track of its kind (video onto video, lyrics onto
   text); it goes into that track's script in time order, its transitions

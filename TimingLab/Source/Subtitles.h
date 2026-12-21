@@ -14,6 +14,9 @@
 // (linesFromWords) is the app's own.
 namespace Subtitles
 {
+// Prepare 16 kHz mono samples without retaining the whole input-rate track.
+bool readSound(const juce::File& file, std::vector<float>& mono, juce::String& error, const std::function<bool()>& keepGoing);
+
 struct Word
 {
     juce::String text;

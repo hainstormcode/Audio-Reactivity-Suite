@@ -2,6 +2,7 @@
 #include "SongDecoder.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
+#include <limits>
 #if TIMINGLAB_HAS_WHISPER
  #include <whisper.h>
 #endif
@@ -171,6 +172,8 @@ juce::String languageCode(const juce::String& language)
     return code.upToFirstOccurrenceOf("-", false, false).upToFirstOccurrenceOf("_", false, false).trim().toLowerCase();
 }
 
+}
+
 // The sound as Whisper hears it: mono, 16 kHz, floats. Read by JUCE's
 // readers (and the system's for M4A on the Mac); Windows' M4A through
 // Media Foundation (SongDecoder) first.
@@ -178,21 +181,25 @@ bool readSound(const juce::File& file, std::vector<float>& mono, juce::String& e
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    mono.clear();
     juce::File decoded;
+    const struct Cleanup
+    {
+        juce::File& file;
+        ~Cleanup() { if (file != juce::File()) file.deleteFile(); }
+    } cleanup { decoded }; // Close the reader before removing its file on Windows.
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (reader == nullptr && SongDecoder::canDecode(file))
     {
         decoded = SongDecoder::newTemporaryFile();
         if (const auto result = SongDecoder::decodeToWav(file, decoded); result.failed())
         {
-            decoded.deleteFile();
             error = result.getErrorMessage();
             return false;
         }
         reader.reset(formats.createReaderFor(decoded));
     }
-    const struct Cleanup { juce::File file; ~Cleanup() { file.deleteFile(); } } cleanup { decoded };
-    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+    if (reader == nullptr || !std::isfinite(reader->sampleRate) || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
     {
         error = "Its sound could not be read.";
         return false;
@@ -203,15 +210,33 @@ bool readSound(const juce::File& file, std::vector<float>& mono, juce::String& e
     constexpr int block = 1 << 16;
     juce::AudioBuffer<float> buffer(channels, block);
     std::vector<float> source;
-    source.reserve((size_t)juce::jmin<juce::int64>(reader->lengthInSamples, (juce::int64)reader->sampleRate * 60 * 60 * 3));
+    const double samples = std::floor((double)reader->lengthInSamples / ratio);
+    // whisper_full accepts a signed int sample count.
+    if (!std::isfinite(samples) || samples < 1 || samples > std::numeric_limits<int>::max())
+    {
+        error = "The audio length is outside the range supported for subtitles.";
+        return false;
+    }
+    source.reserve(block + 64);
+    mono.reserve((size_t)samples);
+    juce::LagrangeInterpolator interpolator;
     // (A gentle low-pass first: nothing above 8 kHz folds back down.)
     float low1 = 0.0f, low2 = 0.0f;
     const float k = 1.0f - std::exp(-2.0f * juce::MathConstants<float>::pi * 7000.0f / (float)reader->sampleRate);
     for (juce::int64 at = 0; at < reader->lengthInSamples; at += block)
     {
-        if (keepGoing && !keepGoing()) return false;
+        if (keepGoing && !keepGoing())
+        {
+            mono.clear();
+            return false;
+        }
         const int n = (int)juce::jmin<juce::int64>(block, reader->lengthInSamples - at);
-        reader->read(&buffer, 0, n, at, true, channels > 1);
+        if (!reader->read(&buffer, 0, n, at, true, channels > 1))
+        {
+            mono.clear();
+            error = "Its sound could not be read.";
+            return false;
+        }
         for (int i = 0; i < n; ++i)
         {
             float v = buffer.getSample(0, i);
@@ -220,12 +245,17 @@ bool readSound(const juce::File& file, std::vector<float>& mono, juce::String& e
             low2 += (low1 - low2) * k;
             source.push_back(std::isfinite(low2) ? low2 : 0.0f);
         }
+        // Round the cumulative output position, never each block. Carry
+        // the unconsumed samples and interpolation phase across boundaries.
+        const int previous = (int)mono.size();
+        const int end = (int)((double)(at + n) / ratio);
+        if (end <= previous) continue;
+        mono.resize((size_t)end);
+        const int consumed = interpolator.process(ratio, source.data(), mono.data() + previous,
+                                                  end - previous, (int)source.size(), 0);
+        source.erase(source.begin(), source.begin() + consumed);
     }
-    mono.resize((size_t)((double)source.size() / ratio));
-    juce::LagrangeInterpolator interpolator;
-    interpolator.process(ratio, source.data(), mono.data(), (int)mono.size(), (int)source.size(), 0);
     return !mono.empty();
-}
 }
 
 bool available(juce::String& why)

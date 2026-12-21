@@ -5527,6 +5527,42 @@ void checkAutosave()
 }
 
 // Automatic subtitles: timed words into lines, and lines into lyric chunks on a track of their own.
+void checkSubtitleResampling()
+{
+    for (const int hz : { 8000, 16000, 44100, 48000, 96000 })
+    {
+        const auto file = scratchFolder().getChildFile("subtitles-" + juce::String(hz) + ".wav");
+        SongDecoder::FloatWavWriter writer;
+        constexpr int frames = 3 * 65536 + 17;
+        std::vector<float> audio(frames * 2), filtered(frames);
+        float low1 = 0.0f, low2 = 0.0f;
+        const float k = 1.0f - std::exp(-2.0f * juce::MathConstants<float>::pi * 7000.0f / (float)hz);
+        for (int i = 0; i < frames; ++i)
+        {
+            const float sample = 0.5f * (float)std::sin(i * 0.1);
+            audio[(size_t)i * 2] = sample;
+            audio[(size_t)i * 2 + 1] = 0.5f * sample;
+            low1 += (0.75f * sample - low1) * k;
+            low2 += (low1 - low2) * k;
+            filtered[(size_t)i] = low2;
+        }
+        require(writer.open(file, hz, 2).wasOk() && writer.write(audio.data(), frames), "write subtitle audio");
+        writer.close();
+        const double ratio = hz / 16000.0;
+        juce::LagrangeInterpolator reference;
+        std::vector<float> expected((size_t)(frames / ratio)), actual;
+        reference.process(ratio, filtered.data(), expected.data(), (int)expected.size(), frames, 0);
+        juce::String error;
+        require(Subtitles::readSound(file, actual, error, {}) && actual.size() == expected.size(), "resampled duration");
+        for (size_t i = 0; i < actual.size(); ++i)
+            require(std::abs(actual[i] - expected[i]) < 1.0e-5f, "streaming matches continuous resampling");
+        int calls = 0;
+        require(!Subtitles::readSound(file, actual, error, [&] { return ++calls < 2; }) && actual.empty(),
+                "cancelling discards incomplete audio");
+    }
+    std::cout << "Passed: subtitle resampling matches continuous audio across blocks at five rates and cancels cleanly\n";
+}
+
 void checkSubtitles()
 {
     using Subtitles::Word;
@@ -7314,6 +7350,7 @@ int main(int argc, char** argv)
         if (want("checkSubjectStages")) checkSubjectStages();
         if (want("checkTextWatercolor")) checkTextWatercolor();
         if (want("checkFontSpam")) checkFontSpam();
+        if (want("checkSubtitleResampling")) checkSubtitleResampling();
         if (want("checkSubtitles")) checkSubtitles();
         if (want("checkAutosave")) checkAutosave();
         if (want("checkFontBrowser")) checkFontBrowser();

@@ -10,6 +10,56 @@ Hold a public release until a failed export preserves the previous video, unreso
 
 **Evidence labels.** *Reproduced* means the behavior occurred with disposable inputs. *Source-traced* identifies the production path and its trigger. *Artifact-verified* means a property was measured in the local binary. A platform-specific consequence remains conditional unless observed there.
 
+## Ranked work and verification
+
+The review covers the same application sources as `909bc69`, the common tip of `main` and `commercial` before repairs. Documentation changed between the audit and that sync. The original evidence and line numbers below describe the pre-fix code.
+
+Work proceeds in rank order. Irrecoverable loss and unsafe loading come first, followed by output correctness, high-frequency editor work, resource use and smaller workflow issues. The ranking weighs severity, frequency, affected products and measured cost. Verification items V1–V3 remain release checks regardless of their position in the implementation queue. Run focused tests with each fix.
+
+Numbers refer to the original findings. W and M refer to the workflow and maintenance sections, P to the performance follow-up and V to the verification record. Each status records the checks actually performed. Pending platform checks remain open. The sparse audio mixer measurement below did not justify a redesign.
+
+| Rank | ID | Work | Reason | Status |
+| ---: | --- | --- | --- | --- |
+| 1 | 1 | Preserve the previous video on export failure or cancellation | Shared by all exports. Reproduced file loss. | Open |
+| 2 | 12 | Isolate project saves with unique, exclusively created staging files | Protect existing files and concurrent writers across all apps. | Open |
+| 3 | 3 | Validate serialized project lengths and bound host state copies | Reject invalid state before allocation and keep the current session. | Open |
+| 4 | 2 | Retain missing song references through save and recovery | Reproduced loss of the association after deferring a relink. | Open |
+| 5 | 7 | Flush pending changes before New, Open and Quit | Close the window in which an edit can bypass the save prompt. | Open |
+| 6 | 8a | Retry failed autosaves without another edit | A transient write failure can leave no recovery copy. | Open |
+| 7 | 8b | Preserve unreadable recovery copies | A failed recovery must survive the next timer tick and shutdown. | Open |
+| 8 | 9 | Protect existing projects from the first-run demo | Empty lyrics do not prove that the snapshot bank is disposable. | Open |
+| 9 | 4 | Keep network media offline until explicitly approved | Avoid unintended access during import and automated discovery. | Open |
+| 10 | 5 | Require prepared clip audio and final pitch before export | Do not silently drop audio or export the temporary speed preview. | Open |
+| 11 | 6 | Handle paused bounces, explicit completion and warnings | Prevent silent truncation and false success messages. | Open |
+| 12 | 11 | Resolve copied media by relative path and identity | Do not silently substitute footage from a different project. | Open |
+| 13 | 10 | Provide a shareable copy without historical content | Keep deleted text and obsolete paths out of shared projects. | Open |
+| 14 | M1 | Restrict Mac plug-in migration to the installed format and user | Avoid deleting unrelated installations under elevated privileges. | Open |
+| 15 | M2 | Synchronize audio-device changes with export completion | Prevent concurrent configuration changes during playback restoration. | Open |
+| 16 | P1 | Reduce project snapshot work on every clip edit | 49.55 ms per linked edit at the largest tested size. | Open |
+| 17 | P2 | Avoid rebuilding unchanged visualizer keys | 23.80 ms per cached lookup even while stopped. | Open |
+| 18 | P3 | Cache export validation and media lookups | 18.92 ms of repeated I/O and lookup work per refresh. | Open |
+| 19 | P4 | Pause hidden previews | 15 of 15 hidden frames rendered in the probe. | Open |
+| 20 | P6 | Batch multiline lyric edits | 114.21 ms for 1,000 additions, with a much cheaper single-sync control. | Open |
+| 21 | P5 | Coalesce superseded speed changes | Eight variants used 29.41 MB for one short trim. | Open |
+| 22 | M3 | Stream subtitle preparation and limit persistent audio caches | Large files create significant memory and disk pressure. | Open |
+| 23 | P7 | Compact undo history and reduce save latency | 123.52 ms per save after 250 timing edits. | Open |
+| 24 | M4 | Measure and reduce visualizer lock contention | Assess real-time callback deadlines with the editor visible. | Open |
+| 25 | M5 | Restrict Windows handles during encoder discovery and final mux | Use the same isolation as the main encoder. | Open |
+| 26 | M6 | Review and update the pinned FFmpeg build | Check upstream fixes, checksums and supported codecs. | Open |
+| 27 | M7 | Enforce the supported Mac masking runtime version | Resolve the gap between the app and bundled ONNX minimum versions. | Open |
+| 28 | M8 | Preserve or clearly flag unsupported Windows alpha imports | Avoid unexpectedly opaque video layers. | Open |
+| 29 | W1 | Correct Timing Lab’s empty and silent export summaries | Count visualizer-only timelines and audible clip tracks. | Open |
+| 30 | W2 | Restore the playhead in song-free projects | Restore position even with video or clip audio alone. | Open |
+| 31 | P8 | Skip verified neutral transparent pixel passes | 9.85 ms per 4K pass on the identity fixture. | Open |
+| 32 | P9 | Avoid deep copies of cached text and shadow layers | Roughly 199 MB of array data for two full UHD layers. | Open |
+| 33 | P10 | Cache normalized lyric lines in Timing Lab | 1.22 ms to rebuild context at the last of 1,000 cues. | Open |
+| 34 | P11 | Index bulk clip-copy lookups | 15.93 ms to copy 1,000 clips. | Open |
+| 35 | W3 | Explain the first visualizer action in Audio Playground | Guide new users when the default preview is empty. | Open |
+| 36 | P12 | Avoid unused meter transforms and repeated loudness analysis | Smaller measured costs, with transform savings still unmeasured. | Open |
+| 37 | V1 | Make encoder tests portable and verify packaged audio/video | MP4, transparent MOV, native Windows and a complete Mac pass remain release gates. | Open |
+| 38 | V2 | Verify signed installers and foreground host workflows | Check installation, AU, VST3, offline bounce and reopening on supported systems. | Open |
+| 39 | V3 | Recheck the Timing Lab paste assertion with complete fixtures | Resolve the inconclusive editor run before declaring a regression. | Open |
+
 ## Findings to fix first
 
 | Priority | Finding and user impact | Evidence | Fix and acceptance check |

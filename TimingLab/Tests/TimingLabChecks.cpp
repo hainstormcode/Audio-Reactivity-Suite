@@ -7082,6 +7082,7 @@ void checkPreviewRedraws()
     TimingProject project;
     TimingPreview preview;
     preview.setSize(330, 200);
+    preview.setVisible(true);
     TimingPreview::Inputs in;
     in.snapshot = project.getSnapshot(5.0);
     in.time = 1.0;
@@ -7107,6 +7108,23 @@ void checkPreviewRedraws()
     preview.resized(); // (Asks for a frame with nothing new.)
     preview.setInputs(in);
     require(drawnAfter(first + 4) == first + 3, "nothing new: the frame on show stays");
+    preview.setVisible(false);
+    preview.setPlaying(true);
+    const auto before = preview.getFramesDrawn();
+    for (int i = 0; i < 15; ++i)
+    {
+        in.time += 0.05;
+        preview.setInputs(in);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(33);
+    }
+    require(preview.getFramesDrawn() == before, "hidden playback submits no frames");
+    preview.setPlaying(false);
+    preview.setVisible(true);
+    require(drawnAfter(before + 1) == before + 1 && near(preview.getShownTime(), in.time), "resume once at the latest playhead");
+    VideoInfo info;
+    info.frameRate = 59.94;
+    project.addMedia(scratchFolder().getChildFile("fps.mov"), info);
+    require(near(project.getSnapshot()->fastestFrameRate, 59.94), "match clips remains available without feeding the preview");
     std::cout << "Passed: the stopped preview draws again for everything a frame is drawn from, and only then\n";
 }
 

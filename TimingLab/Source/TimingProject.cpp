@@ -1811,6 +1811,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
     {
         mediaIndex[item[id].toString()] = (int)result->media.size();
         result->media.push_back({ item[id].toString(), mediaFile(item), mediaInfo(item) });
+        result->fastestFrameRate = juce::jmax(result->fastestFrameRate, result->media.back().info.frameRate);
     }
     result->design = getDesign();
     result->design.customFont = font;

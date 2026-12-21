@@ -14,7 +14,6 @@ TimingPreview::TimingPreview()
     recenterButton.setTooltip("Back to the whole frame (the preview was zoomed or moved)");
     recenterButton.onClick = [this] { recenterView(); };
     thread = std::thread([this] { run(); });
-    startTimerHz(30);
 }
 
 TimingPreview::~TimingPreview()
@@ -186,8 +185,24 @@ void TimingPreview::resized()
     if (sizeChanged || !isViewMoved()) requestFrame();
 }
 
+void TimingPreview::visibilityChanged()
+{
+    if (isVisible())
+    {
+        startTimerHz(30);
+        requestFrame();
+    }
+    else
+    {
+        stopTimer();
+        const std::lock_guard<std::mutex> lock(inputLock);
+        wanted = false; // Let any frame already rendering finish.
+    }
+}
+
 void TimingPreview::requestFrame()
 {
+    if (!isVisible()) return;
     {
         const std::lock_guard<std::mutex> lock(inputLock);
         wanted = true;

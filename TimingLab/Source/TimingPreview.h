@@ -79,6 +79,8 @@ public:
     float getAverageRenderMs() const { return averageRenderMs.load(); }
     // How many frames it has drawn (the checks).
     int getFramesDrawn() const { return framesDrawn.load(); }
+    double getShownTime() const { const std::lock_guard<std::mutex> lock(shownLock); return shownTime; }
+    void visibilityChanged() override;
 
     void paint(juce::Graphics& g) override;
     void resized() override;

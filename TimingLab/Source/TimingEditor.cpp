@@ -303,6 +303,11 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
         showExport = false;
         exportChecklist.invalidate();
         exportPanel.setVisible(false);
+        // Supply the latest inputs before visibility wakes the render thread.
+        auto* host = processor.getAppHost();
+        playhead = host != nullptr ? host->getPlayPosition() : processor.getTransportSeconds();
+        playing = host != nullptr && host->isPlaying();
+        feedPreview();
         resized();
         repaint();
     };
@@ -858,10 +863,12 @@ void TimingEditor::timerCallback()
     timeline.setPlayhead(now, isPlaying);
     // (The Clip window first: it moves the playhead keyframes are read at,
     // which Masking's key diamonds read too.)
+    // "Match clips" also updates while the export page covers the preview.
+    exportPanel.setClipFrameRate(snapshot->fastestFrameRate);
     processor.setFrameRate((double)exportPanel.getFrameRate());
     clipWindow.setPlayhead(now);
     projectWindow.setPlayhead(now);
-    feedPreview();
+    if (!showExport) feedPreview();
     updateTransport();
     updateTempo();
     pollTimingKey();
@@ -954,11 +961,6 @@ void TimingEditor::feedPreview()
     inputs.soloLayer = projectWindow.getSoloLayer();
     inputs.unmaskedClip = projectWindow.getUnmaskedClip();
     inputs.rotoVersion = tracker->getVersion();
-    // Export's "Match clips": the fastest imported clip's frame rate.
-    double fastest = 0.0;
-    for (const auto& item : context.project.getMedia())
-        fastest = juce::jmax(fastest, (double)item.getProperty(TimingIds::fps, 0.0));
-    exportPanel.setClipFrameRate(fastest);
     inputs.frameRate = exportPanel.getFrameRate();
     preview.setInputs(inputs);
     preview.setPlaying(playing);
@@ -2067,6 +2069,7 @@ void TimingEditor::openExportPanel()
     setTimingArmed(false);
     setFocusMode(false);
     showExport = true;
+    exportPanel.setClipFrameRate(processor.getSnapshot()->fastestFrameRate);
     exportPanel.setExportData(processor.getSnapshot()->design, processor.getAudioSampleRate() > 0.0 ? processor.getAudioSampleRate() : 48000.0);
     exportPanel.setFrameFormat(frameFormat());
     exportPanel.setVisible(true);

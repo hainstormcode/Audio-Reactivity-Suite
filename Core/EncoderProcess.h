@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,15 +18,17 @@ public:
     ~EncoderProcess(); // Stops the program if it is still running.
 
     // Starts arguments[0] with the rest as its arguments (UTF-8; a bare name
-    // is looked up on the PATH). What the program reports (its standard error)
-    // goes to `logFile`; its standard output is discarded.
-    bool start(const std::vector<std::string>& arguments, const std::string& logFile);
+    // is looked up on the PATH). Only the selected stream goes to logFile.
+    // With an empty path both streams go to the null device.
+    enum class Capture { errors, output };
+    bool start(const std::vector<std::string>& arguments, const std::string& logFile, Capture capture = Capture::errors);
     // Writes all the bytes to the program's input. False when the program has
     // gone, or when `cancel` turns true while it is not taking the data.
     bool write(const void* data, size_t numBytes, const std::atomic<bool>& cancel);
     // Ends the input and waits for the program to exit. Its exit code, or -1
     // when it never started, was stopped by `cancel`, or crashed.
-    int finish(const std::atomic<bool>& cancel);
+    // The optional progress callback runs on the waiting thread.
+    int finish(const std::atomic<bool>& cancel, const std::function<void()>& progress = {});
     // Stops the program now.
     void kill();
 

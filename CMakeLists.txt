@@ -266,6 +266,10 @@ if(LYRICVST_BUILD_TESTS)
     target_link_libraries(FileSafetyChecks PRIVATE juce::juce_core)
     target_compile_definitions(FileSafetyChecks PRIVATE JUCE_USE_CURL=0)
     add_test(NAME FileSafetyChecks COMMAND FileSafetyChecks)
+    add_executable(EncoderProcessChecks Tests/EncoderProcessChecks.cpp Core/EncoderProcess.cpp)
+    target_compile_features(EncoderProcessChecks PRIVATE cxx_std_20)
+    add_test(NAME EncoderProcessChecks COMMAND EncoderProcessChecks)
+    set_tests_properties(EncoderProcessChecks PROPERTIES TIMEOUT 15)
 
     add_executable(LyricVSTAudioAnalyzerChecks
         Tests/AudioAnalyzerChecks.cpp Core/AudioAnalyzer.cpp)

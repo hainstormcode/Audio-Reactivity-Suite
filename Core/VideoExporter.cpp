@@ -503,12 +503,15 @@ std::set<juce::String> ffmpegEncoders()
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (now - lastFailure < 5000.0) return names;
     lastFailure = now;
-    juce::ChildProcess process;
-    if (process.start(juce::StringArray { VideoExporter::ffmpegPath(), "-hide_banner", "-encoders" },
-                      juce::ChildProcess::wantStdOut))
+    juce::TemporaryFile output(".txt");
+    EncoderProcess process;
+    const std::atomic<bool> cancel { false };
+    if (process.start({ VideoExporter::ffmpegPath().toStdString(), "-hide_banner", "-encoders" },
+                      output.getFile().getFullPathName().toStdString(), EncoderProcess::Capture::output)
+        && process.finish(cancel) == 0 && output.getFile().getSize() <= 1024 * 1024)
     {
         // After a line of dashes: " V....D h264_videotoolbox    VideoToolbox H.264 Encoder".
-        const auto listing = process.readAllProcessOutput().fromFirstOccurrenceOf("------", false, false);
+        const auto listing = output.getFile().loadFileAsString().fromFirstOccurrenceOf("------", false, false);
         for (const auto& line : juce::StringArray::fromLines(listing))
         {
             juce::StringArray words;
@@ -924,8 +927,10 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
     const auto progressFile = juce::File::createTempFile(".progress");
     args.addArray({ "-shortest", "-movflags", "+faststart", "-progress", progressFile.getFullPathName(), "-nostats", outputPath });
 
-    juce::ChildProcess process;
-    if (!process.start(args, 0)) // (Its own output goes nowhere: nothing waits on it.)
+    std::vector<std::string> arguments;
+    for (const auto& arg : args) arguments.push_back(arg.toStdString());
+    EncoderProcess process;
+    if (!process.start(arguments, {}))
     {
         progressFile.deleteFile();
         return false;
@@ -941,19 +946,9 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
         const double fraction = text.substring(at + 12).getDoubleValue() / totalUs;
         progressValue.store((float)juce::jlimit(0.92, 0.99, 0.92 + fraction * 0.07));
     };
-    while (!process.waitForProcessToFinish(100))
-    {
-        readProgress();
-        if (cancelRequested.load())
-        {
-            process.kill();
-            process.waitForProcessToFinish(2000);
-            progressFile.deleteFile();
-            return false;
-        }
-    }
+    const int exitCode = process.finish(cancelRequested, readProgress);
     progressFile.deleteFile();
-    return process.getExitCode() == 0 && juce::File(outputPath).existsAsFile();
+    return exitCode == 0 && !cancelRequested.load() && juce::File(outputPath).existsAsFile();
 }
 
 void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,

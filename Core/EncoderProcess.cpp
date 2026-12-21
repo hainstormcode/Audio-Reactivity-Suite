@@ -96,7 +96,7 @@ bool createInputPipe(HANDLE& readEnd, HANDLE& writeEnd)
 EncoderProcess::EncoderProcess() : native(std::make_unique<Native>()) {}
 EncoderProcess::~EncoderProcess() { kill(); }
 
-bool EncoderProcess::start(const std::vector<std::string>& arguments, const std::string& logFile)
+bool EncoderProcess::start(const std::vector<std::string>& arguments, const std::string& logFile, Capture capture)
 {
     kill();
     if (arguments.empty() || native->written == nullptr) return false;
@@ -107,15 +107,26 @@ bool EncoderProcess::start(const std::vector<std::string>& arguments, const std:
     SECURITY_ATTRIBUTES inherit { sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE };
     HANDLE discard = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
                                  OPEN_EXISTING, 0, nullptr);
-    HANDLE log = CreateFileW(widen(logFile).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
-                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE log = logFile.empty() ? INVALID_HANDLE_VALUE
+                                 : CreateFileW(widen(logFile).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
+                                               capture == Capture::output ? CREATE_NEW : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+    if (capture == Capture::output && !logFile.empty() && log == INVALID_HANDLE_VALUE)
+    {
+        if (discard != INVALID_HANDLE_VALUE) CloseHandle(discard);
+        CloseHandle(readEnd);
+        CloseHandle(writeEnd);
+        return false;
+    }
 
     STARTUPINFOEXW startup {};
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.StartupInfo.hStdInput = readEnd;
-    startup.StartupInfo.hStdOutput = discard != INVALID_HANDLE_VALUE ? discard : nullptr;
-    startup.StartupInfo.hStdError = log != INVALID_HANDLE_VALUE ? log : startup.StartupInfo.hStdOutput;
+    const auto sink = discard != INVALID_HANDLE_VALUE ? discard : nullptr;
+    const auto captured = log != INVALID_HANDLE_VALUE ? log : sink;
+    startup.StartupInfo.hStdOutput = capture == Capture::output ? captured : sink;
+    startup.StartupInfo.hStdError = capture == Capture::errors ? captured : sink;
 
     // The program inherits its three standard streams and nothing else:
     // without this list it would hold every inheritable handle that the host
@@ -201,7 +212,7 @@ bool EncoderProcess::write(const void* data, size_t numBytes, const std::atomic<
     return true;
 }
 
-int EncoderProcess::finish(const std::atomic<bool>& cancel)
+int EncoderProcess::finish(const std::atomic<bool>& cancel, const std::function<void()>& progress)
 {
     if (native->process == nullptr) return -1;
     if (native->input != nullptr)
@@ -210,11 +221,14 @@ int EncoderProcess::finish(const std::atomic<bool>& cancel)
         native->input = nullptr;
     }
     while (WaitForSingleObject(native->process, 50) == WAIT_TIMEOUT)
+    {
         if (cancel.load())
         {
             kill();
             return -1;
         }
+        if (progress) progress();
+    }
     DWORD exitCode = 1;
     const BOOL known = GetExitCodeProcess(native->process, &exitCode);
     CloseHandle(native->process);
@@ -259,7 +273,7 @@ struct EncoderProcess::Native
 EncoderProcess::EncoderProcess() : native(std::make_unique<Native>()) {}
 EncoderProcess::~EncoderProcess() { kill(); }
 
-bool EncoderProcess::start(const std::vector<std::string>& arguments, const std::string& logFile)
+bool EncoderProcess::start(const std::vector<std::string>& arguments, const std::string& logFile, Capture capture)
 {
     kill();
     if (arguments.empty()) return false;
@@ -273,9 +287,11 @@ bool EncoderProcess::start(const std::vector<std::string>& arguments, const std:
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, ends[0], STDIN_FILENO);
-    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, logFile.empty() ? "/dev/null" : logFile.c_str(),
-                                     O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    const int stream = capture == Capture::output ? STDOUT_FILENO : STDERR_FILENO;
+    const int other = capture == Capture::output ? STDERR_FILENO : STDOUT_FILENO;
+    posix_spawn_file_actions_addopen(&actions, other, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, stream, logFile.empty() ? "/dev/null" : logFile.c_str(),
+                                     logFile.empty() ? O_WRONLY : O_WRONLY | O_CREAT | (capture == Capture::output ? O_EXCL : O_TRUNC), 0600);
     posix_spawnattr_t attributes;
     posix_spawnattr_init(&attributes);
    #if defined(__APPLE__)
@@ -340,7 +356,7 @@ bool EncoderProcess::write(const void* data, size_t numBytes, const std::atomic<
     return true;
 }
 
-int EncoderProcess::finish(const std::atomic<bool>& cancel)
+int EncoderProcess::finish(const std::atomic<bool>& cancel, const std::function<void()>& progress)
 {
     if (native->process < 0) return -1;
     if (native->input >= 0)
@@ -367,7 +383,8 @@ int EncoderProcess::finish(const std::atomic<bool>& cancel)
             kill();
             return -1;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (progress) progress();
+        std::this_thread::sleep_for(std::chrono::milliseconds(progress ? 50 : 10));
     }
 }
 

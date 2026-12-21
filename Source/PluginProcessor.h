@@ -174,6 +174,7 @@ public:
     // layer and moves Blend. Used by project imports and the Newcomer Demo.
     void applySnapshotBank(PresetBlendBank bank, float blend);
     const LookParams& getDefaultLook() const { return defaultLook; }
+    bool isPristineForDemo() const;
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     // Non-numeric content is represented to the host by an append-only edit
@@ -198,6 +199,7 @@ private:
     AppHost* appHost = nullptr;
     juce::AudioProcessorValueTreeState parameters;
     std::shared_ptr<const PresetBlendBank> blendBank;
+    std::atomic<bool> initialContent { true };
     std::shared_ptr<const CustomFontState> customFont;
     std::shared_ptr<const ColourLut> lut;
     juce::String loadedLutPath;

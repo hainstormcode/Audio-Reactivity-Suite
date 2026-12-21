@@ -631,8 +631,8 @@ bool LyricVSTAudioProcessorEditor::runFirstLaunchDemoIfDue()
     if constexpr (!Edition::lyrics) return false; // Audio Playground has no demo.
     const bool allowed = firstLaunchDemoAllowed >= 0 ? firstLaunchDemoAllowed > 0
                                                      : processor.wrapperType != juce::AudioProcessor::wrapperType_Undefined;
-    // Only on an empty project, with nothing else open over the editor.
-    if (!allowed || !processor.getLyricManager().getEvents().empty() || processor.isExporting()
+    // A restored project can contain a complete look bank with no lyrics.
+    if (!allowed || !processor.isPristineForDemo() || lyricEditor.hasKeyboardFocus(true) || processor.isExporting()
         || showExportPanel || presetOverlay != nullptr || tour != nullptr || colourPicker != nullptr)
         return false;
     const auto marker = firstLaunchMarker();

@@ -150,6 +150,7 @@ int LyricVSTAudioProcessor::readContentRevision() const
 
 void LyricVSTAudioProcessor::beginContentEdit(bool scriptEdit)
 {
+    initialContent.store(false);
     keepLeftRevision(); // (Before the edit: the content is still as it was.)
     publishingContent.store(true);
     // Some hosts merge adjacent edits to the same parameter even when each
@@ -315,6 +316,7 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
 
 void LyricVSTAudioProcessor::publishBlendBank(PresetBlendBank bank)
 {
+    if (blendBank != nullptr) initialContent.store(false);
     // Snapshots added or removed: the snapshots the look history names have
     // moved, so it is forgotten (an undo then edits the entered snapshot).
     if (blendBank == nullptr || blendBank->slots.size() != bank.slots.size()) lookHistory.clear();
@@ -776,6 +778,8 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     if (!SafeFiles::validHostStateSize(data, sizeInBytes)) return;
+    // A host restore may still be queued when the first-launch timer fires.
+    initialContent.store(false);
     // The script, the snapshots and the parameters' tree belong to the message
     // thread (the editor reads and edits them with no lock). Some hosts (AU
     // hosts, autosave and session-restore threads) call this from another
@@ -909,6 +913,13 @@ LookParams LyricVSTAudioProcessor::getCurrentLook() const
     result.blendBank = getBlendBank();
     result.blendPosition = getEffectiveBlend();
     return result;
+}
+
+bool LyricVSTAudioProcessor::isPristineForDemo() const
+{
+    return initialContent.load() && lyricManager.stateVersion.load() == 0
+        && lyricManager.getEvents().empty() && getRawLook() == defaultLook
+        && (appHost == nullptr || (!appHost->hasAudio() && appHost->getTempo() == 0.0));
 }
 
 LookParams LyricVSTAudioProcessor::getRawLook() const

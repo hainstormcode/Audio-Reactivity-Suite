@@ -390,6 +390,24 @@ int main()
             }
             LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(1);
             {
+                LyricVSTAudioProcessor edited;
+                auto bank = *edited.getBlendBank();
+                bank.slots.front().name = "Original working look";
+                edited.setBlendBank(std::move(bank), false);
+                LyricVSTAudioProcessorEditor editor(edited);
+                require(!editor.runFirstLaunchDemoIfDue() && edited.getLyricManager().getEvents().empty()
+                            && edited.getBlendBank()->slots.front().name == "Original working look",
+                        "never replace a custom bank without lyrics");
+                juce::MemoryBlock saved;
+                edited.getStateInformation(saved);
+                LyricVSTAudioProcessor restored;
+                restored.setStateInformation(saved.getData(), (int)saved.getSize());
+                LyricVSTAudioProcessorEditor reopened(restored);
+                require(!reopened.runFirstLaunchDemoIfDue() && !LyricVSTAudioProcessorEditor::firstLaunchMarker().exists()
+                            && restored.getBlendBank()->slots.front().name == "Original working look",
+                        "restoring a lyric-free session leaves the bank and first-launch marker intact");
+            }
+            {
                 LyricVSTAudioProcessor withLyrics;
                 withLyrics.getLyricManager().addEvent(-1, "already here");
                 LyricVSTAudioProcessorEditor editor(withLyrics);

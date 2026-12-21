@@ -166,44 +166,11 @@ private:
     juce::AudioBuffer<float> scratch, source;
 };
 
-juce::String AppEngine::visualsKey() const
-{
-    // What the timeline's sound depends on: the song (its file, volume and
-    // end), the audio tracks' clips, and whether their sound is ready yet.
-    juce::String key;
-    {
-        const juce::ScopedLock lock(songFileLock);
-        key << songForReading.getFullPathName();
-    }
-    key << "|" << audioLength.load() << "|" << songGain.load() << "|" << songEnd.load() << "|" << getTimelineLength();
-    for (const auto& clip : soundedClips)
-        key << "|" << clip.media.getFullPathName() << ":" << clip.start << ":" << clip.end << ":" << clip.in << ":" << clip.out << ":"
-            << clip.speed << ":" << clip.gain << ":" << (int)clip.loop << ":" << clip.fadeIn << ":" << clip.fadeOut << ":"
-            << clipSound.problemFor(clip.media);
-    key << "|" << (int)clipSound.isStretching();
-    return key;
-}
-
 std::shared_ptr<const AudioVisualFrame> AppEngine::visualFrameAt(double seconds)
 {
     if (visuals == nullptr) return nullptr;
-    // (The song's own rate, as the export runs at it; else the silent export's.)
-    double rate = silentExportRate;
-    {
-        juce::File file;
-        {
-            const juce::ScopedLock lock(songFileLock);
-            file = songForReading;
-        }
-        if (hasAudio() && file != visualsSongFile)
-        {
-            visualsSongFile = file;
-            std::unique_ptr<juce::AudioFormatReader> reader(file.existsAsFile() ? formats.createReaderFor(file) : nullptr);
-            visualsSongRate = reader != nullptr ? reader->sampleRate : silentExportRate;
-        }
-        if (hasAudio() && visualsSongRate > 0.0) rate = visualsSongRate;
-    }
-    visuals->analyse(visualsKey() + "|" + juce::String(rate), getTimelineLength(), rate);
+    const double rate = hasAudio() && visualsSongRate > 0.0 ? visualsSongRate : silentExportRate;
+    visuals->analyse({ songVersion.load(), soundVersion.load(), getTimelineLength(), rate });
     return visuals->frameAt(seconds);
 }
 
@@ -216,6 +183,7 @@ AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     thumbnail.addChangeListener(this);
     ClipAudio::Mixer::prepareScratch(deviceScratch);
     ClipAudio::Mixer::prepareScratch(exportScratch);
+    clipSound.onPlanChanged = [this] { ++soundVersion; };
     clipSound.onChanged = [this] { ++audioVersion; }; // A clip's waveform to draw.
     processor.setPlayHead(&playHead);
     processor.setAppHost(this);
@@ -306,6 +274,7 @@ bool AppEngine::loadAudioFile(const juce::File& file, bool findTempo)
     readerSource = std::move(source); // After the transport lets go of the previous one.
     offlineSong = {};
     audioFile = file;
+    visualsSongRate = sampleRate;
     setSongForReading(decoded != juce::File() ? decoded : file);
     audioLength.store(length);
     thumbnail.setSource(new juce::FileInputSource(decoded != juce::File() ? decoded : file));
@@ -475,9 +444,9 @@ void AppEngine::setTimelineSound(const TimingSnapshot& snapshot)
     // Soloed audio tracks (the song's lane too): only they sound.
     bool anySolo = snapshot.songSolo;
     for (const auto& layer : snapshot.layers) anySolo = anySolo || (layer.kind == LayerKind::audio && layer.solo);
-    songGain.store(anySolo && !snapshot.songSolo ? 0.0f : snapshot.songGain);
-    songEnd.store(snapshot.songEnd);
-    ++soundVersion;
+    const auto gain = anySolo && !snapshot.songSolo ? 0.0f : snapshot.songGain;
+    const bool gainChanged = songGain.exchange(gain) != gain;
+    if (songEnd.exchange(snapshot.songEnd) != snapshot.songEnd || gainChanged) ++soundVersion;
     for (const auto& layer : snapshot.layers)
     {
         if (layer.kind != LayerKind::audio || !layer.visible) continue; // Hidden: muted.
@@ -498,7 +467,6 @@ void AppEngine::setTimelineSound(const TimingSnapshot& snapshot)
             clips.push_back(clip);
         }
     }
-    soundedClips = clips;
     clipSound.setClips(std::move(clips));
 }
 

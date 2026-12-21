@@ -184,7 +184,7 @@ void checkSnapshotEdits()
     project.setClipProperty(clip, TimingIds::x, 0.25);
     project.setClipProperty(clip, TimingIds::flipX, true);
     const auto moved = project.getSnapshot();
-    require(!at(before, video).flipX && at(moved, video).flipX && at(moved, video).x == 0.25f
+    require(before->mixRevision == moved->mixRevision && !at(before, video).flipX && at(moved, video).flipX && at(moved, video).x == 0.25f
                 && moved->layers.at((size_t)moved->layerIndex(lyrics)).script.front().text == "Untimed"
                 && at(moved, track).linked && project.getSnapshot() == moved, "placement preserves prior snapshot, script and links");
     require(project.getUndoManager().undo() && !at(project.getSnapshot(), video).flipX, "undo placement");
@@ -2377,6 +2377,73 @@ juce::File writeTone(const juce::String& name, double frequency, double seconds,
     writer.write(samples.data(), frames);
     writer.close();
     return file;
+}
+
+void checkVisualizerCache()
+{
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    TimingSnapshot snapshot;
+    auto& layer = snapshot.layers.emplace_back();
+    layer.kind = LayerKind::audio;
+    auto& clip = layer.clips.emplace_back();
+    clip.start = 0.0;
+    clip.end = 0.1;
+    clip.media = 0;
+    const auto tone = writeTone("visual-mix.wav", 440.0, 0.2, 0.5f);
+    const auto wav = ClipAudio::cachedWavFor(tone);
+    require(wav.getParentDirectory().createDirectory().wasOk() && tone.copyFileTo(wav), "seed visualizer sound");
+    snapshot.media.push_back({ "audio", tone, {} });
+    engine.setTimelineLength(0.1);
+    const auto analyse = [&]
+    {
+        engine.setTimelineSound(snapshot);
+        engine.visualFrameAt(0.05);
+        engine.getTimelineVisuals()->waitUntilDone();
+        return engine.visualFrameAt(0.05);
+    };
+    auto frame = analyse();
+    require(frame != nullptr, "pending audio has a visualizer frame");
+    const auto update = [&]
+    {
+        auto next = analyse();
+        require(next && next != frame, "an audio change must refresh the stopped visualizer");
+        frame = std::move(next);
+    };
+    engine.getClipSound().waitForExtractions();
+    update();
+    const auto plan = engine.getClipSound().hold();
+    clip.x = 0.3f;
+    require(analyse() == frame && engine.getClipSound().hold() == plan, "placement reuses the analysis and clip mix");
+    for (int i = 0; i < 50; ++i) require(engine.visualFrameAt(0.05) == frame, "stationary frame is cached");
+    clip.gain = 0.25f;
+    update();
+    clip.fadeOut = 0.03;
+    update();
+    clip.in = 0.01;
+    update();
+    layer.visible = false;
+    update();
+    layer.visible = true;
+    update();
+    snapshot.songSolo = true;
+    update();
+    snapshot.songSolo = false;
+    clip.speed = 0.5;
+    update();
+    engine.getClipSound().waitForExtractions();
+    update();
+    engine.setTimelineLength(0.2);
+    update();
+    require(engine.loadAudioFile(tone, false), "load the visualizer song");
+    update();
+    snapshot.songGain = 0.4f;
+    update();
+    snapshot.songEnd = 0.07;
+    update();
+    require(engine.loadAudioFile(tone, false), "reload same song path");
+    update();
+    std::cout << "Passed: stopped visualizer caching, audio edits, song reload and asynchronous readiness\n";
 }
 
 void checkExportAudioReadiness()
@@ -7134,6 +7201,7 @@ int main(int argc, char** argv)
         if (want("checkExportFrameRate")) checkExportFrameRate();
         if (want("checkSubjectEntrances")) checkSubjectEntrances();
         if (want("checkTempo")) checkTempo();
+        if (want("checkVisualizerCache")) checkVisualizerCache();
         if (want("checkExportAudioReadiness")) checkExportAudioReadiness();
         if (want("checkAudioTracks")) checkAudioTracks();
         if (want("checkQuickStart")) checkQuickStart();

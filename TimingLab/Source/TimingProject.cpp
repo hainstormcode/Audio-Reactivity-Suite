@@ -1805,7 +1805,7 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
     }
     placementEdit = {};
     auto result = std::make_shared<TimingSnapshot>();
-    result->version = editVersion;
+    result->version = result->mixRevision = editVersion;
     std::map<juce::String, int> mediaIndex;
     for (const auto& item : getMedia())
     {

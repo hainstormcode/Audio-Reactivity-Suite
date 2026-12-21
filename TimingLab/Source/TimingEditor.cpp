@@ -842,8 +842,10 @@ void TimingEditor::timerCallback()
         // The audio tracks, as the project has them now.
         if (snapshot != soundedSnapshot)
         {
+            if (soundedSnapshot == nullptr || snapshot->mixRevision != soundedSnapshot->mixRevision
+                || snapshot->duration != soundedSnapshot->duration)
+                app->setTimelineSound(*snapshot);
             soundedSnapshot = snapshot;
-            app->setTimelineSound(*snapshot);
         }
     }
     updateTracking(snapshot);

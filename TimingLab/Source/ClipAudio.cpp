@@ -180,6 +180,7 @@ Mixer::~Mixer()
 
 void Mixer::setClips(std::vector<Clip> clips)
 {
+    if (wanted == clips && hold() != nullptr) return;
     wanted = std::move(clips);
     for (const auto& clip : wanted)
         if (clip.media != juce::File() && sources.find(clip.media.getFullPathName()) == sources.end()) extract(clip.media);
@@ -333,8 +334,11 @@ void Mixer::publish()
         }
         next->clips.push_back({ clip, source.reader });
     }
-    const juce::SpinLock::ScopedLockType lock(planLock);
-    plan = std::move(next);
+    {
+        const juce::SpinLock::ScopedLockType lock(planLock);
+        plan = std::move(next);
+    }
+    if (onPlanChanged) onPlanChanged();
 }
 
 void Mixer::changeListenerCallback(juce::ChangeBroadcaster*)

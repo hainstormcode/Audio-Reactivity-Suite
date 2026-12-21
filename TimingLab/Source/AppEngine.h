@@ -213,9 +213,7 @@ private:
     // by a reader of its own on each thread, analysed again when it changes.
     class TimelineSound;
     std::unique_ptr<TimelineVisuals> visuals;
-    std::vector<ClipAudio::Mixer::Clip> soundedClips; // The audio tracks, as last set.
-    juce::String visualsKey() const;
-    juce::File visualsSongFile;    // (Message thread: the song's rate, read once a song.)
+    // Captured from the song reader when the message thread loads it.
     double visualsSongRate = 0.0;
     // The window is heard once, in order, ending at the playhead; then
     // nothing more is fed, so the analysis holds still on that moment (a

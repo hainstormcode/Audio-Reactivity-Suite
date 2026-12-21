@@ -512,6 +512,7 @@ inline double longestTransition(const LayerView& layer, int fromClip, int toClip
 struct TimingSnapshot
 {
     int version = 0;
+    int mixRevision = -1; // A placement-only copy keeps its source mix.
     std::vector<MediaView> media;
     std::vector<LayerView> layers;   // Bottom first.
     std::vector<TransitionView> transitions;

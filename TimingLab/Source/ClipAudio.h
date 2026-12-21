@@ -57,6 +57,7 @@ public:
         double start = 0.0, end = 0.0, in = 0.0, out = -1.0, speed = 1.0;
         float gain = 1.0f;
         bool loop = false;
+        bool operator==(const Clip&) const = default;
         double fadeIn = 0.0, fadeOut = 0.0; // Seconds it fades in from its start, and out before its end.
     };
     // The clips to play (message thread). Files not yet extracted are
@@ -98,6 +99,8 @@ public:
     bool isStretching() const;
     // A sound became ready or a waveform has more detail (message thread).
     std::function<void()> onChanged;
+    // Only changes to the playing mix, never thumbnail notifications.
+    std::function<void()> onPlanChanged;
 
     // Waits for the extractions under way (tests).
     void waitForExtractions();

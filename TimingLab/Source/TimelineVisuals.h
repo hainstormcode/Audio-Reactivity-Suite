@@ -34,9 +34,14 @@ public:
     explicit TimelineVisuals(MakeSound make);
     ~TimelineVisuals() override;
 
-    // The sound changed (`key`: what it depends on; the same key: nothing to
-    // do): `length` seconds of it at `rate`, analysed again in the background.
-    void analyse(const juce::String& key, double length, double rate);
+    // Compare revisions and exact duration/rate without walking the clips.
+    struct AnalysisKey
+    {
+        int song = -1, mix = -1;
+        double length = 0.0, rate = 0.0;
+        bool operator==(const AnalysisKey&) const = default;
+    };
+    void analyse(AnalysisKey);
     // The visualizers' view at `seconds` into the timeline (null before the
     // first analysis is done). Message thread.
     std::shared_ptr<const AudioVisualFrame> frameAt(double seconds);
@@ -56,7 +61,7 @@ private:
     };
     MakeSound makeSound;
     std::unique_ptr<Sound> reading; // The message thread's.
-    juce::String key, pendingKey;
+    AnalysisKey key;
     double pendingLength = 0.0, pendingRate = 48000.0;
     std::shared_ptr<const Tables> tables;
     std::mutex tablesLock;

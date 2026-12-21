@@ -59,14 +59,13 @@ TimelineVisuals::TimelineVisuals(MakeSound make) : juce::Thread("Timeline visual
 
 TimelineVisuals::~TimelineVisuals() { stopThread(4000); }
 
-void TimelineVisuals::analyse(const juce::String& newKey, double length, double rate)
+void TimelineVisuals::analyse(AnalysisKey newKey)
 {
     if (newKey == key) return;
     key = newKey;
     stopThread(4000);
-    pendingKey = newKey;
-    pendingLength = juce::jmax(0.0, length);
-    pendingRate = rate > 0.0 ? rate : 48000.0;
+    pendingLength = juce::jmax(0.0, key.length);
+    pendingRate = key.rate > 0.0 ? key.rate : 48000.0;
     reading.reset(); // (A new sound: read afresh.)
     startThread(juce::Thread::Priority::low);
 }

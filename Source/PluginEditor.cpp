@@ -2235,7 +2235,7 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
     // Menu ids: fixed items below 20; recent projects (at most maxProjects)
     // to open from 20, to import snapshots from at 40.
     enum { maxProjects = 12, recentProjectId = 20, importRecentId = 40 };
-    enum { importProjectId = 1, saveProjectId = 2, importLookId = 3, exportBankId = 4, importBankId = 5, libraryId = 6, demoId = 7 };
+    enum { importProjectId = 1, saveProjectId = 2, importLookId = 3, exportBankId = 4, importBankId = 5, libraryId = 6, demoId = 7, shareId = 8 };
     juce::Array<juce::File> projects;
     if (const auto* host = processor.getAppHost())
         for (const auto& file : host->getRecentProjects())
@@ -2260,7 +2260,11 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
         menu.addSubMenu("Import snapshots from a recent save", fromRecent);
     }
     // In a DAW the host saves the project: this writes it as a project file too.
-    if (processor.getAppHost() == nullptr) menu.addItem(saveProjectId, "Save as project file...");
+    if (processor.getAppHost() == nullptr)
+    {
+        menu.addItem(saveProjectId, "Save as project file...");
+        menu.addItem(shareId, "Save shareable copy without undo history...");
+    }
     menu.addSeparator();
     menu.addSectionHeader("Your looks");
     menu.addItem(importLookId, "Import look file...");
@@ -2292,6 +2296,7 @@ void LyricVSTAudioProcessorEditor::showProjectMenu()
             {
                 case importProjectId: safe->chooseProjectToImport(); break;
                 case saveProjectId: safe->chooseProjectFileToSave(); break;
+                case shareId: safe->chooseProjectFileToSave(true); break;
                 case importLookId: safe->chooseLookFilesToImport(); break;
                 case exportBankId: safe->exportPresetBank(); break;
                 case importBankId: safe->importPresetBank(); break;
@@ -2351,22 +2356,33 @@ void LyricVSTAudioProcessorEditor::chooseProjectToImport()
         });
 }
 
-void LyricVSTAudioProcessorEditor::chooseProjectFileToSave()
+void LyricVSTAudioProcessorEditor::chooseProjectFileToSave(bool sharing)
 {
     const auto start = projectFolderFor(processor, lastImportFolder)
-                           .getChildFile(juce::String("My ") + Edition::productName + " project" + AppProject::fileExtension());
-    bankChooser = std::make_unique<juce::FileChooser>("Save as project file", start, AppProject::fileWildcard());
+                           .getChildFile(juce::String("My ") + Edition::productName + (sharing ? " shared project" : " project") + AppProject::fileExtension());
+    bankChooser = std::make_unique<juce::FileChooser>(sharing ? "Save shareable copy" : "Save as project file", start, AppProject::fileWildcard());
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     bankChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                  | juce::FileBrowserComponent::warnAboutOverwriting,
-        [safe](const juce::FileChooser& chooser)
+        [safe, sharing](const juce::FileChooser& chooser)
         {
             auto file = chooser.getResult();
             if (safe == nullptr || file == juce::File()) return;
-            if (!AppProject::isProjectFile(file)) file = file.withFileExtension(AppProject::fileExtension());
-            const auto saved = AppProject::save(file, safe->processor);
+            if (!AppProject::isProjectFile(file))
+            {
+                file = file.withFileExtension(AppProject::fileExtension());
+                if (file.exists())
+                {
+                    safe->hoverHelp.showNotice("That project already exists. Choose a different name.");
+                    return;
+                }
+            }
+            safe->commitPendingEdits();
+            const auto saved = sharing ? AppProject::saveShareableCopy(file, safe->processor) : AppProject::save(file, safe->processor);
             safe->lastImportFolder = file.getParentDirectory();
-            safe->hoverHelp.showNotice(saved.wasOk() ? "Saved " + file.getFileName() + " (without the song)" : saved.getErrorMessage());
+            if (sharing && saved.wasOk())
+                safe->hoverHelp.showNotice("Saved without undo history or song. Put any font and LUT beside the copy.");
+            else safe->hoverHelp.showNotice(saved.wasOk() ? "Saved " + file.getFileName() + " (without the song)" : saved.getErrorMessage());
         });
 }
 

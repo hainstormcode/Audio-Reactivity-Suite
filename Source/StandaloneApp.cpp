@@ -32,7 +32,8 @@ enum CommandIds
     quantizeCues,
     playPause,
     goToStart,
-    showAbout
+    showAbout,
+    shareProject
 };
 
 constexpr int recentFilesBaseId = 0x4000;
@@ -274,6 +275,35 @@ public:
         return result;
     }
 
+    void saveShareableCopy()
+    {
+        if (session == nullptr) return;
+        const auto start = lastProjectFolder().getNonexistentChildFile(document.getDocumentTitle() + " Shared", AppProject::fileExtension());
+        shareChooser = std::make_unique<juce::FileChooser>("Save Shareable Copy Without Undo History", start, "*" + AppProject::fileExtension());
+        shareChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::warnAboutOverwriting,
+            [this, original = session.get()](const juce::FileChooser& chooser)
+            {
+                auto file = chooser.getResult();
+                if (file == juce::File() || session.get() != original) return;
+                const bool addedExtension = !AppProject::isProjectFile(file);
+                if (addedExtension) file = file.withFileExtension(AppProject::fileExtension());
+                if (file == document.getFile() || (addedExtension && file.exists()))
+                {
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                        "Choose a different name", "Save the shared copy separately from the existing project.");
+                    return;
+                }
+                commitPendingEdits();
+                const auto result = AppProject::saveShareableCopy(file, *session->processor, session->engine.get());
+                if (result.failed())
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Could not save copy", result.getErrorMessage());
+                else
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Shareable copy saved",
+                        "This copy omits undo history. Place any song, custom font and LUT beside the copy before sharing. These files are not embedded.");
+            });
+    }
+
     // Where new projects are saved: "Lyric Video Maker Saves" / "Audio Playground Saves" on the
     // Desktop, made on the first save.
     static juce::File savesFolder()
@@ -335,7 +365,7 @@ private:
     ProjectDocument document { *this };
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<AppSession> session;
-    std::unique_ptr<juce::FileChooser> audioChooser;
+    std::unique_ptr<juce::FileChooser> audioChooser, shareChooser;
     std::atomic<bool> sessionChanged { false };
     bool quitting = false;
     int lastMenuState = -1;
@@ -664,6 +694,7 @@ private:
             menu.addSeparator();
             menu.addCommandItem(&commandManager, saveProject);
             menu.addCommandItem(&commandManager, saveProjectAs);
+            menu.addCommandItem(&commandManager, shareProject);
             menu.addSeparator();
             menu.addCommandItem(&commandManager, chooseAudio);
             menu.addCommandItem(&commandManager, removeAudio);
@@ -707,7 +738,7 @@ private:
     void getAllCommands(juce::Array<juce::CommandID>& commands) override
     {
         juce::JUCEApplication::getAllCommands(commands);
-        commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, exportVideo,
+        commands.addArray({ newProject, openProject, saveProject, saveProjectAs, shareProject, chooseAudio, removeAudio, exportVideo,
                             audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout });
         if (Edition::lyrics) commands.add(quantizeCues);
     }
@@ -739,6 +770,10 @@ private:
                 info.setInfo("Save As...", "Save the project under a new name", "File", 0);
                 info.addDefaultKeypress('s', command | shift);
                 info.setActive(session != nullptr);
+                break;
+            case shareProject:
+                info.setInfo("Save Shareable Copy...", "Save current content without undo history or absolute file paths", "File", 0);
+                info.setActive(idle);
                 break;
             case chooseAudio:
                 info.setInfo(hasSong ? "Replace Song..." : "Add Song...", "Choose the project's audio file", "File", 0);
@@ -809,6 +844,7 @@ private:
             case saveProjectAs:
                 document.saveAsInteractiveAsync(true, [this](juce::FileBasedDocument::SaveResult) { updateTitle(); });
                 return true;
+            case shareProject: saveShareableCopy(); return true;
             case chooseAudio: if (session != nullptr) session->engine->chooseAudioFile(); return true;
             case removeAudio: if (session != nullptr) session->engine->removeAudio(); return true;
             case exportVideo: if (auto* editor = currentEditor()) editor->openExportPanel(); return true;

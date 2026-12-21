@@ -12,6 +12,7 @@
 #include "../Source/AboutNotices.h"
 #include "../Source/PresetBlendBar.h"
 #include "../Core/SongDecoder.h"
+#include "../Core/SafeFiles.h"
 #include <atomic>
 #include <cmath>
 #include <iostream>
@@ -385,6 +386,52 @@ int main(int argc, char** argv)
             undo.flushForSave();
             require(changes == 1, "the same edit is not reported again after saving");
             scratch.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--share-copy")
+        {
+            const auto privateFolder = scratch.getChildFile("private-location");
+            const auto shared = scratch.getChildFile("Shared" + AppProject::fileExtension());
+            const auto normal = scratch.getChildFile("Working" + AppProject::fileExtension());
+            auto owner = LyricVSTAudioProcessor::createForApp();
+            AppEngine engine(*owner);
+            owner->getLyricManager().addEvent(-1, "deleted-marker");
+            owner->setCustomFontPath(privateFolder.getChildFile("old-font.ttf").getFullPathName());
+            owner->getLyricManager().clear();
+            owner->setCustomFontPath(privateFolder.getChildFile("current-font.ttf").getFullPathName());
+            owner->getLyricManager().addEvent(-1, "current-marker");
+            engine.setSessionState(AppEngine::makeSessionState(privateFolder.getChildFile("mix.wav"), 125.0, 0.0, normal), normal);
+            const auto decode = [](const juce::File& file)
+            {
+                const auto root = juce::XmlDocument::parse(file);
+                juce::MemoryBlock block;
+                require(root && root->getChildByName("PluginState") != nullptr
+                            && SafeFiles::decodeProjectState(root->getChildByName("PluginState")->getAllSubText().trim(), block), "decode state");
+                const auto state = juce::AudioProcessor::getXmlFromBinary(block.getData(), (int)block.getSize());
+                require(state != nullptr, "read saved wrapper");
+                return state->toString();
+            };
+            require(AppProject::saveShareableCopy(shared, *owner, &engine).wasOk(), "save a standalone shareable copy");
+            const auto xml = decode(shared);
+            require(!xml.contains("ContentHistory") && !xml.contains("deleted-marker") && !xml.contains("old-font")
+                        && xml.contains("current-marker") && xml.contains("current-font.ttf") && !xml.contains("private-location")
+                        && !shared.loadFileAsString().contains("private-location"), "only current content and project-relative assets");
+            require(AppProject::save(normal, *owner, engine).wasOk(), "save regular session after sharing");
+            const auto working = decode(normal);
+            require(working.contains("deleted-marker") && working.contains("ContentHistory") && working.contains("old-font"),
+                    "sharing does not change working history");
+            auto loaded = LyricVSTAudioProcessor::createForApp();
+            AppEngine player(*loaded);
+            juce::File missing;
+            require(AppProject::load(shared, *loaded, player, missing).wasOk()
+                        && missing == scratch.getChildFile("mix.wav") && player.getTempo() == 125.0
+                        && loaded->getAPVTS().state["custom_font_path"].toString() == scratch.getChildFile("current-font.ttf").getFullPathName()
+                        && loaded->getLyricManager().getNumEvents() == 1, "shared copy resolves assets beside itself");
+            const auto plugin = scratch.getChildFile("Plugin" + AppProject::fileExtension());
+            require(AppProject::saveShareableCopy(plugin, *owner).wasOk() && !decode(plugin).contains("deleted-marker")
+                        && !plugin.loadFileAsString().contains("<Session"), "share from a host without including session audio");
+            scratch.deleteRecursively();
+            std::cout << "Passed: current-only sharing, relative assets, standalone and host copies, retained undo history\n";
             return 0;
         }
         checkOfflineSong(scratch);

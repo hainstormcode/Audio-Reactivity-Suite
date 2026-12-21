@@ -22,6 +22,9 @@ constexpr int formatVersion = 1;
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine& engine);
 // A project without a song: the plug-in's state alone (Save as project file, in a DAW).
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor);
+// Write current content only. The sender supplies any referenced assets
+// beside the project. A plug-in project has no standalone song.
+juce::Result saveShareableCopy(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine* engine = nullptr);
 // Loads into a fresh processor and engine. `missingAudio` names the song when
 // it cannot be found (so the app can ask where it went).
 juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, AppEngine& engine, juce::File& missingAudio);

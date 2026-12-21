@@ -1,4 +1,5 @@
 #include "SafeFiles.h"
+#include "SharedAssets.h"
 #include "PluginProcessor.h"
 #include "LyricFrameSource.h"
 #include "LyricText.h"
@@ -719,6 +720,11 @@ juce::AudioProcessorEditor* LyricVSTAudioProcessor::createEditor()
 
 void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    writeState(destData, false);
+}
+
+void LyricVSTAudioProcessor::writeState(juce::MemoryBlock& destData, bool sharing)
+{
     // Some hosts save from a thread of their own. An undo still to be applied
     // changes the script and the snapshots the editor is showing, so it is
     // applied on the message thread only (the timer does, within a tick).
@@ -730,12 +736,33 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     // message thread: that is the state to save.
     if (deferredState.getSize() > 0)
     {
-        destData = deferredState;
+        // A pending host restore can still contain private history.
+        if (sharing) destData.reset();
+        else destData = deferredState;
         return;
     }
     auto wrapper = std::make_unique<juce::XmlElement>("LyricVSTWrapper");
 
     auto apvtsTree = parameters.copyState();
+    if (sharing)
+    {
+        // Legacy imports may carry a second script inside the parameter
+        // tree. Only the live script below belongs in this copy.
+        for (int i = apvtsTree.getNumChildren(); --i >= 0;)
+        {
+            auto child = apvtsTree.getChild(i);
+            if (!child.hasType("PARAM")) apvtsTree.removeChild(i, nullptr);
+            else if (child["id"] == "content_revision" || child["id"] == "script_revision") child.setProperty("value", 0, nullptr);
+        }
+        for (const auto* key : { "custom_font_path", "lut_path" })
+        {
+            const auto name = SharedAssets::filename(apvtsTree[key].toString());
+            apvtsTree.removeProperty(key, nullptr);
+            const juce::Identifier field(juce::String(key) + "_relative");
+            apvtsTree.removeProperty(field, nullptr);
+            if (name.isNotEmpty()) apvtsTree.setProperty(field, name, nullptr);
+        }
+    }
     wrapper->addChildElement(apvtsTree.createXml().release());
 
     auto lyricsXml = lyricManager.state.createXml();
@@ -749,6 +776,12 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
         auto bankState = PresetBlend::toState(bank);
         bankState.setProperty("layer", true, nullptr);
         wrapper->addChildElement(bankState.createXml().release());
+    }
+
+    if (sharing)
+    {
+        copyXmlToBinary(*wrapper, destData);
+        return;
     }
 
     // Revisions share unchanged lyric and bank trees, so each distinct tree

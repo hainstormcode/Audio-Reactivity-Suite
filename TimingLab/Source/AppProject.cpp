@@ -1,4 +1,5 @@
 #include "SafeFiles.h"
+#include "SharedAssets.h"
 #include "StagedFile.h"
 #include "AppProject.h"
 #include "PluginProcessor.h"
@@ -41,6 +42,8 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
         if (stateXml == nullptr || !SafeFiles::decodeProjectState(stateXml->getAllSubText().trim(), state)) return false;
         if (SafeFiles::stateHasDocumentType(state.getData(), state.getSize())) return false;
         const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
+        if (wrapper != nullptr && root->getBoolAttribute("shareable") && SharedAssets::resolve(*wrapper, file))
+            juce::AudioProcessor::copyXmlToBinary(*wrapper, state);
         return wrapper != nullptr && (wrapper->hasTagName("TimingLabState") || wrapper->hasTagName("LyricVSTWrapper"));
     };
     if (!readable())

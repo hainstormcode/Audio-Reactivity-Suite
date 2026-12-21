@@ -51,6 +51,7 @@ public:
     void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock& destData) override;
+    void getStateForSharing(juce::MemoryBlock& destData) { writeState(destData, true); }
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     LyricManager& getLyricManager() { return lyricManager; }
@@ -263,6 +264,7 @@ private:
     mutable juce::ValueTree flushedState, flushedFrom;
     mutable LookParams flushedLook;
     void keepLeftRevision();
+    void writeState(juce::MemoryBlock& destData, bool sharing);
     void restoreContentHistory(const juce::XmlElement* history);
     void parameterChanged(const juce::String&, float) override;
 

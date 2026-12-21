@@ -195,7 +195,7 @@ private:
     void chooseProjectToImport();
     // In a DAW: the plug-in's state as a project file (no song), for the app
     // to open or another project to import.
-    void chooseProjectFileToSave();
+    void chooseProjectFileToSave(bool sharing = false);
     void chooseLookFilesToImport();
     juce::File lastImportFolder; // Where projects were last imported from or saved.
     void exportPresetBank();

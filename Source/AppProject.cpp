@@ -1,4 +1,5 @@
 #include "SafeFiles.h"
+#include "SharedAssets.h"
 #include "StagedFile.h"
 #include "AppProject.h"
 #include "PluginProcessor.h"
@@ -41,6 +42,8 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
         if (stateXml == nullptr || !SafeFiles::decodeProjectState(stateXml->getAllSubText().trim(), state)) return false;
         if (SafeFiles::stateHasDocumentType(state.getData(), state.getSize())) return false;
         const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
+        if (wrapper != nullptr && root->getBoolAttribute("shareable") && SharedAssets::resolve(*wrapper, file))
+            juce::AudioProcessor::copyXmlToBinary(*wrapper, state);
         return wrapper != nullptr && (wrapper->hasTagName("LyricVSTWrapper") || wrapper->hasTagName("PARAMETERS"));
     };
     if (!readable())
@@ -54,7 +57,7 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
 
 namespace
 {
-juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, const juce::ValueTree& session)
+juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, const juce::ValueTree& session, bool sharing = false)
 {
     juce::XmlElement root(rootTag.toString());
     root.setAttribute("product", Edition::productName);
@@ -64,7 +67,13 @@ juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, co
         if (auto xml = session.createXml())
             root.addChildElement(xml.release());
     juce::MemoryBlock state;
-    processor.getStateInformation(state);
+    if (sharing)
+    {
+        root.setAttribute("shareable", true);
+        processor.getStateForSharing(state);
+        if (state.getSize() == 0) return juce::Result::fail("A project is still loading. Try saving the copy again.");
+    }
+    else processor.getStateInformation(state);
     root.createNewChildElement("PluginState")->addTextElement(state.toBase64Encoding());
 
     return SafeFiles::writeStagedXml(file, root);
@@ -79,6 +88,21 @@ juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, con
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor)
 {
     return write(file, processor, {});
+}
+
+juce::Result saveShareableCopy(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine* engine)
+{
+    juce::ValueTree session;
+    if (engine != nullptr)
+    {
+        session = engine->getSessionState({});
+        const auto absolute = session["audio"].toString();
+        const auto name = SharedAssets::filename(absolute.isNotEmpty() ? absolute : session["audioRelative"].toString());
+        session.removeProperty("audio", nullptr);
+        session.removeProperty("audioRelative", nullptr);
+        if (name.isNotEmpty()) session.setProperty("audioRelative", name, nullptr);
+    }
+    return write(file, processor, session, true);
 }
 
 juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, AppEngine& engine, juce::File& missingAudio)

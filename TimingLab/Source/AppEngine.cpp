@@ -562,23 +562,23 @@ void AppEngine::audioDeviceStopped()
     release();
 }
 
-void AppEngine::prepareProcessor(double sampleRate, int blockSize)
+void AppEngine::prepareProcessorLocked(double sampleRate, int blockSize)
 {
-    const juce::ScopedLock lock(processor.getCallbackLock());
     processor.setRateAndBufferSizeDetails(sampleRate, blockSize);
     processor.prepareToPlay(sampleRate, blockSize);
 }
 
 void AppEngine::prepare(double sampleRate, int blockSize)
 {
-    deviceRate = sampleRate;
-    deviceBlock = blockSize;
     transport.prepareToPlay(blockSize, sampleRate);
     buffer.setSize(2, juce::jmax(blockSize, 4096));
     heldBlock.setSize(2, juce::jmax(blockSize, 4096));
     // An export in progress keeps the plug-in at the song's rate; it moves
     // back to the device's when the export finishes.
-    if (!exporting.load()) prepareProcessor(sampleRate, blockSize);
+    const juce::ScopedLock lock(processor.getCallbackLock());
+    deviceRate.store(sampleRate);
+    deviceBlock = blockSize;
+    if (!exporting.load()) prepareProcessorLocked(sampleRate, blockSize);
     prepared.store(true);
 }
 
@@ -586,11 +586,21 @@ void AppEngine::release()
 {
     prepared.store(false);
     transport.releaseResources();
-    if (!exporting.load())
-    {
-        const juce::ScopedLock lock(processor.getCallbackLock());
-        processor.releaseResources();
-    }
+    const juce::ScopedLock lock(processor.getCallbackLock());
+    deviceRate.store(0.0);
+    if (!exporting.load()) processor.releaseResources();
+}
+
+void AppEngine::restoreAfterExport()
+{
+    // Neither a new device setup nor another callback can see the
+    // processor halfway between the export and the playback configuration.
+    const juce::ScopedLock lock(processor.getCallbackLock());
+    processor.setNonRealtime(false);
+    const auto rate = deviceRate.load();
+    if (rate > 0.0 && prepared.load()) prepareProcessorLocked(rate, deviceBlock);
+    else processor.releaseResources();
+    exporting.store(false);
 }
 
 void AppEngine::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputs, int numOutputs,
@@ -634,7 +644,8 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         midi.clear();
         {
             const juce::ScopedLock lock(processor.getCallbackLock());
-            if (!processor.isSuspended()) processor.processBlock(block, midi);
+            if (exporting.load()) block.clear();
+            else if (!processor.isSuspended()) processor.processBlock(block, midi);
         }
         playheadSeconds.compare_exchange_strong(from, to);
         if (to >= end) clockRunning.store(false);
@@ -719,7 +730,7 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
                 for (int channel = 0; channel < 2; ++channel) heard.copyFrom(channel, 0, *window, channel, heldPosition, run);
                 heldPosition += run;
                 const juce::ScopedLock lock(processor.getCallbackLock());
-                if (!processor.isSuspended()) processor.processBlock(heard, midi);
+                if (!exporting.load() && !processor.isSuspended()) processor.processBlock(heard, midi);
             }
         }
         block.clear();
@@ -729,7 +740,7 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
     heldFed = -1; // Playing: heard afresh once it stops.
     {
         const juce::ScopedLock lock(processor.getCallbackLock());
-        if (processor.isSuspended()) block.clear();
+        if (exporting.load() || processor.isSuspended()) block.clear();
         else processor.processBlock(block, midi);
     }
     toSpeakers(block, outputs, numOutputs, numSamples);
@@ -795,24 +806,19 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
     }
 
     stopTransport();
-    exporting.store(true); // From here the audio device leaves the plug-in alone.
     {
         const juce::ScopedLock lock(processor.getCallbackLock());
+        exporting.store(true);
         processor.setNonRealtime(true);
+        prepareProcessorLocked(reader != nullptr ? reader->sampleRate : silentExportRate, exportBlockSize);
     }
-    prepareProcessor(reader != nullptr ? reader->sampleRate : silentExportRate, exportBlockSize);
 
     auto appSettings = settings;
     appSettings.fromApp = true;
     appSettings.expectedSeconds = getTimelineLength();
     if (!processor.armDawExport(appSettings, look))
     {
-        {
-            const juce::ScopedLock lock(processor.getCallbackLock());
-            processor.setNonRealtime(false);
-        }
-        if (deviceRate > 0.0) prepareProcessor(deviceRate, deviceBlock);
-        exporting.store(false);
+        restoreAfterExport();
         error = "Could not start the export. Check that the destination folder can be written to.";
         return false;
     }
@@ -865,14 +871,9 @@ void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader, const
     while (processor.isExporting())
         juce::Thread::sleep(15);
 
-    {
-        const juce::ScopedLock lock(processor.getCallbackLock());
-        processor.setNonRealtime(false);
-    }
-    if (deviceRate > 0.0) prepareProcessor(deviceRate, deviceBlock);
     playheadSeconds.store(transport.getCurrentPosition());
     playheadPlaying.store(false);
-    exporting.store(false);
+    restoreAfterExport();
 }
 
 void AppEngine::cancelExport()

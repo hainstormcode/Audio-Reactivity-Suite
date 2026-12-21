@@ -163,13 +163,16 @@ private:
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
     std::atomic<bool> prepared { false };
-    double deviceRate = 0.0;
+    // Publish both fields and switch export ownership under the processor
+    // callback lock. Timing Lab also reads the rate alone for held audio.
+    std::atomic<double> deviceRate { 0.0 };
     int deviceBlock = 512;
 
     std::atomic<bool> exporting { false }, stopExport { false };
     std::thread exportThread;
     void runExport(std::unique_ptr<juce::AudioFormatReader> reader);
-    void prepareProcessor(double sampleRate, int blockSize);
+    void prepareProcessorLocked(double sampleRate, int blockSize);
+    void restoreAfterExport();
 
     void showError(const juce::String& title, const juce::String& message);
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;

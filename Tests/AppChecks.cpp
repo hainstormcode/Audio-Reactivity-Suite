@@ -24,6 +24,7 @@
 
 #include "VideoProbe.h"
 #include "OfflineSongChecks.h"
+#include "DeviceExportChecks.h"
 
 namespace
 {
@@ -371,6 +372,12 @@ int main(int argc, char** argv)
     try
     {
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
+        if (argc > 1 && juce::String(argv[1]) == "--device-export")
+        {
+            checkDeviceExport(scratch);
+            scratch.deleteRecursively();
+            return 0;
+        }
         if (argc > 1 && juce::String(argv[1]) == "--pending-edits")
         {
             auto owner = LyricVSTAudioProcessor::createForApp();

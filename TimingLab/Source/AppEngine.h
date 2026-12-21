@@ -165,7 +165,7 @@ private:
     // head on by each block's length.
     std::atomic<double> timelineLength { 0.0 };
     std::atomic<bool> clockRunning { false };
-    double blockRate() const { return deviceRate > 0.0 ? deviceRate : 44100.0; }
+    double blockRate() const { const auto rate = deviceRate.load(); return rate > 0.0 ? rate : 44100.0; }
     static constexpr double silentExportRate = 48000.0;
     std::atomic<int> audioVersion { 0 };
     // Another song (or none): unlike audioVersion, not a waveform drawn in more detail.
@@ -236,7 +236,9 @@ private:
         songForReading = file;
     }
     std::atomic<bool> prepared { false };
-    double deviceRate = 0.0;
+    // Publish both fields and switch export ownership under the processor
+    // callback lock. Timing Lab also reads the rate alone for held audio.
+    std::atomic<double> deviceRate { 0.0 };
     int deviceBlock = 512;
 
     std::atomic<bool> exporting { false }, stopExport { false };
@@ -249,7 +251,8 @@ private:
         std::shared_ptr<const ClipAudio::Mixer::Plan> clips;
     };
     void runExport(std::unique_ptr<juce::AudioFormatReader> reader, const ExportSound& sound);
-    void prepareProcessor(double sampleRate, int blockSize);
+    void prepareProcessorLocked(double sampleRate, int blockSize);
+    void restoreAfterExport();
 
     void showError(const juce::String& title, const juce::String& message);
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;

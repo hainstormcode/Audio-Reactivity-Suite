@@ -29,6 +29,7 @@
 #include "../Source/ClipAudio.h"
 #include "../../Core/SongDecoder.h"
 #include "../../Tests/OfflineSongChecks.h"
+#include "../../Tests/DeviceExportChecks.h"
 #include "../../Core/PresetManager.h"
 #include "../../Core/ExportPanel.h"
 #include "../../Core/Autosave.h"
@@ -7052,6 +7053,7 @@ int main(int argc, char** argv)
     {
         if (want("checkIdentity")) checkIdentity();
         if (want("checkOfflineSong")) checkOfflineSong(scratchFolder());
+        if (want("checkDeviceExport")) checkDeviceExport(scratchFolder());
         if (want("checkProjects")) checkProjects();
         if (want("checkCopiedMedia")) checkCopiedMedia();
         if (want("checkProjectModel")) checkProjectModel();

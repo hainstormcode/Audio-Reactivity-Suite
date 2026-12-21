@@ -47,6 +47,8 @@ constexpr int fixedMemories = 10, fixedPointers = 20;
 // Whether the model is installed with the app (its files are there; quick,
 // and does not load it).
 bool installed();
+// The bundled Mac runtime has a higher OS minimum than the editor.
+bool platformSupported();
 // Whether masking plans to use it: installed, and not known to fail (its
 // runtime or a model that did not load). Quick, and does not load it; while
 // it is loading, yes (once it is known not to run, plans made then use the

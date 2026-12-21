@@ -99,6 +99,7 @@ cat > "$WORK/resources/welcome.html" << HTML
 <h2>$PRODUCT $VERSION</h2>
 <p>Music videos from your clips and lyrics, timed to your song: layers of video and words, effects for each clip,
 transitions between them, and subjects cut out of their footage.</p>
+<p>Smart masking requires macOS 13.4 or later. Earlier supported versions use basic color and motion tracking.</p>
 <p>This installs <b>the $PRODUCT app</b> in Applications. Your looks and projects are kept.</p>
 </body></html>
 HTML

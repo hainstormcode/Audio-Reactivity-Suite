@@ -273,7 +273,7 @@ MaskEditor::State MaskEditor::getState() const
     state.keyHere = keyAt(brush, map) != nullptr;
     state.baseHere = state.keyHere && brush.baseTime >= 0.0 && Roto::frameAt(brush.baseTime, map.fps) == map.frame;
     state.oldOutline = !state.painted && !map.clip.mask.empty();
-    state.smart = map.clip.roto != nullptr ? map.clip.roto->model : Roto::Model::usable();
+    state.smart = Roto::Model::usable() && (map.clip.roto == nullptr || map.clip.roto->model);
     // (Installed but not running: why, for the brush's hint. Quick: it does not load the model.)
     if (!state.smart && Roto::Model::installed()) state.modelProblem = Roto::Model::problem();
     if (map.clip.roto != nullptr)
@@ -471,7 +471,7 @@ void MaskEditor::askLiveCut(const Mapping& map)
     }
     // With the model (as the tracking is): a correction refines the cut
     // tracked to this frame (else the one before it, towards the base).
-    job.model = map.clip.roto != nullptr ? map.clip.roto->model : Roto::Model::usable();
+    job.model = Roto::Model::usable() && (map.clip.roto == nullptr || map.clip.roto->model);
     if (job.model && job.beforeMatte != nullptr)
     {
         job.arrived = arrivedAt(map);
@@ -527,7 +527,7 @@ void MaskEditor::askCutHere(const Mapping& map)
     }
     // With the model (as the tracking is): a correction refines the cut
     // tracked to this frame (else the one before it, towards the base).
-    job.model = map.clip.roto != nullptr ? map.clip.roto->model : Roto::Model::usable();
+    job.model = Roto::Model::usable() && (map.clip.roto == nullptr || map.clip.roto->model);
     if (job.model && job.beforeMatte != nullptr)
     {
         job.arrived = arrivedAt(map);

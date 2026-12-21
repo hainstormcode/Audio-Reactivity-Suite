@@ -1963,6 +1963,29 @@ HardScenes measureHardScenes()
     return result;
 }
 
+void checkModelPlatform()
+{
+   #if JUCE_MAC
+    if (__builtin_available(macOS 13.4, *))
+    {
+        require(Roto::Model::platformSupported(), "modern macOS allows the smart mask runtime");
+        if (Roto::Model::installed())
+            require(Roto::Model::available(), "smart masking loads on this system: " + Roto::Model::problem());
+    }
+    else
+    {
+        Roto::Model::prepare();
+        require(!Roto::Model::platformSupported() && !Roto::Model::usable() && !Roto::Model::available(),
+                "older systems use basic masking without loading the model");
+        if (Roto::Model::installed())
+            require(Roto::Model::problem().contains("13.4"), "explain the smart masking minimum");
+    }
+   #else
+    require(Roto::Model::platformSupported(), "no Apple version gate on other platforms");
+   #endif
+    std::cout << "Passed: smart masking runtime compatibility\n";
+}
+
 void checkRoto()
 {
     {
@@ -1977,7 +2000,7 @@ void checkRoto()
                 "the masking brush hugs a flat-color cartoon's edge, its ink outline in, painted on one frame and tracked through 40");
         require(hard.firstStripes > 0.85 && hard.worstStripes > 0.8,
                 "and keeps a subject whose colors are in the background too, as it crosses them");
-        if (Roto::Model::installed())
+        if (Roto::Model::installed() && Roto::Model::platformSupported())
         {
             require(Roto::Model::available(), "the masking model, installed, loads (" + Roto::Model::problem() + ")");
 #if JUCE_MAC
@@ -7380,6 +7403,7 @@ int main(int argc, char** argv)
         if (want("checkMatteCover")) checkMatteCover();
         if (want("checkPositioning")) checkPositioning();
         if (want("checkCutoutTransitions")) checkCutoutTransitions();
+        if (want("checkModelPlatform")) checkModelPlatform();
         if (want("checkRoto")) checkRoto();
         if (want("checkVideoFiles")) checkVideoFiles();
         if (want("checkPictures")) checkPictures();

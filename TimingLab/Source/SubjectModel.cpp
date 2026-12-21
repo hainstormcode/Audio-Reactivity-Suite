@@ -15,6 +15,17 @@
 
 namespace Roto::Model
 {
+bool platformSupported()
+{
+   #if JUCE_MAC
+    // Both slices of the bundled ONNX Runtime require macOS 13.4.
+    if (__builtin_available(macOS 13.4, *)) return true;
+    return false;
+   #else
+    return true;
+   #endif
+}
+
 namespace
 {
 std::atomic<bool> wanted { true };
@@ -196,6 +207,7 @@ const Installation& installation()
 // Why the installation cannot run the model ("" when it is all there).
 juce::String installationProblem(const Installation& install)
 {
+    if (!platformSupported()) return "smart masking requires macOS 13.4 or later";
     if (install.library == juce::File()) return "ONNX Runtime is not installed with the app";
     if (install.models == juce::File()) return "the masking model is not installed with the app";
     return {};
@@ -362,7 +374,7 @@ void prepare()
 {
 #if TIMINGLAB_HAS_ONNXRUNTIME
     static std::once_flag started;
-    if (installed())
+    if (usable())
         std::call_once(started, [] { std::thread([] { runtime(); }).detach(); });
 #endif
 }
@@ -370,7 +382,7 @@ void prepare()
 bool usable()
 {
 #if TIMINGLAB_HAS_ONNXRUNTIME
-    return installed() && loaded.load() >= 0;
+    return platformSupported() && installed() && loaded.load() >= 0;
 #else
     return false;
 #endif
@@ -379,7 +391,7 @@ bool usable()
 bool available()
 {
 #if TIMINGLAB_HAS_ONNXRUNTIME
-    return installed() && runtime().ready;
+    return usable() && runtime().ready;
 #else
     return false;
 #endif

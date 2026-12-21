@@ -157,6 +157,47 @@ const LookControl& controlNamed(const juce::String& id)
 
 bool near(double a, double b, double tolerance = 1.0e-6) { return std::abs(a - b) <= tolerance; }
 
+void checkSnapshotEdits()
+{
+    TimingProject project;
+    const auto video = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto lyrics = project.firstLayerOf(LayerKind::text)[TimingIds::id].toString();
+    const auto media = project.addMedia(scratchFolder().getChildFile("snapshot.mov"), {});
+    const auto clip = project.addVideoClip(video, media);
+    project.setClipTiming(clip, 0.0, 2.0);
+    const auto audio = project.useClipAudio(clip, 2.0);
+    project.addTextClip(lyrics, "Untimed");
+    const auto before = project.getSnapshot();
+    const auto at = [&](const auto& state, const juce::String& layer) -> const ClipView&
+    {
+        return state->layers.at((size_t)state->layerIndex(layer)).clips.at(0);
+    };
+    const auto track = project.findClip(audio).getParent()[TimingIds::id].toString();
+    require(at(before, track).linked, "index resolves partners on later layers");
+    const auto base = TimingProject::defaultLookFor(LayerKind::text);
+    juce::ValueTree look(TimingIds::Look);
+    require(TimingLooks::read(look, base) == base, "empty look inherits every setting");
+    const int differentFont = base.fontChoice == 0 ? 1 : 0;
+    look.setProperty(TimingLooks::fontAttribute, differentFont, nullptr);
+    require(TimingLooks::read(look, base).fontChoice == differentFont, "font-only override is honored");
+    project.beginTransaction("Drag");
+    project.setClipProperty(clip, TimingIds::x, 0.25);
+    project.setClipProperty(clip, TimingIds::flipX, true);
+    const auto moved = project.getSnapshot();
+    require(!at(before, video).flipX && at(moved, video).flipX && at(moved, video).x == 0.25f
+                && moved->layers.at((size_t)moved->layerIndex(lyrics)).script.front().text == "Untimed"
+                && at(moved, track).linked && project.getSnapshot() == moved, "placement preserves prior snapshot, script and links");
+    require(project.getUndoManager().undo() && !at(project.getSnapshot(), video).flipX, "undo placement");
+    require(project.getUndoManager().redo() && at(project.getSnapshot(), video).flipX, "redo placement");
+    project.setClipProperty(clip, TimingIds::x, -0.5);
+    project.setClipProperty(audio, TimingIds::partner, "missing");
+    project.setClipProperty(clip, TimingIds::y, 0.3);
+    const auto broken = project.getSnapshot();
+    require(!at(broken, track).linked && at(broken, video).x == -0.5f, "link edit between placements triggers rebuild");
+    require(project.getSnapshot(17.0)->duration == 17.0, "a new song duration invalidates the snapshot");
+    std::cout << "Passed: placement snapshots, inherited looks, links, untimed lyrics, undo and redo\n";
+}
+
 void checkProjectModel()
 {
     TimingProject project;
@@ -7056,6 +7097,7 @@ int main(int argc, char** argv)
         if (want("checkDeviceExport")) checkDeviceExport(scratchFolder());
         if (want("checkProjects")) checkProjects();
         if (want("checkCopiedMedia")) checkCopiedMedia();
+        if (want("checkSnapshotEdits")) checkSnapshotEdits();
         if (want("checkProjectModel")) checkProjectModel();
         if (want("checkSplit")) checkSplit();
         if (want("checkVisualizerTracks")) checkVisualizerTracks();

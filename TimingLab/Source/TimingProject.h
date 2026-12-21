@@ -403,6 +403,7 @@ private:
     int gestureDepth = 0;
     mutable std::shared_ptr<const TimingSnapshot> snapshot;
     mutable int snapshotVersion = -1;
+    mutable juce::ValueTree placementEdit; // Only this clip's placement changed since the last snapshot.
     mutable double snapshotSongLength = -1.0;
     mutable const void* snapshotFont = nullptr;
     mutable const void* snapshotLut = nullptr;
@@ -413,11 +414,11 @@ private:
     // Where a clip starting then goes in a layer's script (time order).
     int timeOrderIndex(const juce::ValueTree& layer, double clipStart) const;
     void removeTransitionsTouching(const juce::String& clipId);
-    void changed();
+    void changed(juce::ValueTree placement = {});
     void handleAsyncUpdate() override;
     static juce::ValueTree makeEmpty();
 
-    void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override { changed(); }
+    void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override;
     void valueTreeChildAdded(juce::ValueTree&, juce::ValueTree&) override { changed(); }
     void valueTreeChildRemoved(juce::ValueTree&, juce::ValueTree&, int) override { changed(); }
     void valueTreeChildOrderChanged(juce::ValueTree&, int, int) override { changed(); }

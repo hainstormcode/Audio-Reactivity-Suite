@@ -254,7 +254,7 @@ inline void write(juce::ValueTree node, const LookParams& look, const LookParams
 inline LookParams read(const juce::ValueTree& node, const LookParams& base)
 {
     auto look = base;
-    if (!node.isValid()) return look;
+    if (!node.isValid() || node.getNumProperties() == 0) return look;
     for (const auto& control : lookControls)
         if (const auto* value = node.getPropertyPointer(juce::Identifier(control.id)))
         {

@@ -9,10 +9,10 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/FrameRenderer.h"
 #include "../Source/LyricPreview.h"
-#include "../Source/LyricText.h"
-#include "../Source/PresetBlend.h"
-#include "../Source/LookModifiers.h"
-#include "../Source/AudioVisual.h"
+#include "../Core/LyricText.h"
+#include "../Core/PresetBlend.h"
+#include "../Core/LookModifiers.h"
+#include "../Core/AudioVisual.h"
 #include <atomic>
 #include <cmath>
 #include <fstream>

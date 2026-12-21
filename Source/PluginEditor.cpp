@@ -1,136 +1,110 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "FrameRenderer.h"
+#include "FontBrowser.h"
+#include "FontLibrary.h"
+#include "Transparency.h"
+#include "AboutNotices.h"
 #include "LyricTextEditor.h"
+#include "AppProject.h"
 
 namespace
 {
-constexpr int toolbarHeight = 64;
-constexpr int blendBarHeight = 48;
-constexpr int footerHeight = 34;
-constexpr int cardHeaderHeight = 42;
-constexpr int outerMargin = 14;
-constexpr int panelGap = 12;
+// The window (DESIGN.md): the app bar, the panels docked edge to edge with
+// hair dividers (Script | Stage | Design over the Timeline) and the status bar.
+constexpr int appBarHeight = 52;
+constexpr int statusBarHeight = 34;
+constexpr int panelHeaderHeight = 40;
+constexpr int toolRowHeight = 36;
+constexpr int stripHeight = 48;     // The snapshot strip, at the top of the stage.
+constexpr int stageBarHeight = 40;  // Under the preview: the transport and the view options.
+constexpr int divider = 1;
 
 struct EditorRegions
 {
-    juce::Rectangle<int> toolbar;
-    juce::Rectangle<int> footer;
-    juce::Rectangle<int> scriptCard;
-    juce::Rectangle<int> previewCard;
-    juce::Rectangle<int> inspectorCard;
-    juce::Rectangle<int> timelineCard;
-    bool compact = false;
+    juce::Rectangle<int> appBar, statusBar;
+    juce::Rectangle<int> scriptPanel, stage, lookPanel, timelinePanel;
+    // Inside the stage: the snapshot strip, the preview and the stage bar.
+    juce::Rectangle<int> strip, preview, stageBar;
+    bool compact = false; // Script and Design share the left rail.
 };
 
-EditorRegions makeEditorRegions(juce::Rectangle<int> bounds, bool showDesign = false)
+// `showLook`: in a narrow window, the rail shows Design instead of the script.
+EditorRegions makeEditorRegions(juce::Rectangle<int> bounds, bool showLook = false)
 {
     EditorRegions regions;
+    regions.appBar = bounds.removeFromTop(appBarHeight);
+    bounds.removeFromTop(divider);
+    regions.statusBar = bounds.removeFromBottom(statusBarHeight);
+    bounds.removeFromBottom(divider);
+    auto body = bounds;
+    const bool app = AppMode::isStandalone();
+    // Room for the section band and cues (in the app, also the Blend lane and
+    // the song's audio track). Audio Playground's timeline is the app's only.
+    int timelineHeight = 0;
+    if constexpr (Edition::audioLab)
+        timelineHeight = app ? juce::jlimit(150, 220, (int)std::lround(body.getHeight() * 0.27)) : 0;
+    else
+        timelineHeight = app ? juce::jlimit(190, 290, (int)std::lround(body.getHeight() * 0.34))
+                             : juce::jlimit(150, 236, (int)std::lround(body.getHeight() * 0.29));
+    if (timelineHeight > 0)
+    {
+        regions.timelinePanel = body.removeFromBottom(timelineHeight);
+        body.removeFromBottom(divider);
+    }
     if constexpr (Edition::audioLab)
     {
-        // No script or timeline: the preview, and Design beside it.
-        juce::ignoreUnused(showDesign);
-        regions.toolbar = bounds.removeFromTop(toolbarHeight);
-        bounds.removeFromTop(blendBarHeight);
-        regions.footer = bounds.removeFromBottom(footerHeight);
-        auto body = bounds.reduced(outerMargin, 11);
-        if (AppMode::isStandalone())
-        {
-            // The app: a timeline under the preview, with the Blend lane and the song.
-            regions.timelineCard = body.removeFromBottom(juce::jlimit(150, 220, (int)std::lround(body.getHeight() * 0.27)));
-            body.removeFromBottom(panelGap);
-        }
-        regions.inspectorCard = body.removeFromRight(juce::jlimit(270, 340, (int)std::lround(body.getWidth() * 0.27)));
-        body.removeFromRight(panelGap);
-        regions.previewCard = body;
-        return regions;
-    }
-    regions.compact = bounds.getWidth() < 1100;
-    regions.toolbar = bounds.removeFromTop(toolbarHeight);
-    bounds.removeFromTop(blendBarHeight);
-    regions.footer = bounds.removeFromBottom(footerHeight);
-
-    auto body = bounds.reduced(outerMargin, 11);
-    // Room for the section band, cues and the Blend lane.
-    // The app adds the song's audio track under the lanes.
-    const int timelineHeight = AppMode::isStandalone() ? juce::jlimit(190, 290, (int)std::lround(body.getHeight() * 0.34))
-                                                       : juce::jlimit(150, 236, (int)std::lround(body.getHeight() * 0.29));
-    regions.timelineCard = body.removeFromBottom(timelineHeight);
-    body.removeFromBottom(panelGap);
-
-    const int usableWidth = body.getWidth() - panelGap * 2;
-    const int scriptWidth = regions.compact ? 264
-        : juce::jlimit(226, 292, (int)std::lround(usableWidth * 0.225));
-    const int inspectorWidth = juce::jlimit(244, 306, (int)std::lround(usableWidth * 0.235));
-
-    const auto rail = body.removeFromLeft(scriptWidth);
-    body.removeFromLeft(panelGap);
-    if (regions.compact)
-    {
-        if (showDesign) regions.inspectorCard = rail;
-        else regions.scriptCard = rail;
+        juce::ignoreUnused(showLook);
+        regions.lookPanel = body.removeFromRight(juce::jlimit(290, 360, (int)std::lround(body.getWidth() * 0.27)));
+        body.removeFromRight(divider);
     }
     else
     {
-        regions.scriptCard = rail;
-        regions.inspectorCard = body.removeFromRight(inspectorWidth);
-        body.removeFromRight(panelGap);
+        regions.compact = bounds.getWidth() < 1100;
+        if (regions.compact)
+        {
+            const auto rail = body.removeFromLeft(juce::jlimit(264, 300, (int)std::lround(body.getWidth() * 0.34)));
+            (showLook ? regions.lookPanel : regions.scriptPanel) = rail;
+            body.removeFromLeft(divider);
+        }
+        else
+        {
+            regions.scriptPanel = body.removeFromLeft(juce::jlimit(240, 300, (int)std::lround(body.getWidth() * 0.21)));
+            body.removeFromLeft(divider);
+            regions.lookPanel = body.removeFromRight(juce::jlimit(284, 360, (int)std::lround(body.getWidth() * 0.25)));
+            body.removeFromRight(divider);
+        }
     }
-    regions.previewCard = body;
+    regions.stage = body;
+    regions.strip = body.removeFromTop(stripHeight);
+    body.removeFromTop(divider);
+    regions.stageBar = body.removeFromBottom(stageBarHeight);
+    body.removeFromBottom(divider);
+    regions.preview = body;
     return regions;
 }
 
-juce::Rectangle<int> cardContent(juce::Rectangle<int> card, int sidePadding = 8)
+// A panel's content under its header (and tool row, when it has one).
+juce::Rectangle<int> panelContent(juce::Rectangle<int> panel, bool withToolRow)
 {
-    card.removeFromTop(cardHeaderHeight);
-    return card.reduced(sidePadding, 7);
+    panel.removeFromTop(panelHeaderHeight + (withToolRow ? toolRowHeight : 0));
+    return panel;
 }
 
-juce::Rectangle<int> fitSixteenByNine(juce::Rectangle<int> area)
+// A panel's title (and a detail on the right) in its header.
+void drawPanelTitle(juce::Graphics& g, juce::Rectangle<int> panel, const juce::String& title,
+                    const juce::String& detail = {}, juce::Colour detailColour = LyricTheme::subtle)
 {
-    if (area.isEmpty())
-        return {};
-
-    constexpr double aspect = 16.0 / 9.0;
-    int width = area.getWidth();
-    int height = (int)std::floor((double)width / aspect);
-    if (height > area.getHeight())
-    {
-        height = area.getHeight();
-        width = (int)std::floor((double)height * aspect);
-    }
-    width = juce::jmax(2, width & ~1);
-    height = juce::jmax(2, height & ~1);
-    return juce::Rectangle<int>(width, height).withCentre(area.getCentre());
-}
-
-void drawCard(juce::Graphics& g, juce::Rectangle<int> card)
-{
-    if (card.isEmpty()) return;
-    g.setColour(LyricTheme::panel);
-    g.fillRoundedRectangle(card.toFloat(), 9.0f);
-    g.setColour(LyricTheme::borderSoft);
-    g.drawRoundedRectangle(card.toFloat().reduced(0.5f), 9.0f, 1.0f);
-    g.setColour(LyricTheme::borderSoft.withAlpha(0.9f));
-    g.drawLine((float)card.getX() + 1.0f, (float)card.getY() + cardHeaderHeight,
-               (float)card.getRight() - 1.0f, (float)card.getY() + cardHeaderHeight, 1.0f);
-}
-
-void drawSectionTitle(juce::Graphics& g, juce::Rectangle<int> card,
-                      const juce::String& title, const juce::String& detail = {},
-                      int reservedRight = 0)
-{
-    auto header = card.withHeight(cardHeaderHeight).reduced(12, 0);
+    auto header = panel.withHeight(panelHeaderHeight).reduced(14, 0);
+    const auto titleFont = LyricTheme::Type::panelTitle();
     g.setColour(LyricTheme::text);
-    const juce::Font titleFont(juce::FontOptions(12.5f, juce::Font::bold));
     g.setFont(titleFont);
-    const int titleWidth = juce::jmax(140, juce::GlyphArrangement::getStringWidthInt(titleFont, title) + 12);
+    const int titleWidth = juce::GlyphArrangement::getStringWidthInt(titleFont, title) + 12;
     g.drawText(title, header.removeFromLeft(titleWidth), juce::Justification::centredLeft, true);
     if (detail.isNotEmpty())
     {
-        header.removeFromRight(juce::jmin(reservedRight, header.getWidth()));
-        g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.0f));
+        g.setColour(detailColour);
+        g.setFont(LyricTheme::Type::caption());
         g.drawText(detail, header, juce::Justification::centredRight, true);
     }
 }
@@ -183,15 +157,16 @@ void AudioMeterStrip::paint(juce::Graphics& g)
         if (i < 2)
             bounds.removeFromLeft(gap);
 
-        auto label = segment.removeFromLeft(34);
+        auto label = segment.removeFromLeft(32);
         g.setColour(LyricTheme::subtle);
-        g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+        g.setFont(LyricTheme::Type::overline().withHeight(9.0f));
         g.drawText(labels[i], label, juce::Justification::centredLeft, false);
 
-        auto meter = segment.reduced(0, segment.getHeight() / 2 - 2).toFloat();
+        // The sound the plug-in hears, in the audio colour.
+        auto meter = segment.withSizeKeepingCentre(segment.getWidth(), 4).toFloat();
         g.setColour(LyricTheme::border);
         g.fillRoundedRectangle(meter, 2.0f);
-        g.setColour((transportRunning ? LyricTheme::accent : LyricTheme::subtle).withAlpha(0.9f));
+        g.setColour((transportRunning ? LyricTheme::audio : LyricTheme::subtle).withAlpha(0.9f));
         g.fillRoundedRectangle(meter.withWidth(meter.getWidth() * levels[i]), 2.0f);
     }
 }
@@ -209,17 +184,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     setSize(juce::jlimit(760, 3280, savedWidth), juce::jlimit(620, 2340, savedHeight));
 
     // CRT preview - added directly, no viewport wrapper
+    // An empty project shows the preview too (the wordmark in the look).
     addAndMakeVisible(lyricPreview);
-    addAndMakeVisible(previewWelcome);
-    previewWelcome.onAddLyrics = [this]
-    {
-        previewFullscreen = false;
-        fullscreenButton.setButtonText("Focus");
-        compactDesignPage = false;
-        resized();
-        lyricEditor.selectRow(lyricEditor.getNumEventRows());
-        repaint();
-    };
 
     // Lyric line editor
     addAndMakeVisible(lyricEditor);
@@ -247,6 +213,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     lyricEditor.onSelectionChanged = [this](int index)
     {
         timeline.selectEvent(index);
+        timeline.setSelectedEvents(lyricEditor.getSelectedRows());
         const auto& events = processor.getLyricManager().getEvents();
         if (!transportPlaying && index >= 0 && index < (int)events.size())
         {
@@ -262,8 +229,22 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     };
     timeline.onEventSelected = [this](int idx) {
         lyricEditor.selectRow(idx, false);
+        timeline.setSelectedEvents(lyricEditor.getSelectedRows());
+    };
+    // Command or Shift on a cue, and a rectangle dragged over cues: the
+    // script's lines selected as the script selects them.
+    timeline.onEventClicked = [this](int idx, const juce::ModifierKeys& mods) {
+        lyricEditor.clickRow(idx, mods);
+        timeline.selectEvent(lyricEditor.getSelectedRow());
+        timeline.setSelectedEvents(lyricEditor.getSelectedRows());
+    };
+    timeline.onEventsSelected = [this](const std::vector<int>& rows) {
+        lyricEditor.selectRows(rows);
+        timeline.selectEvent(lyricEditor.getSelectedRow());
+        timeline.setSelectedEvents(lyricEditor.getSelectedRows());
     };
     timeline.onEventMenu = [this](int idx) { lyricEditor.showLineMenu(idx); };
+    timeline.beatGrid = [this] { return processor.getBeatGrid(); };
     timeline.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
     timeline.onSnapshotPerSection = [this] { makeSnapshotPerSection(); };
     timeline.onTransitionHover = [this](int index)
@@ -280,6 +261,15 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addAndMakeVisible(settingsViewport);
     inspector.attachToParameters(processor.getAPVTS());
     inspector.onEdit = [this](const juce::String& id, float value) { processor.setLayerValue(id, value); };
+    // The quick macros in the app bar edit like the Design panel's controls.
+    if (quickMacros.hasMacros())
+    {
+        addAndMakeVisible(quickMacros);
+        quickMacros.attach(processor.getAPVTS());
+        quickMacros.onEdit = [this](const juce::String& id, float value) { processor.setLayerValue(id, value); };
+        quickMacros.onMenu = [this](const juce::String& id) { inspector.showMenuFor(id); };
+        inspector.onRevealToolbarControl = [this](const juce::String& id) { quickMacros.reveal(id); };
+    }
     inspector.onLayoutChanged = [this]
     {
         const int contentWidth = juce::jmax(100, settingsViewport.getMaximumVisibleWidth());
@@ -299,6 +289,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     {
         processor.setCustomFontPath(fontFile.getFullPathName());
     };
+    inspector.onBrowseFonts = [this](int) { openFontBrowser(); };
+    inspector.onBrowseSpamFonts = [this] { openFontBrowser(true); };
     inspector.onNotice = [this](const juce::String& text) { hoverHelp.showNotice(text); };
     inspector.onDifferentPerSection = [this] { makeSnapshotPerSection(); };
     inspector.onPickColour = [this](const ColourSpec& spec) { openColourPicker(spec); };
@@ -312,8 +304,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     // Export button
     addAndMakeVisible(exportButton);
     exportButton.setButtonText("Export video");
-    exportButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
-    exportButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
+    LyricTheme::setStyle(exportButton, LyricTheme::ButtonStyle::primary, "export");
     exportButton.onClick = [this]
     {
         setTimingArmed(false);
@@ -340,8 +331,8 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     // Fullscreen button
     addAndMakeVisible(fullscreenButton);
     fullscreenButton.setButtonText("Focus");
-    fullscreenButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    fullscreenButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    LyricTheme::setStyle(fullscreenButton, LyricTheme::ButtonStyle::quiet, "focus", true);
+    fullscreenButton.setTooltip("Focus: the preview alone, as large as the window allows (Exit focus comes back)");
     fullscreenButton.onClick = [this]
     {
         previewFullscreen = !previewFullscreen;
@@ -350,36 +341,32 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         repaint();
     };
 
-    // Toolbar: Project (every snapshot, templates, banks, the demo) and
-    // Looks (the library of single looks: browse, apply, save).
+    // Project (app bar: projects' snapshots, looks, banks, the demo) and
+    // Looks (on top of Design: the library of single looks: browse, apply, save).
     for (auto* button : { &projectButton, &looksButton })
-    {
         addAndMakeVisible(button);
-        button->setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-        button->setColour(juce::TextButton::buttonOnColourId, LyricTheme::accent.withAlpha(0.3f));
-        button->setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-        button->setColour(juce::TextButton::textColourOnId, LyricTheme::text);
-    }
-    projectButton.setTooltip("Project: load or save a template (every snapshot at once), share your library as a preset bank, or start the Newcomer Demo.");
+    LyricTheme::setStyle(projectButton, LyricTheme::ButtonStyle::quiet, "project");
+    LyricTheme::setStyle(looksButton, LyricTheme::ButtonStyle::secondary, "looks");
+    projectButton.setTooltip(AppMode::pick("Project: import every snapshot of a project at once, save this one as a project file, import looks, share your library as a preset bank, or start the Newcomer Demo.",
+                                           "Project: open a recent save, import every snapshot of another project at once, import looks, share your library as a preset bank, or start the Newcomer Demo."));
     projectButton.onClick = [this] { showProjectMenu(); };
     looksButton.setTooltip("Looks: browse the library with a preview of each look, apply one to the snapshot you are editing, or save yours.");
     looksButton.onClick = [this] { openLooksLibrary(false); };
-    previewWelcome.onTryDemo = [this] { startNewcomerDemo(); };
 
     addAndMakeVisible(controlSearch);
-    controlSearch.setTextToShowWhenEmpty("Search controls...", LyricTheme::muted);
-    controlSearch.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+    controlSearch.setTextToShowWhenEmpty("Search controls...", LyricTheme::subtle);
+    controlSearch.setColour(juce::TextEditor::backgroundColourId, LyricTheme::canvas);
     controlSearch.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
     controlSearch.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
     controlSearch.setColour(juce::TextEditor::textColourId, LyricTheme::text);
-    controlSearch.setFont(juce::FontOptions(13.0f));
-    controlSearch.setIndents(10, 0);
+    controlSearch.setFont(LyricTheme::ui(13.0f));
+    controlSearch.setIndents(12, 0);
     controlSearch.setJustification(juce::Justification::centredLeft);
     controlSearch.setTitle("Search controls");
-    controlSearch.setTooltip("Type a control's name (glow, blur, colour...) to find it on any Design page");
+    controlSearch.setTooltip("Type a control's name (glow, blur, color...) to find it on any Design page");
     controlSearch.onTextChange = [this]
     {
-        // Results show on the look stack in the right rail.
+        // Results show on the look stack in the Design column.
         if (controlSearch.getText().isNotEmpty())
         {
             if (showQuickStart) setQuickStartOpen(false);
@@ -402,7 +389,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     quickStart.setSteps({
         { "Add your lyrics", "Paste the whole song into Script: each line becomes a cue, and repeated lines are tagged as the chorus.",
           "Add lyrics", [this] { return !processor.getLyricManager().getEvents().empty(); },
-          [this] { if (previewWelcome.onAddLyrics) previewWelcome.onAddLyrics(); } },
+          [this] { focusScriptForNewLine(); } },
         { "Tap the timing", AppMode::pick("Play your DAW and press Down Arrow as each line starts.",
                                           "Add the song, press Space to play and press Down Arrow as each line starts."),
           "Arm timing", [this]
@@ -415,12 +402,15 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
           [this] { setTimingArmed(true); resized(); } },
         { "Pick a look", "Browse the Looks library: each look shows a preview; apply one to this snapshot.",
           "Browse looks", [this] { return quickStartLookPicked; }, [this] { openLooksLibrary(false); } },
-        { "Make it yours", "The three quickest changes: how big, what colour, how lively.",
+        { "Make it yours", "The three quickest changes: how big, what color, how lively.",
           {}, [this] { return quickStart.tweaked; }, {} },
-        { "A look per section", "Give the chorus and verses their own snapshots; the timeline's Blend lane moves between them.",
+        { "A look per section",
+          AppMode::pick("Give the chorus and verses their own snapshots; automate Blend in your DAW to move between them.",
+                        "Give the chorus and verses their own snapshots; the timeline's Blend lane moves between them."),
           "One look per section", [this]
           {
-              return processor.getLyricManager().isFollowingBlendLane() && !processor.getLyricManager().getBlendLane().empty();
+              // In the app the Blend lane it draws; in a DAW, the snapshots themselves.
+              return AppMode::isStandalone() ? !processor.getLyricManager().getBlendLane().empty() : snapshotsPerSectionMade;
           },
           [this] { makeSnapshotPerSection(); } },
         { "Preview and export", AppMode::pick("Play the song through once to check it, then export: the video renders while your DAW bounces.",
@@ -431,6 +421,10 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
 
     // Status
     addAndMakeVisible(statusLabel);
+    addAndMakeVisible(aboutButton);
+    LyricTheme::setStyle(aboutButton, LyricTheme::ButtonStyle::quiet);
+    aboutButton.setTooltip("Version, third-party notices and the license agreement");
+    aboutButton.onClick = [] { AboutNotices::showAbout(); };
     addAndMakeVisible(hoverHelp);
     hoverHelp.setDefaultText("Hover over a control to learn what it does.");
     addAndMakeVisible(blendBar);
@@ -448,14 +442,18 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     statusLabel.setText("Add lyrics to begin",
                        juce::dontSendNotification);
     statusLabel.setJustificationType(juce::Justification::centredLeft);
-    statusLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
-    statusLabel.setFont(juce::FontOptions(11.5f));
+    statusLabel.setColour(juce::Label::textColourId, LyricTheme::subtle);
+    statusLabel.setFont(LyricTheme::Type::caption());
+    statusLabel.setBorderSize({ 0, 0, 0, 0 });
+    statusLabel.setMinimumHorizontalScale(1.0f);
 
     // Preview quality slider (top right)
     addAndMakeVisible(previewQualityLabel);
+    // Named like a quick macro: over its slider, in the app bar.
     previewQualityLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
-    previewQualityLabel.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    previewQualityLabel.setJustificationType(juce::Justification::centredRight);
+    previewQualityLabel.setFont(LyricTheme::ui(11.0f, true));
+    previewQualityLabel.setBorderSize(juce::BorderSize<int>(0, 2, 0, 2));
+    previewQualityLabel.setJustificationType(juce::Justification::centredLeft);
     previewQualityLabel.setText("Preview quality", juce::dontSendNotification);
 
     addAndMakeVisible(previewQualitySlider);
@@ -470,20 +468,17 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     addAndMakeVisible(autoQualityButton);
     autoQualityButton.setClickingTogglesState(true);
     autoQualityButton.setToggleState((bool)processor.getAPVTS().state.getProperty("auto_quality", false), juce::dontSendNotification);
-    autoQualityButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    autoQualityButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::accent.withAlpha(0.3f));
-    autoQualityButton.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
-    autoQualityButton.setColour(juce::TextButton::textColourOnId, LyricTheme::text);
+    LyricTheme::setStyle(autoQualityButton, LyricTheme::ButtonStyle::toggle);
     autoQualityButton.setTooltip("Auto quality: the preview drops to a light draft while you drag a control or scrub, and returns to your quality when you stop.");
     autoQualityButton.onClick = [this]
     {
         processor.getAPVTS().state.setProperty("auto_quality", autoQualityButton.getToggleState(), nullptr);
+        processor.projectSettingChanged();
         updatePreviewQuality();
     };
     addAndMakeVisible(safeArea);
     addAndMakeVisible(formatButton);
-    formatButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    formatButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    LyricTheme::setStyle(formatButton, LyricTheme::ButtonStyle::quiet, "frame");
     formatButton.setTooltip("Frame: the video's shape (16:9, 9:16 vertical, 1:1, 4:5) and platform safe areas. Export sizes follow it.");
     formatButton.onClick = [this] { showFormatMenu(); };
     formatButton.setButtonText(FrameFormats::shortName(frameFormat()));
@@ -499,7 +494,7 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
             for (auto candidate : { LookPage::living, LookPage::spectrum, LookPage::audioViz, LookPage::levelMeters,
                                     LookPage::loudness, LookPage::stereometer, LookPage::ransom, LookPage::decode, LookPage::melisma })
                 if (on(candidate)) { page = candidate; break; }
-        // audioLAB has no word or paper pages: fall back to the visualizers.
+        // Audio Playground has no word or paper pages: fall back to the visualizers.
         if (!EditionDetail::pageInEdition(page)) page = on(LookPage::spectrum) ? LookPage::spectrum : LookPage::audioViz;
         if (!compactDesignPage && makeEditorRegions(getLocalBounds(), false).compact) { compactDesignPage = true; resized(); }
         inspector.showPage(DesignPanel::pageId(page));
@@ -510,18 +505,14 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
     audioMeters.setTooltip("Logarithmic band levels: -60 to 0 dBFS. Each band uses the same scale.");
 
     addAndMakeVisible(clearTimingButton);
-    clearTimingButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    clearTimingButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
+    LyricTheme::setStyle(clearTimingButton, LyricTheme::ButtonStyle::quiet);
     clearTimingButton.setTooltip(AppMode::pick("Remove the timing of every line (the lyrics stay). Host undo puts it back.",
                                                "Remove the timing of every line (the lyrics stay). Undo puts it back."));
     clearTimingButton.onClick = [this] { confirmClearTiming(); };
 
     addAndMakeVisible(timingModeButton);
     timingModeButton.setClickingTogglesState(true);
-    timingModeButton.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-    timingModeButton.setColour(juce::TextButton::textColourOffId, LyricTheme::text);
-    timingModeButton.setColour(juce::TextButton::buttonOnColourId, LyricTheme::danger);
-    timingModeButton.setColour(juce::TextButton::textColourOnId, LyricTheme::canvas);
+    LyricTheme::setStyle(timingModeButton, LyricTheme::ButtonStyle::record, "record");
     timingModeButton.setTooltip("Arm the Down Arrow key for recording lyric timing");
     timingModeButton.onClick = [this]
     {
@@ -529,22 +520,21 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         if (timingModeActive)
         {
             grabKeyboardFocus();
-            statusLabel.setText(AppMode::pick("Timing armed  /  Play the DAW and tap Down Arrow for each line",
-                                              "Timing armed  /  Press Space to play and tap Down Arrow for each line"),
+            statusLabel.setText(AppMode::pick("Armed: play the DAW, then tap Down Arrow for each line",
+                                              "Armed: press Space, then tap Down Arrow for each line"),
                                 juce::dontSendNotification);
         }
     };
 
-    auto configureTimelineTool = [this](juce::TextButton& button, const juce::String& tooltip)
+    auto configureTimelineTool = [this](juce::TextButton& button, const juce::String& tooltip, const char* icon)
     {
         addAndMakeVisible(button);
-        button.setColour(juce::TextButton::buttonColourId, LyricTheme::raised);
-        button.setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
+        LyricTheme::setStyle(button, LyricTheme::ButtonStyle::quiet, icon, true);
         button.setTooltip(tooltip);
     };
-    configureTimelineTool(timelineZoomOutButton, "Zoom timeline out");
-    configureTimelineTool(timelineFitButton, "Fit all timed lyrics in the timeline");
-    configureTimelineTool(timelineZoomInButton, "Zoom timeline in");
+    configureTimelineTool(timelineZoomOutButton, "Zoom timeline out", "minus");
+    configureTimelineTool(timelineFitButton, Edition::lyrics ? "Fit all timed lyrics in the timeline" : "Fit the timeline", "fit");
+    configureTimelineTool(timelineZoomInButton, "Zoom timeline in", "plus");
     timelineZoomOutButton.onClick = [this] { timeline.zoomBy(0.8); };
     timelineFitButton.onClick = [this] { timeline.fitToEvents(); };
     timelineZoomInButton.onClick = [this] { timeline.zoomBy(1.25); };
@@ -556,9 +546,9 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         timeline.setShowsCues(Edition::lyrics);
         timelineFitButton.setTooltip("Fit the whole song in the timeline");
         addAndMakeVisible(transportPlayButton);
-        transportPlayButton.setColour(juce::TextButton::buttonColourId, LyricTheme::accent);
-        transportPlayButton.setColour(juce::TextButton::textColourOffId, LyricTheme::canvas);
-        transportPlayButton.setTooltip("Play or pause the song (Space). Click the ruler or the audio track to move the playhead.");
+        LyricTheme::setStyle(transportPlayButton, LyricTheme::ButtonStyle::secondary, "play");
+        transportPlayButton.getProperties().set("accentIcon", true);
+        transportPlayButton.setTooltip("Play or pause the song (Space). Left and Right arrows step one frame (Shift: ten). Click the ruler or the audio track to move the playhead.");
         transportPlayButton.onClick = [this]
         {
             if (auto* app = processor.getAppHost())
@@ -570,48 +560,89 @@ LyricVSTAudioProcessorEditor::LyricVSTAudioProcessorEditor(LyricVSTAudioProcesso
         };
         addAndMakeVisible(transportTimeLabel);
         transportTimeLabel.setColour(juce::Label::textColourId, LyricTheme::text);
-        transportTimeLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        transportTimeLabel.setFont(LyricTheme::Type::button());
         transportTimeLabel.setTitle("Playhead time");
         addAndMakeVisible(tempoLabel);
         tempoLabel.setText("BPM", juce::dontSendNotification);
-        tempoLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
-        tempoLabel.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        tempoLabel.setColour(juce::Label::textColourId, LyricTheme::subtle);
+        tempoLabel.setFont(LyricTheme::Type::overline());
         tempoLabel.setJustificationType(juce::Justification::centredRight);
         addAndMakeVisible(tempoEditor);
         tempoEditor.setTitle("Tempo in beats per minute");
-        tempoEditor.setTooltip("The song's tempo, for beat effects. Empty: beat effects assume 120 BPM.");
+        tempoEditor.setTooltip(Edition::lyrics ? "The song's tempo: found when a song is added. The timeline shows its beats, Command-U (Ctrl-U) quantizes "
+                                                 "the selected lines to them, and beat effects follow it. Empty: beat effects assume 120 BPM."
+                                               : "The song's tempo, for beat effects. Empty: beat effects assume 120 BPM.");
         tempoEditor.setInputRestrictions(6, "0123456789.");
         tempoEditor.setTextToShowWhenEmpty("none", LyricTheme::subtle);
         tempoEditor.setJustification(juce::Justification::centred);
-        tempoEditor.setFont(juce::FontOptions(12.0f));
+        tempoEditor.setFont(LyricTheme::ui(12.0f));
         tempoEditor.setColour(juce::TextEditor::textColourId, LyricTheme::text);
-        tempoEditor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::raised);
+        tempoEditor.setColour(juce::TextEditor::backgroundColourId, LyricTheme::canvas);
         tempoEditor.setColour(juce::TextEditor::outlineColourId, LyricTheme::border);
         tempoEditor.setColour(juce::TextEditor::focusedOutlineColourId, LyricTheme::accent);
         tempoEditor.setText(host->getTempo() > 0.0 ? juce::String(host->getTempo(), 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") : juce::String(), false);
         tempoEditor.onReturnKey = [this] { applyTempo(); grabKeyboardFocus(); };
         tempoEditor.onFocusLost = [this] { applyTempo(); };
+        monitorVolume = std::make_unique<MonitorVolume>(*host);
+        addAndMakeVisible(*monitorVolume);
         updateTransportDisplay();
     }
 
     for (auto* tab : { &scriptTabButton, &designTabButton })
     {
         addAndMakeVisible(tab);
-        tab->setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-        tab->setColour(juce::TextButton::buttonOnColourId, LyricTheme::elevated);
-        tab->setColour(juce::TextButton::textColourOffId, LyricTheme::muted);
-        tab->setColour(juce::TextButton::textColourOnId, LyricTheme::text);
+        LyricTheme::setStyle(*tab, LyricTheme::ButtonStyle::tab);
     }
     scriptTabButton.onClick = [this] { compactDesignPage = false; resized(); repaint(); };
     designTabButton.onClick = [this] { compactDesignPage = true; resized(); repaint(); };
+
+    // The script's tool row holds Start timing, with the timing state under it.
+    lyricEditor.setToolRow(&timingModeButton, &statusLabel);
 
     wireParameters();
     resized();
     timeline.fitToEvents();
     timeline.selectEvent(lyricEditor.getSelectedRow());
-    startTimerHz(15);
+    startTimerHz(editorTimerHz);
+    lyricPreview.onFrame = [this] { feedPreview(); };
     setWantsKeyboardFocus(true);
     addMouseListener(this, true);
+    // Once the window is up (a host may show it a moment after creating it).
+    juce::Timer::callAfterDelay(600, [safe = juce::Component::SafePointer<LyricVSTAudioProcessorEditor>(this)]
+    {
+        if (safe != nullptr && safe->isShowing()) safe->runFirstLaunchDemoIfDue();
+    });
+}
+
+namespace { int firstLaunchDemoAllowed = -1; }
+
+void LyricVSTAudioProcessorEditor::setFirstLaunchDemoForTesting(int allowed)
+{
+    firstLaunchDemoAllowed = allowed;
+}
+
+juce::File LyricVSTAudioProcessorEditor::firstLaunchMarker()
+{
+    return PresetManager::getLibraryDirectory().getChildFile(".newcomer-demo-shown");
+}
+
+bool LyricVSTAudioProcessorEditor::runFirstLaunchDemoIfDue()
+{
+    if constexpr (!Edition::lyrics) return false; // Audio Playground has no demo.
+    const bool allowed = firstLaunchDemoAllowed >= 0 ? firstLaunchDemoAllowed > 0
+                                                     : processor.wrapperType != juce::AudioProcessor::wrapperType_Undefined;
+    // Only on an empty project, with nothing else open over the editor.
+    if (!allowed || !processor.getLyricManager().getEvents().empty() || processor.isExporting()
+        || showExportPanel || presetOverlay != nullptr || tour != nullptr || colourPicker != nullptr)
+        return false;
+    const auto marker = firstLaunchMarker();
+    if (marker.exists()) return false;
+    // Recorded first: if the library cannot be written, the demo does not
+    // start (it would otherwise start every time).
+    if (!marker.getParentDirectory().createDirectory() || !marker.replaceWithText("The Newcomer Demo has been shown.\n"))
+        return false;
+    startNewcomerDemo();
+    return true;
 }
 
 LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
@@ -624,6 +655,7 @@ LyricVSTAudioProcessorEditor::~LyricVSTAudioProcessorEditor()
     apvts.removeParameterListener("render_scale", this);
 
     inspector.detachFromParameters();
+    quickMacros.detach();
     setLookAndFeel(nullptr);
 }
 
@@ -646,7 +678,7 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             {
                 addAndMakeVisible(nameEditor);
                 nameEditor.setText("My look");
-                nameEditor.setFont(juce::FontOptions(14.0f));
+                nameEditor.setFont(LyricTheme::ui(14.0f));
                 nameEditor.setIndents(12, 10);
                 nameEditor.selectAll();
                 nameEditor.onReturnKey = [this] { dismiss(true); };
@@ -669,15 +701,15 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
 
                 addAndMakeVisible(presetNameLabel);
                 presetNameLabel.setColour(juce::Label::textColourId, LyricTheme::text);
-                presetNameLabel.setFont(juce::FontOptions(22.0f, juce::Font::bold));
+                presetNameLabel.setFont(LyricTheme::ui(22.0f, true));
                 presetNameLabel.setBorderSize(juce::BorderSize<int>(0));
                 addAndMakeVisible(presetSourceLabel);
-                presetSourceLabel.setColour(juce::Label::textColourId, LyricTheme::accent);
-                presetSourceLabel.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+                presetSourceLabel.setColour(juce::Label::textColourId, LyricTheme::subtle);
+                presetSourceLabel.setFont(LyricTheme::Type::overline());
                 presetSourceLabel.setBorderSize(juce::BorderSize<int>(0));
                 addAndMakeVisible(createdLabel);
                 createdLabel.setColour(juce::Label::textColourId, LyricTheme::muted);
-                createdLabel.setFont(juce::FontOptions(11.5f));
+                createdLabel.setFont(LyricTheme::ui(11.5f));
                 createdLabel.setBorderSize(juce::BorderSize<int>(0));
 
                 setUpButton(saveBtn, "Save current look...", false);
@@ -692,10 +724,13 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                         juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->openLooksLibrary(true); });
                     }
                 };
-                setUpButton(openInFinderBtn, "Show in Finder", false);
+                // The look's file, to copy or share (a factory look is
+                // written out first: LookLibrary::fileToShow).
+                setUpButton(openInFinderBtn, showLookLabel(), false);
+                openInFinderBtn.setTooltip("Shows this look's file, to copy or share. Add look files with Project > Import look file.");
                 openInFinderBtn.onClick = [this]
                 {
-                    const auto file = editor->presetManager.getPresetFile(selectedName());
+                    const auto file = LookLibrary::fileToShow(editor->presetManager.getPresetByName(selectedName()), editor->presetManager);
                     if (file.existsAsFile()) file.revealToUser();
                 };
                 setUpButton(deleteBtn, "Delete", false);
@@ -768,12 +803,12 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                 g.setColour(LyricTheme::accent.withAlpha(0.13f));
                 g.fillRoundedRectangle(rowBounds.toFloat(), 6.0f);
                 g.setColour(LyricTheme::accent);
-                g.fillRoundedRectangle((float)rowBounds.getX() + 1.0f, (float)rowBounds.getY() + 9.0f, 2.0f,
-                                       (float)rowBounds.getHeight() - 18.0f, 1.0f);
+                g.fillRoundedRectangle((float)rowBounds.getX() + 1.0f, (float)rowBounds.getY() + 9.0f, 2.5f,
+                                       (float)rowBounds.getHeight() - 18.0f, 1.25f);
             }
             g.setColour(item.isHeader ? LyricTheme::subtle : rowIsSelected ? LyricTheme::text : LyricTheme::muted);
-            g.setFont(item.isHeader ? juce::Font(juce::FontOptions(10.0f, juce::Font::bold))
-                                    : juce::Font(juce::FontOptions(12.5f)));
+            g.setFont(item.isHeader ? juce::Font(LyricTheme::ui(10.0f, true))
+                                    : juce::Font(LyricTheme::ui(12.5f)));
             g.drawText(item.isHeader ? item.text.toUpperCase() : item.text,
                        16, item.isHeader ? 5 : 0, width - 36, height - (item.isHeader ? 5 : 0),
                        juce::Justification::centredLeft, true);
@@ -802,7 +837,6 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             const bool yours = !preset.isFactory && file.existsAsFile();
             createdLabel.setText(yours ? "Saved " + file.getLastModificationTime().formatted("%b %d, %Y")
                                        : "Included with " + juce::String(Edition::productName), juce::dontSendNotification);
-            openInFinderBtn.setVisible(yours);
             deleteBtn.setVisible(yours);
             renderPreview(&preset);
             repaint();
@@ -830,11 +864,11 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             g.drawRoundedRectangle(panel.toFloat().reduced(0.5f), 12.0f, 1.0f);
 
             g.setColour(LyricTheme::text);
-            g.setFont(juce::FontOptions(23.0f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(23.0f, true));
             g.drawText(saveMode ? "Save your look" : "Looks", panel.getX() + 26, panel.getY() + 20,
                        panel.getWidth() - 130, 31, juce::Justification::centredLeft);
             g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(12.5f));
+            g.setFont(LyricTheme::ui(12.5f));
             g.drawText(saveMode ? "Keep this design for your next video." : "Find a starting point. Make it yours.",
                        panel.getX() + 26, panel.getY() + 54, panel.getWidth() - 52, 20, juce::Justification::centredLeft);
             g.setColour(LyricTheme::borderSoft);
@@ -846,9 +880,9 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             if (saveMode)
             {
                 g.setColour(LyricTheme::muted);
-                g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+                g.setFont(LyricTheme::ui(10.0f, true));
                 g.drawText("LOOK NAME", detail.withHeight(16), juce::Justification::centredLeft);
-                g.setFont(juce::FontOptions(11.5f));
+                g.setFont(LyricTheme::ui(11.5f));
                 g.drawFittedText("Choose an existing name to update a saved look.",
                                  detail.withY(detail.getY() + 75).withHeight(34), juce::Justification::topLeft, 2);
             }
@@ -868,13 +902,13 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                 g.setColour(LyricTheme::borderSoft);
                 g.drawRoundedRectangle(previewBounds.toFloat().reduced(0.5f), 7.0f, 1.0f);
                 g.setColour(LyricTheme::subtle);
-                g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+                g.setFont(LyricTheme::ui(9.5f, true));
                 g.drawText(saveMode ? "CURRENT LOOK  /  STILL PREVIEW" : "STILL PREVIEW",
                            previewBounds.withY(previewBounds.getBottom() + 10).withHeight(16), juce::Justification::centredLeft);
             }
 
             g.setColour(LyricTheme::subtle);
-            g.setFont(juce::FontOptions(11.0f));
+            g.setFont(LyricTheme::ui(11.0f));
             if (saveMode)
                 g.drawText("Stored in your Looks library", panel.getX() + 26, panel.getBottom() - 47, listBox.getWidth(), 24,
                            juce::Justification::centredLeft);
@@ -904,8 +938,9 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                 createdLabel.setBounds(detail.getX(), previewBounds.getBottom() + 34, detail.getWidth(), 22);
                 saveBtn.setBounds(panel.getX() + 26, actionY, 150, 34);
                 loadPresetBtn.setBounds(panel.getRight() - 154, actionY, 128, 34);
-                openInFinderBtn.setBounds(panel.getRight() - 288, actionY, 124, 34);
-                deleteBtn.setBounds(panel.getRight() - 372, actionY, 74, 34);
+                const int showWidth = juce::GlyphArrangement::getStringWidthInt(LyricTheme::ui(14.0f), showLookLabel()) + 34;
+                openInFinderBtn.setBounds(panel.getRight() - 164 - showWidth, actionY, showWidth, 34);
+                deleteBtn.setBounds(openInFinderBtn.getX() - 84, actionY, 74, 34);
                 placeholderLabel.setBounds(detail);
             }
         }
@@ -922,13 +957,14 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
             if (confirmed && saveMode)
             {
                 if (confirmationPending) return;
-                const auto name = nameEditor.getText().trim();
+                // The name is the look's file name too: as it will be saved.
+                const auto name = PresetManager::legalName(nameEditor.getText());
                 if (name.isEmpty()) { nameEditor.grabKeyboardFocus(); return; }
                 // Look files share one folder on a case-insensitive disk:
                 // "my look" would replace "My Look" too.
                 bool exists = false;
                 for (const auto& p : editor->presetManager.getPresets())
-                    if (p.name.equalsIgnoreCase(name)) { exists = true; break; }
+                    if (!p.isFactory && p.name.equalsIgnoreCase(name)) { exists = true; break; } // (Factory looks are never replaced.)
                 if (exists)
                 {
                     confirmationPending = true;
@@ -960,6 +996,15 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
         juce::Label presetNameLabel, presetSourceLabel, createdLabel, placeholderLabel;
         juce::ListBox listBox;
         juce::Component::SafePointer<LyricVSTAudioProcessorEditor> editor;
+
+        static juce::String showLookLabel()
+        {
+           #if JUCE_WINDOWS
+            return "Show Look in File Explorer";
+           #else
+            return "Show Look in Finder";
+           #endif
+        }
 
         void setUpButton(juce::TextButton& button, const juce::String& text, bool primary)
         {
@@ -1020,7 +1065,7 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
         {
             if (editor == nullptr) return;
             // A still is rendered only when the selection changes, with the
-            // project's own lyric (none in audioLAB) and a fixed moment of
+            // project's own lyric (none in Audio Playground) and a fixed moment of
             // music for the visualizers. Nothing in the project changes.
             auto p = editor->processor.getRawLook();
             if (preset != nullptr) PresetBlend::applyPreset(p, *preset);
@@ -1032,8 +1077,11 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                     lyric = editor->processor.getLyricManager().getEvents().front().text;
                 if (lyric.isEmpty()) lyric = "Words in motion";
             }
-            previewImage = juce::Image(juce::Image::RGB, 640, 360, true);
+            previewImage = juce::Image(juce::Image::RGB, 640, 360, true, juce::SoftwareImageType());
             juce::Graphics previewGraphics(previewImage);
+            // A transparent look is shown over the checkerboard, as in the preview.
+            if (PresetBlend::usesTransparency(p))
+                Transparency::drawCheckerboard(previewGraphics, previewImage.getBounds().toFloat());
             LyricRenderContext context;
             context.audio = AudioVisual::demoFrame();
             FrameRenderer::render(previewGraphics, 640, 360, 2.0, lyric, p, 0.45f, 0.3f, 0.2f, 1.0f, 1, false, context);
@@ -1070,11 +1118,29 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
                 }));
         }
 
-        void performSave(const juce::String& name)
+        void performSave(const juce::String& wanted)
         {
             if (editor == nullptr) return;
-            editor->presetManager.savePreset(PresetBlend::toPreset(editor->processor.getRawLook(), name));
-            editor->hoverHelp.showNotice("Saved look \"" + name + "\" to your Looks library");
+            const auto look = editor->processor.getRawLook();
+            // (A factory look's name gives "name (2)": those cannot be changed.)
+            const auto name = editor->presetManager.savePreset(PresetBlend::toPreset(look, wanted));
+            if (name.isEmpty())
+            {
+                editor->hoverHelp.showNotice("Could not save that look: is your Looks library folder writable?");
+                return;
+            }
+            // The snapshot that was saved takes the look's name, as when a look is applied.
+            auto bank = *editor->processor.getBlendBank();
+            if (bank.activeSlot >= 0 && bank.activeSlot < (int)bank.slots.size())
+            {
+                auto& slot = bank.slots[(size_t)bank.activeSlot];
+                slot.name = name;
+                slot.look = look;
+                slot.look.customFont.reset();
+                editor->processor.setBlendBank(std::move(bank));
+            }
+            editor->hoverHelp.showNotice(name == wanted ? "Saved look \"" + name + "\" to your Looks library"
+                                                        : "Factory looks cannot be changed: saved as \"" + name + "\" in your Looks library");
         }
 
         void close()
@@ -1109,52 +1175,133 @@ void LyricVSTAudioProcessorEditor::openLooksLibrary(bool saveMode)
     dialog->focusInitialControl();
 }
 
+void LyricVSTAudioProcessorEditor::openFontBrowser(bool spamList)
+{
+    setTimingArmed(false);
+    // The font for the look being edited: its still shows the project's own
+    // lyric in that look, or in Tuff if the look hides the words.
+    FontBrowser::Setup setup;
+    setup.look = processor.getRawLook();
+    setup.current = (int)std::lround(inspector.valueOf("font_choice"));
+    setup.fallback = setup.look;
+    PresetBlend::applyPreset(setup.fallback, presetManager.getPresetByName("Tuff"));
+    if (const auto custom = processor.getCustomFont(); custom != nullptr && custom->typeface != nullptr)
+        setup.customFontName = custom->file.getFileNameWithoutExtension();
+    setup.spamList = spamList;
+    setup.subtitle = spamList ? "The typefaces Font spam cycles through, for the snapshot you are editing."
+                              : "The typeface of the lyric, for the snapshot you are editing.";
+    juce::String lyric = lastLyricText;
+    if (lyric.isEmpty() && !processor.getLyricManager().getEvents().empty())
+        lyric = processor.getLyricManager().getEvents().front().text;
+    if (lyric.isEmpty()) lyric = "Words in motion";
+    setup.renderStill = [lyric](const LookParams& look, bool withWords)
+    {
+        juce::Image image(juce::Image::RGB, 640, 360, true, juce::SoftwareImageType());
+        juce::Graphics g(image);
+        if (PresetBlend::usesTransparency(look)) Transparency::drawCheckerboard(g, image.getBounds().toFloat());
+        LyricRenderContext context;
+        context.audio = AudioVisual::demoFrame();
+        FrameRenderer::render(g, 640, 360, 2.0, withWords ? lyric : juce::String(), look, 0.45f, 0.3f, 0.2f, 1.0f, 2, false, context);
+        return image;
+    };
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    setup.onChoose = [safe](int choice)
+    {
+        if (safe == nullptr) return;
+        safe->inspector.chooseFont(choice);
+        safe->hoverHelp.showNotice("Typeface: " + FontLibrary::menuName(choice));
+    };
+    setup.onChooseFile = [safe](const juce::File& file)
+    {
+        if (safe == nullptr) return;
+        safe->inspector.chooseFontFile(file);
+        safe->hoverHelp.showNotice("Typeface: " + file.getFileNameWithoutExtension());
+    };
+    // Font spam's list (the checkboxes), in the look being edited.
+    setup.spamLeftOut = FontLibrary::spamMask(inspector.valueOf("fsp_skip_a"), inspector.valueOf("fsp_skip_b"), inspector.valueOf("fsp_skip_c"));
+    setup.onSpamFontsChanged = [safe](std::uint64_t leftOut)
+    {
+        if (safe == nullptr) return;
+        int part = 0;
+        for (const auto* id : { "fsp_skip_a", "fsp_skip_b", "fsp_skip_c" })
+            if (const float value = FontLibrary::spamMaskPart(leftOut, part++); value != safe->inspector.valueOf(id))
+                safe->inspector.setControl(id, value);
+        const auto count = FontLibrary::spamFonts(leftOut, safe->processor.getCustomFont() != nullptr).size();
+        safe->hoverHelp.showNotice("Font spam: " + juce::String((int)count) + (count == 1 ? " font" : " fonts")
+                                   + (count == 0 ? " (it keeps the Typeface)" : ""));
+        safe->inspector.showSpamFontCount();
+    };
+    auto owner = std::make_unique<FontBrowser>(std::move(setup));
+    auto* browser = owner.get();
+    browser->onClose = [safe, browser]
+    {
+        juce::MessageManager::callAsync([safe, browser]
+        {
+            if (safe == nullptr || safe->presetOverlay.get() != browser) return;
+            safe->presetOverlay.reset();
+            safe->resized();
+            safe->repaint();
+            safe->grabKeyboardFocus();
+        });
+    };
+    presetOverlay = std::move(owner);
+    browser->setBounds(getLocalBounds());
+    updatePreviewVisibility();
+    addAndMakeVisible(browser);
+    browser->toFront(true);
+    browser->focusInitialControl();
+}
+
 void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(LyricTheme::canvas);
-
-    if (previewFullscreen || showExportPanel)
-        return;
-
-    const auto regions = makeEditorRegions(getLocalBounds(), compactDesignPage);
-
-    // Command bar
-    g.setColour(LyricTheme::panel);
-    g.fillRect(regions.toolbar);
-    g.setColour(LyricTheme::borderSoft);
-    g.drawHorizontalLine(regions.toolbar.getBottom() - 1, 0.0f, (float)getWidth());
-
-    g.setColour(LyricTheme::text);
-    g.setFont(juce::FontOptions(17.5f, juce::Font::bold));
-    g.drawText(Edition::productName, 47, 11, 150, 22, juce::Justification::centredLeft, false);
-    g.setColour(LyricTheme::muted);
-    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    g.drawText("HAINSTORM", 47, 33, 150, 16,
-               juce::Justification::centredLeft, false);
-    g.setColour(LyricTheme::accent);
-    const float heights[] = { 10.0f, 21.0f, 29.0f, 16.0f };
-    for (int i = 0; i < 4; ++i)
-        g.fillRoundedRectangle(17.0f + i * 5.5f, 32.0f - heights[i] * 0.5f,
-                               3.0f, heights[i], 1.5f);
-
-    drawCard(g, regions.scriptCard);
-    drawCard(g, regions.previewCard);
-    drawCard(g, regions.inspectorCard);
-    drawCard(g, regions.timelineCard);
-
-    if (timingModeActive)
+    if (showExportPanel)
     {
-        const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - timingGlowStartedMs) * 0.001;
-        const float pulse = 0.5f + 0.5f * (float)std::sin(elapsed * juce::MathConstants<double>::twoPi / 2.4);
-        const auto outline = regions.timelineCard.toFloat().reduced(0.5f);
-        // A restrained, slowly breathing border; no flashing or moving shapes.
-        for (int spread = 4; spread >= 1; --spread)
-        {
-            g.setColour(LyricTheme::danger.withAlpha((0.012f + pulse * 0.012f) * (5 - spread)));
-            g.drawRoundedRectangle(outline.expanded((float)spread), 9.0f + spread, 1.5f);
-        }
-        g.setColour(LyricTheme::danger.withAlpha(0.30f + pulse * 0.24f));
-        g.drawRoundedRectangle(outline, 9.0f, 1.3f);
+        g.fillAll(LyricTheme::canvas);
+        return;
+    }
+    if (previewFullscreen)
+    {
+        g.fillAll(LyricTheme::stage);
+        return;
+    }
+    // The hair dividers are the gaps left between the panels.
+    g.fillAll(LyricTheme::borderSoft);
+    const auto regions = makeEditorRegions(getLocalBounds(), compactDesignPage);
+    g.setColour(LyricTheme::panel);
+    for (const auto& panel : { regions.appBar, regions.scriptPanel, regions.lookPanel, regions.timelinePanel,
+                               regions.strip, regions.stageBar })
+        if (!panel.isEmpty()) g.fillRect(panel);
+    g.setColour(LyricTheme::stage);
+    g.fillRect(regions.preview);
+    g.setColour(LyricTheme::canvas);
+    g.fillRect(regions.statusBar);
+
+    // The mark and the product's short name. The bars carry the icon's
+    // colours from top to bottom (orchid to blue, or magenta to plum).
+    {
+        const auto bar = regions.appBar;
+        const float centreY = (float)bar.getCentreY();
+        juce::ColourGradient iconColours(LyricTheme::accentTop, 0.0f, centreY - 13.0f,
+                                         LyricTheme::accentBottom, 0.0f, centreY + 13.0f, false);
+        iconColours.addColour(0.45, LyricTheme::accent);
+        g.setGradientFill(iconColours);
+        const float heights[] = { 9.0f, 19.0f, 26.0f, 14.0f };
+        for (int i = 0; i < 4; ++i)
+            g.fillRoundedRectangle(18.0f + (float)i * 5.0f, centreY - heights[i] * 0.5f, 2.6f, heights[i], 1.3f);
+        g.setColour(LyricTheme::text);
+        g.setFont(LyricTheme::Type::brand());
+        g.drawText(Edition::title, 46, bar.getY() + 9, 120, 19, juce::Justification::centredLeft, false);
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::overline());
+        g.drawText("HAINSTORM", 46, bar.getY() + 28, 120, 13, juce::Justification::centredLeft, false);
+    }
+    // A hair line between the macros (they change the video) and Preview
+    // quality (it changes only the preview).
+    if (quickMacros.hasMacros() && quickMacros.isVisible() && previewQualityLabel.isVisible())
+    {
+        const int x = (quickMacros.getRight() + previewQualityLabel.getX()) / 2;
+        g.setColour(LyricTheme::border);
+        g.fillRect(x, regions.appBar.getY() + 14, 1, regions.appBar.getHeight() - 28);
     }
 
     const auto& events = processor.getLyricManager().getEvents();
@@ -1162,34 +1309,74 @@ void LyricVSTAudioProcessorEditor::paint(juce::Graphics& g)
     for (const auto& event : events)
         if (event.startTime >= 0.0)
             ++timedCount;
-
-    const auto lineDetail = events.empty() ? juce::String("EMPTY")
-                                           : juce::String((int)events.size()) + " LINES";
-    if (!regions.compact && !regions.scriptCard.isEmpty())
-        drawSectionTitle(g, regions.scriptCard, "Script", lineDetail);
-
-    juce::String stageDetail = transportPlaying ? "PLAYING  " : "STANDBY  ";
-    const int totalSeconds = juce::jmax(0, (int)transportTime);
-    stageDetail += juce::String(totalSeconds / 60) + ":"
-                + juce::String(totalSeconds % 60).paddedLeft('0', 2);
-    const juce::String previewTitle = transitionPreview >= 0 ? "Preview  /  transition " + juce::String(transitionPreview + 1) + " > " + juce::String(transitionPreview + 2)
-        : juce::String("Preview");
-    drawSectionTitle(g, regions.previewCard, previewTitle,
-                     regions.previewCard.getWidth() >= 560 ? stageDetail : juce::String{},
-                     regions.previewCard.getWidth() >= 640 ? 470 : 356);
-    if (!regions.compact)
-        drawSectionTitle(g, regions.inspectorCard, showQuickStart ? "Quick start" : "Design");
-    if (!regions.timelineCard.isEmpty())
+    if (!regions.scriptPanel.isEmpty() && !regions.compact)
     {
-        const bool roomForDetail = Edition::lyrics && (!AppMode::isStandalone() || regions.timelineCard.getWidth() >= 940);
-        drawSectionTitle(g, regions.timelineCard, "Timeline",
-                         roomForDetail ? juce::String(timedCount) + " / " + juce::String((int)events.size()) + " TIMED" : juce::String(), 358);
+        const bool allTimed = !events.empty() && timedCount == (int)events.size();
+        drawPanelTitle(g, regions.scriptPanel, "Script",
+                       events.empty() ? juce::String("No lines yet")
+                                      : juce::String(timedCount) + " / " + juce::String((int)events.size()) + " timed",
+                       allTimed ? LyricTheme::success : LyricTheme::subtle);
     }
-    // Quiet status strip
-    g.setColour(LyricTheme::panel);
-    g.fillRect(regions.footer);
-    g.setColour(LyricTheme::borderSoft);
-    g.drawHorizontalLine(regions.footer.getY(), 0.0f, (float)getWidth());
+    if (!regions.lookPanel.isEmpty() && !regions.compact)
+    {
+        // The snapshot every Design edit goes to: its colour, number and name.
+        const auto bank = processor.getBlendBank();
+        const int entered = juce::jlimit(0, juce::jmax(0, (int)bank->slots.size() - 1), bank->activeSlot);
+        drawPanelTitle(g, regions.lookPanel, showQuickStart ? "Quick start" : "Design");
+        if (!showQuickStart && !bank->slots.empty())
+        {
+            auto header = regions.lookPanel.withHeight(panelHeaderHeight).reduced(14, 0);
+            const auto name = "Editing " + juce::String(entered + 1) + "  " + bank->slots[(size_t)entered].name;
+            g.setFont(LyricTheme::Type::caption());
+            const int width = juce::jmin(header.getWidth() - 70, juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::caption(), name) + 4);
+            auto label = header.removeFromRight(juce::jmax(0, width));
+            g.setColour(LyricTheme::muted);
+            g.drawText(name, label, juce::Justification::centredRight, true);
+            g.setColour(LyricTheme::snapshotColour(entered));
+            g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre({ (float)label.getX() - 8.0f, (float)label.getCentreY() }));
+        }
+    }
+    if (!regions.timelinePanel.isEmpty())
+        drawPanelTitle(g, regions.timelinePanel, "Timeline");
+
+    // The stage bar, in a DAW: what the DAW is doing (the app has its transport there).
+    auto stageBar = regions.stageBar.reduced(14, 0);
+    if (processor.getAppHost() == nullptr && !stageBar.isEmpty())
+    {
+        const int totalSeconds = juce::jmax(0, (int)transportTime);
+        const auto time = juce::String(totalSeconds / 60) + ":" + juce::String(totalSeconds % 60).paddedLeft('0', 2);
+        auto state = stageBar.removeFromLeft(juce::jmin(150, stageBar.getWidth()));
+        g.setColour(transportPlaying ? LyricTheme::accent : LyricTheme::subtle);
+        g.fillEllipse(juce::Rectangle<float>(6.0f, 6.0f).withCentre({ (float)state.getX() + 3.0f, (float)state.getCentreY() }));
+        g.setColour(transportPlaying ? LyricTheme::text : LyricTheme::muted);
+        g.setFont(LyricTheme::Type::label());
+        g.drawText((transportPlaying ? "Playing  " : "Standby  ") + time, state.withTrimmedLeft(14), juce::Justification::centredLeft, true);
+    }
+    // A transition node under the pointer loops in the preview: say which.
+    if (transitionPreview >= 0)
+    {
+        auto middle = regions.stageBar;
+        middle = middle.withSizeKeepingCentre(juce::jmin(220, middle.getWidth()), middle.getHeight());
+        g.setColour(LyricTheme::info);
+        g.setFont(LyricTheme::Type::caption());
+        g.drawText("Previewing transition " + juce::String(transitionPreview + 1) + " to " + juce::String(transitionPreview + 2),
+                   middle, juce::Justification::centred, true);
+    }
+
+    if (timingModeActive && !regions.timelinePanel.isEmpty())
+    {
+        const auto elapsed = (juce::Time::getMillisecondCounterHiRes() - timingGlowStartedMs) * 0.001;
+        const float pulse = 0.5f + 0.5f * (float)std::sin(elapsed * juce::MathConstants<double>::twoPi / 2.4);
+        const auto outline = regions.timelinePanel.toFloat().reduced(1.5f);
+        // A restrained, slowly breathing border; no flashing or moving shapes.
+        for (int spread = 4; spread >= 1; --spread)
+        {
+            g.setColour(LyricTheme::record.withAlpha((0.014f + pulse * 0.014f) * (5 - spread)));
+            g.drawRoundedRectangle(outline.reduced((float)spread), 4.0f, 1.5f);
+        }
+        g.setColour(LyricTheme::record.withAlpha(0.34f + pulse * 0.26f));
+        g.drawRoundedRectangle(outline, 4.0f, 1.3f);
+    }
 }
 
 void LyricVSTAudioProcessorEditor::resized()
@@ -1206,203 +1393,253 @@ void LyricVSTAudioProcessorEditor::resized()
     hoverHelp.setVisible(!showExportPanel && presetOverlay == nullptr);
     const auto regions = makeEditorRegions(bounds, compactDesignPage);
     blendBar.setVisible(!previewFullscreen && !showExportPanel);
-    blendBar.setBounds(14, toolbarHeight + 6, getWidth() - 28, blendBarHeight - 10);
     scriptTabButton.setVisible(!previewFullscreen && !showExportPanel && regions.compact);
     designTabButton.setVisible(!previewFullscreen && !showExportPanel && regions.compact);
 
-    if (previewFullscreen)
+    // Everything but the preview (Focus) or the export page.
+    const auto hideEditing = [this]
     {
-        updatePreviewVisibility();
-        fullscreenButton.setVisible(true);
-        lyricPreview.setBounds(FrameFormats::fit(bounds.reduced(24, 54), frameFormat()));
-        safeArea.setBounds(lyricPreview.getBounds());
-        safeArea.setVisible(showSafeAreas());
-        previewWelcome.setBounds(lyricPreview.getBounds());
-        hoverHelp.setBounds(24, getHeight() - 50, getWidth() - 48, 44);
-        fullscreenButton.setBounds(bounds.getWidth() - 112, 14, 96, 32);
         lyricEditor.setVisible(false);
         timeline.setVisible(false);
         settingsViewport.setVisible(false);
         for (auto* button : { &projectButton, &looksButton, &autoQualityButton })
             button->setVisible(false);
         controlSearch.setVisible(false);
+        quickMacros.setVisible(false);
         costMeter.setVisible(false);
         formatButton.setVisible(false);
         quickStartViewport.setVisible(false);
         statusLabel.setVisible(false);
         clearTimingButton.setVisible(false);
         exportButton.setVisible(false);
-        exportPanel.setVisible(false);
         previewQualitySlider.setVisible(false);
         previewQualityLabel.setVisible(false);
         audioMeters.setVisible(false);
+        aboutButton.setVisible(false);
         timingModeButton.setVisible(false);
         timelineZoomOutButton.setVisible(false);
         timelineFitButton.setVisible(false);
         timelineZoomInButton.setVisible(false);
         setTransportVisible(false);
+    };
+
+    if (previewFullscreen)
+    {
+        updatePreviewVisibility();
+        hideEditing();
+        exportPanel.setVisible(false);
+        fullscreenButton.setVisible(true);
+        LyricTheme::setStyle(fullscreenButton, LyricTheme::ButtonStyle::secondary, "unfocus");
+        lyricPreview.setBounds(FrameFormats::fit(bounds.reduced(24, 58), frameFormat()));
+        safeArea.setBounds(lyricPreview.getBounds());
+        safeArea.setVisible(showSafeAreas());
+        hoverHelp.setBounds(24, getHeight() - 46, getWidth() - 48, 36);
+        fullscreenButton.setBounds(bounds.getWidth() - 132, 14, 116, 30);
         return;
     }
 
     if (showExportPanel)
     {
-        previewWelcome.setVisible(false);
         lyricPreview.setVisible(false);
-        lyricEditor.setVisible(false);
-        timeline.setVisible(false);
-        settingsViewport.setVisible(false);
-        for (auto* button : { &projectButton, &looksButton, &autoQualityButton })
-            button->setVisible(false);
-        controlSearch.setVisible(false);
-        costMeter.setVisible(false);
-        formatButton.setVisible(false);
-        quickStartViewport.setVisible(false);
-        statusLabel.setVisible(false);
-        exportButton.setVisible(false);
+        hideEditing();
         fullscreenButton.setVisible(false);
-        clearTimingButton.setVisible(false);
-        previewQualitySlider.setVisible(false);
-        previewQualityLabel.setVisible(false);
-        audioMeters.setVisible(false);
-        timingModeButton.setVisible(false);
-        timelineZoomOutButton.setVisible(false);
-        timelineFitButton.setVisible(false);
-        timelineZoomInButton.setVisible(false);
         safeArea.setVisible(false);
-        setTransportVisible(false);
         exportPanel.setVisible(true);
         exportPanel.setBounds(bounds);
         return;
     }
 
     updatePreviewVisibility();
-    lyricEditor.setVisible(!regions.scriptCard.isEmpty());
-    timeline.setVisible(true);
+    lyricEditor.setVisible(!regions.scriptPanel.isEmpty());
+    timeline.setVisible(!regions.timelinePanel.isEmpty());
     const bool railQuickStart = showQuickStart;
-    settingsViewport.setVisible(!regions.inspectorCard.isEmpty() && !railQuickStart);
-    quickStartViewport.setVisible(!regions.inspectorCard.isEmpty() && railQuickStart);
-    for (auto* button : { &projectButton, &looksButton, &autoQualityButton, &formatButton })
+    const bool lookShown = !regions.lookPanel.isEmpty();
+    settingsViewport.setVisible(lookShown && !railQuickStart);
+    quickStartViewport.setVisible(lookShown && railQuickStart);
+    controlSearch.setVisible(lookShown);
+    looksButton.setVisible(lookShown);
+    for (auto* button : { &projectButton, &autoQualityButton, &formatButton })
         button->setVisible(true);
-    controlSearch.setVisible(true);
     statusLabel.setVisible(true);
     clearTimingButton.setVisible(true);
     exportButton.setVisible(true);
     fullscreenButton.setVisible(true);
+    LyricTheme::setStyle(fullscreenButton, LyricTheme::ButtonStyle::quiet, "focus", true);
     exportPanel.setVisible(false);
     previewQualitySlider.setVisible(true);
     previewQualityLabel.setVisible(true);
     audioMeters.setVisible(true);
+    aboutButton.setVisible(true);
+    costMeter.setVisible(true);
     timingModeButton.setVisible(true);
-    timelineZoomOutButton.setVisible(true);
-    timelineFitButton.setVisible(true);
-    timelineZoomInButton.setVisible(true);
+    // (Audio Playground in a DAW has no timeline.)
+    for (auto* zoom : { &timelineZoomOutButton, &timelineFitButton, &timelineZoomInButton })
+        zoom->setVisible(!regions.timelinePanel.isEmpty());
     setTransportVisible(processor.getAppHost() != nullptr);
     if constexpr (Edition::audioLab)
-    {
         for (auto* lyricOnly : std::initializer_list<juce::Component*> { &lyricEditor, &statusLabel, &clearTimingButton, &timingModeButton })
             lyricOnly->setVisible(false);
-        // The app keeps a timeline for the Blend lane and the song.
-        if (!AppMode::isStandalone())
-            for (auto* timelineOnly : std::initializer_list<juce::Component*> { &timeline, &timelineZoomOutButton,
-                                                                                &timelineFitButton, &timelineZoomInButton })
-                timelineOnly->setVisible(false);
-    }
-
-    auto toolbar = regions.toolbar.reduced(14, 13);
-    toolbar.removeFromLeft(205);
-    exportButton.setBounds(toolbar.removeFromRight(122));
-    toolbar.removeFromRight(12);
-    projectButton.setBounds(toolbar.removeFromLeft(88));
-    toolbar.removeFromLeft(8);
-    looksButton.setBounds(toolbar.removeFromLeft(88));
-    toolbar.removeFromLeft(12);
-    controlSearch.setBounds(toolbar.removeFromLeft(juce::jmin(280, juce::jmax(120, toolbar.getWidth()))));
     if (tour != nullptr)
     {
         tour->setBounds(getLocalBounds());
         tour->toFront(false);
     }
 
+    // App bar: the mark and Project; in the middle what changes the whole
+    // picture (the quick macros, then Preview quality and Auto); Export video.
+    {
+        auto bar = regions.appBar.reduced(14, 11);
+        bar.removeFromLeft(120);
+        projectButton.setBounds(bar.removeFromLeft(96));
+        exportButton.setBounds(bar.removeFromRight(136));
+        bar.removeFromLeft(16);
+        bar.removeFromRight(16);
+        // Preview quality is a block like a macro's (its name over the
+        // slider), with Auto beside it. Without room for all three macros
+        // as well, they fold into a Quick button (a call-out).
+        constexpr int autoWidth = 52, autoGap = 8, groupGap = 25, quickButtonWidth = 76;
+        constexpr int qualityWidth = QuickMacros::blockWidth + autoGap + autoWidth;
+        int macrosWidth = 0;
+        if (quickMacros.hasMacros())
+            macrosWidth = bar.getWidth() >= QuickMacros::rowWidth + groupGap + qualityWidth ? QuickMacros::rowWidth : quickButtonWidth;
+        auto group = bar.withSizeKeepingCentre(juce::jmin(bar.getWidth(), macrosWidth + (macrosWidth > 0 ? groupGap : 0) + qualityWidth), 36);
+        if (quickMacros.hasMacros())
+        {
+            const auto area = group.removeFromLeft(juce::jmin(macrosWidth, group.getWidth()));
+            quickMacros.setBounds(area);
+            quickMacros.setVisible(!area.isEmpty());
+            group.removeFromLeft(groupGap);
+        }
+        autoQualityButton.setBounds(group.removeFromRight(autoWidth).withSizeKeepingCentre(autoWidth, 26));
+        group.removeFromRight(autoGap);
+        previewQualityLabel.setBounds(group.removeFromTop(15));
+        previewQualitySlider.setBounds(group.withSizeKeepingCentre(group.getWidth(), 20));
+    }
+
+    // Script: its tools (Start timing beside the script's own Split words),
+    // the timing state under them, then the lines.
+    if (!regions.scriptPanel.isEmpty())
+        lyricEditor.setBounds(regions.scriptPanel.withTrimmedTop(panelHeaderHeight));
     if (regions.compact)
     {
-        auto railHeader = (compactDesignPage ? regions.inspectorCard : regions.scriptCard)
-            .withHeight(cardHeaderHeight).reduced(8, 7);
-        scriptTabButton.setBounds(railHeader.removeFromLeft(railHeader.getWidth() / 2 - 2));
-        railHeader.removeFromLeft(4);
+        // The rail's header switches between Script and Design.
+        auto railHeader = (compactDesignPage ? regions.lookPanel : regions.scriptPanel)
+            .withHeight(panelHeaderHeight).reduced(10, 6);
+        scriptTabButton.setBounds(railHeader.removeFromLeft(railHeader.getWidth() / 2));
         designTabButton.setBounds(railHeader);
         scriptTabButton.setToggleState(!compactDesignPage, juce::dontSendNotification);
         designTabButton.setToggleState(compactDesignPage, juce::dontSendNotification);
     }
 
-    auto previewHeader = regions.previewCard.withHeight(cardHeaderHeight).reduced(10, 7);
-    fullscreenButton.setBounds(previewHeader.removeFromRight(62));
-    previewHeader.removeFromRight(7);
-    autoQualityButton.setBounds(previewHeader.removeFromRight(44));
-    previewHeader.removeFromRight(4);
-    previewQualitySlider.setBounds(previewHeader.removeFromRight(78));
-    previewHeader.removeFromRight(5);
-    previewQualityLabel.setBounds(previewHeader.removeFromRight(100));
-    // The cost meter needs room left of the title and transport time.
-    const bool roomForCost = regions.previewCard.getWidth() >= 640;
-    costMeter.setVisible(roomForCost);
-    previewHeader.removeFromRight(6);
-    formatButton.setBounds(previewHeader.removeFromRight(48));
-    previewHeader.removeFromRight(8);
-    costMeter.setBounds(previewHeader.removeFromRight(90));
-
-    auto timelineHeader = regions.timelineCard.withHeight(cardHeaderHeight).reduced(10, 7);
-    if (processor.getAppHost() != nullptr)
+    // Design: search and Looks on top of the controls they find and replace.
+    if (lookShown)
     {
-        // Transport controls follow the card's title.
-        auto transport = timelineHeader;
-        transport.removeFromLeft(142);
-        transportPlayButton.setBounds(transport.removeFromLeft(64));
-        transport.removeFromLeft(10);
-        transportTimeLabel.setBounds(transport.removeFromLeft(124));
-        transport.removeFromLeft(4);
-        tempoLabel.setBounds(transport.removeFromLeft(34));
-        transport.removeFromLeft(5);
-        tempoEditor.setBounds(transport.removeFromLeft(54));
-    }
-    if constexpr (Edition::lyrics)
-    {
-        clearTimingButton.setBounds(timelineHeader.removeFromRight(100));
-        timelineHeader.removeFromRight(7);
-        timingModeButton.setBounds(timelineHeader.removeFromRight(104));
-        timelineHeader.removeFromRight(12);
-    }
-    timelineZoomInButton.setBounds(timelineHeader.removeFromRight(30));
-    timelineHeader.removeFromRight(4);
-    timelineFitButton.setBounds(timelineHeader.removeFromRight(42));
-    timelineHeader.removeFromRight(4);
-    timelineZoomOutButton.setBounds(timelineHeader.removeFromRight(30));
-
-    auto previewContent = cardContent(regions.previewCard, 10);
-    auto meterBounds = previewContent.removeFromBottom(22);
-    hoverHelp.setBounds(previewContent.removeFromBottom(46));
-    previewContent.removeFromBottom(7);
-    const auto stageBounds = FrameFormats::fit(previewContent, frameFormat());
-    lyricPreview.setBounds(stageBounds);
-    previewWelcome.setBounds(stageBounds);
-    safeArea.format = frameFormat();
-    safeArea.setBounds(stageBounds);
-    safeArea.setVisible(showSafeAreas() && lyricPreview.isVisible());
-    safeArea.toFront(false);
-    audioMeters.setBounds(meterBounds.withSizeKeepingCentre(stageBounds.getWidth(), meterBounds.getHeight()));
-
-    if (!regions.scriptCard.isEmpty())
-        lyricEditor.setBounds(cardContent(regions.scriptCard, 5));
-    timeline.setBounds(cardContent(regions.timelineCard, 7));
-    if (!regions.inspectorCard.isEmpty())
-    {
-        settingsViewport.setBounds(cardContent(regions.inspectorCard, 5));
+        auto tools = regions.lookPanel.withTrimmedTop(panelHeaderHeight).withHeight(toolRowHeight).reduced(12, 4);
+        looksButton.setBounds(tools.removeFromRight(86));
+        tools.removeFromRight(8);
+        controlSearch.setBounds(tools);
+        settingsViewport.setBounds(panelContent(regions.lookPanel, true).withTrimmedTop(4));
         quickStartViewport.setBounds(settingsViewport.getBounds());
     }
     const int viewportContentWidth = juce::jmax(100, settingsViewport.getMaximumVisibleWidth());
     inspector.setSize(viewportContentWidth, inspector.getContentHeight());
     quickStart.setSize(juce::jmax(100, quickStartViewport.getMaximumVisibleWidth()), quickStart.getContentHeight());
 
-    statusLabel.setBounds(regions.footer.reduced(16, 5));
+    // The stage: the snapshot strip, the preview, and the stage bar.
+    blendBar.setBounds(regions.strip.reduced(12, 6));
+    const auto stageBounds = FrameFormats::fit(regions.preview.reduced(18, 14), frameFormat());
+    lyricPreview.setBounds(stageBounds);
+    safeArea.format = frameFormat();
+    safeArea.setBounds(stageBounds);
+    safeArea.setVisible(showSafeAreas() && lyricPreview.isVisible());
+    safeArea.toFront(false);
+    {
+        // Left the app's transport, right the frame and Focus. Narrow, the
+        // volume and the time tighten, then Play shows its icon only, and
+        // last the volume goes.
+        auto bar = regions.stageBar.reduced(12, 6);
+        const bool app = processor.getAppHost() != nullptr;
+        int timeWidth = 120, volumeWidth = 84, playWidth = 80;
+        if (app)
+        {
+            // Wide enough for what Play can say now: Add song (no song yet),
+            // or Play and Pause.
+            const auto textWidth = [](const char* text)
+            { return juce::GlyphArrangement::getStringWidthInt(LyricTheme::Type::button(), text); };
+            const int text = processor.getAppHost()->hasAudio() ? juce::jmax(textWidth("Play"), textWidth("Pause"))
+                                                                : textWidth("Add song");
+            playWidth = juce::jmax(80, 20 + 16 + 7 + text + 6);
+        }
+        const int fullPlayWidth = playWidth;
+        const auto leftWidth = [&]
+        {
+            if (!app) return 150;
+            return playWidth + 8 + timeWidth + (monitorVolume != nullptr ? 8 + MonitorVolume::iconWidth + MonitorVolume::iconGap + volumeWidth : 0);
+        };
+        constexpr int rightWidth = 32 + 10 + 78;
+        const int available = bar.getWidth();
+        const auto fits = [&] { return leftWidth() + 16 + rightWidth <= available; };
+        if (!fits()) volumeWidth = 56;
+        if (!fits()) timeWidth = 104;
+        if (!fits()) playWidth = 34; // Play shows its icon only.
+        transportPlayButton.getProperties().set("iconOnly", playWidth < fullPlayWidth);
+
+        fullscreenButton.setBounds(bar.removeFromRight(32));
+        bar.removeFromRight(10);
+        formatButton.setBounds(bar.removeFromRight(78));
+        if (app)
+        {
+            transportPlayButton.setBounds(bar.removeFromLeft(playWidth));
+            bar.removeFromLeft(8);
+            transportTimeLabel.setBounds(bar.removeFromLeft(timeWidth));
+            if (monitorVolume != nullptr)
+            {
+                bar.removeFromLeft(8);
+                monitorVolume->setBounds(bar.removeFromLeft(MonitorVolume::iconWidth + MonitorVolume::iconGap + volumeWidth));
+                if (!fits()) monitorVolume->setVisible(false);
+            }
+        }
+    }
+
+    // Timeline: the tempo (app) after the title; Clear timing and zoom on the right.
+    if (!regions.timelinePanel.isEmpty())
+    {
+        auto header = regions.timelinePanel.withHeight(panelHeaderHeight).reduced(12, 6);
+        header.removeFromLeft(84);
+        if (processor.getAppHost() != nullptr)
+        {
+            tempoLabel.setBounds(header.removeFromLeft(34));
+            header.removeFromLeft(4);
+            tempoEditor.setBounds(header.removeFromLeft(58));
+        }
+        timelineZoomInButton.setBounds(header.removeFromRight(28));
+        header.removeFromRight(4);
+        timelineFitButton.setBounds(header.removeFromRight(44));
+        header.removeFromRight(4);
+        timelineZoomOutButton.setBounds(header.removeFromRight(28));
+        header.removeFromRight(12);
+        if constexpr (Edition::lyrics)
+            clearTimingButton.setBounds(header.removeFromRight(108));
+        timeline.setBounds(panelContent(regions.timelinePanel, false).reduced(8, 0).withTrimmedBottom(6));
+    }
+
+    // Status bar: help on the left; the sound, the render load and About on the right.
+    {
+        auto status = regions.statusBar.reduced(14, 3);
+        aboutButton.setBounds(status.removeFromRight(58).reduced(0, 3));
+        status.removeFromRight(12);
+        const bool roomForMeters = status.getWidth() >= 600;
+        costMeter.setVisible(roomForMeters);
+        audioMeters.setVisible(roomForMeters);
+        if (roomForMeters)
+        {
+            costMeter.setBounds(status.removeFromRight(92).reduced(0, 6));
+            status.removeFromRight(14);
+            audioMeters.setBounds(status.removeFromRight(176).reduced(0, 8));
+            status.removeFromRight(18);
+        }
+        hoverHelp.setBounds(status);
+    }
 }
 
 void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
@@ -1417,23 +1654,21 @@ void LyricVSTAudioProcessorEditor::setTimingArmed(bool armed)
     repaint();
 }
 
-// The preview's text when there are no lyrics: the wordmark in lyricVST,
-// nothing in audioLAB (only the visualizers).
+// The preview's text when there are no lyrics: the wordmark in Lyric Video Maker,
+// nothing in Audio Playground (only the visualizers).
 juce::String LyricVSTAudioProcessorEditor::previewPlaceholder()
 {
-    return Edition::lyrics ? juce::String(Edition::productName) : juce::String();
+    return Edition::lyrics ? juce::String(Edition::title) : juce::String();
 }
 
 void LyricVSTAudioProcessorEditor::updatePreviewVisibility()
 {
-    // audioLAB has no lyrics: the preview always shows the visualizers.
-    const bool empty = Edition::lyrics && processor.getLyricManager().getEvents().empty();
-    // Native preview surfaces must stay hidden for the entire overlay lifetime,
-    // including timer refreshes and its deferred dismissal.
+    // The preview is always shown (an empty project's shows the wordmark in
+    // the look). Native preview surfaces must stay hidden for the entire
+    // overlay lifetime, including timer refreshes and its deferred dismissal.
     const bool unobstructed = !showExportPanel && presetOverlay == nullptr;
-    lyricPreview.setVisible(unobstructed && !empty);
-    previewWelcome.setVisible(unobstructed && empty);
-    safeArea.setVisible(unobstructed && !empty && showSafeAreas() && !showExportPanel);
+    lyricPreview.setVisible(unobstructed);
+    safeArea.setVisible(unobstructed && showSafeAreas() && !showExportPanel);
     hoverHelp.setVisible(unobstructed);
 }
 
@@ -1441,6 +1676,8 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 {
     auto* target = event.originalComponent;
     bool clickedControl = false;
+    // (Safe: committing the script's text below can rebuild its rows.)
+    juce::Component::SafePointer<juce::Button> clickedButton;
     for (auto* component = target; component != nullptr && component != this;
          component = component->getParentComponent())
     {
@@ -1448,6 +1685,8 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
             return;
         if (auto* label = dynamic_cast<juce::Label*>(component); label != nullptr && label->isBeingEdited())
             return;
+        if (clickedButton == nullptr)
+            if (auto* button = dynamic_cast<juce::Button*>(component)) clickedButton = button;
         clickedControl = clickedControl || dynamic_cast<juce::Button*>(component) != nullptr
             || dynamic_cast<juce::ComboBox*>(component) != nullptr
             || dynamic_cast<juce::Slider*>(component) != nullptr
@@ -1455,7 +1694,31 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
             || dynamic_cast<juce::ScrollBar*>(component) != nullptr;
     }
 
+    const bool clickedAButton = clickedButton != nullptr;
     lyricEditor.commitPendingText();
+
+    // A clicked button does not keep the keyboard focus the click gave it
+    // (it would stay selected, and Return would press it again): the focus
+    // goes back to the panel around it that takes keys (the tour, the colour
+    // picker, the Looks window, the script), else the editor, whose
+    // shortcuts (Space, the arrows) then work at once. A button that did not
+    // take the focus is left to the rule below.
+    if (clickedAButton)
+    {
+        if (clickedButton == nullptr) return; // Removed by the commit above.
+        if (clickedButton->hasKeyboardFocus(true))
+        {
+            juce::Component* owner = this;
+            for (auto* c = clickedButton->getParentComponent(); c != nullptr && c != this; c = c->getParentComponent())
+                if (c->getWantsKeyboardFocus() && dynamic_cast<juce::Button*>(c) == nullptr)
+                {
+                    owner = c;
+                    break;
+                }
+            owner->grabKeyboardFocus();
+            return;
+        }
+    }
 
     // Blank surfaces normally don't take focus, leaving the caret active in
     // the old editor. Explicitly return those clicks to keyboard shortcuts.
@@ -1472,6 +1735,122 @@ void LyricVSTAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
     }
 }
 
+// Tab moves between the fields, lists and panels that take keys, never onto
+// a button (buttons do not keep the keyboard focus: see mouseDown).
+std::unique_ptr<juce::ComponentTraverser> LyricVSTAudioProcessorEditor::createKeyboardFocusTraverser()
+{
+    struct SkipButtons final : juce::KeyboardFocusTraverser
+    {
+        static bool isButton(juce::Component* c) { return dynamic_cast<juce::Button*>(c) != nullptr; }
+
+        juce::Component* getNextComponent(juce::Component* current) override
+        {
+            auto* next = juce::KeyboardFocusTraverser::getNextComponent(current);
+            for (int guard = 0; next != nullptr && isButton(next) && guard < 4096; ++guard)
+                next = juce::KeyboardFocusTraverser::getNextComponent(next);
+            return next;
+        }
+
+        juce::Component* getPreviousComponent(juce::Component* current) override
+        {
+            auto* previous = juce::KeyboardFocusTraverser::getPreviousComponent(current);
+            for (int guard = 0; previous != nullptr && isButton(previous) && guard < 4096; ++guard)
+                previous = juce::KeyboardFocusTraverser::getPreviousComponent(previous);
+            return previous;
+        }
+
+        std::vector<juce::Component*> getAllComponents(juce::Component* parent) override
+        {
+            auto all = juce::KeyboardFocusTraverser::getAllComponents(parent);
+            all.erase(std::remove_if(all.begin(), all.end(), isButton), all.end());
+            return all;
+        }
+    };
+    return std::make_unique<SkipButtons>();
+}
+
+// What a preview frame is drawn from. The editor's timer refreshes it 15 times
+// a second; a preview that runs faster (a light look: LyricPreview) asks for it
+// before each of its frames, so the faster frames show new levels, a new cue
+// time and the look as it is now.
+void LyricVSTAudioProcessorEditor::feedPreviewAudio()
+{
+    auto& analyzer = processor.getAnalyzer();
+    lyricPreview.setAudioData(analyzer.getBassLevel(), analyzer.getMidLevel(), analyzer.getTrebleLevel());
+    // Only copy audio for the preview when some look shows a visualization.
+    lyricPreview.setAudioVisual(PresetBlend::showsVisualizers(processor.getCurrentLook())
+                                    ? processor.getAudioVisualFrame() : nullptr);
+}
+
+void LyricVSTAudioProcessorEditor::feedPreviewLyric(bool isPlaying, bool hasTransportPosition, double currentTime)
+{
+    const auto& events = processor.getLyricManager().getEvents();
+    // Stopped or scrubbing, the preview still shows the cue under the
+    // playhead with its full context (Repetition reads the whole script, so a
+    // chorus counts as repeated even if its earlier times were not played).
+    const int stoppedIndex = !isPlaying && hasTransportPosition
+        ? processor.getLyricManager().getActiveLyricIndex(currentTime) : -1;
+    if ((isPlaying || stoppedIndex >= 0) && !events.empty())
+    {
+        int idx = processor.getLyricManager().getActiveLyricIndex(currentTime);
+        if (idx >= 0 && idx < (int)events.size())
+        {
+            lastLyricText = events[idx].text;
+            const int scriptVersion = processor.getLyricManager().stateVersion.load();
+            if (idx != contextCueIndex || scriptVersion != contextStateVersion)
+            {
+                if (scriptVersion != contextStateVersion || normalisedLines.size() != events.size())
+                    normalisedLines = LyricRenderContext::normalisedLines(events);
+                contextCueIndex = idx;
+                contextStateVersion = scriptVersion;
+                cueContext = LyricRenderContext::atTime(events, currentTime, idx, &normalisedLines);
+            }
+            auto context = cueContext;
+            context.elapsed = currentTime - events[(size_t)idx].startTime;
+            context.timelineTime = currentTime;
+            context.applyDrops(processor.getLyricManager().getDrops(), currentTime);
+            lyricPreview.setLyricFrame(events[idx].text, context);
+        }
+        else
+        {
+            lastLyricText.clear();
+            lyricPreview.setLyricText("");
+        }
+    }
+    else
+    {
+        // Frozen on last lyric, or placeholder if no lyrics yet
+        if (lastLyricText.isNotEmpty())
+            lyricPreview.setLyricText(lastLyricText);
+        else if (!events.empty())
+            lyricPreview.setLyricText(events[0].text);
+        else
+            lyricPreview.setLyricText(previewPlaceholder());
+    }
+}
+
+void LyricVSTAudioProcessorEditor::feedPreview()
+{
+    if (lyricPreview.getFrameRate() <= editorTimerHz) return; // The editor's own ticks are as often.
+    feedPreviewAudio();
+    bool isPlaying = false, hasTransportPosition = false;
+    double currentTime = 0.0;
+    if (auto* playHead = processor.getPlayHead())
+        if (auto position = playHead->getPosition())
+        {
+            hasTransportPosition = true;
+            isPlaying = position->getIsPlaying();
+            const auto seconds = position->getTimeInSeconds();
+            if (seconds.hasValue())
+                currentTime = *seconds;
+            lyricPreview.setTransportTime(currentTime, seconds.hasValue());
+            const auto ppq = position->getPpqPosition();
+            lyricPreview.setBeat(ppq.hasValue() ? *ppq : 0.0, ppq.hasValue());
+        }
+    feedPreviewLyric(isPlaying, hasTransportPosition, currentTime);
+    updateLook();
+}
+
 void LyricVSTAudioProcessorEditor::timerCallback()
 {
     processor.applyPendingContentEdit();
@@ -1481,6 +1860,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         // A snapshot was entered silently: show its values without telling the host.
         lastLayerVersion = layerVersion;
         inspector.showValues([this](const juce::String& id) { return processor.getLayerValue(id); });
+        quickMacros.showValues([this](const juce::String& id) { return processor.getLayerValue(id); });
     }
     inspector.refreshCreativeList();
     // Check if LyricManager state changed (e.g. from setStateInformation)
@@ -1495,15 +1875,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     }
 
     auto& analyzer = processor.getAnalyzer();
-    float bass = analyzer.getBassLevel();
-    float mid = analyzer.getMidLevel();
-    float treble = analyzer.getTrebleLevel();
-    lyricPreview.setAudioData(bass, mid, treble);
-    {
-        // Only copy audio for the preview when some look shows a visualization.
-        lyricPreview.setAudioVisual(PresetBlend::showsVisualizers(processor.getCurrentLook())
-                                        ? processor.getAudioVisualFrame() : nullptr);
-    }
+    feedPreviewAudio();
     audioMeters.setLevels(analyzer.getBassMeterLevel(), analyzer.getMidMeterLevel(),
                           analyzer.getTrebleMeterLevel());
 
@@ -1512,6 +1884,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     bool hasTransportPosition = false;
     double currentTime = 0.0;
 
+    bool transportTimeKnown = false;
     if (auto* playHead = processor.getPlayHead())
     {
         if (auto position = playHead->getPosition())
@@ -1522,6 +1895,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             if (timeInSeconds.hasValue())
             {
                 currentTime = *timeInSeconds;
+                transportTimeKnown = true;
                 timeline.setPlayheadPosition(currentTime);
             }
             const auto ppq = position->getPpqPosition();
@@ -1544,7 +1918,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             lastQualityTime = 0.0;
         updatePreviewQuality();
         const auto bank = processor.getBlendBank();
-        costMeter.update(lyricPreview.getBusyMs(), lyricPreview.getLastCost(), lyricPreview.getRenderScale());
+        costMeter.update(lyricPreview.getBusyMs(), lyricPreview.getLastCost(), lyricPreview.getRenderScale(), lyricPreview.getFrameRate());
         if (const auto lut = processor.getLut()) inspector.setLutName(lut->name);
         else inspector.setLutName({});
         if (showQuickStart)
@@ -1576,7 +1950,15 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         if (previewState != lastPreviewState)
         {
             lastPreviewState = previewState;
-            repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).previewCard.withHeight(cardHeaderHeight));
+            repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).stageBar);
+        }
+        // The Design header names the snapshot being edited.
+        const auto enteredName = juce::String(bank->activeSlot) + ":" + (bank->activeSlot >= 0 && bank->activeSlot < (int)bank->slots.size()
+                                                                           ? bank->slots[(size_t)bank->activeSlot].name : juce::String());
+        if (enteredName != lastEnteredName)
+        {
+            lastEnteredName = enteredName;
+            repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).lookPanel.withHeight(panelHeaderHeight));
         }
     }
 
@@ -1593,7 +1975,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
             setTimingArmed(false);
     }
     if (timingModeActive && !previewFullscreen && !showExportPanel)
-        repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).timelineCard.expanded(6));
+        repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).timelinePanel);
 
     const bool transportDisplayChanged = transportPlaying != isPlaying
                                       || (int)transportTime != (int)currentTime;
@@ -1601,10 +1983,12 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     transportTime = currentTime;
     audioMeters.setTransportRunning(isPlaying);
     lyricPreview.setAnimationActive(isPlaying);
+    lyricPreview.setTransportTime(currentTime, transportTimeKnown);
+    lyricPreview.setVideoFrameRate((double)exportPanel.getFrameRate());
     if (transportDisplayChanged && !previewFullscreen && !showExportPanel)
     {
-        // Only the preview header shows the transport state and time.
-        repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).previewCard.withHeight(cardHeaderHeight));
+        // The stage bar shows the DAW's state and time.
+        repaint(makeEditorRegions(getLocalBounds(), compactDesignPage).stageBar);
     }
 
     // If this editor was created while an export is already running (window
@@ -1629,22 +2013,9 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         updateExportChecklist();
     }
 
-    // Timing shortcuts are intentionally scoped to an explicit timing mode.
-    // This prevents changing a menu/slider with an arrow key from recording a
-    // line by accident.
-    auto* focusedComponent = juce::Component::getCurrentlyFocusedComponent();
-    bool timingShortcutHasFocus = focusedComponent != nullptr
-        && (focusedComponent == this || isParentOf(focusedComponent))
-        && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown()
-        && !showExportPanel && (presetOverlay == nullptr || !presetOverlay->isVisible());
-    for (auto* component = focusedComponent; timingShortcutHasFocus && component != nullptr && component != this;
-         component = component->getParentComponent())
-    {
-        if (dynamic_cast<juce::TextEditor*>(component) != nullptr
-            || dynamic_cast<juce::ComboBox*>(component) != nullptr
-            || dynamic_cast<juce::Slider*>(component) != nullptr)
-            timingShortcutHasFocus = false;
-    }
+    const bool timingShortcutHasFocus = timingKeysReachEditor();
+    // A tap is recorded as the key goes down (keyStateChanged); this tick
+    // only catches one that never reached the editor as a key event.
     bool isDownNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
     if (timingModeActive && timingShortcutHasFocus
         && isDownNow && !wasDownArrowDown && isPlaying && !events.empty())
@@ -1672,46 +2043,7 @@ void LyricVSTAudioProcessorEditor::timerCallback()
     }
     wasDeleteDown = isDeleteNow;
 
-    // Stopped or scrubbing, the preview still shows the cue under the
-    // playhead with its full context (Repetition reads the whole script, so a
-    // chorus counts as repeated even if its earlier times were not played).
-    const int stoppedIndex = !isPlaying && hasTransportPosition
-        ? processor.getLyricManager().getActiveLyricIndex(currentTime) : -1;
-    if ((isPlaying || stoppedIndex >= 0) && !events.empty())
-    {
-        int idx = processor.getLyricManager().getActiveLyricIndex(currentTime);
-        if (idx >= 0 && idx < (int)events.size())
-        {
-            lastLyricText = events[idx].text;
-            const int scriptVersion = processor.getLyricManager().stateVersion.load();
-            if (idx != contextCueIndex || scriptVersion != contextStateVersion)
-            {
-                contextCueIndex = idx;
-                contextStateVersion = scriptVersion;
-                cueContext = LyricRenderContext::atTime(events, currentTime, idx);
-            }
-            auto context = cueContext;
-            context.elapsed = currentTime - events[(size_t)idx].startTime;
-            context.timelineTime = currentTime;
-            context.applyDrops(processor.getLyricManager().getDrops(), currentTime);
-            lyricPreview.setLyricFrame(events[idx].text, context);
-        }
-        else
-        {
-            lastLyricText.clear();
-            lyricPreview.setLyricText("");
-        }
-    }
-    else
-    {
-        // Frozen on last lyric, or placeholder if no lyrics yet
-        if (lastLyricText.isNotEmpty())
-            lyricPreview.setLyricText(lastLyricText);
-        else if (!events.empty())
-            lyricPreview.setLyricText(events[0].text);
-        else
-            lyricPreview.setLyricText(previewPlaceholder());
-    }
+    feedPreviewLyric(isPlaying, hasTransportPosition, currentTime);
 
     if (exportPanel.isExportActive())
     {
@@ -1734,37 +2066,26 @@ void LyricVSTAudioProcessorEditor::timerCallback()
         clearTimingButton.setEnabled(!events.empty());
         timelineFitButton.setEnabled(timedCount > 0);
 
+        // One line under the script's tools (the count is in its header).
+        juce::String message;
         if (events.empty())
-            statusLabel.setText("Add your first lyric line, or paste a full verse",
-                                juce::dontSendNotification);
+            message = "Add your first line, or paste a whole verse";
         else if (timingModeActive)
         {
             const int next = processor.getLyricManager().getFirstUnassignedIndex();
-            auto message = juce::String(timedCount) + " of " + juce::String((int)events.size())
-                         + " lines timed";
-            if (next >= 0 && next < (int)events.size())
-            {
-                if (!timingShortcutHasFocus)
-                    message += "  /  Select the timeline or a line number to continue timing";
-                else if (!isPlaying)
-                    message += AppMode::pick("  /  Play the DAW, then tap Down Arrow for each line",
-                                             "  /  Press Space to play, then tap Down Arrow for each line");
-                else
-                    message += "  /  Down Arrow records  /  Next: \""
-                             + events[next].text.substring(0, 48) + "\"";
-            }
+            if (next < 0 || next >= (int)events.size()) message = "Timing complete";
+            else if (!timingShortcutHasFocus) message = "Click the timeline or a line number to go on timing";
+            else if (!isPlaying)
+                message = AppMode::pick("Armed: play the DAW, then tap Down Arrow for each line",
+                                        "Armed: press Space, then tap Down Arrow for each line");
             else
-                message += "  /  Timing complete";
-            statusLabel.setText(message, juce::dontSendNotification);
+                message = "Down Arrow records the next line: \"" + events[next].text.substring(0, 48) + "\"";
         }
         else if (timedCount == (int)events.size())
-            statusLabel.setText("All " + juce::String(timedCount)
-                                + " lines timed  /  Drag cues to refine  /  Export video when ready",
-                                juce::dontSendNotification);
+            message = "All lines timed: drag cues to refine, then export";
         else
-            statusLabel.setText(juce::String(timedCount) + " of " + juce::String((int)events.size())
-                                + " lines timed  /  Choose Start timing to record cues",
-                                juce::dontSendNotification);
+            message = "Start timing records a cue for each line";
+        statusLabel.setText(message, juce::dontSendNotification);
     }
 
     updateLook();
@@ -1851,7 +2172,9 @@ void LyricVSTAudioProcessorEditor::updateLook()
 
 void LyricVSTAudioProcessorEditor::loadPreset(const VisualPreset& preset)
 {
-    applyLook(preset.look, "Applied look " + preset.name, preset.name);
+    auto look = preset.look;
+    PresetBlend::keepTransparency(look, processor.getRawLook());
+    applyLook(look, "Applied look " + preset.name, preset.name);
 }
 
 void LyricVSTAudioProcessorEditor::applyLook(const LookParams& look, const juce::String& historyLabel,
@@ -1890,6 +2213,11 @@ void LyricVSTAudioProcessorEditor::applyLook(const LookParams& look, const juce:
     }
 }
 
+void LyricVSTAudioProcessorEditor::commitPendingEdits()
+{
+    lyricEditor.commitPendingText();
+}
+
 void LyricVSTAudioProcessorEditor::updatePreviewQuality()
 {
     const float chosen = processor.getAPVTS().getRawParameterValue("render_scale")->load();
@@ -1902,112 +2230,132 @@ void LyricVSTAudioProcessorEditor::updatePreviewQuality()
 
 void LyricVSTAudioProcessorEditor::showProjectMenu()
 {
-    juce::PopupMenu menu, load, remove;
+    juce::PopupMenu menu;
     menu.setLookAndFeel(&lookAndFeel);
-    const auto entries = templates.getTemplates();
-    for (size_t i = 0; i < entries.size(); ++i)
+    // Menu ids: fixed items below 20; recent projects (at most maxProjects)
+    // to open from 20, to import snapshots from at 40.
+    enum { maxProjects = 12, recentProjectId = 20, importRecentId = 40 };
+    enum { importProjectId = 1, saveProjectId = 2, importLookId = 3, exportBankId = 4, importBankId = 5, libraryId = 6, demoId = 7 };
+    juce::Array<juce::File> projects;
+    if (const auto* host = processor.getAppHost())
+        for (const auto& file : host->getRecentProjects())
+            if (file.existsAsFile() && projects.size() < maxProjects) projects.add(file);
+    if (processor.getAppHost() != nullptr)
     {
-        load.addItem(100 + (int)i, entries[i].name + (entries[i].isFactory ? "  (factory)" : ""));
-        if (!entries[i].isFactory) remove.addItem(300 + (int)i, entries[i].name);
+        // The app: open a recent project itself (script, looks, song), newest first.
+        juce::PopupMenu recent;
+        for (int i = 0; i < projects.size(); ++i)
+            recent.addItem(recentProjectId + i, projects[i].getFileNameWithoutExtension());
+        menu.addSubMenu("Load recent saves", recent, !projects.isEmpty());
+        menu.addSeparator();
     }
-    // The template this project was last loaded from or saved as.
-    const auto current = processor.getAPVTS().state.getProperty("template_name").toString();
-    bool currentIsYours = false;
-    for (const auto& entry : entries) currentIsYours = currentIsYours || (!entry.isFactory && entry.name == current);
-    menu.addSectionHeader("Templates: every snapshot at once");
-    menu.addSubMenu("Load template", load);
-    menu.addItem(8, currentIsYours ? "Save template  (" + current + ")" : juce::String("Save template..."));
-    menu.addItem(3, "Save as template...");
-    menu.addSubMenu("Delete template", remove, remove.getNumItems() > 0);
+    // Another project's snapshots and settings, without its script, Blend lane or song.
+    menu.addSectionHeader("Snapshots from a project");
+    menu.addItem(importProjectId, "Import snapshots from a project...");
+    if (!projects.isEmpty())
+    {
+        juce::PopupMenu fromRecent;
+        for (int i = 0; i < projects.size(); ++i)
+            fromRecent.addItem(importRecentId + i, projects[i].getFileNameWithoutExtension());
+        menu.addSubMenu("Import snapshots from a recent save", fromRecent);
+    }
+    // In a DAW the host saves the project: this writes it as a project file too.
+    if (processor.getAppHost() == nullptr) menu.addItem(saveProjectId, "Save as project file...");
     menu.addSeparator();
-    menu.addSectionHeader("Your library");
-    menu.addItem(4, "Export preset bank...");
-    menu.addItem(5, "Import preset bank...");
-    menu.addItem(6, "Show library folder");
-    menu.addSeparator();
-    if (Edition::lyrics) menu.addItem(1, "Newcomer Demo");
+    menu.addSectionHeader("Your looks");
+    menu.addItem(importLookId, "Import look file...");
+    menu.addItem(exportBankId, "Export preset bank...");
+    menu.addItem(importBankId, "Import preset bank...");
+    menu.addItem(libraryId, "Show library folder");
+    if (Edition::lyrics)
+    {
+        menu.addSeparator();
+        menu.addItem(demoId, LookLibrary::newcomerDemoName);
+    }
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectButton),
-        [safe, entries, current, currentIsYours](int choice)
+        [safe, projects](int choice)
         {
             if (safe == nullptr || choice == 0) return;
-            if (choice == 8)
+            if (choice >= recentProjectId && choice < recentProjectId + projects.size())
             {
-                // Overwrite the current template with the project's snapshots as they are now.
-                if (!currentIsYours) { safe->promptSaveTemplate(); return; }
-                safe->hoverHelp.showNotice(safe->templates.saveTemplate(safe->processor, current)
-                                               ? "Saved your changes to the template \"" + current + "\""
-                                               : "Could not save that template");
+                // Asks to save changes first; the new project gets a new editor.
+                if (auto* host = safe->processor.getAppHost()) host->openProject(projects[choice - recentProjectId]);
                 return;
             }
-            if (choice == 1) safe->startNewcomerDemo();
-            else if (choice == 3) safe->promptSaveTemplate();
-            else if (choice == 4) safe->exportPresetBank();
-            else if (choice == 5) safe->importPresetBank();
-            else if (choice == 6)
+            if (choice >= importRecentId && choice < importRecentId + projects.size())
             {
-                auto folder = PresetManager::getLibraryDirectory();
-                folder.createDirectory();
-                folder.revealToUser();
+                safe->importProjectSnapshots(projects[choice - importRecentId]);
+                return;
             }
-            else if (choice >= 100 && choice < 100 + (int)entries.size())
+            switch (choice)
             {
-                const auto name = entries[(size_t)(choice - 100)].name;
-                safe->hoverHelp.showNotice(safe->templates.loadTemplate(safe->processor, name));
-                safe->processor.getAPVTS().state.setProperty("template_name", name, nullptr);
-            }
-            else if (choice >= 300 && choice < 300 + (int)entries.size())
-            {
-                const auto name = entries[(size_t)(choice - 300)].name;
-                safe->hoverHelp.showNotice(safe->templates.deleteTemplate(name) ? "Deleted template \"" + name + "\""
-                                                                               : "Could not delete that template");
+                case importProjectId: safe->chooseProjectToImport(); break;
+                case saveProjectId: safe->chooseProjectFileToSave(); break;
+                case importLookId: safe->chooseLookFilesToImport(); break;
+                case exportBankId: safe->exportPresetBank(); break;
+                case importBankId: safe->importPresetBank(); break;
+                case libraryId:
+                {
+                    auto folder = PresetManager::getLibraryDirectory();
+                    folder.createDirectory();
+                    folder.revealToUser();
+                    break;
+                }
+                case demoId: safe->startNewcomerDemo(); break;
+                default: break;
             }
         });
 }
 
-void LyricVSTAudioProcessorEditor::promptSaveTemplate()
+void LyricVSTAudioProcessorEditor::importProjectSnapshots(const juce::File& project)
 {
-    auto* window = new juce::AlertWindow("Save template",
-        "Saves every snapshot, their transitions, Blend and the custom font. Lyrics are not included. "
-        "Snapshots that match a saved preset are stored as a link to it.",
-        juce::MessageBoxIconType::NoIcon, this);
-    window->setLookAndFeel(&lookAndFeel);
-    window->addTextEditor("name", "My template", "Template name");
-    window->addButton("Save template", 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window](int result)
+    juce::String error;
+    const auto snapshots = AppProject::readSnapshots(project, error);
+    if (!snapshots.isValid())
     {
-        if (safe == nullptr || result != 1) return;
-        const auto name = window->getTextEditorContents("name").trim();
-        if (name.isEmpty()) return;
-        const auto save = [safe, name]
-        {
-            if (safe == nullptr) return;
-            const bool saved = safe->templates.saveTemplate(safe->processor, name);
-            if (saved)
-            {
-                const auto stored = safe->templates.findSavedTemplateName(name);
-                safe->processor.getAPVTS().state.setProperty("template_name", stored.isNotEmpty() ? stored : name, nullptr);
-            }
-            safe->hoverHelp.showNotice(saved ? "Saved template \"" + juce::File::createLegalFileName(name) + "\""
-                                             : "Could not save that template");
-        };
-        const auto existing = safe->templates.findSavedTemplateName(name);
-        if (existing.isEmpty()) { save(); return; }
-        juce::NativeMessageBox::showOkCancelBox(
-            juce::AlertWindow::WarningIcon, "Overwrite Template?",
-            "A template named \"" + existing + "\" already exists.\nDo you want to overwrite it?",
-            safe.getComponent(),
-            juce::ModalCallbackFunction::create([save](int choice) { if (choice == 1) save(); }));
-    }), true);
+        hoverHelp.showNotice(error);
+        return;
+    }
+    hoverHelp.showNotice(AppProject::importSnapshots(processor, snapshots));
+    // Its settings: the frame, safe areas and preview quality.
+    autoQualityButton.setToggleState((bool)processor.getAPVTS().state.getProperty("auto_quality", false), juce::dontSendNotification);
+    lastImportFolder = project.getParentDirectory();
+    resized();
+    repaint();
 }
 
-void LyricVSTAudioProcessorEditor::exportPresetBank()
+namespace
 {
-    const auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-                           .getChildFile(juce::String("My lyricVST bank") + TemplateManager::bankExtension);
-    bankChooser = std::make_unique<juce::FileChooser>("Export preset bank", start, juce::String("*") + TemplateManager::bankExtension);
+// Where a file chooser for projects starts: the last folder used, the app's
+// recent projects, or Documents.
+juce::File projectFolderFor(const LyricVSTAudioProcessor& processor, const juce::File& lastFolder)
+{
+    if (lastFolder.isDirectory()) return lastFolder;
+    if (const auto* host = processor.getAppHost(); host != nullptr && !host->getRecentProjects().isEmpty())
+        return host->getRecentProjects().getFirst().getParentDirectory();
+    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+}
+}
+
+void LyricVSTAudioProcessorEditor::chooseProjectToImport()
+{
+    bankChooser = std::make_unique<juce::FileChooser>("Import the snapshots of a project", projectFolderFor(processor, lastImportFolder),
+                                                      AppProject::fileWildcard());
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    bankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe](const juce::FileChooser& chooser)
+        {
+            const auto file = chooser.getResult();
+            if (safe != nullptr && file.existsAsFile()) safe->importProjectSnapshots(file);
+        });
+}
+
+void LyricVSTAudioProcessorEditor::chooseProjectFileToSave()
+{
+    const auto start = projectFolderFor(processor, lastImportFolder)
+                           .getChildFile(juce::String("My ") + Edition::productName + " project" + AppProject::fileExtension());
+    bankChooser = std::make_unique<juce::FileChooser>("Save as project file", start, AppProject::fileWildcard());
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     bankChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                  | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -2015,10 +2363,45 @@ void LyricVSTAudioProcessorEditor::exportPresetBank()
         {
             auto file = chooser.getResult();
             if (safe == nullptr || file == juce::File()) return;
-            if (!file.hasFileExtension(TemplateManager::bankExtension))
-                file = file.withFileExtension(TemplateManager::bankExtension);
-            safe->hoverHelp.showNotice(safe->templates.exportBank(file)
-                                           ? "Exported your presets and templates to " + file.getFileName()
+            if (!AppProject::isProjectFile(file)) file = file.withFileExtension(AppProject::fileExtension());
+            const auto saved = AppProject::save(file, safe->processor);
+            safe->lastImportFolder = file.getParentDirectory();
+            safe->hoverHelp.showNotice(saved.wasOk() ? "Saved " + file.getFileName() + " (without the song)" : saved.getErrorMessage());
+        });
+}
+
+void LyricVSTAudioProcessorEditor::chooseLookFilesToImport()
+{
+    bankChooser = std::make_unique<juce::FileChooser>("Import look files", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
+                                                      juce::String("*") + LookLibrary::lookExtension);
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    bankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::canSelectMultipleItems,
+        [safe](const juce::FileChooser& chooser)
+        {
+            const auto files = chooser.getResults();
+            if (safe == nullptr || files.isEmpty()) return;
+            safe->hoverHelp.showNotice(LookLibrary::importLookFiles(files, safe->presetManager));
+        });
+}
+
+void LyricVSTAudioProcessorEditor::exportPresetBank()
+{
+    const auto start = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                           .getChildFile(juce::String("My Hainstorm bank") + LookLibrary::bankExtension);
+    bankChooser = std::make_unique<juce::FileChooser>("Export preset bank", start, juce::String("*") + LookLibrary::bankExtension);
+    juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
+    bankChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                 | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safe](const juce::FileChooser& chooser)
+        {
+            auto file = chooser.getResult();
+            if (safe == nullptr || file == juce::File()) return;
+            if (!file.hasFileExtension(LookLibrary::bankExtension))
+                file = file.withFileExtension(LookLibrary::bankExtension);
+            safe->hoverHelp.showNotice(LookLibrary::exportBank(file)
+                                           ? juce::String("Exported your ") + Edition::productNameOf(false) + " and " + Edition::productNameOf(true)
+                                                 + " looks to " + file.getFileName()
                                            : "Could not write that preset bank");
         });
 }
@@ -2026,26 +2409,36 @@ void LyricVSTAudioProcessorEditor::exportPresetBank()
 void LyricVSTAudioProcessorEditor::importPresetBank()
 {
     bankChooser = std::make_unique<juce::FileChooser>("Import preset bank",
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), juce::String("*") + TemplateManager::bankExtension);
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), juce::String("*") + LookLibrary::bankExtension);
     juce::Component::SafePointer<LyricVSTAudioProcessorEditor> safe(this);
     bankChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe](const juce::FileChooser& chooser)
         {
             const auto file = chooser.getResult();
             if (safe == nullptr || !file.existsAsFile()) return;
-            safe->hoverHelp.showNotice(safe->templates.importBank(file));
+            safe->hoverHelp.showNotice(LookLibrary::importBank(file, safe->presetManager));
         });
+}
+
+void LyricVSTAudioProcessorEditor::focusScriptForNewLine()
+{
+    previewFullscreen = false;
+    fullscreenButton.setButtonText("Focus");
+    compactDesignPage = false;
+    resized();
+    lyricEditor.selectRow(lyricEditor.getNumEventRows());
+    repaint();
 }
 
 void LyricVSTAudioProcessorEditor::startNewcomerDemo()
 {
-    hoverHelp.showNotice(templates.loadTemplate(processor, TemplateManager::newcomerDemoName));
+    hoverHelp.showNotice(LookLibrary::loadNewcomerDemo(processor, presetManager));
     auto& manager = processor.getLyricManager();
     if (manager.getNumEvents() == 0)
     {
         // Give an empty project something to look at.
         LyricManager::ScopedEdit edit(manager);
-        for (const auto& line : TemplateManager::newcomerDemoLyrics())
+        for (const auto& line : LookLibrary::newcomerDemoLyrics())
             manager.addEvent(manager.getNumEvents() - 1, line);
     }
     lyricEditor.rebuild();
@@ -2066,8 +2459,8 @@ void LyricVSTAudioProcessorEditor::startTour()
         return [this, which]
         {
             const auto regions = makeEditorRegions(getLocalBounds(), compactDesignPage);
-            return which == 0 ? regions.scriptCard : which == 1 ? regions.previewCard
-                 : which == 2 ? regions.inspectorCard : regions.timelineCard;
+            return which == 0 ? regions.scriptPanel : which == 1 ? regions.stage
+                 : which == 2 ? regions.lookPanel : regions.timelinePanel;
         };
     };
     const auto showScript = [this] { if (compactDesignPage) { compactDesignPage = false; resized(); } };
@@ -2080,44 +2473,49 @@ void LyricVSTAudioProcessorEditor::startTour()
         };
     };
     std::vector<NewcomerTour::Step> steps {
-        { "Welcome to lyricVST",
-          "The demo loaded three looks into snapshots: Tuff, Minimalist CRT and Night Signal. In a few steps you will see "
+        { "Welcome to Lyric Video Maker",
+          "The demo loaded three looks into snapshots: Tuff, CRT 1 and Night Signal. In a few steps you will see "
           "how lyrics, timing, looks and export fit together. Use the arrow keys or Next.",
           {}, {} },
         { "1. Write the script",
           "Every line becomes one cue on screen: type a line and press Return, or paste a whole verse. Right-click a line to "
-          "mark where a section starts, emphasise or hold a word, or split a line that goes by too fast.",
+          "mark where a section starts, emphasize or hold a word, or split a line that goes by too fast.",
           region(0), showScript },
         { "2. Time it to the song",
-          AppMode::pick("Click Start timing, play your DAW and press Down Arrow as each line is sung. Clear timing starts over. "
-                        "Right-click the ruler to add a drop.",
-                        "Drop the song on the audio track, click Start timing, press Space to play and press Down Arrow as each "
-                        "line is sung. Clear timing starts over. Right-click the ruler to add a drop."),
+          AppMode::pick("Click Start timing above the script, play your DAW and press Down Arrow as each line is sung. Clear "
+                        "timing, on the timeline, starts over. Right-click the ruler to add a drop.",
+                        "Drop the song on the audio track, click Start timing above the script, press Space to play and press "
+                        "Down Arrow as each line is sung. Clear timing, on the timeline, starts over. Right-click the ruler to add a drop."),
           region(3), {} },
         { "3. Watch it live",
-          "The preview shows what you will export. The frame menu switches to 9:16, 1:1 or 4:5 with platform safe areas; "
-          "LOAD shows how heavy the look is, and Auto drafts the preview while you drag.",
+          AppMode::pick("The preview shows what you will export. Under it, the frame menu switches to 9:16, 1:1 or 4:5 with "
+                        "platform safe areas. Preview quality and Auto, at the top, set how sharp the preview is (Auto drafts it while "
+                        "you drag); LOAD, in the status bar, shows how heavy the look is.",
+                        "The preview shows what you will export. Under it are Play and the volume, and the frame menu (9:16, 1:1 or 4:5 "
+                        "with platform safe areas). Preview quality and Auto, at the top, set how sharp the preview is (Auto drafts it "
+                        "while you drag); LOAD, in the status bar, shows how heavy the look is."),
           region(1), {} },
         { "4. The look stack",
-          "Design lists every part of a look in the order it is built: Words, Colour, Medium, Visualizers, Light, Lens, Scene & "
-          "frame, then Movement. A lit dot means that effect is on; click it to bypass, Alt-click to solo. Search finds any control.",
+          "Design lists every part of a look in the order it is built: Words, Color, Medium, Visualizers, Light, Lens, Scene & "
+          "frame, then Movement. A lit dot means that effect is on; click it to bypass, Alt-click to solo. The search above it "
+          "finds any control, and the header names the snapshot you are editing.",
           region(2), showDesign(DesignPanel::stackPageId) },
         { "Words",
           "Type & layout sets the typeface, size and wrapping. Controls that currently do nothing say why, and clicking the "
           "hint fixes it. Right-click any control to reset it, pulse it on the beat or make it follow the bass.",
           region(2), showDesign(DesignPanel::pageId(LookPage::type)) },
-        { "Colour",
-          "The palette every medium and effect uses. Click a colour to open the picker, or take the colours from your "
+        { "Color",
+          "The palette every medium and effect uses. Click a color to open the picker, or take the colors from your "
           "cover art. Keep readable protects the words.",
           region(2), showDesign(DesignPanel::pageId(LookPage::colour)) },
         { "5. Looks",
-          "Looks opens the library: scroll through the looks, each with a preview, and apply one to the snapshot you are "
+          "Looks, above Design, opens the library: scroll through the looks, each with a preview, and apply one to the snapshot you are "
           + AppMode::pick("editing. Save your own looks there too; your DAW's undo takes an applied look back.",
                           "editing. Save your own looks there too; Undo takes an applied look back."),
           [this] { return looksButton.getBounds().expanded(4); }, {} },
         { "6. Snapshots and Blend",
-          "Each box is a snapshot: a complete look. Right-click one to duplicate, vary or remove it; Cmd- or Shift-click to "
-          + AppMode::pick("change several at once. Blend moves between them, from DAW automation or from the Blend lane on the timeline.",
+          "Above the preview, each box is a snapshot: a complete look. Right-click one to duplicate, vary or remove it; Cmd- or Shift-click to "
+          + AppMode::pick("change several at once. Blend moves between them, from your DAW's automation.",
                           "change several at once. Blend moves between them, following the Blend lane on the timeline."),
           [this] { return blendBar.getBounds(); }, {} },
         { "7. Export",
@@ -2127,8 +2525,8 @@ void LyricVSTAudioProcessorEditor::startTour()
                         "of the whole song, frame-perfect."),
           [this] { return exportButton.getBounds(); }, {} },
         { "Now make it yours",
-          "Next, the quick start on the right walks through a whole video in six steps, each with a button that does it for "
-          "you. Save single looks from Looks, and every snapshot at once with Project > Save as template.",
+          "Next, the quick start in Design walks through a whole video in six steps, each with a button that does it for "
+          "you. Save single looks from Looks; Project > Import snapshots brings every snapshot of another project at once.",
           {}, [this] { inspector.showPage(DesignPanel::stackPageId); } },
     };
     tour = std::make_unique<NewcomerTour>(std::move(steps));
@@ -2219,7 +2617,9 @@ void LyricVSTAudioProcessorEditor::makeSnapshotPerSection()
     }
     const int count = (int)bank.slots.size();
     processor.setBlendBank(bank);
-    // The Blend lane moves to each section's snapshot just before it starts.
+    snapshotsPerSectionMade = true;
+    // The app's Blend lane moves to each section's snapshot just before it
+    // starts. (In a DAW, Blend is automated in the DAW: nothing to draw here.)
     std::vector<BlendKey> keys;
     float previous = -1.0f;
     for (const auto& run : runs)
@@ -2233,11 +2633,14 @@ void LyricVSTAudioProcessorEditor::makeSnapshotPerSection()
         previous = value;
     }
     if (!keys.empty()) keys.front().time = 0.0;
-    if (!keys.empty()) manager.setBlendLane(keys, true);
+    if (AppMode::isStandalone() && !keys.empty()) manager.setBlendLane(keys);
     timeline.refreshEvents();
     juce::String message = "Each section has its own snapshot (" + kinds.joinIntoString(", ") + "). Click one above to change it";
-    message << (runs.empty() ? ". Time the lines, then press this again so the Blend lane moves between them."
-                             : "; the Blend lane on the timeline moves between them.");
+    if (AppMode::isStandalone())
+        message << (runs.empty() ? ". Time the lines, then press this again so the Blend lane moves between them."
+                                 : "; the Blend lane on the timeline moves between them.");
+    else
+        message << ". Automate Blend in your DAW to move between them.";
     if (guessed) message << " No lines repeat, so sections alternate every four lines: right-click a line in Script to retag it.";
     hoverHelp.showNotice(message);
 }
@@ -2251,7 +2654,7 @@ RenderCostMeter::RenderCostMeter()
     setTooltip("Render cost: how heavy this look is to draw. It appears once the preview has drawn a frame.");
 }
 
-void RenderCostMeter::update(double busyMs, const RenderCost& lastFrame, float quality)
+void RenderCostMeter::update(double busyMs, const RenderCost& lastFrame, float quality, int framesPerSecond)
 {
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (lastBusyMs < 0.0) { lastBusyMs = busyMs; lastSampleMs = now; return; }
@@ -2267,6 +2670,8 @@ void RenderCostMeter::update(double busyMs, const RenderCost& lastFrame, float q
         parts << (i > 0 ? ", " : "") << RenderCost::partName(i) << " " << juce::String(cost.ms[(size_t)i], 1) << " ms";
     setTooltip("Preview load: the preview spends " + juce::String(juce::roundToInt(load * 100.0f))
                + "% of its time rendering right now (nothing renders while the song is stopped and nothing changes)."
+               + " It draws up to " + juce::String(framesPerSecond) + " frames a second: more, up to 60, the lighter the look"
+                 " or the lower the Preview quality."
                + (known ? " Last frame at " + juce::String(juce::roundToInt(quality * 100.0f)) + "% quality: "
                               + juce::String(cost.totalMs(), 1) + " ms (" + parts + "). Click to open the heaviest part."
                         : juce::String()));
@@ -2278,12 +2683,13 @@ void RenderCostMeter::paint(juce::Graphics& g)
     auto area = getLocalBounds().toFloat().reduced(0.0f, 6.0f);
     paintedLoad = load;
     g.setColour(LyricTheme::subtle);
-    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-    g.drawText("LOAD", area.removeFromLeft(32.0f), juce::Justification::centredLeft, false);
-    auto bar = area.withSizeKeepingCentre(area.getWidth(), 5.0f);
+    g.setFont(LyricTheme::Type::overline().withHeight(9.0f));
+    g.drawText("LOAD", area.removeFromLeft(34.0f), juce::Justification::centredLeft, false);
+    auto bar = area.withSizeKeepingCentre(area.getWidth(), 4.0f);
     g.setColour(LyricTheme::border);
     g.fillRoundedRectangle(bar, 2.0f);
-    const auto colour = load < 0.5f ? LyricTheme::success : load < 0.85f ? LyricTheme::warning : LyricTheme::danger;
+    // Calm while there is room; amber, then red, as the preview runs out of time.
+    const auto colour = load < 0.5f ? LyricTheme::muted : load < 0.85f ? LyricTheme::warning : LyricTheme::record;
     g.setColour(colour.withAlpha(0.9f));
     g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * juce::jlimit(0.0f, 1.0f, load)), 2.0f);
 }
@@ -2304,7 +2710,7 @@ void LyricVSTAudioProcessorEditor::recordTimingTap(double time)
     timeline.refreshEvents();
     timeline.selectEvent(idx);
     lyricEditor.selectRow(idx, false);
-    statusLabel.setText("Recorded line " + juce::String(idx + 1) + "/" + juce::String(manager.getNumEvents()),
+    statusLabel.setText("Recorded line " + juce::String(idx + 1) + " of " + juce::String(manager.getNumEvents()),
                         juce::dontSendNotification);
     repaint();
 }
@@ -2348,7 +2754,7 @@ void SafeAreaOverlay::paint(juce::Graphics& g)
     juce::PathStrokeType(1.0f).createDashedStroke(dashed, border, dashes, 2);
     g.setColour(LyricTheme::warning.withAlpha(0.8f));
     g.fillPath(dashed);
-    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    g.setFont(LyricTheme::ui(10.0f, true));
     g.drawText(FrameFormats::safeAreaName(format).toUpperCase(), inner.reduced(6.0f, 4.0f).removeFromTop(14.0f),
                juce::Justification::topLeft, true);
 }
@@ -2381,12 +2787,13 @@ void LyricVSTAudioProcessorEditor::showFormatMenu()
         {
             state.setProperty("frame_format", choice - 1, nullptr);
             safe->formatButton.setButtonText(FrameFormats::shortName(safe->frameFormat()));
-            safe->exportPanel.setFrameFormat(safe->frameFormat());
+            safe->exportPanel.setFrameFormat(safe->frameFormat(), true);
             safe->hoverHelp.showNotice(juce::String("Frame: ") + FrameFormats::description(safe->frameFormat())
                                        + ". Export sizes follow it; type is sized to the shorter side.");
         }
         else if (choice == 10)
             state.setProperty("safe_areas", !safe->showSafeAreas(), nullptr);
+        safe->processor.projectSettingChanged();
         safe->resized();
         safe->repaint();
     });
@@ -2426,7 +2833,7 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
 
     const auto settings = exportPanel.getSettings();
     items.push_back({ juce::String(FrameFormats::description(frameFormat())) + " at " + juce::String(settings.width) + " x "
-                      + juce::String(settings.height) + ", " + juce::String(settings.fps) + " fps", Level::info });
+                      + juce::String(settings.height) + ", " + VideoExporter::rateName(settings.fps) + " fps", Level::info });
     if (end > 0.0)
     {
         const int seconds = juce::roundToInt(end);
@@ -2447,6 +2854,13 @@ void LyricVSTAudioProcessorEditor::updateExportChecklist()
                           + "x the song's length" + (realTime > 3.0 ? " (a heavy look: lower the size or frame rate to speed up)" : ""),
                           realTime > 3.0 ? Level::warning : Level::info });
     }
+    if (PresetBlend::usesTransparency(processor.getCurrentLook()))
+        items.push_back({ VideoExporter::alphaEncoderAvailable()
+                              ? "Transparent background: a MOV with alpha (" + VideoExporter::alphaFormatName()
+                                    + ") for your video editor; MP4 cannot carry transparency"
+                              : juce::String("Transparent background cannot be exported: the ffmpeg program installed with "
+                                             + juce::String(Edition::productName) + " is missing"),
+                          VideoExporter::alphaEncoderAvailable() ? Level::info : Level::warning });
     const auto bank = processor.getBlendBank();
     if (bank->slots.size() >= 2)
         items.push_back({ processor.getLyricManager().isFollowingBlendLane()
@@ -2502,11 +2916,11 @@ void LyricVSTAudioProcessorEditor::showCombinationTips()
 std::pair<juce::Rectangle<int>, juce::Rectangle<int>> LyricVSTAudioProcessorEditor::colourPickerAreas() const
 {
     const auto regions = makeEditorRegions(getLocalBounds(), compactDesignPage);
-    auto rail = !regions.inspectorCard.isEmpty() ? regions.inspectorCard : regions.scriptCard;
+    auto rail = !regions.lookPanel.isEmpty() ? regions.lookPanel : regions.scriptPanel;
     const int width = juce::jmax(300, rail.getWidth());
     auto panel = juce::Rectangle<int>(rail.getRight() - width, rail.getY(), width, 460);
     if (panel.getX() < 8) panel.setX(8);
-    return { panel, regions.previewCard };
+    return { panel, regions.stage };
 }
 
 void LyricVSTAudioProcessorEditor::openColourPicker(const ColourSpec& spec)
@@ -2545,7 +2959,7 @@ void LyricVSTAudioProcessorEditor::chooseLut()
             if (safe == nullptr || !file.existsAsFile()) return;
             const auto error = safe->processor.setLutPath(file.getFullPathName());
             safe->hoverHelp.showNotice(error.isEmpty() ? "Loaded LUT " + file.getFileNameWithoutExtension()
-                                                         + ": set its strength on the Colour grade page"
+                                                         + ": set its strength on the Color grade page"
                                                        : "Could not load that LUT: " + error);
         });
 }
@@ -2557,11 +2971,27 @@ void LyricVSTAudioProcessorEditor::openExportPanel()
     if (!showExportPanel && exportButton.onClick) exportButton.onClick();
 }
 
+bool LyricVSTAudioProcessorEditor::stepFrames(int frames)
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr || !app->hasAudio() || app->isRenderingExport()) return false;
+    if (app->isPlaying()) app->setPlaying(false);
+    // From the frame the playhead is on, to the frame `frames` away: the
+    // frames the video will have, so a step shows exactly the next one. A
+    // position a hair before a frame's start (a hundredth of a frame: a
+    // position rounded to whole samples) counts as that frame.
+    const double fps = (double)exportPanel.getFrameRate();
+    const double frame = std::floor(app->getPlayPosition() * fps + 0.01) + (double)frames;
+    app->setPlayPosition(juce::jlimit(0.0, app->getAudioLength(), frame / fps));
+    return true;
+}
+
 void LyricVSTAudioProcessorEditor::setTransportVisible(bool visible)
 {
     const bool app = visible && processor.getAppHost() != nullptr;
     for (auto* control : std::initializer_list<juce::Component*> { &transportPlayButton, &transportTimeLabel, &tempoLabel, &tempoEditor })
         control->setVisible(app);
+    if (monitorVolume != nullptr) monitorVolume->setVisible(app);
 }
 
 void LyricVSTAudioProcessorEditor::updateTransportDisplay()
@@ -2570,7 +3000,15 @@ void LyricVSTAudioProcessorEditor::updateTransportDisplay()
     if (app == nullptr) return;
     const bool playing = app->isPlaying();
     const auto label = !app->hasAudio() ? "Add song" : playing ? "Pause" : "Play";
-    if (transportPlayButton.getButtonText() != label) transportPlayButton.setButtonText(label);
+    if (transportPlayButton.getButtonText() != label)
+    {
+        // Add song is wider than Play and Pause: lay the stage bar out again.
+        const bool widthChanges = transportPlayButton.getButtonText() == "Add song" || juce::String(label) == "Add song";
+        transportPlayButton.setButtonText(label);
+        transportPlayButton.getProperties().set("icon", !app->hasAudio() ? "music" : playing ? "pause" : "play");
+        transportPlayButton.repaint();
+        if (widthChanges) resized();
+    }
     transportPlayButton.setEnabled(!app->isRenderingExport());
     const auto clock = [](double seconds, bool tenths)
     {
@@ -2583,6 +3021,128 @@ void LyricVSTAudioProcessorEditor::updateTransportDisplay()
     const auto time = app->hasAudio() ? clock(app->getPlayPosition(), true) + "  /  " + clock(app->getAudioLength(), false)
                                       : juce::String("No song yet");
     if (transportTimeLabel.getText() != time) transportTimeLabel.setText(time, juce::dontSendNotification);
+    if (monitorVolume != nullptr) monitorVolume->refresh();
+    updateTempo();
+}
+
+void LyricVSTAudioProcessorEditor::updateTempo()
+{
+    auto* app = processor.getAppHost();
+    if (app == nullptr || !Edition::lyrics) return;
+    const auto bpmText = [](double bpm) { return juce::String(bpm, 2).trimCharactersAtEnd("0").trimCharactersAtEnd("."); };
+    const bool detecting = app->isDetectingTempo();
+    if (detecting && !wasDetectingTempo) hoverHelp.showNotice("Finding the song's tempo...");
+    wasDetectingTempo = detecting;
+    // The field shows the tempo (found, or loaded with a project), unless it is being typed in.
+    const double tempo = app->getTempo();
+    if (tempo != shownTempo && !tempoEditor.hasKeyboardFocus(true))
+    {
+        shownTempo = tempo;
+        tempoEditor.setText(tempo > 0.0 ? bpmText(tempo) : juce::String(), false);
+    }
+    const int detections = app->getTempoDetections();
+    if (detections == seenTempoDetections) return;
+    seenTempoDetections = detections;
+    if (app->lastTempoDetectionFound())
+        hoverHelp.showNotice("Found the song's tempo: " + bpmText(tempo) + " BPM. The timeline shows its beats; "
+                             + juce::String(juce::KeyPress('u', juce::ModifierKeys::commandModifier, 0).getTextDescriptionWithIcons())
+                             + " quantizes the selected lines to them");
+    else
+        hoverHelp.showNotice("Could not find a steady beat in the song: type its BPM beside the timeline");
+}
+
+bool LyricVSTAudioProcessorEditor::timingKeysReachEditor() const
+{
+    // Timing shortcuts are intentionally scoped to an explicit timing mode.
+    // This prevents changing a menu/slider with an arrow key from recording a
+    // line by accident.
+    auto* focusedComponent = juce::Component::getCurrentlyFocusedComponent();
+    bool reach = focusedComponent != nullptr
+        && (focusedComponent == this || isParentOf(focusedComponent))
+        && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyModifierKeyDown()
+        && !showExportPanel && (presetOverlay == nullptr || !presetOverlay->isVisible());
+    for (auto* component = focusedComponent; reach && component != nullptr && component != this;
+         component = component->getParentComponent())
+    {
+        if (dynamic_cast<juce::TextEditor*>(component) != nullptr
+            || dynamic_cast<juce::ComboBox*>(component) != nullptr
+            || dynamic_cast<juce::Slider*>(component) != nullptr)
+            reach = false;
+    }
+    return reach;
+}
+
+bool LyricVSTAudioProcessorEditor::keyStateChanged(bool isKeyDown)
+{
+    // A timing tap, recorded the moment the Down arrow goes down, at the
+    // transport's time then. Polled from the 15 Hz timer alone, every tap
+    // landed up to 67 ms late, and one released between two ticks was lost.
+    // (Called for the focused component and then its parents, so also while
+    // the script or the timeline has the focus.)
+    const bool isDownNow = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::downKey);
+    if (isKeyDown && isDownNow && !wasDownArrowDown && timingModeActive && timingKeysReachEditor()
+        && !processor.getLyricManager().getEvents().empty())
+        if (auto* playHead = processor.getPlayHead())
+            if (const auto position = playHead->getPosition(); position.hasValue() && position->getIsPlaying())
+                if (const auto seconds = position->getTimeInSeconds(); seconds.hasValue())
+                {
+                    wasDownArrowDown = true; // (The timer does not record this press again.)
+                    recordTimingTap(*seconds);
+                }
+    if (!isDownNow) wasDownArrowDown = false;
+    return juce::AudioProcessorEditor::keyStateChanged(isKeyDown);
+}
+
+bool LyricVSTAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
+{
+    if (Edition::lyrics && key == juce::KeyPress('u', juce::ModifierKeys::commandModifier, 0))
+    {
+        quantizeCues();
+        return true;
+    }
+    return juce::AudioProcessorEditor::keyPressed(key);
+}
+
+bool LyricVSTAudioProcessorEditor::quantizeCues()
+{
+    if (!Edition::lyrics) return false;
+    const auto grid = processor.getBeatGrid();
+    if (!grid.isValid())
+    {
+        hoverHelp.showNotice(processor.getAppHost() != nullptr
+                                 ? "Quantize needs the song's tempo: add a song (its tempo is found) or type its BPM beside the timeline"
+                                 : "Quantize needs your DAW's tempo: play or move its playhead so LVM hears the project's tempo");
+        return false;
+    }
+    auto& lyrics = processor.getLyricManager();
+    const auto& events = lyrics.getEvents();
+    std::vector<int> lines;
+    for (const int row : lyricEditor.getSelectedRows())
+        if (row >= 0 && row < (int)events.size() && events[(size_t)row].startTime >= 0.0) lines.push_back(row);
+    const bool all = lines.empty();
+    if (all)
+        for (int i = 0; i < (int)events.size(); ++i)
+            if (events[(size_t)i].startTime >= 0.0) lines.push_back(i);
+    if (lines.empty())
+    {
+        hoverHelp.showNotice("Quantize: no line is timed yet");
+        return false;
+    }
+    const juce::String which = all ? "every timed line" : lines.size() == 1 ? "the selected line" : "the selected lines";
+    double step = 1.0;
+    int kept = 0;
+    const int moved = lyrics.quantize(lines, grid, &step, &kept);
+    timeline.refreshEvents();
+    // Lines closer than a beat go to the nearest half, quarter... beat, so
+    // that none lands on another (the earlier would never show).
+    const juce::String grain = step >= 1.0 ? juce::String() : step >= 0.5 ? "half " : step >= 0.25 ? "quarter " : step >= 0.125 ? "eighth " : "sixteenth ";
+    const juce::String keptNote = kept == 0 ? juce::String()
+        : ", " + juce::String(kept) + (kept == 1 ? " line kept its time" : " lines kept their times") + " (too close to the next)";
+    hoverHelp.showNotice(moved == 0 ? "Quantize: " + which + (lines.size() == 1 ? " is" : " are") + " on the beat already" + keptNote
+                                    : "Quantized " + juce::String(moved) + (moved == 1 ? " line" : " lines") + " of " + which
+                                          + " to the " + (processor.getAppHost() != nullptr ? "song's" : "project's")
+                                          + " " + grain + "beat" + keptNote + " (Undo puts them back)");
+    return moved > 0;
 }
 
 void LyricVSTAudioProcessorEditor::applyTempo()
@@ -2597,9 +3157,14 @@ void LyricVSTAudioProcessorEditor::applyTempo()
 
 bool LyricVSTAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
 {
-    if (auto* app = processor.getAppHost())
-        for (const auto& file : files)
-            if (app->canLoadAudioFile(file) || app->isProjectFile(file)) return true;
+    auto* app = processor.getAppHost();
+    for (const auto& file : files)
+    {
+        // Look files (both); projects (the app opens them, a DAW's plug-in
+        // imports their snapshots); songs (the app).
+        if (juce::File(file).hasFileExtension(LookLibrary::lookExtension) || AppProject::isProjectFile(juce::File(file))) return true;
+        if (app != nullptr && app->canLoadAudioFile(file)) return true;
+    }
     return false;
 }
 
@@ -2618,8 +3183,21 @@ void LyricVSTAudioProcessorEditor::fileDragExit(const juce::StringArray&)
 void LyricVSTAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
 {
     timeline.setAudioDropHighlight(false);
+    juce::Array<juce::File> looks;
+    for (const auto& file : files)
+        if (juce::File(file).hasFileExtension(LookLibrary::lookExtension)) looks.add(juce::File(file));
+    if (!looks.isEmpty())
+    {
+        hoverHelp.showNotice(LookLibrary::importLookFiles(looks, presetManager));
+        return;
+    }
     auto* app = processor.getAppHost();
-    if (app == nullptr) return;
+    if (app == nullptr)
+    {
+        for (const auto& file : files)
+            if (AppProject::isProjectFile(juce::File(file))) { importProjectSnapshots(juce::File(file)); return; }
+        return;
+    }
     for (const auto& file : files)
     {
         if (app->isProjectFile(file)) { app->openProject(juce::File(file)); return; }

@@ -1,4 +1,6 @@
 #include "../Source/PluginEditor.h"
+#include "../Source/AppEngine.h"
+#include "../Source/AppProject.h"
 
 #include <iostream>
 
@@ -58,8 +60,36 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // SNAPSHOT_PROJECT=<saved project>: the app's editor on that project (its
+    // script, looks, song and playhead). SNAPSHOT_SONG=<audio file>: the
+    // app's editor on a new project with that song.
+    const auto projectPath = juce::SystemStats::getEnvironmentVariable("SNAPSHOT_PROJECT", {});
+    const auto songPath = juce::SystemStats::getEnvironmentVariable("SNAPSHOT_SONG", {});
+    if (projectPath.isNotEmpty() || songPath.isNotEmpty()) AppMode::setStandalone(true);
     LyricVSTAudioProcessor processor;
     processor.prepareToPlay(48000.0, 512);
+    std::unique_ptr<AppEngine> engine;
+    if (projectPath.isEmpty() && songPath.isNotEmpty())
+    {
+        engine = std::make_unique<AppEngine>(processor);
+        engine->loadAudioFile(juce::File::getCurrentWorkingDirectory().getChildFile(songPath));
+        std::cout << (engine->hasAudio() ? "Loaded " : "Could not load ") << songPath << '\n';
+    }
+    if (projectPath.isNotEmpty())
+    {
+        engine = std::make_unique<AppEngine>(processor);
+        juce::File missingAudio;
+        const auto loaded = AppProject::load(juce::File::getCurrentWorkingDirectory().getChildFile(projectPath), processor,
+                                             *engine, missingAudio);
+        if (loaded.failed())
+        {
+            std::cerr << "Could not load the project: " << loaded.getErrorMessage() << '\n';
+            return 5;
+        }
+        std::cout << "Loaded " << projectPath << ": " << processor.getLyricManager().getNumEvents() << " lines, "
+                  << processor.getBlendBank()->slots.size() << " snapshots"
+                  << (missingAudio != juce::File() ? ", song missing" : engine->hasAudio() ? ", with its song" : ", no song") << '\n';
+    }
 
     auto& lyrics = processor.getLyricManager();
     if (scenario.startsWith("quality-"))
@@ -85,12 +115,17 @@ int main(int argc, char* argv[])
         }
     }
 
-    const juce::StringArray styleScenarios { "minimal", "afterhours", "neon", "silver", "golden", "ink", "paper", "palette" };
-    const juce::StringArray styleNames { "Soft Minimal", "Afterhours", "Neon Pulse", "Silver Screen", "Golden Hour", "Watercolor", "Cut-Paper Stage", "Cut-Paper Stage" };
-    if (const int style = styleScenarios.indexOf(scenario); style >= 0)
+    // A factory look by name (any case), or by one of these short names.
+    const juce::StringArray styleScenarios { "minimal", "ink", "garden", "paper", "palette", "city", "ransom", "driven" };
+    const juce::StringArray styleNames { "Simple Impact", "Watercolor 1", "Watercolor Garden", "Falling Paper", "Falling Paper",
+                                         "TV City", "Ransom CRT", "Driven Sound" };
+    juce::String styleName = styleNames[styleScenarios.indexOf(scenario)];
+    for (const auto& name : PresetManager::getFactoryPresetNames(Edition::audioLab))
+        if (name.equalsIgnoreCase(scenario)) styleName = name;
+    if (styleName.isNotEmpty())
     {
         PresetManager presets;
-        const auto preset = presets.getPresetByName(styleNames[style]);
+        const auto preset = presets.getPresetByName(styleName);
         for (const auto& control : lookControls)
             if (auto* parameter = processor.getAPVTS().getParameter(control.id))
                 parameter->setValueNotifyingHost(parameter->convertTo0to1(control.get(preset.look)));
@@ -109,7 +144,7 @@ int main(int argc, char* argv[])
     {
         PresetBlendBank bank;
         const auto factory = PresetManager::getBuiltInPresets();
-        const juce::StringArray names { "Soft Minimal", "Neon Pulse", "Watercolor" };
+        const juce::StringArray names { "Simple Impact", "Driven Sound", "Watercolor 1" };
         for (size_t i = 0; i < bank.slots.size(); ++i)
             for (const auto& preset : factory)
                 if (preset.name == names[(int)i])
@@ -131,11 +166,11 @@ int main(int argc, char* argv[])
     editor.resized();
     editor.timerCallback();
 
-    // "tour", "tour-3", ...: start the newcomer demo from the empty-project
-    // welcome and advance the tour that many steps.
+    // "tour", "tour-3", ...: start the newcomer demo (Project > Newcomer
+    // Demo) and advance the tour that many steps.
     if (scenario.startsWith("tour"))
     {
-        if (auto* demo = findButton(editor, "Newcomer Demo")) demo->onClick();
+        editor.startNewcomerDemo();
         const int steps = scenario.fromFirstOccurrenceOf("-", false, false).getIntValue();
         for (int i = 0; i < steps; ++i)
             if (auto* next = findButton(editor, "Next")) next->onClick();
@@ -182,16 +217,13 @@ int main(int argc, char* argv[])
                           : scenario == "focus" ? "Focus"
                           : scenario == "timing-armed" || scenario == "script-tools" ? "Start timing"
                           : "Design";
-        const auto children = editor.getChildren();
-        for (auto* child : children)
-            if (auto* button = dynamic_cast<juce::TextButton*>(child))
-                if (button->getButtonText() == target && button->onClick)
-                {
-                    if (scenario == "timing-armed" || scenario == "script-tools")
-                        button->setToggleState(true, juce::dontSendNotification);
-                    button->onClick();
-                    break;
-                }
+        // (Anywhere in the editor: Start timing is in the script's tool row.)
+        if (auto* button = findButton(editor, target); button != nullptr && button->onClick)
+        {
+            if (scenario == "timing-armed" || scenario == "script-tools")
+                button->setToggleState(true, juce::dontSendNotification);
+            button->onClick();
+        }
     }
     if (designPage >= 0)
     {

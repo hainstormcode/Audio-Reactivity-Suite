@@ -1,5 +1,6 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/FrameRenderer.h"
+#include "VideoProbe.h"
 #include <cmath>
 #include <iostream>
 
@@ -11,10 +12,18 @@ int main(int argc, char* argv[])
     const bool darkPaper = argc > 1 && juce::String(argv[1]) == "--paper-dark";
     const bool materialTest = inkTest || paperTest;
     const bool blendTest = argc > 1 && juce::String(argv[1]).startsWith("--blend");
+    // Transparent background: asked for an MP4, it must write a MOV with alpha.
+    const bool alphaTest = argc > 1 && juce::String(argv[1]) == "--alpha";
+    // A DAW that bounces at another rate than it plays at: armed at 44.1 kHz,
+    // rendered at 48 kHz.
+    const bool rateTest = argc > 1 && juce::String(argv[1]) == "--rate";
+    // An NTSC frame rate (29.97, as the menu shows it): exactly 30000 / 1001.
+    const bool ntscTest = argc > 1 && juce::String(argv[1]) == "--ntsc";
     LyricVSTAudioProcessor processor;
-    constexpr double sampleRate = 44100.0;
+    const double sampleRate = rateTest ? 48000.0 : 44100.0;
     constexpr int blockSize = 512;
-    processor.prepareToPlay(sampleRate, blockSize);
+    if (rateTest) processor.setRateAndBufferSizeDetails(44100.0, blockSize);
+    processor.prepareToPlay(44100.0, blockSize);
 
     auto& lyrics = processor.getLyricManager();
     lyrics.addEvent(-1, "OFFLINE EXPORT");
@@ -35,6 +44,8 @@ int main(int argc, char* argv[])
     setParameter("gradient_hue", 225.0f);
     setParameter("grade_saturation", 0.0f);
     setParameter("letterbox_amount", 0.2f);
+    if (alphaTest)
+        setParameter("bg_transparent", 1.0f);
     if (materialTest)
     {
         lyrics.updateEventText(0, "SOAK IN");
@@ -66,13 +77,16 @@ int main(int argc, char* argv[])
     LookParams expectedBlend;
 
     // /private/tmp is writable in the sandbox used by the automated smoke run.
+    // Each run's own names: CTest runs the variants side by side, and two
+    // asking for the first free name at once got the same file.
     juce::File tempDirectory("/private/tmp");
-    auto output = tempDirectory.getNonexistentChildFile("lyricvst_export_smoke", ".mp4", false);
+    const auto runId = juce::Uuid().toString().substring(0, 12);
+    auto output = tempDirectory.getNonexistentChildFile("lyricvst_export_smoke_" + runId, ".mp4", false);
 
     VideoExporter::ExportSettings settings;
     settings.width = 160;
     settings.height = 90;
-    settings.fps = 10;
+    settings.fps = ntscTest ? 29.97 : 10.0;
     settings.bitrate = 500000;
     settings.renderThreads = 2;
     settings.outputPath = output.getFullPathName();
@@ -86,6 +100,11 @@ int main(int argc, char* argv[])
 
     juce::AudioBuffer<float> audio(2, blockSize);
     juce::MidiBuffer midi;
+    if (rateTest)
+    {
+        processor.setRateAndBufferSizeDetails(sampleRate, blockSize);
+        processor.prepareToPlay(sampleRate, blockSize);
+    }
     processor.setNonRealtime(true);
 
     double phase = 0.0;
@@ -116,6 +135,16 @@ int main(int argc, char* argv[])
         juce::Thread::sleep(50);
 
     const auto progress = processor.getExportProgress();
+    if (alphaTest)
+    {
+        if (!progress.outputPath.endsWithIgnoreCase(".mov"))
+        {
+            std::cerr << "A transparent export was not written as a MOV: " << progress.outputPath << "\n";
+            output.deleteFile();
+            return 4;
+        }
+        output = juce::File(progress.outputPath);
+    }
     const bool succeeded = progress.state == VideoExporter::State::complete
                         && output.existsAsFile() && output.getSize() > 0;
 
@@ -129,6 +158,87 @@ int main(int argc, char* argv[])
     std::cout << "Rendered " << progress.renderedFrames << " frames to "
               << output.getSize() << " bytes\n";
 
+    if (ntscTest)
+    {
+        const auto video = VideoProbe::read(output);
+        const double seconds = 44.0 * blockSize / sampleRate;
+        std::cout << "Video stream: " << video.frameRate << " fps, " << progress.renderedFrames << " frames\n";
+        output.deleteFile();
+        if (std::abs(video.frameRate - 30000.0 / 1001.0) > 1.0e-6
+            || std::abs((double)progress.renderedFrames - std::ceil(seconds * 30000.0 / 1001.0)) > 1.0)
+        {
+            std::cerr << "A 29.97 fps export should be 30000/1001 fps, " << seconds * 30000.0 / 1001.0 << " frames\n";
+            return 7;
+        }
+        return 0;
+    }
+
+    if (rateTest)
+    {
+        // The audio is the bounce's: at its rate and its length (44 blocks of
+        // 512 samples at 48 kHz), not stretched to the rate the export was
+        // armed at.
+        const auto video = VideoProbe::read(output);
+        const double expected = 44.0 * blockSize / sampleRate;
+        std::cout << "Audio stream: " << video.audioSampleRate << " Hz, " << video.seconds << " s\n";
+        output.deleteFile();
+        if (video.audioSampleRate != 48000 || std::abs(video.seconds - expected) > 0.035)
+        {
+            std::cerr << "A bounce at 48 kHz, armed at 44.1 kHz, should give 48 kHz audio of " << expected << " s\n";
+            return 6;
+        }
+        return 0;
+    }
+
+    if (alphaTest)
+    {
+        // The container holds the alpha format (ProRes 4444 where Apple's
+        // encoder is, else QuickTime Animation) with an alpha channel.
+        const auto video = VideoProbe::read(output);
+        const juce::String expected = VideoExporter::findAlphaEncoder() == "prores_videotoolbox" ? "prores" : "qtrle";
+        std::cout << "Video stream: " << video.codec << (video.alpha ? ", with alpha" : ", no alpha") << '\n';
+        if (video.codec != expected || !video.alpha)
+        {
+            std::cerr << "The transparent export is not " << expected << " with alpha\n";
+            output.deleteFile();
+            return 5;
+        }
+
+        // Frames of pure detail, in colour and alpha (as CRT scanlines and
+        // noise over a transparent watercolor look make them): the Mac's
+        // ProRes engine gave up on these ("Error encoding frame: -12912");
+        // the alpha encoder as the exporter runs it takes them.
+        VideoExporter::ExportSettings noisy;
+        noisy.width = 640;
+        noisy.height = 360;
+        noisy.alpha = true;
+        const auto noiseVideo = tempDirectory.getNonexistentChildFile("lyricvst_noise_smoke_" + runId, ".mov", false);
+        const auto noiseLog = juce::File::createTempFile(".log");
+        EncoderProcess encoder;
+        const std::atomic<bool> never { false };
+        bool encoded = encoder.start(VideoExporter::encoderArguments(VideoExporter::findAlphaEncoder(), noisy,
+                                                                     noiseVideo.getFullPathName()),
+                                     noiseLog.getFullPathName().toStdString());
+        juce::Random random(12912);
+        std::vector<uint8_t> noise((size_t)noisy.width * (size_t)noisy.height * 4);
+        for (int frame = 0; frame < 4 && encoded; ++frame)
+        {
+            for (auto& byte : noise) byte = (uint8_t)random.nextInt(256);
+            encoded = encoder.write(noise.data(), noise.size(), never);
+        }
+        encoded = encoded && encoder.finish(never) == 0 && noiseVideo.getSize() > 0;
+        const auto complaint = noiseLog.loadFileAsString().trim();
+        noiseVideo.deleteFile();
+        noiseLog.deleteFile();
+        if (!encoded)
+        {
+            std::cerr << "The alpha encoder gave up on frames of pure detail: " << complaint << "\n";
+            output.deleteFile();
+            return 7;
+        }
+        std::cout << "Frames of pure detail encode with alpha\n";
+    }
+
     // Check the actual encoded frame, not just the shared render function.
     // The monochrome backdrop and black bars must survive the offline path.
     juce::String ffmpeg = "ffmpeg";
@@ -137,7 +247,7 @@ int main(int argc, char* argv[])
     juce::ChildProcess decoder;
     const bool started = decoder.start(juce::StringArray { ffmpeg, "-v", "error", "-i",
         output.getFullPathName(), "-vf", materialTest || blendTest ? "select=eq(n\\,4)" : "select=eq(n\\,0)",
-        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1" },
+        "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-pix_fmt", alphaTest ? "rgba" : "rgb24", "pipe:1" },
         juce::ChildProcess::wantStdOut);
     juce::MemoryOutputStream frameData;
     char chunk[4096];
@@ -174,9 +284,19 @@ int main(int argc, char* argv[])
         effectsPresent = blendTest ? error < 0.04 : error < 0.035 && pigmentPixels > 8
                       && (darkPaper ? frame.getPixelAt(5, 5).getBrightness() < 0.15f
                                     : frame.getPixelAt(5, 5).getBrightness() > 0.85f);
-        std::cout << "Encoded material mean colour error: " << error
+        std::cout << "Encoded material mean color error: " << error
                   << "; pigment pixels: " << pigmentPixels
                   << "; paper brightness: " << frame.getPixelAt(5, 5).getBrightness() << '\n';
+    }
+    else if (decoded && alphaTest)
+    {
+        // Solid black letterbox bars; a see-through gradient backdrop (its
+        // colour kept, over nothing); no alpha anywhere it should not be.
+        const auto top = frame.getPixelAt(settings.width / 2, 4);
+        const auto backdrop = frame.getPixelAt(12, settings.height / 2);
+        effectsPresent = top.getAlpha() == 255 && top.getBrightness() < 0.03f
+                      && backdrop.getAlpha() > 8 && backdrop.getAlpha() < 230;
+        std::cout << "Letterbox alpha " << (int)top.getAlpha() << ", backdrop alpha " << (int)backdrop.getAlpha() << '\n';
     }
     else if (decoded)
     {

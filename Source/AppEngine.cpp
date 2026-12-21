@@ -1,11 +1,15 @@
 #include "AppEngine.h"
 #include "PluginProcessor.h"
 #include "Edition.h"
+#include "SongDecoder.h"
+#include <cmath>
+#include <utility>
 
 AppEngine::AppEngine(LyricVSTAudioProcessor& p)
     : processor(p), thumbnail(512, formats, thumbnailCache)
 {
     formats.registerBasicFormats();
+    SongDecoder::removeStaleFiles();
     readAheadThread.startThread(juce::Thread::Priority::normal);
     thumbnail.addChangeListener(this);
     processor.setPlayHead(&playHead);
@@ -15,9 +19,12 @@ AppEngine::AppEngine(LyricVSTAudioProcessor& p)
 AppEngine::~AppEngine()
 {
     cancelExport();
+    tempoFinder.stop(); // Before the song's decoded copy goes.
     thumbnail.removeChangeListener(this);
     transport.setSource(nullptr);
     readerSource.reset();
+    thumbnail.clear();
+    decodedSong.deleteFile(); // Once nothing reads it.
     processor.setAppHost(nullptr);
     processor.setPlayHead(nullptr);
     readAheadThread.stopThread(2000);
@@ -28,26 +35,66 @@ AppEngine::~AppEngine()
 bool AppEngine::canLoadAudioFile(const juce::String& path) const
 {
     const juce::File file(path);
-    return file.existsAsFile() && const_cast<juce::AudioFormatManager&>(formats).findFormatForFileExtension(file.getFileExtension()) != nullptr;
+    return file.existsAsFile() && (readsDirectly(file) || SongDecoder::canDecode(file));
+}
+
+bool AppEngine::readsDirectly(const juce::File& file) const
+{
+    return const_cast<juce::AudioFormatManager&>(formats).findFormatForFileExtension(file.getFileExtension()) != nullptr;
+}
+
+juce::String AppEngine::songWildcard() const
+{
+    juce::StringArray patterns;
+    patterns.addTokens(const_cast<juce::AudioFormatManager&>(formats).getWildcardForAllFormats(), ";", {});
+    for (const auto& extension : SongDecoder::extensions()) patterns.add("*" + extension);
+    patterns.trim();
+    patterns.removeEmptyStrings();
+    patterns.removeDuplicates(true);
+    return patterns.joinIntoString(";");
 }
 
 bool AppEngine::loadAudioFile(const juce::File& file)
+{
+    return loadSong(file, Edition::lyrics);
+}
+
+bool AppEngine::loadSong(const juce::File& file, bool findTempo)
 {
     if (exporting.load())
     {
         showError("Export in progress", "The song can be changed when the export has finished.");
         return false;
     }
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    // A song the system decodes (M4A on Windows) plays, draws and exports
+    // from a temporary WAV decoded from it.
+    juce::File decoded;
+    juce::String decodeProblem;
+    std::unique_ptr<juce::AudioFormatReader> reader;
+    if (file.existsAsFile() && !readsDirectly(file) && SongDecoder::canDecode(file))
+    {
+        decoded = SongDecoder::newTemporaryFile();
+        juce::MouseCursor::showWaitCursor(); // A few seconds for a long song.
+        const auto result = SongDecoder::decodeToWav(file, decoded);
+        juce::MouseCursor::hideWaitCursor();
+        if (result.wasOk()) reader.reset(formats.createReaderFor(decoded));
+        else decodeProblem = result.getErrorMessage();
+    }
+    else
+        reader.reset(formats.createReaderFor(file));
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
     {
+        reader.reset();
+        decoded.deleteFile();
         showError("Could not open the audio file",
-                  file.getFileName() + " is not an audio file " + Edition::productName + " can read.\n\nSupported: "
-                      + formats.getWildcardForAllFormats().replace("*", "").replace(";", ", "));
+                  file.getFileName() + " is not an audio file " + Edition::productName + " can read."
+                      + (decodeProblem.isNotEmpty() ? " " + decodeProblem : juce::String())
+                      + "\n\nSupported: " + songWildcard().replace("*", "").replace(";", ", "));
         return false;
     }
 
-    transport.stop();
+    tempoFinder.stop(); // It reads the previous song (or its decoded copy).
+    stopTransport();
     const double sampleRate = reader->sampleRate;
     const double length = (double)reader->lengthInSamples / sampleRate;
     auto source = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
@@ -55,24 +102,28 @@ bool AppEngine::loadAudioFile(const juce::File& file)
     readerSource = std::move(source); // After the transport lets go of the previous one.
     audioFile = file;
     audioLength.store(length);
-    thumbnail.setSource(new juce::FileInputSource(file));
+    thumbnail.setSource(new juce::FileInputSource(decoded != juce::File() ? decoded : file));
+    // The previous song's decoded copy, now that nothing reads it.
+    std::exchange(decodedSong, decoded).deleteFile();
     transport.setPosition(0.0);
     playheadSeconds.store(0.0);
     ++audioVersion;
     if (onSessionChanged) onSessionChanged();
+    if (findTempo) detectTempo();
     return true;
 }
 
 bool AppEngine::isProjectFile(const juce::String& path) const
 {
-    return juce::File(path).hasFileExtension(Edition::audioLab ? "audiolab" : "lyricvst");
+    return juce::File(path).hasFileExtension(juce::String(Edition::projectExtensionOf(Edition::audioLab)) + ";"
+                                             + Edition::formerProjectExtensionOf(Edition::audioLab));
 }
 
 void AppEngine::chooseAudioFile()
 {
     const auto start = audioFile.existsAsFile() ? audioFile.getParentDirectory()
                                                 : juce::File::getSpecialLocation(juce::File::userMusicDirectory);
-    chooser = std::make_unique<juce::FileChooser>("Choose the song", start, formats.getWildcardForAllFormats());
+    chooser = std::make_unique<juce::FileChooser>("Choose the song", start, songWildcard());
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                          [this](const juce::FileChooser& fc)
                          {
@@ -83,10 +134,12 @@ void AppEngine::chooseAudioFile()
 void AppEngine::removeAudio()
 {
     if (exporting.load() || !hasAudio()) return;
-    transport.stop();
+    tempoFinder.stop(); // It reads this song.
+    stopTransport();
     transport.setSource(nullptr);
     readerSource.reset();
     thumbnail.clear();
+    std::exchange(decodedSong, juce::File()).deleteFile();
     audioFile = juce::File();
     audioLength.store(0.0);
     playheadSeconds.store(0.0);
@@ -112,10 +165,23 @@ bool AppEngine::isPlaying() const
     return !exporting.load() && transport.isPlaying();
 }
 
+void AppEngine::stopTransport()
+{
+    transport.stop(deviceRunning.load());
+}
+
 void AppEngine::setPlaying(bool playing)
 {
     if (exporting.load()) return;
-    if (!playing) { transport.stop(); return; }
+    if (!playing)
+    {
+        // (The transport has stopped: with the device running, after its
+        // last block, so this is where that block ended.)
+        stopTransport();
+        transportMoving.store(false);
+        playheadSeconds.store(transport.getCurrentPosition());
+        return;
+    }
     if (!hasAudio()) return;
     if (transport.getCurrentPosition() >= audioLength.load() - 0.05) transport.setPosition(0.0);
     transport.start();
@@ -129,9 +195,18 @@ double AppEngine::getPlayPosition() const
 void AppEngine::setPlayPosition(double seconds)
 {
     if (exporting.load()) return;
+    if (!std::isfinite(seconds)) seconds = 0.0; // (A damaged project's playhead.)
     seconds = juce::jlimit(0.0, juce::jmax(0.0, audioLength.load()), seconds);
     transport.setPosition(seconds);
-    playheadSeconds.store(seconds); // Seen at once, also without an audio device.
+    transportMoving.store(false);
+    playheadSeconds.store(seconds); // Exactly this, and seen at once (also without an audio device).
+}
+
+void AppEngine::setMonitorVolume(float volume)
+{
+    volume = std::isfinite(volume) ? juce::jlimit(0.0f, 1.0f, volume) : 1.0f;
+    if (monitorVolume.exchange(volume) == volume) return;
+    if (onMonitorVolumeChanged) onMonitorVolumeChanged(volume);
 }
 
 void AppEngine::setTempo(double bpm)
@@ -142,6 +217,37 @@ void AppEngine::setTempo(double bpm)
     if (onSessionChanged) onSessionChanged();
 }
 
+void AppEngine::setBeatOffset(double seconds)
+{
+    if (!std::isfinite(seconds)) return;
+    if (std::abs(seconds - beatOffset.load()) < 1.0e-9) return;
+    beatOffset.store(seconds);
+    if (onSessionChanged) onSessionChanged();
+}
+
+// --- Tempo detection ----------------------------------------------------------------
+
+void AppEngine::detectTempo()
+{
+    tempoFinder.stop();
+    if (!hasAudio()) return;
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(decodedSong != juce::File() ? decodedSong : audioFile));
+    tempoFinder.start(std::move(reader), [this](const TempoDetection::Result& result) { applyTempoDetection(result); });
+}
+
+void AppEngine::applyTempoDetection(const TempoDetection::Result& result)
+{
+    if (!result.found) return;
+    const double bpm = TempoFinder::rounded(result.bpm);
+    beatOffset.store(result.firstBeat); // One change for both (setTempo tells).
+    if (std::abs(juce::jlimit(20.0, 400.0, bpm) - tempo.load()) < 1.0e-6)
+    {
+        if (onSessionChanged) onSessionChanged();
+    }
+    else
+        setTempo(bpm);
+}
+
 juce::Optional<juce::AudioPlayHead::PositionInfo> AppEngine::PlayHead::getPosition() const
 {
     PositionInfo info;
@@ -150,7 +256,8 @@ juce::Optional<juce::AudioPlayHead::PositionInfo> AppEngine::PlayHead::getPositi
     info.setIsPlaying(engine.playheadPlaying.load());
     if (const double bpm = engine.tempo.load(); bpm > 0.0)
     {
-        const double ppq = seconds * bpm / 60.0;
+        // Beat 0 is bar 1's downbeat (the beat offset).
+        const double ppq = (seconds - engine.beatOffset.load()) * bpm / 60.0;
         info.setBpm(bpm);
         info.setPpqPosition(ppq);
         info.setTimeSignature(TimeSignature { 4, 4 });
@@ -163,11 +270,13 @@ juce::Optional<juce::AudioPlayHead::PositionInfo> AppEngine::PlayHead::getPositi
 
 void AppEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
+    deviceRunning.store(false); // Until it calls back.
     prepare(device->getCurrentSampleRate(), device->getCurrentBufferSizeSamples());
 }
 
 void AppEngine::audioDeviceStopped()
 {
+    deviceRunning.store(false);
     release();
 }
 
@@ -204,6 +313,7 @@ void AppEngine::release()
 void AppEngine::audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputs, int numOutputs,
                                                  int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
+    deviceRunning.store(true);
     renderBlock(outputs, numOutputs, numSamples);
 }
 
@@ -225,7 +335,15 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
 
     juce::AudioBuffer<float> block(buffer.getArrayOfWritePointers(), 2, numSamples);
     const bool playing = transport.isPlaying();
-    playheadSeconds.store(transport.getCurrentPosition());
+    // While the song plays the play head is the transport's position (and
+    // once more after the song ends, for where it ended). Stopped, it stays
+    // exactly where it was put: the transport keeps positions in whole
+    // samples, converted between the song's and the device's rates, and a
+    // frame's start read back from it could fall a fraction of a sample
+    // early, inside the frame before. Stepping a frame on from there went to
+    // the same frame again, so the arrow keys stopped at such frames.
+    if (const bool wasMoving = transportMoving.exchange(playing); playing || wasMoving)
+        playheadSeconds.store(transport.getCurrentPosition());
     playheadPlaying.store(playing);
     transport.getNextAudioBlock(juce::AudioSourceChannelInfo(block));
     midi.clear();
@@ -234,9 +352,22 @@ void AppEngine::renderBlock(float* const* outputs, int numOutputs, int numSample
         if (processor.isSuspended()) block.clear();
         else processor.processBlock(block, midi);
     }
+    // The monitor volume: on what goes to the speakers only, after the
+    // plug-in has taken the song as it is (its analysis drives the lyrics'
+    // audio response and the visualizers). It glides over the block, so a
+    // slider move never clicks.
+    const float gain = monitorGainFor(monitorVolume.load());
     for (int channel = 0; channel < numOutputs; ++channel)
         if (outputs[channel] != nullptr)
-            juce::FloatVectorOperations::copy(outputs[channel], block.getReadPointer(juce::jmin(channel, 1)), numSamples);
+        {
+            const float* source = block.getReadPointer(juce::jmin(channel, 1));
+            if (gain == lastMonitorGain)
+                juce::FloatVectorOperations::copyWithMultiply(outputs[channel], source, gain, numSamples);
+            else
+                for (int i = 0; i < numSamples; ++i)
+                    outputs[channel][i] = source[i] * (lastMonitorGain + (gain - lastMonitorGain) * (float)(i + 1) / (float)numSamples);
+        }
+    lastMonitorGain = gain;
 }
 
 // --- Export: the whole song through the plug-in, offline --------------------------
@@ -254,14 +385,14 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         error = "Add a song first: drop an audio file on the timeline's audio track, or click it to choose one.";
         return false;
     }
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(audioFile));
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(decodedSong != juce::File() ? decodedSong : audioFile));
     if (reader == nullptr)
     {
         error = "Could not read " + audioFile.getFileName() + ". Is it still there?";
         return false;
     }
 
-    transport.stop();
+    stopTransport();
     exporting.store(true); // From here the audio device leaves the plug-in alone.
     {
         const juce::ScopedLock lock(processor.getCallbackLock());
@@ -296,7 +427,7 @@ void AppEngine::runExport(std::unique_ptr<juce::AudioFormatReader> reader)
     const double rate = reader->sampleRate;
     for (juce::int64 position = 0; position < total && !stopExport.load(); position += exportBlockSize)
     {
-        const int count = (int)juce::jmin<juce::int64>(exportBlockSize, total - position);
+        const int count = (int)juce::jmin((juce::int64)exportBlockSize, total - position);
         block.setSize(2, count, false, false, true);
         reader->read(&block, 0, count, position, true, true); // Mono songs fill both channels.
         playheadSeconds.store((double)position / rate);
@@ -339,39 +470,55 @@ void AppEngine::waitForExport()
 
 // --- Saved with the project --------------------------------------------------------
 
-juce::ValueTree AppEngine::getSessionState(const juce::File& projectFile) const
+juce::ValueTree AppEngine::makeSessionState(const juce::File& song, double tempo, double position,
+                                            const juce::File& projectFile, double beatOffset)
 {
     juce::ValueTree state("Session");
-    if (hasAudio())
+    if (song != juce::File())
     {
-        state.setProperty("audio", audioFile.getFullPathName(), nullptr);
+        state.setProperty("audio", song.getFullPathName(), nullptr);
         if (projectFile != juce::File())
-            state.setProperty("audioRelative", audioFile.getRelativePathFrom(projectFile.getParentDirectory()), nullptr);
+            state.setProperty("audioRelative", song.getRelativePathFrom(projectFile.getParentDirectory()), nullptr);
     }
-    state.setProperty("tempo", tempo.load(), nullptr);
-    state.setProperty("position", playheadSeconds.load(), nullptr);
+    state.setProperty("tempo", tempo, nullptr);
+    state.setProperty("beatOffset", beatOffset, nullptr);
+    state.setProperty("position", position, nullptr);
     return state;
 }
 
-juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::File& projectFile)
+juce::ValueTree AppEngine::getSessionState(const juce::File& projectFile) const
 {
-    tempo.store(juce::jmax(0.0, (double)state.getProperty("tempo", 0.0)));
+    return makeSessionState(hasAudio() ? audioFile : juce::File(), tempo.load(), playheadSeconds.load(), projectFile, beatOffset.load());
+}
+
+juce::File AppEngine::findSong(const juce::ValueTree& state, const juce::File& projectFile)
+{
     const juce::String absolute = state.getProperty("audio").toString();
     const juce::String relative = state.getProperty("audioRelative").toString();
-    if (absolute.isEmpty() && relative.isEmpty())
-    {
-        removeAudio();
-        return {};
-    }
-    // Beside the project first (a moved or copied folder), then where it was.
     juce::File song;
     if (relative.isNotEmpty() && projectFile != juce::File())
         song = projectFile.getParentDirectory().getChildFile(relative);
     if (!song.existsAsFile() && juce::File::isAbsolutePath(absolute))
         song = juce::File(absolute);
-    if (!song.existsAsFile())
-        return juce::File::isAbsolutePath(absolute) ? juce::File(absolute) : song;
-    if (!loadAudioFile(song)) return {};
+    return song;
+}
+
+juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::File& projectFile)
+{
+    // (As setTempo keeps it: 0 for none, else 20 to 400.)
+    const double savedTempo = state.getProperty("tempo", 0.0);
+    tempo.store(savedTempo > 0.0 ? juce::jlimit(20.0, 400.0, savedTempo) : 0.0);
+    const double savedOffset = state.getProperty("beatOffset", 0.0);
+    beatOffset.store(std::isfinite(savedOffset) ? savedOffset : 0.0);
+    if (state.getProperty("audio").toString().isEmpty() && state.getProperty("audioRelative").toString().isEmpty())
+    {
+        removeAudio();
+        return {};
+    }
+    const auto song = findSong(state, projectFile);
+    if (!song.existsAsFile()) return song;
+    // Its tempo is the project's; found only when the project had none.
+    if (!loadSong(song, Edition::lyrics && tempo.load() <= 0.0)) return {};
     setPlayPosition((double)state.getProperty("position", 0.0));
     return {};
 }

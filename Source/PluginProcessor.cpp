@@ -1,16 +1,30 @@
+#include "SafeFiles.h"
 #include "PluginProcessor.h"
+#include "LyricFrameSource.h"
 #include "LyricText.h"
+#include "FontLibrary.h"
 #include "PluginEditor.h"
 #include "StartupDefaults.h"
 #include "LookControls.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace
 {
-juce::ValueTree restoreParameterTree(const juce::XmlElement& xml)
+float numberOr(float value, float fallback = 0.0f) { return std::isfinite(value) ? value : fallback; }
+
+juce::ValueTree restoreParameterTree(const juce::XmlElement& xml, juce::AudioProcessorValueTreeState& parameters)
 {
     auto state = juce::ValueTree::fromXml(xml);
+    // A value that is not a number (a damaged or hand-made project: "nan",
+    // "inf") is the parameter's default. JUCE would set the parameter to it:
+    // the host was shown NaN, the next save wrote it back, and Blend and the
+    // content revisions were rounded from it.
+    for (auto child : state)
+        if (child.hasType("PARAM") && child.hasProperty("value") && !std::isfinite((double)child.getProperty("value")))
+            if (auto* parameter = parameters.getParameter(child.getProperty("id").toString()))
+                child.setProperty("value", parameter->convertFrom0to1(parameter->getDefaultValue()), nullptr);
     // JUCE retains the current value when a parameter is absent from a saved
     // tree. A project must not inherit a look loaded previously.
     for (const auto& control : lookControls)
@@ -52,7 +66,14 @@ LyricVSTAudioProcessor::LyricVSTAudioProcessor()
     defaultLook = readHostLook();
     loadLayer(defaultLook);
     for (const auto& [id, value] : layerById)
+    {
         parameters.addParameterListener(id, this);
+        if (auto* parameter = parameters.getParameter(id))
+        {
+            lookParameterIds[parameter->getParameterIndex()] = id;
+            parameter->addListener(this); // (Gestures: see routeLookChange.)
+        }
+    }
     restoreBlendBank({});
     contentHistory.emplace(0, captureContent());
     parameters.addParameterListener("content_revision", this);
@@ -69,14 +90,56 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
     parameters.removeParameterListener("content_revision", this);
     parameters.removeParameterListener("script_revision", this);
     for (const auto& [id, value] : layerById)
+    {
         parameters.removeParameterListener(id, this);
+        if (auto* parameter = parameters.getParameter(id)) parameter->removeListener(this);
+    }
     lyricManager.onBeforeEdit = lyricManager.onEditEnd = nullptr;
     lyricManager.onEditBegin = nullptr;
 }
 
-LyricVSTAudioProcessor::ContentSnapshot LyricVSTAudioProcessor::captureContent() const
+LyricVSTAudioProcessor::ContentSnapshot LyricVSTAudioProcessor::captureContent(bool withLayer) const
 {
-    return { lyricManager.state, blendBankState, parameters.state.getProperty("custom_font_path") };
+    return { lyricManager.state, withLayer ? blendBankWithLayer() : blendBankState,
+             parameters.state.getProperty("custom_font_path") };
+}
+
+juce::ValueTree LyricVSTAudioProcessor::blendBankWithLayer() const
+{
+    // The entered snapshot's live look is the layer, not the published bank
+    // (it is written into the bank only when another snapshot is entered).
+    const auto bank = getBlendBank();
+    if (bank == nullptr || bank->slots.empty()) return blendBankState;
+    const auto active = (size_t)juce::jlimit(0, (int)bank->slots.size() - 1, bank->activeSlot);
+    auto live = getRawLook();
+    live.customFont.reset();
+    const auto sameLook = [this](const LookParams& a, const LookParams& b)
+    {
+        if (a.fontChoice != b.fontChoice) return false;
+        for (const auto& layer : layerControls)
+            if (layer.control->get(a) != layer.control->get(b)) return false;
+        return true;
+    };
+    // Shared trees: history keeps one copy of each (getStateInformation's pool).
+    if (sameLook(live, bank->slots[active].look)) return blendBankState;
+    if (flushedFrom == blendBankState && sameLook(live, flushedLook)) return flushedState;
+    auto flushed = *bank;
+    flushed.slots[active].look = live;
+    flushedFrom = blendBankState;
+    flushedLook = live;
+    flushedState = PresetBlend::toState(flushed);
+    return flushedState;
+}
+
+void LyricVSTAudioProcessor::keepLeftRevision()
+{
+    // The revision being left keeps the content as it is now: the snapshots'
+    // looks (the entered one's from the layer) and script, edited since it
+    // was made by look edits that are no content revision of their own. Undo
+    // and redo then come back to exactly this, not to how it was when the
+    // revision began (which lost those edits).
+    const juce::ScopedLock lock(contentLock);
+    contentHistory[currentContentRevision] = captureContent();
 }
 
 int LyricVSTAudioProcessor::readContentRevision() const
@@ -87,6 +150,7 @@ int LyricVSTAudioProcessor::readContentRevision() const
 
 void LyricVSTAudioProcessor::beginContentEdit(bool scriptEdit)
 {
+    keepLeftRevision(); // (Before the edit: the content is still as it was.)
     publishingContent.store(true);
     // Some hosts merge adjacent edits to the same parameter even when each
     // has its own begin/end gesture. Alternate ONLY script commits between
@@ -106,7 +170,14 @@ void LyricVSTAudioProcessor::endContentEdit()
     if (nextContentRevision <= maximumContentRevision)
     {
         currentContentRevision = nextContentRevision++;
-        contentHistory.emplace(currentContentRevision, captureContent());
+        // (The published bank as it is: the layer may still hold the look of
+        // a snapshot the edit removed, loaded afterwards. The revision is
+        // written again with the layer when it is left: keepLeftRevision.)
+        contentHistory.emplace(currentContentRevision, captureContent(false));
+        // The last few hundred edits can be undone; older ones go, so a
+        // session's saved state stops growing (each revision is saved with it).
+        while (contentHistory.size() > maximumKeptRevisions && contentHistory.begin()->first != currentContentRevision)
+            contentHistory.erase(contentHistory.begin());
         parameter->setValueNotifyingHost(parameter->convertTo0to1((float)currentContentRevision));
     }
     parameter->endChangeGesture();
@@ -121,7 +192,15 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& id, float valu
     // journal, mutate script widgets, or echo a gesture back from this callback.
     if (const auto layer = layerById.find(id); layer != layerById.end())
     {
-        layer->second->store(value); // A real parameter change edits the entered snapshot.
+        // A real parameter change edits the entered snapshot; an undo or redo
+        // of one made in another goes back to that one (routeLookChange: on
+        // the message thread, where undo comes; automation, on the audio
+        // thread, and a state being restored edit the entered snapshot).
+        const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+        if (messages == nullptr || !messages->isThisTheMessageThread() || publishingContent.load())
+            layer->second->store(value);
+        else
+            routeLookChange(id, value, *layer->second);
         return;
     }
     if (!publishingContent.load())
@@ -135,6 +214,68 @@ void LyricVSTAudioProcessor::parameterChanged(const juce::String& id, float valu
     }
 }
 
+void LyricVSTAudioProcessor::remember(const juce::String& id, LookPoint point)
+{
+    auto& points = lookHistory[id];
+    points.push_back(point);
+    if (points.size() > 64) points.erase(points.begin());
+}
+
+void LyricVSTAudioProcessor::parameterGestureChanged(int parameterIndex, bool gestureIsStarting)
+{
+    const auto found = lookParameterIds.find(parameterIndex);
+    if (found == lookParameterIds.end()) return;
+    const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+    if (messages == nullptr || !messages->isThisTheMessageThread()) return;
+    auto& open = openGestures[found->second];
+    if (!gestureIsStarting)
+    {
+        open = juce::jmax(0, open - 1);
+        return;
+    }
+    ++open;
+    if (replayingUndo.load()) return;
+    // An edit begins in the entered snapshot: the host's value now is what
+    // its undo will set again, and the snapshot's own value now is what that
+    // undo means (another snapshot's value may still be the host's).
+    if (auto* parameter = parameters.getParameter(found->second))
+        remember(found->second, { parameter->convertFrom0to1(parameter->getValue()), getBlendBank()->activeSlot,
+                                  getLayerValue(found->second) });
+}
+
+void LyricVSTAudioProcessor::routeLookChange(const juce::String& id, float value, std::atomic<float>& layer)
+{
+    const auto bank = getBlendBank();
+    const int active = bank->activeSlot;
+    const bool fromHere = openGestures[id] > 0 && !replayingUndo.load();
+    if (!fromHere)
+    {
+        // An undo, a redo, or the host's own control: a value the host held
+        // before is the look it stood for, in the snapshot it was made in.
+        auto& points = lookHistory[id];
+        for (auto point = points.rbegin(); point != points.rend(); ++point)
+        {
+            if (point->host != value) continue;
+            const LookPoint now = *point;
+            if (now.slot != active && now.slot >= 0 && now.slot < (int)bank->slots.size())
+            {
+                remember(id, now);
+                auto edited = *bank;
+                auto& look = edited.slots[(size_t)now.slot].look;
+                if (id == "font_choice") look.fontChoice = FontLibrary::clampChoice((int)std::lround(now.look));
+                else if (const auto* control = findControl(id)) control->ref(look) = now.look;
+                setBlendBank(std::move(edited), false); // (Not a content edit: the host's undo is the step.)
+                return;
+            }
+            layer.store(now.look);
+            remember(id, { value, active, now.look });
+            return;
+        }
+    }
+    layer.store(value);
+    remember(id, { value, active, value });
+}
+
 void LyricVSTAudioProcessor::applyPendingContentEdit()
 {
     if (publishingContent.load()) return;
@@ -143,27 +284,40 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
     const juce::ScopedLock lock(contentLock);
     const auto entry = contentHistory.find(revision);
     if (entry == contentHistory.end() || revision == currentContentRevision) return;
+    const auto target = entry->second;
+    keepLeftRevision();
     currentContentRevision = revision;
-    lyricManager.state = entry->second.lyrics;
+    lyricManager.state = target.lyrics;
     lyricManager.syncFromState();
-    parameters.state.setProperty("custom_font_path", entry->second.customFontPath, nullptr);
+    parameters.state.setProperty("custom_font_path", target.customFontPath, nullptr);
     refreshCustomFont();
     // Snapshot node transitions and the entered snapshot are not part of the
     // undo history: keep the current ones over the restored snapshot list.
     const auto current = getBlendBank();
-    restoreBlendBank(entry->second.blend);
+    restoreBlendBank(target.blend);
     auto restored = *getBlendBank();
     for (size_t i = 0; i < juce::jmin(restored.slots.size(), current->slots.size()); ++i)
     {
         restored.slots[i].transition = current->slots[i].transition;
         restored.slots[i].transitionAmount = current->slots[i].transitionAmount;
     }
-    restored.activeSlot = juce::jlimit(0, (int)restored.slots.size() - 1, current->activeSlot);
+    // When the undo adds or removes snapshots, the one entered at that point
+    // in the history is entered again (the same index would be another one).
+    const int entered = restored.slots.size() == current->slots.size() ? current->activeSlot : restored.activeSlot;
+    restored.activeSlot = juce::jlimit(0, (int)restored.slots.size() - 1, entered);
+    const auto look = restored.slots[(size_t)restored.activeSlot].look;
     publishBlendBank(std::move(restored));
+    // The layer is the entered snapshot's look. Left as it was, it still held
+    // the look of the snapshot entered before the undo, and the next save,
+    // snapshot click or Blend move wrote that look over the restored one.
+    loadLayer(look);
 }
 
 void LyricVSTAudioProcessor::publishBlendBank(PresetBlendBank bank)
 {
+    // Snapshots added or removed: the snapshots the look history names have
+    // moved, so it is forgotten (an undo then edits the entered snapshot).
+    if (blendBank == nullptr || blendBank->slots.size() != bank.slots.size()) lookHistory.clear();
     blendBankState = PresetBlend::toState(bank);
     auto published = std::make_shared<const PresetBlendBank>(std::move(bank));
     const juce::SpinLock::ScopedLockType lock(snapshotLock);
@@ -261,7 +415,7 @@ void LyricVSTAudioProcessor::removeSnapshots(std::vector<int> indices)
     if (entered) loadLayer(look);
 }
 
-void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend)
+void LyricVSTAudioProcessor::applySnapshotBank(PresetBlendBank bank, float blend)
 {
     applyPendingContentEdit();
     if (bank.slots.empty()) return;
@@ -271,7 +425,9 @@ void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend
     loadLayer(look);
     if (auto* parameter = parameters.getParameter("preset_blend"))
     {
-        const float value = juce::jlimit(0.0f, 1.0f, blend);
+        // A project from someone else can say anything ("nan": clamping
+        // keeps a NaN, which then reached the host).
+        const float value = std::isfinite(blend) ? juce::jlimit(0.0f, 1.0f, blend) : 0.0f;
         if (parameter->getValue() != value)
         {
             parameter->beginChangeGesture();
@@ -279,7 +435,7 @@ void LyricVSTAudioProcessor::applyTemplateBank(PresetBlendBank bank, float blend
             parameter->endChangeGesture();
         }
     }
-    // The template's own entered snapshot stays entered until Blend moves.
+    // The imported entered snapshot stays entered until Blend moves.
     blendAtEnter = rawBlend->load();
 }
 
@@ -288,7 +444,7 @@ float LyricVSTAudioProcessor::getEffectiveBlendAt(double time) const
     const auto current = getArrangement();
     if (current->followBlendLane && !current->blendLane.empty())
         return juce::jlimit(0.0f, 1.0f, blendLaneValueAt(current->blendLane, time));
-    return rawBlend->load();
+    return numberOr(rawBlend->load());
 }
 
 float LyricVSTAudioProcessor::getEffectiveBlend() const
@@ -374,10 +530,14 @@ juce::String LyricVSTAudioProcessor::setLutPath(const juce::String& path)
         loaded = ColourLut::load(juce::File(path), error);
         if (loaded == nullptr) return error;
     }
+    const bool changed = parameters.state.getProperty("lut_path").toString() != path;
     parameters.state.setProperty("lut_path", path, nullptr);
     loadedLutPath = path;
-    const juce::SpinLock::ScopedLockType lock(snapshotLock);
-    lut = std::move(loaded);
+    {
+        const juce::SpinLock::ScopedLockType lock(snapshotLock);
+        lut = std::move(loaded);
+    }
+    if (changed) projectSettingChanged();
     return {};
 }
 
@@ -497,6 +657,20 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
             if (auto ppq = position->getPpqPosition(); ppq.hasValue()) ppqStart = *ppq;
             if (auto tempo = position->getBpm(); tempo.hasValue()) bpm = *tempo;
             if (std::isfinite(timelineStart)) transportSeconds.store(timelineStart);
+            // The project's grid, kept still against the jitter of each
+            // block's position (a tenth of a millisecond).
+            if (const auto grid = BeatGrid::fromHost(*position); grid.isValid())
+            {
+                hostBpm.store(grid.bpm);
+                hostBeatsPerBar.store(grid.beatsPerBar);
+                hostBeatUnit.store(grid.beatUnit);
+                const double bar = grid.barLength(), was = hostBeatOffset.load();
+                double moved = std::abs(grid.offset - was);
+                if (bar > 0.0) moved = juce::jmin(moved, bar - moved); // Wrapping round a bar.
+                if (moved > 1.0e-4) hostBeatOffset.store(grid.offset);
+            }
+            else
+                hostBpm.store(0.0);
         }
 
     // Hosts mark their accelerated bounce path as non-realtime. Once armed,
@@ -508,8 +682,27 @@ void LyricVSTAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         const auto renderParams = offline ? getCurrentLook() : LookParams{};
         exporter.processAudioBlock(buffer, timelineStart, offline,
                                    analyzer.getBassLevel(), analyzer.getMidLevel(),
-                                   analyzer.getTrebleLevel(), renderParams, ppqStart, bpm);
+                                   analyzer.getTrebleLevel(), renderParams, ppqStart, bpm, getSampleRate());
     }
+}
+
+BeatGrid LyricVSTAudioProcessor::getBeatGrid() const
+{
+    BeatGrid grid;
+    if (appHost != nullptr)
+    {
+        if (appHost->getTempo() > 0.0)
+        {
+            grid.bpm = appHost->getTempo();
+            grid.offset = appHost->getBeatOffset();
+        }
+        return grid;
+    }
+    grid.bpm = hostBpm.load();
+    grid.offset = hostBeatOffset.load();
+    grid.beatsPerBar = hostBeatsPerBar.load();
+    grid.beatUnit = hostBeatUnit.load();
+    return grid.isValid() ? grid : BeatGrid {};
 }
 
 juce::AudioProcessorEditor* LyricVSTAudioProcessor::createEditor()
@@ -520,8 +713,20 @@ juce::AudioProcessorEditor* LyricVSTAudioProcessor::createEditor()
 
 void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    applyPendingContentEdit();
+    // Some hosts save from a thread of their own. An undo still to be applied
+    // changes the script and the snapshots the editor is showing, so it is
+    // applied on the message thread only (the timer does, within a tick).
+    if (const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+        messages == nullptr || messages->isThisTheMessageThread())
+        applyPendingContentEdit();
     const juce::ScopedLock lock(contentLock);
+    // State the host gave from a thread of its own, still waiting for the
+    // message thread: that is the state to save.
+    if (deferredState.getSize() > 0)
+    {
+        destData = deferredState;
+        return;
+    }
     auto wrapper = std::make_unique<juce::XmlElement>("LyricVSTWrapper");
 
     auto apvtsTree = parameters.copyState();
@@ -570,20 +775,45 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    // The script, the snapshots and the parameters' tree belong to the message
+    // thread (the editor reads and edits them with no lock). Some hosts (AU
+    // hosts, autosave and session-restore threads) call this from another
+    // thread: the state is then kept and restored on the message thread.
+    if (const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+        messages != nullptr && !messages->isThisTheMessageThread() && data != nullptr && sizeInBytes > 0)
+    {
+        {
+            const juce::ScopedLock lock(contentLock);
+            deferredState.replaceAll(data, (size_t)sizeInBytes);
+        }
+        juce::MessageManager::callAsync([alive = std::weak_ptr<int>(aliveToken), this]
+        {
+            if (alive.expired()) return;
+            juce::MemoryBlock state;
+            {
+                const juce::ScopedLock lock(contentLock);
+                state.swapWith(deferredState);
+            }
+            if (state.getSize() > 0) setStateInformation(state.getData(), (int)state.getSize());
+        });
+        return;
+    }
     const juce::ScopedLock lock(contentLock);
+    deferredState.reset(); // Newer state replaces any still waiting.
     struct RestoreScope
     {
         std::atomic<bool>& flag;
         explicit RestoreScope(std::atomic<bool>& value) : flag(value) { flag.store(true); }
         ~RestoreScope() { flag.store(false); }
     } restoreScope(publishingContent);
+    if (SafeFiles::stateHasDocumentType(data, (size_t)juce::jmax(0, sizeInBytes))) return;
     std::unique_ptr<juce::XmlElement> wrapper(getXmlFromBinary(data, sizeInBytes));
     if (wrapper == nullptr || !wrapper->hasTagName("LyricVSTWrapper"))
     {
         // Legacy format: try old approach where APVTS state was the root
         if (wrapper != nullptr && wrapper->hasTagName(parameters.state.getType()))
         {
-            parameters.replaceState(restoreParameterTree(*wrapper));
+            parameters.replaceState(restoreParameterTree(*wrapper, parameters));
             loadLayer(readHostLook());
             restoreBlendBank({});
             auto lyricsState = parameters.state.getChildWithName(LyricManager::StateId);
@@ -599,7 +829,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
 
     auto* apvtsXml = wrapper->getChildByName(parameters.state.getType());
     if (apvtsXml != nullptr)
-        parameters.replaceState(restoreParameterTree(*apvtsXml));
+        parameters.replaceState(restoreParameterTree(*apvtsXml, parameters));
 
     auto* lyricsXml = wrapper->getChildByName(LyricManager::StateId.toString());
     if (lyricsXml != nullptr)
@@ -636,8 +866,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
     for (const auto& control : lookControls)
     {
         if (juce::String(control.id) == "text_size")
-            // 0-5 are the built-in typefaces; 6 is the project's custom font.
-            params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "font_choice", 1 }, "Typeface", 0, 6, 0));
+            // 0-5 the system typefaces, 6 the project's custom font, then the
+            // bundled fonts (FontLibrary.h).
+            params.push_back(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "font_choice", 1 }, "Typeface",
+                                                                       0, FontLibrary::lastChoice, 0));
         const auto& page = pageInfo(control.page);
         juce::String name = control.name;
         const juce::String id = control.id;
@@ -646,9 +878,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
         else if (page.bypassId != nullptr && !id.startsWith("byp_"))
             name = juce::String(page.name) + " " + name;
         params.push_back(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID { control.id, 1 }, name,
+            // (Controls added after release are a later version: hosts keep the others' automation.)
+            juce::ParameterID { control.id, id == "blur" || id == "sharpen" ? 2 : 1 }, name,
             juce::NormalisableRange<float> { control.minimum, control.maximum, control.stepped() ? 1.0f : 0.0f },
-            startupDefaultValue(control.id, control.defaultValue)));
+            startupDefaultValue(control.id, control.defaultValue),
+            // Font spam's list is ticked on its page (Fonts in the cycle), not automated.
+            juce::AudioParameterFloatAttributes().withAutomatable(!id.startsWith("fsp_skip_"))));
     }
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID { "render_scale", 1 }, "Preview Quality",
@@ -664,7 +899,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LyricVSTAudioProcessor::crea
 bool LyricVSTAudioProcessor::armDawExport(const VideoExporter::ExportSettings& settings,
                                          const LookParams& crtParams)
 {
-    return exporter.armExport(settings, lyricManager, crtParams, getSampleRate());
+    return exporter.armExport(settings, std::make_unique<LyricFrameSource>(lyricManager, crtParams), getSampleRate());
 }
 
 LookParams LyricVSTAudioProcessor::getCurrentLook() const
@@ -679,8 +914,12 @@ LookParams LyricVSTAudioProcessor::getRawLook() const
 {
     LookParams result;
     for (const auto& layer : layerControls)
-        layer.control->ref(result) = layer.value->load();
-    result.fontChoice = (int)std::lround(layerFontChoice.load());
+    {
+        // (A host can set a parameter to NaN: the control's default then.)
+        const float value = layer.value->load();
+        layer.control->ref(result) = std::isfinite(value) ? value : layer.control->defaultValue;
+    }
+    result.fontChoice = FontLibrary::clampChoice((int)std::lround(numberOr(layerFontChoice.load()))); // (As a snapshot stores it.)
     result.customFont = getCustomFont();
     result.lut = getLut();
     return result;
@@ -690,12 +929,24 @@ LookParams LyricVSTAudioProcessor::readHostLook() const
 {
     LookParams result;
     for (const auto& [control, value] : rawControls)
-        control->ref(result) = value->load();
-    // audioLAB has no typeface parameter (no text).
-    result.fontChoice = rawFontChoice != nullptr ? (int)std::lround(rawFontChoice->load()) : 0;
+    {
+        const float read = value->load();
+        control->ref(result) = std::isfinite(read) ? read : control->defaultValue;
+    }
+    // Audio Playground has no typeface parameter (no text).
+    result.fontChoice = rawFontChoice != nullptr ? FontLibrary::clampChoice((int)std::lround(numberOr(rawFontChoice->load()))) : 0;
     result.customFont = getCustomFont();
     result.lut = getLut();
     return result;
+}
+
+std::unique_ptr<LyricVSTAudioProcessor> LyricVSTAudioProcessor::createForApp()
+{
+    juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
+    juce::AudioProcessor::setTypeOfNextNewPlugin(juce::AudioProcessor::wrapperType_Standalone);
+    auto processor = std::make_unique<LyricVSTAudioProcessor>();
+    juce::AudioProcessor::setTypeOfNextNewPlugin(juce::AudioProcessor::wrapperType_Undefined);
+    return processor;
 }
 
 // Static instantiation for JUCE

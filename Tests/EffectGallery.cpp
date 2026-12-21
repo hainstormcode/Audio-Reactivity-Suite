@@ -5,11 +5,11 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/FrameRenderer.h"
 #include "../Source/LyricPreview.h"
-#include "../Source/LyricText.h"
-#include "../Source/PresetBlend.h"
-#include "../Source/PresetManager.h"
-#include "../Source/LookModifiers.h"
-#include "../Source/AudioVisual.h"
+#include "../Core/LyricText.h"
+#include "../Core/PresetBlend.h"
+#include "../Core/PresetManager.h"
+#include "../Core/LookModifiers.h"
+#include "../Core/AudioVisual.h"
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -49,6 +49,7 @@ std::vector<Effect> effects()
           } },
         { "dec", "Decode", [](LookParams& p) { p.effects.decAmount = 1.0f; p.effects.decTime = 1.2f; } },
         { "ran", "Ransom", [](LookParams& p) { p.effects.ranChaos = 0.8f; } },
+        { "fsp", "Font spam", [](LookParams& p) { p.effects.fspAmount = 1.0f; } },
         { "liv", "Living Letters", [](LookParams& p) { p.effects.livAmount = 1.0f; p.effects.livTime = 1.4f; } },
         { "hotglow", "Strong glow", [](LookParams& p) { p.glow = 1.6f; p.bloom = 0.5f; p.sensitivity = 1.5f; } },
         { "small", "Small text", [](LookParams& p) { p.textSize = 40.0f; } },
@@ -61,7 +62,7 @@ std::vector<Effect> effects()
         { "loudness", "Loudness sun", [](LookParams& p) { p.effects.luAmount = 1.0f; } },
         { "moon", "Loudness moon", [](LookParams& p) { p.effects.luAmount = 1.0f; p.effects.luStyle = 1.0f; } },
         { "skyline", "Loudness skyline", [](LookParams& p) { p.effects.skAmount = 1.0f; p.effects.skSeconds = 10.0f; p.effects.luTarget = -20.0f; } },
-        { "skycolours", "Skyline window colours", [](LookParams& p) { p.effects.skAmount = 1.0f; p.effects.skSeconds = 10.0f; p.effects.luTarget = -20.0f; p.effects.skDiverse = 1.0f; } },
+        { "skycolours", "Skyline window colors", [](LookParams& p) { p.effects.skAmount = 1.0f; p.effects.skSeconds = 10.0f; p.effects.luTarget = -20.0f; p.effects.skDiverse = 1.0f; } },
         { "aurora", "Aurora", [](LookParams& p) { p.effects.auAmount = 1.0f; } },
         { "spectrum", "Spectrum", [](LookParams& p) { p.effects.spAmount = 1.0f; } },
         { "stereo", "Stereometer", [](LookParams& p) { p.effects.stAmount = 1.0f; p.effects.stX = -0.6f; } },
@@ -105,8 +106,8 @@ int main(int argc, char* argv[])
     LookParams base = processor.getRawLook();
     if (baseName != "default")
     {
-        // "minimal" or any factory preset name.
-        const auto wanted = baseName == "minimal" ? juce::String("Minimalist CRT") : baseName;
+        // "minimal" (CRT 1) or any factory preset name.
+        const auto wanted = baseName == "minimal" ? juce::String("CRT 1") : baseName;
         PresetManager presets;
         for (const auto& preset : presets.getPresets())
             if (preset.name == wanted) base = PresetBlend::fromPreset(preset, base.fontChoice);
@@ -133,7 +134,7 @@ int main(int argc, char* argv[])
         context.audio = audio;
         return context;
     };
-    // "transition:N:amount[:from:to]": Minimalist CRT (or `from`) to Watercolor
+    // "transition:N:amount[:from:to]": CRT 1 (or `from`) to Watercolor 1
     // (or `to`) through transition N.
     if (only.startsWith("transition:"))
     {
@@ -143,8 +144,8 @@ int main(int argc, char* argv[])
         bank.slots.resize(2);
         for (const auto& preset : presets.getPresets())
         {
-            if (preset.name == (parts.size() > 3 ? parts[3] : "Minimalist CRT")) bank.slots[0].look = PresetBlend::fromPreset(preset, base.fontChoice);
-            if (preset.name == (parts.size() > 4 ? parts[4] : "Watercolor")) bank.slots[1].look = PresetBlend::fromPreset(preset, base.fontChoice);
+            if (preset.name == (parts.size() > 3 ? parts[3] : "CRT 1")) bank.slots[0].look = PresetBlend::fromPreset(preset, base.fontChoice);
+            if (preset.name == (parts.size() > 4 ? parts[4] : "Watercolor 1")) bank.slots[1].look = PresetBlend::fromPreset(preset, base.fontChoice);
         }
         bank.slots[0].transition = (PresetTransition)parts[1].getIntValue();
         bank.slots[0].transitionAmount = parts.size() > 2 ? parts[2].getFloatValue() : 1.0f;

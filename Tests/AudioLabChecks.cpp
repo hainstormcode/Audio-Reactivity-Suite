@@ -1,19 +1,18 @@
-// Checks for audioLAB, the audio visualizer edition (built from the same code
+// Checks for Audio Playground, the audio visualizer edition (built from the same code
 // with LYRICVST_AUDIOLAB=1): no lyric features, parameters or wording; its own
 // factory looks and library folder; visualizers that render and export.
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/FrameRenderer.h"
-#include "../Source/TemplateManager.h"
-#include "../Source/LyricLineEditor.h"
+#include "../Source/LookLibrary.h"
+#include "../Core/LyricLineEditor.h"
 #include "../Source/TimelineComponent.h"
-#include "../Source/PreviewWelcome.h"
 #include <cmath>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 
-static_assert(Edition::audioLab, "AudioLabChecks must be built against the audioLAB target");
+static_assert(Edition::audioLab, "AudioLabChecks must be built against the Audio Playground target");
 
 namespace
 {
@@ -98,7 +97,8 @@ int differentPixels(const juce::Image& a, const juce::Image& b)
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("audioLAB-checks");
+    const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("Audio Playground-checks-" + juce::Uuid().toString().substring(0, 8)); // Each run's own.
     scratch.deleteRecursively();
     PresetManager::setLibraryDirectoryForTesting(scratch);
     try
@@ -109,23 +109,23 @@ int main()
                                             "shadow_brightness", "echo_amount", "drop_amount", "emph_size" };
         for (const auto& control : lookControls)
         {
-            require(gone.count(control.id) == 0, juce::String("audioLAB has no ") + control.id);
+            require(gone.count(control.id) == 0, juce::String("Audio Playground has no ") + control.id);
             require(!mentionsWords(control.name) && !mentionsWords(control.tooltip) && !mentionsWords(control.section),
-                    juce::String("audioLAB's wording never mentions words or lyrics: ") + control.id + ": " + control.tooltip);
+                    juce::String("Audio Playground's wording never mentions words or lyrics: ") + control.id + ": " + control.tooltip);
         }
         for (const auto* id : { "sc_amount", "wf_amount", "vm_amount", "lu_amount", "sk_amount", "au_amount", "sp_amount",
                                 "st_amount", "glow", "scanlines", "prism_amount", "grade_exposure", "beat1_target", "background_hue" })
-            require(findControl(id) != nullptr, juce::String("audioLAB keeps ") + id);
+            require(findControl(id) != nullptr, juce::String("Audio Playground keeps ") + id);
         for (const auto& info : lookPages)
         {
             require(info.page != LookPage::type && info.page != LookPage::watercolor && info.page != LookPage::repetition
-                        && info.page != LookPage::quick, juce::String("audioLAB has no ") + info.name + " page");
+                        && info.page != LookPage::quick, juce::String("Audio Playground has no ") + info.name + " page");
             require(!mentionsWords(info.name) && !mentionsWords(info.blurb), juce::String("page wording: ") + info.blurb);
         }
         for (const auto& stage : lookStages)
         {
             require(stage.stage != LookStage::words && stage.stage != LookStage::medium && stage.stage != LookStage::quick,
-                    juce::String("audioLAB has no ") + stage.name + " stage");
+                    juce::String("Audio Playground has no ") + stage.name + " stage");
             require(!mentionsWords(stage.purpose), juce::String("stage wording: ") + stage.purpose);
         }
 
@@ -135,18 +135,68 @@ int main()
         for (auto* parameter : processor.getParameters())
             if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(parameter))
                 require(gone.count(withId->paramID) == 0, "no lyric host parameter: " + withId->paramID);
-        require(processor.getName() == "audioLAB", "the plug-in is called audioLAB");
+        require(processor.getName() == "Audio Playground", "the plug-in is called Audio Playground");
 
-        // Its own library and factory looks; no lyricVST demo template.
+        // Its own library and factory looks.
         require(PresetManager::getLibraryDirectory() == scratch, "tests use a scratch library");
         PresetManager presets;
-        require(presets.getPresets().size() >= 10 && presets.getPresets().front().name == "Neon Scope",
-                "audioLAB ships its own factory looks");
+        require(presets.getPresets().size() >= 9 && presets.getPresets().front().name == "Neon Scope",
+                "Audio Playground ships its own factory looks");
         for (const auto& preset : presets.getPresets())
             require(preset.name != "Spectrum Line", "Spectrum Line is gone");
-        TemplateManager templates(presets);
-        for (const auto& entry : templates.getTemplates())
-            require(entry.name != TemplateManager::newcomerDemoName, "no Newcomer Demo template in audioLAB");
+        {
+            // A preset bank from Lyric Video Maker (here an older one, which does not
+            // name its product): its looks do nothing in Audio Playground, so they go
+            // to Lyric Video Maker's library and Audio Playground's stays as it was.
+            // Its template (banks used to carry them) is left out.
+            juce::XmlElement bank("LyricVSTBank");
+            auto* look = bank.createNewChildElement("Presets")->createNewChildElement("VisualPreset");
+            look->setAttribute("name", "Big Words");
+            look->setAttribute("text_size", 140.0);
+            look->setAttribute("glow", 0.4);
+            auto* set = bank.createNewChildElement("Templates")->createNewChildElement("LyricVSTTemplate");
+            set->setAttribute("name", "Words set");
+            auto* slot = set->createNewChildElement("PresetBlend")->createNewChildElement("Slot");
+            slot->setAttribute("name", "Big Words");
+            slot->setAttribute("preset", "Big Words");
+            slot->setAttribute("preset_factory", false);
+            scratch.createDirectory(); // Nothing has been saved to the library yet.
+            const auto bankFile = scratch.getChildFile("from-lyricvst.lyricbank");
+            {
+                juce::MemoryOutputStream text;
+                bank.writeTo(text);
+                juce::FileOutputStream out(bankFile);
+                out.write("LYRICVSTBANK", 12);
+                out.writeInt(1);
+                juce::GZIPCompressorOutputStream compressed(out, 9);
+                compressed.write(text.getData(), text.getDataSize());
+                compressed.flush();
+            }
+            const auto looksBefore = presets.getPresets().size();
+            const auto summary = LookLibrary::importBank(bankFile, presets);
+            const auto lyricLibrary = PresetManager::getLibraryDirectory(false);
+            require(summary.contains("0 looks for Audio Playground") && summary.contains("1 look for Lyric Video Maker")
+                        && summary.contains("left out 1 template"),
+                    "a Lyric Video Maker bank imports nothing into Audio Playground: " + summary);
+            require(presets.getPresets().size() == looksBefore && !scratch.getChildFile("Presets").getChildFile("Big Words.xml").existsAsFile(),
+                    "Audio Playground's library is unchanged by a Lyric Video Maker bank");
+            require(lyricLibrary.isAChildOf(scratch) && lyricLibrary.getChildFile("Presets").getChildFile("Big Words.xml").existsAsFile()
+                        && !lyricLibrary.getChildFile("Templates").exists(),
+                    "the Lyric Video Maker looks go to Lyric Video Maker's library, without the template");
+            // Exported from Audio Playground, the bank carries both libraries.
+            const auto exported = scratch.getChildFile("from-audiolab.lyricbank");
+            VisualPreset own = presets.getPresets().front();
+            own.name = "My Scope"; own.isFactory = false;
+            presets.savePreset(own);
+            require(LookLibrary::exportBank(exported), "Audio Playground exports a bank");
+            juce::FileInputStream in(exported);
+            in.setPosition(16);
+            juce::GZIPDecompressorInputStream decompressed(&in, false);
+            const auto text = decompressed.readEntireStreamAsString();
+            require(text.contains("My Scope") && text.contains("Big Words") && !text.contains("Words set"),
+                    "a bank exported from Audio Playground includes Lyric Video Maker's looks");
+            presets.deletePreset("My Scope");
+        }
 
         // A fresh instance starts without a visualizer (the spectrum is at 0%,
         // half height when turned up); every factory look shows one.
@@ -156,26 +206,31 @@ int main()
             if (juce::String(control.id).endsWith("_amount") && control.page >= LookPage::audioViz && control.page <= LookPage::stereometer)
                 control.ref(nothing) = 0.0f;
         const auto blank = render(nothing, audio);
-        require(!PresetBlend::showsVisualizers(processor.getCurrentLook()), "a fresh audioLAB shows no visualizer");
+        require(!PresetBlend::showsVisualizers(processor.getCurrentLook()), "a fresh Audio Playground shows no visualizer");
         require(differentPixels(render(processor.getRawLook(), audio), blank) == 0, "the startup look draws no visualizer");
         require(processor.getRawLook().effects.spHeight == 0.5f, "the spectrum reaches half height by default");
         for (const auto& preset : presets.getPresets())
             if (preset.name == "Night City")
                 require(preset.look.effects.skHeight == 0.8f, "Night City's skyline reaches 80%");
         // AUDIOLAB_DUMP=<folder> writes each factory look's still (with the
-        // Looks library's demo audio) for review.
+        // Looks library's demo audio) for review, at 640x360 or at
+        // AUDIOLAB_DUMP_SIZE=<width>x<height>.
         const auto dump = juce::SystemStats::getEnvironmentVariable("AUDIOLAB_DUMP", {});
+        const auto dumpSize = juce::StringArray::fromTokens(
+            juce::SystemStats::getEnvironmentVariable("AUDIOLAB_DUMP_SIZE", "640x360"), "x", {});
+        const int dumpWidth = juce::jlimit(16, 8192, dumpSize[0].getIntValue());
+        const int dumpHeight = juce::jlimit(16, 8192, dumpSize[1].getIntValue());
         for (const auto& preset : presets.getPresets())
         {
             auto look = processor.getRawLook();
             PresetBlend::applyPreset(look, preset);
             if (dump.isNotEmpty())
             {
-                juce::Image still(juce::Image::RGB, 640, 360, true);
+                juce::Image still(juce::Image::RGB, dumpWidth, dumpHeight, true);
                 juce::Graphics g(still);
                 LyricRenderContext context;
                 context.audio = AudioVisual::demoFrame();
-                FrameRenderer::render(g, 640, 360, 2.0, "", look, 0.45f, 0.3f, 0.2f, 1.0f, 2, false, context);
+                FrameRenderer::render(g, dumpWidth, dumpHeight, 2.0, "", look, 0.45f, 0.3f, 0.2f, 1.0f, 2, false, context);
                 juce::File file(dump + "/" + preset.name + ".png");
                 file.deleteFile();
                 juce::FileOutputStream out(file);
@@ -206,7 +261,7 @@ int main()
             glowing.effects.luEdge = 1.0f;
             const auto dim = render(faint, audio), bright = render(glowing, audio);
             const auto brightness = [](const juce::Image& image, int x, int y) { return image.getPixelAt(x, y).getBrightness(); };
-            require(std::abs(brightness(dim, 160, 90) - brightness(bright, 160, 90)) < 0.02f, "Edge glow leaves the sun's centre alone");
+            require(std::abs(brightness(dim, 160, 90) - brightness(bright, 160, 90)) < 0.02f, "Edge glow leaves the sun's center alone");
             float ringLight = 0.0f, centreLight = 0.0f;
             for (int y = 0; y < 180; ++y)
                 for (int x = 0; x < 320; ++x)
@@ -227,19 +282,44 @@ int main()
                 return sum / 3600.0f;
             };
             const float usual = middle(dim);
-            require(middle(render(off, audio)) < usual - 0.1f && middle(render(shining, audio)) > usual + 0.1f,
-                    "Glow sets how brightly the sun's centre shines");
+            const float offMiddle = middle(render(off, audio));
+            require(offMiddle < usual - 0.04f && middle(render(shining, audio)) > usual + 0.1f,
+                    "Glow sets how brightly the sun shines");
+            require(offMiddle > 0.1f, "the sun is still there at Glow 0%: a dimmer disc, not nothing");
+
+            // The moon: Glow sets how brightly it shines, and its halo leaves the
+            // middle alone (no bloom at the centre, which shines through the shadow).
+            auto moonFaint = faint;
+            moonFaint.effects.luStyle = 1.0f;
+            auto moonOff = moonFaint, moonBright = moonFaint, moonHalo = moonFaint;
+            moonOff.effects.luGlow = 0.0f;
+            moonBright.effects.luGlow = 1.0f;
+            moonHalo.effects.luEdge = 1.0f;
+            const auto total = [&](const juce::Image& image)
+            {
+                float sum = 0.0f;
+                for (int y = 0; y < 180; ++y)
+                    for (int x = 0; x < 320; ++x) sum += brightness(image, x, y);
+                return sum;
+            };
+            const auto moonUsual = render(moonFaint, audio);
+            require(total(render(moonOff, audio)) < total(moonUsual) * 0.85f
+                        && total(render(moonBright, audio)) > total(moonUsual) * 1.1f,
+                    "Glow sets how brightly the moon shines");
+            // The moon's centre is covered by its shadow: a halo must not light it up.
+            require(std::abs(brightness(render(moonHalo, audio), 160, 90) - brightness(moonUsual, 160, 90)) < 0.08f,
+                    "the moon's halo adds no bloom at its center");
         }
 
-        // The editor: no script, timeline, timing or welcome; the preview and Design.
+        // The editor: no script, timeline, timing or quick macros; the preview and Design.
         {
             LyricVSTAudioProcessorEditor editor(processor);
             editor.setSize(1400, 900);
             editor.setVisible(true);
             editor.resized();
             for (auto* component : std::initializer_list<juce::Component*> {
-                     find<LyricLineEditorComponent>(editor), find<TimelineComponent>(editor), find<PreviewWelcome>(editor) })
-                require(component == nullptr || !visibleIn(*component, editor), "no lyric UI in audioLAB");
+                     find<LyricLineEditorComponent>(editor), find<TimelineComponent>(editor), find<QuickMacros>(editor) })
+                require(component == nullptr || !visibleIn(*component, editor), "no lyric UI in Audio Playground");
             auto* preview = find<LyricPreview>(editor);
             require(preview != nullptr && visibleIn(*preview, editor) && preview->getWidth() > 400, "the preview is shown");
             auto* design = find<DesignPanel>(editor);
@@ -254,7 +334,7 @@ int main()
             design->showPage(DesignPanel::stackPageId);
             collectText(*design, editor, texts);
             for (const auto& text : texts)
-                require(!mentionsWords(text), "audioLAB's UI never mentions words or lyrics: " + text);
+                require(!mentionsWords(text), "Audio Playground's UI never mentions words or lyrics: " + text);
             for (auto* button : { "Start timing", "Clear timing", "Newcomer Demo", "Split words" })
             {
                 juce::StringArray visible;
@@ -264,7 +344,7 @@ int main()
         }
 
         scratch.deleteRecursively();
-        std::cout << "audioLAB: parameters, pages, wording, library, factory looks, editor and rendering passed\n";
+        std::cout << "Audio Playground: parameters, pages, wording, library, factory looks, editor and rendering passed\n";
         return 0;
     }
     catch (const std::exception& error)

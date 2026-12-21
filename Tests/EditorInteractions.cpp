@@ -1,9 +1,11 @@
+#include "../Core/FontBrowser.h"
+#include "../Core/FontLibrary.h"
 #include "../Source/PluginEditor.h"
+#include "../Core/LookRenderer.h"
 #include "../Source/PresetBlendBar.h"
 #include "../Source/NewcomerTour.h"
 #include "../Source/QuickStart.h"
-#include "../Source/PreviewWelcome.h"
-#include "../Source/StartupDefaults.h"
+#include "../Core/StartupDefaults.h"
 
 #include <array>
 #include <cmath>
@@ -108,6 +110,92 @@ juce::MouseEvent mouseDownOn(juce::Component& target)
     return { juce::Desktop::getInstance().getMainMouseSource(), position,
              juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
              &target, &target, now, position, now, 1, false };
+}
+
+// The script's lines: Command-click toggles a line, Shift-click takes the
+// range from the line clicked last, a plain click one line; Split words and
+// Split line > In two act on exactly the selected lines.
+void checkScriptMultiSelection()
+{
+    const juce::ModifierKeys command(juce::ModifierKeys::commandModifier), shift(juce::ModifierKeys::shiftModifier), none;
+    LyricManager manager;
+    manager.setLyrics({});
+    for (const auto* line : { "one two", "three four", "five six", "seven eight" }) manager.addEvent(manager.getNumEvents() - 1, line);
+    LyricLineEditorComponent script;
+    script.setSize(420, 480);
+    script.setLyricManager(&manager);
+    const auto selected = [&] { return script.getSelectedRows(); };
+    script.selectRow(0, false);
+    require(selected() == std::vector<int> { 0 }, "a plain selection is one line");
+    script.clickRow(2, command);
+    require(selected() == std::vector<int> { 0, 2 } && script.getSelectedRow() == 2, "Command-click adds a line");
+    script.clickRow(3, shift);
+    require(selected() == std::vector<int> { 2, 3 }, "Shift-click selects from the line clicked last");
+    script.clickRow(0, command);
+    script.clickRow(2, command);
+    require(selected() == std::vector<int> { 0, 3 }, "Command-click takes a selected line out");
+    require(script.isRowSelected(0) && !script.isRowSelected(1) && !script.isRowSelected(2) && script.isRowSelected(3),
+            "each selected line shows as selected");
+    script.clickRow(1, none);
+    require(selected() == std::vector<int> { 1 } && script.getSelectedRow() == 1, "a plain click selects just that line");
+    script.clickRow(2, shift);
+    require(selected() == std::vector<int> { 1, 2 }, "Shift-click from a plain click's line");
+    script.rebuild();
+    require(selected() == std::vector<int> { 1, 2 }, "the selection stays through a rebuild");
+
+    // Split words: the two selected lines only.
+    require(script.splitSelectedWords(), "Split words splits the selected lines");
+    const auto& events = manager.getEvents();
+    juce::StringArray texts;
+    for (const auto& event : events) texts.add(event.text);
+    require(texts == juce::StringArray { "one two", "three", "four", "five", "six", "seven eight" },
+            "Split words leaves the lines not selected alone: " + texts.joinIntoString(" | "));
+    require(selected() == std::vector<int> { 1, 2, 3, 4 }, "the words made are selected");
+
+    // One line selected: just that line, never a question.
+    script.selectRow(0, false);
+    require(script.splitSelectedWords() && manager.getNumEvents() == 7 && events[0].text == "one" && events[1].text == "two"
+                && events[6].text == "seven eight",
+            "Split words with one line selected splits just that line (no question)");
+    // Select all (the button): every line, then Split words splits them all.
+    script.getSelectAllButton().onClick();
+    require(selected().size() == 7, "Select all selects every line");
+    require(script.splitSelectedWords() && manager.getNumEvents() == 8 && events[6].text == "seven" && events[7].text == "eight",
+            "Split words after Select all: every line");
+
+    // In two, evenly, on several lines.
+    manager.setLyrics({});
+    for (const auto* line : { "a b c d", "e f g h", "i j k l" }) manager.addEvent(manager.getNumEvents() - 1, line);
+    script.rebuild();
+    script.selectRow(0, false);
+    script.clickRow(2, command);
+    require(script.splitSelectedInTwo(), "Split line in two splits the selected lines");
+    texts.clear();
+    for (const auto& event : events) texts.add(event.text);
+    require(texts == juce::StringArray { "a b", "c d", "e f g h", "i j", "k l" },
+            "each selected line splits in two, the others stay: " + texts.joinIntoString(" | "));
+    require(selected() == std::vector<int> { 0, 1, 3, 4 }, "the halves are selected");
+    script.selectRow(2, false);
+    require(script.splitSelectedInTwo() && manager.getNumEvents() == 6 && events[2].text == "e f" && events[3].text == "g h"
+                && events[5].text == "k l",
+            "Split line in two, one selected: that line only (no question)");
+    manager.setLyrics({});
+    for (const auto* line : { "a b c d", "e f g h", "i j", "k l" }) manager.addEvent(manager.getNumEvents() - 1, line);
+    script.rebuild();
+    script.selectRow(0, false);
+    script.clickRow(1, command);
+    script.clickRow(3, command);
+    require(selected() == std::vector<int> { 0, 1, 3 }, "a fresh selection for the last check");
+    require(script.splitSelectedInTwo(), "three lines in two");
+    texts.clear();
+    for (const auto& event : events) texts.add(event.text);
+    require(texts == juce::StringArray { "a b", "c d", "e f", "g h", "i j", "k", "l" },
+            "the halves: " + texts.joinIntoString(" | "));
+    require(selected() == std::vector<int> { 0, 1, 2, 3, 5, 6 }, "the halves are selected");
+    script.selectAllRows();
+    require(selected().size() == 7, "Command-A selects every line");
+    script.setLyricManager(nullptr);
+    std::cout << "Passed: script multi-selection (Command, Shift, plain clicks) and split on the selected lines only\n";
 }
 
 void checkCommandBackspace()
@@ -216,7 +304,7 @@ void checkStaticExportProgress()
 
 void checkPublishedParameters(LyricVSTAudioProcessor& processor)
 {
-    require(processor.getName() == "lyricVST", "The host-facing plugin name is incorrect");
+    require(processor.getName() == "Lyric Video Maker", "The host-facing plugin name is incorrect");
     for (const auto& entry : startupDefaults)
     {
         auto* parameter = processor.getAPVTS().getParameter(juce::String(entry.id.data()));
@@ -288,13 +376,13 @@ void checkTimelineLanes()
         timeline.mouseDown(event);
         timeline.mouseUp(event);
     };
-    // Not following: clicking the lane adds nothing.
+    // In a DAW there is no Blend lane: Blend is the DAW's automation, so
+    // clicking where the lane would be adds nothing.
     const int laneY = 150 - 14 - 12;
-    int noticed = 0;
-    timeline.onNotice = [&noticed](const juce::String&) { ++noticed; };
     click({ 300, laneY }, juce::ModifierKeys::leftButtonModifier);
-    require(manager.getBlendLane().empty() && noticed == 1, "The Blend lane only takes points once it is followed");
-    manager.setBlendLane({}, true);
+    require(manager.getBlendLane().empty() && !manager.isFollowingBlendLane(), "A plugin in a DAW has no Blend lane");
+    // The app has one.
+    AppMode::setStandalone(true);
     click({ 300, laneY }, juce::ModifierKeys::leftButtonModifier);
     require(manager.getBlendLane().size() == 1, "Clicking the followed lane adds a Blend point");
     const float value = manager.getBlendLane().front().blend;
@@ -306,6 +394,7 @@ void checkTimelineLanes()
     require(manager.getDrops().size() == 1 && manager.getDrops()[0].kind == 1, "Drops are stored with their kind");
     require(std::abs(blendLaneValueAt(manager.getBlendLane(), pointTime + 10.0) - value) < 1.0e-6f,
             "The lane holds its last value");
+    AppMode::setStandalone(false);
     // Dragging a cue by its middle moves its start and end together.
     timeline.onEventTimingChanged = [&manager](int index, double time) { manager.updateTiming(index, time); };
     const auto at = [&](juce::Point<int> position)
@@ -341,8 +430,78 @@ void checkTimelineLanes()
     require(std::abs(earlier.startTime - (from - 1.0)) < 0.05
                 && std::abs(earlier.startTime + earlier.duration - nextStart) < 1.0e-6,
             "Moving a cue earlier keeps its end on the next line's start");
+
+    // Selecting as Timing Lab does: a rectangle over empty space selects the cues it touches.
+    {
+        std::vector<int> picked;
+        timeline.onEventsSelected = [&picked, &timeline](const std::vector<int>& rows)
+        {
+            picked = rows;
+            timeline.setSelectedEvents(rows);
+        };
+        const auto dragAcross = [&](juce::Point<int> from, juce::Point<int> to)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            const auto event = [&](juce::Point<int> p, bool dragged)
+            {
+                return juce::MouseEvent { juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(),
+                    juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &timeline, &timeline, now,
+                    from.toFloat(), now, 1, dragged };
+            };
+            timeline.mouseDown(event(from, false));
+            timeline.mouseDrag(event(from + (to - from) / 2, true));
+            timeline.mouseDrag(event(to, true));
+            timeline.mouseUp(event(to, true));
+        };
+        const auto& events = manager.getEvents();
+        const int emptyX = timeline.getXAtTime(events[0].startTime * 0.5);
+        const int pastSecond = timeline.getXAtTime(events[1].startTime + 0.3);
+        dragAcross({ emptyX, middle.y }, { pastSecond, middle.y });
+        require(picked == std::vector<int> { 0, 1 }, "A rectangle dragged over empty space selects the cues it touches");
+        // Dragging one of the selected cues moves both, by as much.
+        const double firstStart = events[0].startTime, secondStart = events[1].startTime;
+        const int inFirst = timeline.getXAtTime(firstStart + 0.2);
+        timeline.mouseDown(at({ inFirst, middle.y }));
+        timeline.mouseDrag(at({ timeline.getXAtTime(firstStart + 0.2 + 0.4), middle.y }));
+        timeline.mouseUp(at({ timeline.getXAtTime(firstStart + 0.2 + 0.4), middle.y }));
+        require(std::abs(events[0].startTime - (firstStart + 0.4)) < 0.05
+                    && std::abs((events[1].startTime - secondStart) - (events[0].startTime - firstStart)) < 1.0e-6,
+                "Dragging one of the selected cues moves every one selected by as much");
+        // Blend points: a rectangle selects them, Delete removes them.
+        AppMode::setStandalone(true);
+        manager.setBlendLane({ { 3.0, 0.0f }, { 4.0, 1.0f }, { 9.0, 0.5f } });
+        timeline.repaint();
+        dragAcross({ timeline.getXAtTime(2.5), laneY - 30 }, { timeline.getXAtTime(4.5), 149 - 14 });
+        require(timeline.getSelectedKeys().size() == 2, "A rectangle over the Blend lane selects the points in it ("
+                    + juce::String((int)timeline.getSelectedKeys().size()) + ")");
+        timeline.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        require(manager.getBlendLane().size() == 1 && std::abs(manager.getBlendLane().front().time - 9.0) < 1.0e-6,
+                "Delete removes the selected Blend points");
+        AppMode::setStandalone(false);
+    }
     timeline.setLookAndFeel(nullptr);
-    std::cout << "Passed: section band, Blend lane points and drops\n";
+    std::cout << "Passed: section band, Blend lane points and drops; selecting by rectangle, moving several\n";
+}
+
+// The editor (and then its processor) can go while the Quick call-out is
+// still open: the call-out lets go of the parameters first (under the
+// sanitizers this would otherwise be a use after free).
+void checkQuickCallOutTeardown()
+{
+    auto processor = std::make_unique<LyricVSTAudioProcessor>();
+    auto editor = std::make_unique<LyricVSTAudioProcessorEditor>(*processor);
+    editor->setSize(760, 700);
+    auto* macros = findComponent<QuickMacros>(*editor, [](auto&) { return true; });
+    auto* quick = macros != nullptr ? findComponent<juce::TextButton>(*macros, [](auto& b) { return b.getButtonText() == "Quick"; })
+                                    : nullptr;
+    require(quick != nullptr && quick->isVisible(), "A narrow editor has the Quick button");
+    quick->onClick();
+    require(findComponent<juce::CallOutBox>(*editor, [](auto&) { return true; }) != nullptr, "Quick opens its call-out");
+    // The editor goes, then the processor, before the dismissed call-out is
+    // deleted (on a later message).
+    editor.reset();
+    processor.reset();
+    std::cout << "Passed: closing the editor with the Quick call-out open\n";
 }
 
 void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
@@ -373,7 +532,8 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
             occupied.push_back(bounds);
             lastControlBottom = juce::jmax(lastControlBottom, bounds.getBottom());
             if (dynamic_cast<juce::Slider*>(child) != nullptr || dynamic_cast<juce::ToggleButton*>(child) != nullptr
-                || dynamic_cast<juce::ComboBox*>(child) != nullptr || dynamic_cast<ColourSwatchButton*>(child) != nullptr)
+                || dynamic_cast<juce::ComboBox*>(child) != nullptr || dynamic_cast<ColourSwatchButton*>(child) != nullptr
+                || child->getTitle() == "Lyric typeface") // (The Typeface button: it opens the font browser.)
                 ++controls;
         }
         require(inspector.getContentHeight() >= lastControlBottom + 6, "The Design controls lack bottom padding: " + where);
@@ -381,11 +541,10 @@ void checkInspectorLayoutAndUnits(LyricVSTAudioProcessor& processor)
         return controls;
     };
 
-    // The look stack: every stage, every page, the quick macros.
+    // The look stack: every stage and every page; no controls (the quick
+    // macros are in the toolbar).
     inspector.showPage(DesignPanel::stackPageId);
-    int macros = 0;
-    for (const auto& control : lookControls) macros += control.page == LookPage::quick ? 1 : 0;
-    require(checkLayout("look stack") == macros, "The look stack shows the quick macros");
+    require(checkLayout("look stack") == 0, "The look stack shows no controls of its own (the quick macros are in the toolbar)");
     for (const auto& info : lookPages)
     {
         if (info.page == LookPage::quick) continue;
@@ -501,7 +660,9 @@ class EditorInteractionChecks final : private juce::Timer
 public:
     void start()
     {
-        startTimer(10000);
+        // (Under the thread sanitizer everything takes several times as long:
+        // EDITOR_CHECKS_TIMEOUT_MS gives it longer.)
+        startTimer(juce::jmax(10000, juce::SystemStats::getEnvironmentVariable("EDITOR_CHECKS_TIMEOUT_MS", "0").getIntValue()));
         schedule([this] { checkRestoredFontValues(); });
     }
 
@@ -511,8 +672,8 @@ private:
     TestPlayHead playHead;
     LyricVSTAudioProcessor processor;
     std::unique_ptr<LyricVSTAudioProcessorEditor> editor;
-    juce::ComboBox* fontCombo = nullptr;
-    std::function<void()> fontUserChange;
+    juce::TextButton* fontButton = nullptr;
+    std::function<void(int)> fontBrowserOpener;
     int restorationNotifications = 0;
     int exitCode = 1;
     juce::Component::SafePointer<juce::TextEditor> focusedLyricRow;
@@ -559,21 +720,26 @@ private:
         processor.prepareToPlay(48000.0, 512);
         checkPublishedParameters(processor);
         checkInspectorLayoutAndUnits(processor);
+        checkQuickCallOutTeardown();
         checkTimelineLanes();
         auto* previewQuality = processor.getAPVTS().getParameter("render_scale");
         require(previewQuality != nullptr, "Preview quality parameter was not found");
         previewQuality->setValueNotifyingHost(previewQuality->convertTo0to1(0.75f));
         createEditor();
 
-        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
-        require(welcome != nullptr && welcome->isVisible() && !welcome->getBounds().isEmpty(),
-                "An empty project does not show its first-use preview guidance");
-        auto* addLyrics = findComponent<juce::TextButton>(*welcome, [](auto& button)
-        {
-            return button.getButtonText() == "Add lyrics";
-        });
-        require(addLyrics != nullptr && addLyrics->isVisible() && (bool)addLyrics->onClick,
-                "First-use preview guidance has no actionable Add lyrics button");
+        // An empty project shows the preview itself (no welcome panel over it).
+        auto* emptyPreview = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
+        require(emptyPreview != nullptr && emptyPreview->isVisible() && !emptyPreview->getBounds().isEmpty(),
+                "An empty project does not show the preview");
+        require(findComponent<juce::TextButton>(*editor, [this](auto& button)
+                {
+                    bool shown = true; // (Its own flag and every parent's, up to the editor.)
+                    for (juce::Component* c = &button; c != nullptr && c != editor.get(); c = c->getParentComponent())
+                        shown = shown && c->isVisible();
+                    return shown && (button.getButtonText() == "Newcomer Demo" || button.getButtonText() == "Add lyrics");
+                }) == nullptr,
+                "An empty project still shows a welcome panel's buttons");
+        checkQuickMacros();
 
         auto* qualitySlider = findComponent<juce::Slider>(*editor, [](auto& slider)
         {
@@ -606,39 +772,36 @@ private:
         checkComponentUiText(*editor);
         checkExportView();
 
-        fontCombo = findComponent<juce::ComboBox>(*editor, [](auto& combo)
-        {
-            return combo.getNumItems() == 8 && combo.getItemText(0) == "Default Sans";
-        });
-        require(fontCombo != nullptr, "Typeface dropdown was not found");
+        fontButton = findComponent<juce::TextButton>(*editor, [](auto& button) { return button.getTitle() == "Lyric typeface"; });
+        require(fontButton != nullptr, "Typeface button (it opens the font browser) was not found");
+        auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        require(inspector != nullptr, "Property inspector was not found");
 
-        // Observe notifications without launching an actual file chooser if this
-        // regression returns. Parameter-originated changes must remain silent.
-        fontUserChange = fontCombo->onChange;
-        fontCombo->onChange = [this] { ++restorationNotifications; };
+        // Count browser openings: parameter-originated changes must never open it.
+        fontBrowserOpener = inspector->onBrowseFonts;
+        inspector->onBrowseFonts = [this](int) { ++restorationNotifications; };
 
         auto* parameter = processor.getAPVTS().getParameter("font_choice");
         require(parameter != nullptr, "Published font parameter was not found");
         require(parameter->getNormalisableRange().start == 0.0f
-                    && parameter->getNormalisableRange().end == 6.0f,
-                "Published font range: six built-in typefaces and the custom font");
+                    && parameter->getNormalisableRange().end == (float)FontLibrary::lastChoice,
+                "Published font range: six system typefaces, the custom font, then the bundled fonts");
 
-        for (int rawValue = 0; rawValue <= 6; ++rawValue)
+        constexpr float last = (float)FontLibrary::lastChoice;
+        for (int rawValue = 0; rawValue <= FontLibrary::lastChoice; ++rawValue)
         {
-            parameter->setValueNotifyingHost((float)rawValue / 6.0f);
-            const int expectedItem = rawValue < 6 ? rawValue + 1 : 7;
-            require(fontCombo->getSelectedId() == expectedItem,
-                    "Host font value maps to the wrong visible typeface");
+            parameter->setValueNotifyingHost((float)rawValue / last);
+            require(fontButton->getButtonText() == FontLibrary::menuName(rawValue),
+                    "Host font value shows the wrong typeface on the Typeface button");
             require(juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load())
                         == rawValue,
                     "Displaying a font changed the host parameter");
         }
 
-        auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
-        require(inspector != nullptr, "Property inspector was not found");
+        parameter->setValueNotifyingHost((float)FontLibrary::customChoice / last);
         inspector->detachFromParameters();
         inspector->attachToParameters(processor.getAPVTS());
-        require(fontCombo->getSelectedId() == 7,
+        require(fontButton->getButtonText() == FontLibrary::menuName(FontLibrary::customChoice),
                 "Reattaching the editor did not restore the custom font");
 
         // Let any accidentally queued ComboBox notifications arrive before checking.
@@ -648,7 +811,14 @@ private:
     void checkToolbarSearchAndTiming()
     {
         auto* search = findComponent<juce::TextEditor>(*editor, [](auto& e) { return e.getTitle() == "Search controls"; });
-        require(search != nullptr, "The toolbar has the control search");
+        auto* design = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        require(search != nullptr && design != nullptr, "The editor has the control search");
+        // On top of the controls it finds: in the Design column, above the look stack.
+        const auto searchArea = editor->getLocalArea(search, search->getLocalBounds());
+        const auto* designView = design->findParentComponentOfClass<juce::Viewport>();
+        require(designView != nullptr && searchArea.getBottom() <= designView->getY()
+                    && searchArea.getX() >= designView->getX() - 16 && searchArea.getRight() <= designView->getRight() + 16,
+                "The control search sits on top of the Design column");
        #if JUCE_MAC
         search->setText("bloom", false);
         search->moveCaretToEnd();
@@ -739,8 +909,43 @@ private:
         processor.setBlendBank(original, false);
         processor.loadLayer(originalLook);
         inspector->showPage(DesignPanel::stackPageId);
-        std::cout << "Passed: toolbar search, Clear timing, per-snapshot edits and snapshot selection\n";
-        checkNewcomerDemo();
+        std::cout << "Passed: control search, Clear timing, per-snapshot edits and snapshot selection\n";
+        checkSavedLookNamesSnapshot();
+    }
+
+    // Saving the current look names the edited snapshot after it, at once.
+    void checkSavedLookNamesSnapshot()
+    {
+        const auto scratch = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("lyricvst-save-look-" + juce::String::toHexString(juce::Random::getSystemRandom().nextInt()));
+        PresetManager::setLibraryDirectoryForTesting(scratch); // Never the real library.
+        const auto original = *processor.getBlendBank();
+        auto* looks = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Looks"; });
+        require(looks != nullptr, "Looks button is missing");
+        looks->onClick();
+        auto* save = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Save current look..."; });
+        require(save != nullptr, "The library has Save current look");
+        save->onClick();
+        // The save window opens once the library has closed.
+        schedule([this, scratch, original]
+        {
+            auto* name = findComponent<juce::TextEditor>(*editor, [](auto& e) { return e.isVisible() && e.getText() == "My look"; });
+            auto* ok = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Save look"; });
+            require(name != nullptr && ok != nullptr, "Save your look asks for a name");
+            name->setText("Saved Name", true);
+            ok->onClick();
+            const auto bank = processor.getBlendBank();
+            const auto& slot = bank->slots[(size_t)bank->activeSlot];
+            require(scratch.getChildFile("Presets").getChildFile("Saved Name.xml").existsAsFile(), "The look was saved");
+            require(slot.name == "Saved Name", "Saving a look names the edited snapshot after it");
+            require(std::abs(slot.look.textSize - processor.getRawLook().textSize) < 0.01f,
+                    "The named snapshot holds the saved look");
+            PresetManager::setLibraryDirectoryForTesting({});
+            scratch.deleteRecursively();
+            processor.setBlendBank(original, false);
+            std::cout << "Passed: saving a look names the snapshot\n";
+            schedule([this] { checkNewcomerDemo(); });
+        });
     }
 
     // The Newcomer Demo: the tour, then the quick start, whose "One look per
@@ -754,11 +959,8 @@ private:
             LyricManager::ScopedEdit edit(lyrics);
             while (lyrics.getNumEvents() > 0) lyrics.removeEvent(0);
         }
-        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
         editor->timerCallback();
-        auto* demo = findComponent<juce::TextButton>(*welcome, [](auto& b) { return b.getButtonText() == "Newcomer Demo"; });
-        require(demo != nullptr && (bool)demo->onClick, "The welcome offers the Newcomer Demo");
-        demo->onClick();
+        editor->startNewcomerDemo(); // Project > Newcomer Demo.
         auto* tour = findComponent<NewcomerTour>(*editor, [](auto&) { return true; });
         require(tour != nullptr, "The Newcomer Demo starts its tour");
         tour->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
@@ -776,8 +978,8 @@ private:
             auto* perSection = findComponent<juce::TextButton>(*panel, [](auto& b) { return b.getButtonText() == "One look per section"; });
             require(perSection != nullptr, "The quick start has One look per section");
             perSection->onClick();
-            require(processor.getBlendBank()->slots.size() >= 2 && manager.isFollowingBlendLane() && !manager.getBlendLane().empty(),
-                    "One look per section makes snapshots and a Blend lane without repeated lines");
+            require(processor.getBlendBank()->slots.size() >= 2 && !manager.isFollowingBlendLane() && manager.getBlendLane().empty(),
+                    "In a DAW, one look per section makes snapshots without repeated lines, and no Blend lane (Blend is automated in the DAW)");
             std::cout << "Passed: Newcomer Demo hands over to the quick start; one look per section\n";
             finish(0);
         });
@@ -820,7 +1022,7 @@ private:
         require(destination != nullptr, "Video destination field was not found");
         // Check only the generated basename; the user's directory is not UI copy.
         const auto filename = juce::File(destination->getText()).getFileName();
-        require(filename.startsWith("lyricVST_"), "Generated video uses old display branding");
+        require(filename.startsWith(juce::String(Edition::title) + "_"), "Generated video does not start with the product's short title");
         requireCleanUiText(filename, "generated video filename");
 
         auto* backButton = findComponent<juce::TextButton>(*panel, [](auto& button)
@@ -837,20 +1039,111 @@ private:
     void checkFontSelectionAndPaste()
     {
         require(restorationNotifications == 0,
-                "Font restoration invoked a user-change callback and could open a chooser");
-        fontCombo->onChange = fontUserChange;
+                "Font restoration opened the font browser");
+        if (auto* inspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; }))
+            inspector->onBrowseFonts = fontBrowserOpener;
 
+        // The Typeface button opens the font browser on the font in use; using a
+        // font there sets the parameter.
         auto* parameter = processor.getAPVTS().getParameter("font_choice");
-        for (int rawValue = 0; rawValue < 6; ++rawValue)
+        for (const int rawValue : { 0, 3, FontLibrary::firstBundled, FontLibrary::firstBundled + 20, FontLibrary::lastChoice })
         {
-            fontCombo->setSelectedId(rawValue + 1, juce::sendNotificationSync);
+            fontButton->onClick(); // (triggerClick is asynchronous.)
+            auto* browser = findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); });
+            require(browser != nullptr, "The Typeface button opens the font browser");
+            if (browser == nullptr) break;
+            require(browser->getStill().isValid(), "The font browser shows a still of the selected font");
+            browser->selectChoice(rawValue);
+            require(browser->selectedChoice() == rawValue, "The font browser lists every font");
+            browser->chooseSelected();
             require(juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load())
                         == rawValue,
-                    "Selecting a built-in typeface wrote the wrong raw font value");
-            require(std::abs(parameter->getValue() - (float)rawValue / 6.0f) < 0.0001f,
-                    "Selecting a built-in typeface changed its published automation mapping");
+                    "Using a font in the browser wrote the wrong raw font value");
+            require(std::abs(parameter->getValue() - (float)rawValue / (float)FontLibrary::lastChoice) < 0.0001f,
+                    "Using a font changed its published automation mapping");
+            require(fontButton->getButtonText() == FontLibrary::menuName(rawValue), "The Typeface button shows the font in use");
         }
-        std::cout << "Passed: font mapping, silent restoration, and built-in selection\n";
+        require(findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); }) == nullptr, "Using a font closes the browser");
+
+        // The arrow keys go from font to font over the section headings.
+        fontButton->onClick();
+        if (auto* browser = findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); }))
+        {
+            auto& list = browser->getList();
+            const auto press = [&](int key) { list.keyPressed(juce::KeyPress(key)); };
+            browser->selectChoice(FontLibrary::systemCount - 1);
+            press(juce::KeyPress::downKey);
+            require(browser->selectedChoice() == FontLibrary::firstBundled, "Down from the last system font: the first bundled font, not the heading");
+            press(juce::KeyPress::upKey);
+            require(browser->selectedChoice() == FontLibrary::systemCount - 1, "Up from the first bundled font: the last system font");
+            browser->selectChoice(0);
+            press(juce::KeyPress::upKey);
+            require(browser->selectedChoice() == 0, "Up from the first font stays on it (the heading above is not selected)");
+            press(juce::KeyPress::homeKey);
+            require(browser->selectedChoice() == 0, "Home: the first font");
+            press(juce::KeyPress::endKey);
+            require(browser->selectedChoice() == FontLibrary::lastChoice, "End: the last font");
+
+            // Font spam's list is not here (it is on Font spam's page): Space ticks nothing.
+            browser->selectChoice(FontLibrary::lastChoice);
+            browser->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+            require(browser->inSpam(FontLibrary::lastChoice), "the Typeface's font browser has no Font spam checkboxes");
+            browser->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        }
+        else
+            require(false, "The Typeface button opens the font browser again");
+        auto* spamInspector = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        require(spamInspector != nullptr && spamInspector->onBrowseSpamFonts != nullptr, "Font spam's page opens its list of fonts");
+        if (spamInspector != nullptr && spamInspector->onBrowseSpamFonts) spamInspector->onBrowseSpamFonts();
+        if (auto* browser = findComponent<FontBrowser>(*editor, [](auto& b) { return b.isVisible(); }))
+        {
+            // Font spam's checkboxes: every font at first; each box, Space, and a heading's box for its section.
+            const int fontBefore = juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load());
+            browser->selectChoice(0);
+            browser->chooseSelected();
+            require(browser->isVisible() && !browser->inSpam(0)
+                        && juce::roundToInt(processor.getAPVTS().getRawParameterValue("font_choice")->load()) == fontBefore,
+                    "in Font spam's list Return leaves a font out: it does not change the Typeface or close the list");
+            browser->chooseSelected();
+            const auto leftOut = [this]
+            {
+                const auto raw = [this](const char* id) { return processor.getAPVTS().getRawParameterValue(id)->load(); };
+                return FontLibrary::spamMask(raw("fsp_skip_a"), raw("fsp_skip_b"), raw("fsp_skip_c"));
+            };
+            require(leftOut() == 0 && browser->inSpam(0) && browser->inSpam(FontLibrary::lastChoice), "every font is in Font spam at first");
+            browser->setInSpam(FontLibrary::firstBundled + 1, false);
+            require(leftOut() == (std::uint64_t)1 << (FontLibrary::firstBundled + 1) && !browser->inSpam(FontLibrary::firstBundled + 1),
+                    "unticking a font leaves it out of Font spam (in the look)");
+            browser->selectChoice(FontLibrary::lastChoice);
+            browser->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+            require(!browser->inSpam(FontLibrary::lastChoice) && FontLibrary::spamMaskPart(leftOut(), 2) > 0.0f,
+                    "Space unticks the selected font (stored in the third part)");
+            const int bundledHeading = browser->rowOf(FontLibrary::firstBundled) - 1;
+            require(browser->isHeading(bundledHeading), "the bundled fonts have a heading");
+            browser->toggleSection(bundledHeading);
+            require(leftOut() == 0, "a heading's box with some of its fonts out puts them all in");
+            browser->toggleSection(bundledHeading);
+            const auto fonts = FontLibrary::spamFonts(leftOut(), false);
+            require(fonts == std::vector<int> { 0, 1, 2, 3, 4, 5 }, "and again leaves the whole section out: the system fonts remain");
+            LookParams look = processor.getRawLook();
+            look.effects.fspAmount = 1.0f;
+            LyricRenderContext cue;
+            cue.timed = true;
+            cue.frameRate = 30.0;
+            bool onlyTicked = true;
+            for (int frame = 0; frame < 120; ++frame)
+            {
+                cue.timelineTime = frame / 30.0;
+                onlyTicked = onlyTicked && LookRenderer::frameFontChoice(look, cue, 0.0) < FontLibrary::systemCount;
+            }
+            require(onlyTicked, "Font spam shows only the ticked fonts");
+            browser->toggleSection(bundledHeading);
+            require(leftOut() == 0, "every font is back in");
+            browser->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        }
+        else
+            require(false, "Font spam's page opens the font browser as its list");
+        std::cout << "Passed: font mapping, silent restoration, choosing fonts, arrow keys over headings, and Font spam's checkboxes\n";
 
         auto* addRow = findComponent<juce::TextEditor>(*editor, [](auto& textEditor)
         {
@@ -862,6 +1155,82 @@ private:
         schedule([this] { checkPasteAndSelection(); });
     }
 
+    // Energy, Grit and Chaos: in the toolbar, beside the search, not on
+    // the Design panel; they edit the look like any control, follow the
+    // entered snapshot, and fold into a Quick button when the window is narrow.
+    void checkQuickMacros()
+    {
+        auto* macros = findComponent<QuickMacros>(*editor, [](auto&) { return true; });
+        require(macros != nullptr && macros->isVisible() && macros->hasMacros(), "The app bar has the quick macros");
+        auto* project = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Project"; });
+        auto* exportVideo = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Export video"; });
+        require(project != nullptr && exportVideo != nullptr, "The app bar has Project and Export video");
+        const auto inEditor = [this](juce::Component& c) { return editor->getLocalArea(&c, c.getLocalBounds()); };
+        require(inEditor(*macros).getBottom() <= 52 && inEditor(*macros).getX() >= inEditor(*project).getRight()
+                    && inEditor(*macros).getRight() <= inEditor(*exportVideo).getX(),
+                "The quick macros sit in the app bar between Project and Export video");
+        juce::StringArray names;
+        for (const auto* id : { "macro_energy", "macro_grit", "macro_chaos" })
+        {
+            auto* slider = findComponent<juce::Slider>(*macros, [id](auto& s) { return s.getComponentID() == juce::String("quick_") + id; });
+            require(slider != nullptr && slider->isVisible() && slider->getWidth() >= 80,
+                    juce::String("The toolbar shows the ") + id + " slider (macros at " + macros->getBounds().toString()
+                        + (slider != nullptr ? ", slider at " + slider->getBounds().toString() + (slider->isVisible() ? "" : " hidden") : juce::String(", no slider")) + ")");
+            names.add(slider->getTitle());
+        }
+        require(names == juce::StringArray { "Energy", "Grit", "Chaos" }, "The macros are Energy, Grit and Chaos");
+        auto* design = findComponent<DesignPanel>(*editor, [](auto&) { return true; });
+        require(design != nullptr, "The Design panel is there");
+        design->showPage(DesignPanel::stackPageId);
+        require(findComponent<juce::Slider>(*design, [](auto& s) { return s.isVisible() && s.getTitle() == "Energy"; }) == nullptr,
+                "The Design panel no longer shows the quick macros");
+
+        // An edit: the host parameter and the entered snapshot's look.
+        auto* energy = findComponent<juce::Slider>(*macros, [](auto& s) { return s.getComponentID() == "quick_macro_energy"; });
+        energy->setValue(0.4, juce::sendNotificationSync);
+        require(std::abs(processor.getAPVTS().getRawParameterValue("macro_energy")->load() - 0.4f) < 1.0e-4f
+                    && std::abs(processor.getLayerValue("macro_energy") - 0.4f) < 1.0e-4f,
+                "Moving Energy sets its parameter and the entered snapshot's look");
+        // Entering a snapshot (a silent layer change) shows its value.
+        auto look = processor.getRawLook();
+        look.effects.macroEnergy = -0.25f;
+        processor.loadLayer(look);
+        editor->timerCallback();
+        require(std::abs(energy->getValue() + 0.25) < 1.0e-4, "The macros follow the entered snapshot");
+        energy->setValue(0.0, juce::sendNotificationSync);
+        // Chosen from the search: shown where it is (no crash, nothing opened on the Design panel).
+        design->revealControl("macro_grit");
+        require(design->getPageId() == DesignPanel::stackPageId, "Revealing a macro leaves the Design panel on the look stack");
+
+        // A narrow window folds them into a Quick button.
+        const auto size = editor->getBounds();
+        editor->setSize(760, size.getHeight());
+        auto* quick = findComponent<juce::TextButton>(*macros, [](auto& b) { return b.getButtonText() == "Quick"; });
+        require(quick != nullptr && quick->isVisible() && !energy->isVisible() && macros->compact(),
+                "A narrow window shows a Quick button for the macros");
+        require(inEditor(*quick).getX() >= inEditor(*project).getRight() && inEditor(*quick).getRight() <= inEditor(*exportVideo).getX(),
+                "In a narrow window the Quick button fits between Project and Export video");
+        // The Quick button opens the three in a call-out, inside the editor,
+        // editing the same parameters.
+        quick->onClick();
+        auto* callOut = findComponent<juce::CallOutBox>(*editor, [](auto&) { return true; });
+        require(callOut != nullptr, "Quick opens a call-out inside the editor");
+        auto* popup = findComponent<QuickMacros>(*callOut, [](auto&) { return true; });
+        auto* popupGrit = popup != nullptr ? findComponent<juce::Slider>(*popup, [](auto& s) { return s.getComponentID() == "quick_macro_grit"; })
+                                           : nullptr;
+        require(popupGrit != nullptr && popupGrit->isVisible() && popupGrit->getWidth() >= 120,
+                "The call-out shows the macros");
+        popupGrit->setValue(-0.3, juce::sendNotificationSync);
+        require(std::abs(processor.getAPVTS().getRawParameterValue("macro_grit")->load() + 0.3f) < 1.0e-4f
+                    && std::abs(processor.getLayerValue("macro_grit") + 0.3f) < 1.0e-4f,
+                "The call-out's Grit sets its parameter and the entered snapshot's look");
+        popupGrit->setValue(0.0, juce::sendNotificationSync);
+        callOut->dismiss();
+        editor->setBounds(size);
+        require(!macros->compact() && energy->isVisible(), "A wide window shows the three macros again");
+        std::cout << "Passed: the quick macros are in the app bar, edit the look, follow snapshots and fold when narrow\n";
+    }
+
     void checkPasteAndSelection()
     {
         const auto& events = processor.getLyricManager().getEvents();
@@ -869,10 +1238,9 @@ private:
         require(events[0].text == "First lyric" && events[1].text == "Second lyric"
                     && events[2].text == "Third lyric",
                 "Multiline paste changed the lyric order or retained blank lines");
-        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
-        require(welcome != nullptr && !welcome->isVisible(),
-                "First-use guidance still covers the preview after lyrics were added");
-        std::cout << "Passed: empty-project guidance yields to the lyric preview after paste\n";
+        auto* shownPreview = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
+        require(shownPreview != nullptr && shownPreview->isVisible(), "The preview is shown after lyrics were added");
+        std::cout << "Passed: the preview shows the pasted lyrics\n";
 
         auto* lyricEditor = findComponent<LyricLineEditorComponent>(*editor,
                                                                    [](auto&) { return true; });
@@ -906,6 +1274,7 @@ private:
         std::cout << "Passed: restored preview quality and responsive timeline fit\n";
 
         checkCommandBackspace();
+        checkScriptMultiSelection();
         // Focus changes require a real peer. Add it only after paste assertions:
         // native focus notifications must not prematurely commit that fixture.
        #if JUCE_MAC
@@ -916,10 +1285,19 @@ private:
         editor->addToDesktop(0);
         juce::Process::makeForegroundProcess();
         editor->toFront(true);
-        juce::Timer::callAfterDelay(200, [this]
+        // macOS activates the process asynchronously, in its own time: wait
+        // until it has (up to three seconds), not a fixed moment.
+        waitForForeground(juce::Time::getMillisecondCounterHiRes() + 3000.0);
+    }
+
+    void waitForForeground(double deadlineMs)
+    {
+        if (juce::Process::isForegroundProcess() || juce::Time::getMillisecondCounterHiRes() > deadlineMs)
         {
-            schedule([this] { checkOutsideClickCommit(); });
-        });
+            juce::Timer::callAfterDelay(100, [this] { schedule([this] { checkOutsideClickCommit(); }); });
+            return;
+        }
+        juce::Timer::callAfterDelay(50, [this, deadlineMs] { waitForForeground(deadlineMs); });
     }
 
     juce::TextEditor& newLyricField()
@@ -962,6 +1340,19 @@ private:
         editor->mouseDown(mouseDownOn(*editor));
         require(processor.getLyricManager().getNumEvents() == 4,
                 "Repeated outside clicks appended the pending lyric more than once");
+
+        // A clicked button does not stay selected: the editor takes the focus
+        // back (so Return cannot press it again), and Tab never lands on one.
+        auto* focusButton = findComponent<juce::TextButton>(*editor, [](auto& b) { return b.getButtonText() == "Focus"; });
+        require(focusButton != nullptr && focusButton->isShowing(), "The Focus button is there");
+        focusButton->grabKeyboardFocus(); // What the click gives it.
+        editor->mouseDown(mouseDownOn(*focusButton));
+        require(!focusButton->hasKeyboardFocus(true) && editor->hasKeyboardFocus(false),
+                "A clicked button kept the keyboard focus (it stays selected, and Return presses it again)");
+        if (auto traverser = editor->createKeyboardFocusTraverser())
+            for (auto* candidate : traverser->getAllComponents(editor.get()))
+                require(dynamic_cast<juce::Button*>(candidate) == nullptr,
+                        "Tab can land on a button (" + candidate->getName() + ")");
         schedule([this] { checkFocusLossCommit(); });
     }
 
@@ -995,7 +1386,7 @@ private:
                     "Focus loss and queued notifications created a duplicate lyric");
             require(focusedLyricRow != nullptr,
                     "Appending a lyric invalidated another text field's component");
-            std::cout << "Passed: outside-click commits, focus release, safe selection, and exactly-once appends\n";
+            std::cout << "Passed: outside-click commits, focus release, buttons that do not keep the focus, safe selection, and exactly-once appends\n";
             checkDeleteKeepsScrollPosition();
             checkTimingArmLifecycle();
         });
@@ -1036,7 +1427,17 @@ private:
         require(remove != nullptr, "Visible row has no delete button");
         row->grabKeyboardFocus(); // Editing a line, then deleting it.
         require(row->hasKeyboardFocus(true), "Script row could not take focus");
-        remove->onClick();
+        const int count = manager.getNumEvents();
+        {
+            // A real click (juce::Button's whole click: its action must run once).
+            const juce::Point<float> middle = remove->getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent press { juce::Desktop::getInstance().getMainMouseSource(), middle,
+                juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, remove, remove, now, middle, now, 1, false };
+            remove->setTriggeredOnMouseDown(true);
+            static_cast<juce::Component*>(remove)->mouseDown(press);
+        }
+        require(manager.getNumEvents() == count - 1, "Deleting a script line removed " + juce::String(count - manager.getNumEvents()) + " lines");
         require(script->getViewPositionY() > before - 100,
                 "Deleting a script line jumped the list towards the top");
         while (manager.getNumEvents() > original)
@@ -1170,13 +1571,12 @@ private:
                 "Preset library is not owned by an editor overlay");
         checkComponentUiText(*overlay);
         auto* renderer = findComponent<LyricPreview>(*editor, [](auto&) { return true; });
-        auto* welcome = findComponent<PreviewWelcome>(*editor, [](auto&) { return true; });
-        require(renderer != nullptr && welcome != nullptr, "Preview components are missing");
+        require(renderer != nullptr, "Preview components are missing");
         for (int refresh = 0; refresh < 3; ++refresh)
         {
             editor->timerCallback();
             editor->resized();
-            require(!renderer->isVisible() && !welcome->isVisible(),
+            require(!renderer->isVisible(),
                     "Editor refresh restored the native preview over the preset dialog");
         }
         require(overlay->getBounds() == editor->getLocalBounds(),
@@ -1217,7 +1617,7 @@ private:
 class EditorChecksApplication final : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override { return "lyricVST UI checks"; }
+    const juce::String getApplicationName() override { return "Lyric Video Maker UI checks"; }
     const juce::String getApplicationVersion() override { return "1.0"; }
     bool moreThanOneInstanceAllowed() override { return true; }
 

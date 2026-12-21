@@ -1,20 +1,30 @@
 #include "../Source/PluginProcessor.h"
-#include "../Source/StartupDefaults.h"
+#include "../Core/StartupDefaults.h"
 #include "../Source/FrameRenderer.h"
+#include "../Core/ColourGrade.h"
+#include "../Core/Transitions.h"
+#include "../Core/FontBrowser.h"
+#include "../Core/FontLibrary.h"
+#include "../Core/LookRenderer.h"
 #include "../Source/LyricPreview.h"
-#include "../Source/LyricText.h"
-#include "../Source/PresetBlend.h"
-#include "../Source/MaterialGlyphField.h"
-#include "../Source/LookModifiers.h"
-#include "../Source/LookAdvice.h"
-#include "../Source/RenderCost.h"
-#include "../Source/PaletteTools.h"
-#include "../Source/FrameFormats.h"
-#include "../Source/AudioVisual.h"
+#include "../Core/LyricText.h"
+#include "../Core/PresetBlend.h"
+#include "../Core/MaterialGlyphField.h"
+#include "../Core/LookModifiers.h"
+#include "../Core/LookAdvice.h"
+#include "../Core/RenderCost.h"
+#include "../Core/RenderKit.h"
+#include "../Core/PaletteTools.h"
+#include "../Core/FrameFormats.h"
+#include "../Core/AudioVisual.h"
+#include "../Core/Watercolor.h"
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -156,7 +166,7 @@ void checkVisibleEffects()
         { "contrast", &CreativeEffects::gradeContrast, 1.5f },
         { "saturation", &CreativeEffects::gradeSaturation, 0.0f },
         { "warmth", &CreativeEffects::gradeWarmth, 0.7f },
-        { "colour split", &CreativeEffects::prismAmount, 0.65f },
+        { "color split", &CreativeEffects::prismAmount, 0.65f },
         { "offset echo", &CreativeEffects::echoAmount, 0.7f },
         { "gradient", &CreativeEffects::gradientAmount, 0.7f },
         { "vignette", &CreativeEffects::vignetteAmount, 0.75f },
@@ -180,7 +190,7 @@ void checkVisibleEffects()
     auto second = first;
     second.effects.prismAngle = 90.0f;
     require(differentPixels(render(first), render(second)) > 8,
-            "split direction changes active colour separation");
+            "split direction changes active color separation");
 
     first = baseline;
     first.effects.echoAmount = 0.7f;
@@ -194,7 +204,7 @@ void checkVisibleEffects()
     second = first;
     second.effects.gradientHue = 30.0f;
     require(differentPixels(render(first), render(second)) > 8,
-            "gradient hue changes active backdrop colour");
+            "gradient hue changes active backdrop color");
     second = first;
     second.effects.gradientAngle = 150.0f;
     require(differentPixels(render(first), render(second)) > 8,
@@ -215,7 +225,7 @@ void checkVisibleEffects()
             originalHasColour |= source.getRed() != source.getGreen()
                               || source.getGreen() != source.getBlue();
         }
-    require(originalHasColour, "grayscale test begins with a coloured frame");
+    require(originalHasColour, "grayscale test begins with a colored frame");
     require(everyPixelIsGray, "zero saturation produces equal RGB channels everywhere");
 
     auto letterboxed = baseline;
@@ -270,7 +280,7 @@ void checkMaterialCompatibility()
         const std::array<std::pair<const char*, float CreativeEffects::*>, 6> effects {{
             { "Melisma", &CreativeEffects::melAmount }, { "Decode", &CreativeEffects::decAmount },
             { "Ransom", &CreativeEffects::ranChaos }, { "Living Letters", &CreativeEffects::livAmount },
-            { "Oscilloscope", &CreativeEffects::scAmount }, { "Colour split", &CreativeEffects::prismAmount } }};
+            { "Oscilloscope", &CreativeEffects::scAmount }, { "Color split", &CreativeEffects::prismAmount } }};
         for (const auto& [effectName, member] : effects)
         {
             auto look = material;
@@ -446,6 +456,8 @@ void checkBypass()
         { "Watercolor", [](LookParams& p) { p.effects.inkAmount = 1.0f; }, &CreativeEffects::bypInk },
         { "Cut-Paper", [](LookParams& p) { p.effects.cutAmount = 1.0f; }, &CreativeEffects::bypCut },
         { "Ransom", [](LookParams& p) { p.effects.ranChaos = 1.0f; }, &CreativeEffects::bypRan },
+        // (15 fonts a second: frame 330 of 30 fps is step 165, a bundled font, not the look's own Default Sans.)
+        { "Font spam", [](LookParams& p) { p.effects.fspAmount = 1.0f; }, &CreativeEffects::bypFsp },
         { "CRT texture", [](LookParams& p) { p.scanlines = 0.8f; p.warp = 0.6f; }, &CreativeEffects::bypCrt },
         { "Prism & echo", [](LookParams& p) { p.effects.prismAmount = 0.6f; p.effects.echoAmount = 0.5f; }, &CreativeEffects::bypPrism },
     };
@@ -754,7 +766,7 @@ void checkPaletteToolsAndFormats()
     }
     const auto fromArt = PaletteTools::fromImage(art);
     require(fromArt.backgroundValue < 0.4f && std::abs(fromArt.backgroundHue - 228.0f) < 20.0f,
-            "the image's main colour becomes the background");
+            "the image's main color becomes the background");
     require(fromArt.contrast() >= 4.5f, "a palette from an image keeps the words readable");
     for (int f = 0; f < FrameFormats::count; ++f)
     {
@@ -790,6 +802,217 @@ void checkPaletteToolsAndFormats()
             "type in a vertical frame matches a widescreen frame of the same width");
 }
 
+void checkAutoWrapKeepsShortLines()
+{
+    // A short line or single word stays on one row: Auto wrap leaves it at the
+    // size that was chosen, up to the control's maximum (the default line
+    // spacing used to cap it below 400).
+    for (const float size : { 120.0f, 400.0f })
+    {
+        auto look = cleanParams();
+        look.effects.autoWrap = 1.0f;
+        look.lineSpacing = 1.2f;
+        look.textSize = size;
+        const auto shown = LyricText::wrapToFrame("Hi", look, 1280, 720);
+        require(shown == "Hi" && std::abs(look.textSize - size) < 1.0e-4f,
+                "Auto wrap leaves a one-row line at its size: " + std::to_string(look.textSize));
+    }
+    // A long line still breaks onto rows and shrinks to fit the frame.
+    auto look = cleanParams();
+    look.effects.autoWrap = 1.0f;
+    look.textSize = 200.0f;
+    const auto wrapped = LyricText::wrapToFrame("we turn the static into something golden tonight", look, 1280, 720);
+    require(wrapped.containsChar('\n') && look.textSize < 200.0f, "Auto wrap still wraps and fits a long line");
+}
+
+void checkPreviewFrameRate()
+{
+    // A light look at a small size renders in well under a frame: the preview
+    // steps up from 15 to 60 frames a second, and asks for its inputs before
+    // every frame.
+    LyricPreview preview;
+    preview.setSize(160, 90);
+    preview.setVisible(true);
+    preview.addToDesktop(0);
+    preview.setParams(cleanParams());
+    preview.setRenderScale(0.2f);
+    preview.setLyricText("Hi");
+    preview.setAnimationActive(true);
+    int fed = 0;
+    preview.onFrame = [&fed] { ++fed; };
+    require(preview.getFrameRate() == 15, "the preview starts at 15 frames a second");
+    for (int tick = 0; tick < 200 && preview.getFrameRate() < 60; ++tick)
+    {
+        preview.timerCallback();
+        juce::Thread::sleep(10);
+    }
+    require(preview.getFrameRate() == 60, "a light look previews at 60 frames a second: " + std::to_string(preview.getFrameRate()));
+    require(fed > 0, "the preview asks for fresh inputs before its frames");
+    preview.removeFromDesktop();
+}
+
+// Curvature looks beyond the frame's edges (at 100% the frame fills only the
+// middle two thirds of the screen): what it finds there must be more of the
+// picture, not the edge column smeared sideways.
+void checkCurvatureOverscan(const juce::String& galleryDirectory)
+{
+    // Several seconds of music-like audio: bursts of a chord, so the skyline
+    // has towers and the aurora has light.
+    AudioVisualFeed feed;
+    feed.prepare(48000.0);
+    std::vector<float> music(48000 * 24);
+    for (size_t i = 0; i < music.size(); ++i)
+    {
+        const double time = (double)i / 48000.0;
+        const double beat = std::fmod(time, 0.5) < 0.3 ? 1.0 : 0.25;
+        music[i] = (float)(beat * (0.25 * std::sin(2.0 * juce::MathConstants<double>::pi * 110.0 * time)
+                                   + 0.15 * std::sin(2.0 * juce::MathConstants<double>::pi * 880.0 * time)
+                                   + 0.1 * std::sin(2.0 * juce::MathConstants<double>::pi * 3520.0 * time))
+                           * (0.6 + 0.4 * std::sin(time * 0.9)));
+    }
+    feed.process(music.data(), music.data(), (int)music.size());
+    LyricRenderContext context;
+    context.audio = feed.snapshot();
+
+    // A night city: skyline and aurora (both span the frame's width) behind
+    // the lyric, at full curvature.
+    auto look = cleanParams();
+    look.warp = 1.0f;
+    look.glow = 0.3f;
+    look.textSize = 60.0f;
+    look.effects.skAmount = 1.0f;
+    look.effects.skHeight = 0.8f;
+    look.effects.skSeconds = 20.0f;
+    look.effects.auAmount = 0.8f;
+    look.effects.auHeight = 1.0f;
+    look.effects.auGlow = 1.0f;
+    juce::Image image(juce::Image::ARGB, 960, 540, true);
+    {
+        juce::Graphics g(image);
+        FrameRenderer::render(g, 960, 540, 3.0, "im finding trash and\nmy pride on this\nfloor", look, 0.5f, 0.4f, 0.3f, 1.0f, 4, false, context);
+    }
+    if (galleryDirectory.isNotEmpty())
+    {
+        const auto file = juce::File(galleryDirectory).getChildFile("curvature-night-city.png");
+        file.deleteFile();
+        juce::FileOutputStream out(file);
+        juce::PNGImageFormat().writeImageToStream(image, out);
+        // Every other visualization at full curvature, for a look at their edges.
+        {
+            auto all = cleanParams();
+            all.warp = 1.0f;
+            all.glow = 0.3f;
+            all.effects.wfAmount = 1.0f; all.effects.wfHeight = 1.0f; all.effects.wfY = 0.6f; all.effects.wfMirror = 1.0f;
+            all.effects.scAmount = 1.0f; all.effects.scSize = 1.0f; all.effects.scY = -0.5f;
+            all.effects.vmAmount = 1.0f; all.effects.vmLength = 1.0f;
+            all.effects.spAmount = 1.0f;
+            all.effects.luAmount = 1.0f;
+            all.effects.stAmount = 1.0f;
+            juce::Image picture(juce::Image::ARGB, 960, 540, true);
+            {
+                juce::Graphics g(picture);
+                FrameRenderer::render(g, 960, 540, 3.0, "", all, 0.5f, 0.4f, 0.3f, 1.0f, 4, false, context);
+            }
+            const auto other = juce::File(galleryDirectory).getChildFile("curvature-visualizers.png");
+            other.deleteFile();
+            juce::FileOutputStream stream(other);
+            juce::PNGImageFormat().writeImageToStream(picture, stream);
+        }
+        // What the wider layers cost, at Full HD.
+        for (const float warp : { 0.0f, 1.0f })
+        {
+            look.warp = warp;
+            double best = 1.0e9;
+            for (int run = 0; run < 3; ++run)
+            {
+                juce::Image frame(juce::Image::ARGB, 1920, 1080, true);
+                juce::Graphics g(frame);
+                const double start = juce::Time::getMillisecondCounterHiRes();
+                FrameRenderer::render(g, 1920, 1080, 3.0, "curvature", look, 0.5f, 0.4f, 0.3f, 1.0f, 0, false, context);
+                best = juce::jmin(best, juce::Time::getMillisecondCounterHiRes() - start);
+            }
+            std::cout << "Curvature " << warp << ": " << best << " ms a Full HD frame";
+            {
+                RenderCost cost;
+                RenderCost::sink() = &cost;
+                juce::Image frame(juce::Image::ARGB, 1920, 1080, true);
+                juce::Graphics g(frame);
+                FrameRenderer::render(g, 1920, 1080, 3.0, "curvature", look, 0.5f, 0.4f, 0.3f, 1.0f, 0, false, context);
+                RenderCost::sink() = nullptr;
+                for (int i = 0; i < RenderCost::partCount; ++i)
+                    std::cout << "  " << RenderCost::partName(i) << " " << cost.ms[(size_t)i];
+            }
+            std::cout << '\n';
+        }
+    }
+
+    // A layer with extra columns gives the same picture inside the frame, the
+    // extra picture just outside it, and nothing (not its last column) beyond.
+    {
+        RenderKit::FloatRgb plain, wide;
+        plain.resize(8, 2);
+        wide.resize(16, 2);
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 16; ++x)
+            {
+                if (x < 8) plain.r[(size_t)(y * 8 + x)] = (float)(x + 10);
+                wide.r[(size_t)(y * 16 + x)] = (float)(x - 4 + 10);
+            }
+        wide.setOverscan(4);
+        float a = 0.0f, b = 0.0f;
+        for (const float u : { 0.0f, 0.3f, 0.77f, 1.0f })
+        {
+            plain.sampleBilinearR(u, 0.5f, a);
+            wide.sampleBilinearR(u, 0.5f, b);
+            require(std::abs(a - b) < 1.0e-3f, "an overscanned layer shows the same picture inside the frame");
+        }
+        wide.sampleBilinearR(-0.3f, 0.5f, b);
+        require(std::abs(b - (10.0f - 0.3f * 7.0f)) < 1.0e-3f, "an overscanned layer has more picture past the frame's edge");
+        plain.sampleBilinearR(-2.0f, 0.5f, a);
+        wide.sampleBilinearR(-2.0f, 0.5f, b);
+        require(std::abs(a - 10.0f) < 1.0e-3f && b == 0.0f, "past its extra columns an overscanned layer is empty, not smeared");
+    }
+
+    // The skyline and the aurora carry on past the frame's left and right
+    // edges when asked to, and the skyline's towers under its bottom edge,
+    // with their windows (not as the bottom row repeated: plain stripes).
+    const auto litBeyond = [&](float overscan, float below)
+    {
+        constexpr int width = 320, height = 180, pad = 120;
+        juce::Image canvas(juce::Image::ARGB, width + pad * 2, height + pad, true);
+        {
+            juce::Graphics g(canvas);
+            g.fillAll(juce::Colours::black);
+            g.setOrigin(pad, 0);
+            AudioVisual::draw(g, width, height, look.effects, *context.audio, 1.0f, 3.0, AudioVisual::Layer::all, overscan, below);
+        }
+        std::array<int, 4> lit {}; // Left of the frame, right of it, under it, and rows under it that are not plain.
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < pad; ++x)
+            {
+                lit[0] += canvas.getPixelAt(x, y).getBrightness() > 0.03f;
+                lit[1] += canvas.getPixelAt(width + pad + x, y).getBrightness() > 0.03f;
+            }
+        for (int y = height + 8; y < height + pad - 8; ++y)
+        {
+            bool differs = false;
+            for (int x = pad; x < pad + width; ++x)
+            {
+                lit[2] += canvas.getPixelAt(x, y).getBrightness() > 0.03f;
+                differs = differs || canvas.getPixelAt(x, y) != canvas.getPixelAt(x, y + 1);
+            }
+            lit[3] += differs;
+        }
+        return lit;
+    };
+    const auto none = litBeyond(0.0f, 0.0f), extended = litBeyond(120.0f, 120.0f);
+    require(extended[0] > 2000 && extended[1] > 2000,
+            "with overscan the skyline and aurora carry on past both edges: " + std::to_string(extended[0]) + ", " + std::to_string(extended[1]));
+    require(none[2] == 0 && extended[2] > 2000 && extended[3] > 20,
+            "with overscan the towers go on under the frame, with their windows: " + std::to_string(extended[2]) + " lit, "
+                + std::to_string(extended[3]) + " rows with detail");
+}
+
 void checkGradeAndLut()
 {
     // An inverting 2-point .cube, with comments and a title.
@@ -819,6 +1042,238 @@ void checkGradeAndLut()
         auto graded = look;
         graded.effects.*member = 0.8f;
         require(differentPixels(plain, render(graded)) > 100, "each grade control changes the picture");
+    }
+}
+
+// What a damaged project, a file from somewhere else or a host can hand over:
+// values that are not numbers, and files that are not what their path says.
+void checkHostileInput()
+{
+    juce::String error;
+    // A LUT whose numbers are not numbers is refused: its table is indexed
+    // from them.
+    for (const auto* text : { "LUT_1D_SIZE 2\nDOMAIN_MIN nan nan nan\n0 0 0\n1 1 1\n",
+                              "LUT_1D_SIZE 2\nDOMAIN_MAX inf inf inf\n0 0 0\n1 1 1\n",
+                              "LUT_1D_SIZE 2\nDOMAIN_MIN -inf 0 0\n0 0 0\n1 1 1\n",
+                              "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1e999 1 1\n",
+                              "LUT_1D_SIZE 2\n0 0 0\n1 inf 1\n" })
+    {
+        error.clear();
+        require(ColourLut::parse(text, error) == nullptr && error.isNotEmpty(),
+                std::string("a LUT with a value that is not a number is rejected: ") + text);
+    }
+    // A colour that is not a number reads inside the table.
+    const auto curve = ColourLut::parse("LUT_1D_SIZE 3\n0 0 0\n0.25 0.25 0.25\n1 1 1\n", error);
+    const auto cube = ColourLut::parse("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n", error);
+    require(curve != nullptr && cube != nullptr, "the test LUTs parse");
+    const float nan = std::numeric_limits<float>::quiet_NaN(), infinity = std::numeric_limits<float>::infinity();
+    if (curve != nullptr && cube != nullptr)
+        for (const auto* lut : { curve.get(), cube.get() })
+            for (const float bad : { nan, infinity, -infinity })
+            {
+                const auto out = lut->apply(bad, 0.5f, bad);
+                require(std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]),
+                        "a color that is not a number reads inside the LUT");
+            }
+
+    // A project names its font and its LUT by path. A file there that is far
+    // larger than either is not read into memory (here 300 MB, sparse).
+    const auto huge = juce::File::createTempFile(".cube");
+    {
+        juce::FileOutputStream out(huge);
+        out.setPosition((juce::int64)300 * 1024 * 1024);
+        out.writeByte(0);
+    }
+    require(huge.getSize() > ColourLut::maximumFileBytes, "the oversized test file was made");
+    error.clear();
+    require(ColourLut::load(huge, error) == nullptr && error.contains("too large"), "an oversized file is not read as a LUT");
+    const auto font = LyricText::loadCustomFont(huge);
+    require(font != nullptr && font->typeface == nullptr, "an oversized file is not read as a font");
+    huge.deleteFile();
+
+    // Levels, times and positions that are not numbers draw the frame that
+    // zeros draw, instead of positions computed from NaN.
+    auto params = cleanParams();
+    params.glow = 0.4f;
+    params.warp = 0.3f;
+    params.effects.scAmount = 1.0f;
+    const auto frame = [&](float level, double time, double beat, double elapsed)
+    {
+        LyricRenderContext context;
+        context.timed = true;
+        context.elapsed = elapsed;
+        context.timelineTime = time;
+        context.duration = elapsed;
+        context.previousDuration = elapsed;
+        context.beat = beat;
+        context.beatValid = true;
+        context.sinceDrop = std::isfinite(elapsed) ? -1.0 : elapsed;
+        context.audio = AudioVisual::demoFrame();
+        juce::Image image(juce::Image::ARGB, frameWidth, frameHeight, true);
+        juce::Graphics graphics(image);
+        FrameRenderer::render(graphics, frameWidth, frameHeight, time, "LYRIC", params, level, level, level,
+                              std::isfinite(level) ? 1.0f : level, 2, false, context);
+        return image;
+    };
+    // (The beat is not known when it is not a number: as with no beat at all.)
+    LyricRenderContext zeros;
+    zeros.timed = true;
+    zeros.audio = AudioVisual::demoFrame();
+    juce::Image expected(juce::Image::ARGB, frameWidth, frameHeight, true);
+    {
+        juce::Graphics graphics(expected);
+        FrameRenderer::render(graphics, frameWidth, frameHeight, 0.0, "LYRIC", params, 0.0f, 0.0f, 0.0f, 1.0f, 2, false, zeros);
+    }
+    const double nanTime = std::numeric_limits<double>::quiet_NaN(), endless = std::numeric_limits<double>::infinity();
+    require(differentPixels(frame(nan, nanTime, nanTime, nanTime), expected) == 0, "NaN levels and times draw the frame of zeros");
+    require(differentPixels(frame(infinity, endless, -endless, endless), expected) == 0,
+            "infinite levels and times draw the frame of zeros");
+
+    // The render workers stop with the last thing that renders (a plug-in
+    // instance) and start again for the next: the same frame either side.
+    const auto before = render(params, false, 4);
+    {
+        const RenderKit::RowThreadPool::User first;
+        const RenderKit::RowThreadPool::User second;
+        require(differentPixels(render(params, false, 4), before) == 0, "rendering with the workers held");
+    }
+    require(differentPixels(render(params, false, 4), before) == 0, "the render workers start again after they were stopped");
+    {
+        const RenderKit::RowThreadPool::User again;
+        require(differentPixels(render(params, false, 4), before) == 0, "and stop and start any number of times");
+    }
+    require(differentPixels(render(params, false, 4), before) == 0, "the render workers start again a second time");
+
+    // A script from a damaged project: times that are not numbers are no
+    // times, and a Blend key is a Blend position.
+    LyricManager script;
+    juce::ValueTree state(LyricManager::StateId);
+    const auto add = [&](const char* type, std::initializer_list<std::pair<const char*, juce::var>> properties)
+    {
+        juce::ValueTree child(type);
+        for (const auto& [name, value] : properties) child.setProperty(name, value, nullptr);
+        state.appendChild(child, nullptr);
+    };
+    add("LyricEvent", { { "text", "one" }, { "startTime", "nan" }, { "duration", "inf" } });
+    add("LyricEvent", { { "text", "two" } });
+    add("LyricEvent", { { "text", "three" }, { "startTime", 2.5 }, { "duration", 1.0 } });
+    add("Drop", { { "time", "inf" }, { "kind", 1 } });
+    add("BlendKey", { { "time", "nan" }, { "blend", "nan" } });
+    add("BlendKey", { { "time", 4.0 }, { "blend", 7.0 } });
+    // Times beyond any song: brought within one (the timeline draws at them).
+    add("LyricEvent", { { "text", "far" }, { "startTime", 1.0e308 }, { "duration", -1.0e9 } });
+    add("LyricEvent", { { "text", "before" }, { "startTime", -1.0e9 } });
+    add("BlendKey", { { "time", -1.0e9 }, { "blend", 0.5 } });
+    add("Drop", { { "time", 1.0e300 }, { "kind", 0 } });
+    script.state = state;
+    script.syncFromState();
+    const auto& events = script.getEvents();
+    require(events.size() == 5 && events[0].startTime == -1.0 && events[0].duration == 0.0
+                && events[1].startTime == -1.0 && events[2].startTime == 2.5,
+            "script times that are not numbers are untimed lines");
+    require(events[3].startTime == 1.0e6 && events[3].duration == 0.0 && events[4].startTime == -1.0,
+            "a line's time beyond any song is brought within one; a negative one is untimed");
+    for (const auto& key : script.getBlendLane())
+        require(key.time >= 0.0 && key.time <= 1.0e6, ("a Blend key's time is within a song (" + juce::String(key.time) + ")").toStdString());
+    for (const auto& drop : script.getDrops())
+        require(drop.time >= 0.0 && drop.time <= 1.0e6, ("a drop's time is within a song (" + juce::String(drop.time) + ")").toStdString());
+    require(script.getDrops().size() == 2 && std::isfinite(script.getDrops()[0].time), "a drop's time is a number");
+    require(script.getBlendLane().size() == 3 && script.getBlendLane()[0].blend == 0.0f
+                && std::isfinite(script.getBlendLane()[0].time) && script.getBlendLane()[1].blend == 1.0f,
+            "Blend keys are Blend positions at times that are numbers");
+}
+
+// Watercolor's soak with a halo (Typography Glow and Bloom): the water and the
+// halo round the letters come on gradually and spread out softly. They used
+// to stop at the edge of the seep's narrow ring round each letter (a hard
+// "bubble") until everything past it appeared at once.
+void checkWatercolorSoakIsSoft()
+{
+    LookParams params;
+    params.textSize = 183.0f;
+    params.tracking = 50.0f;
+    params.fontChoice = 1;
+    params.glow = 0.6f;
+    params.bloom = 0.4f;
+    params.effects.inkAmount = 1.0f;
+    params.effects.inkAbsorb = 1.5f;
+    params.effects.inkBleed = 0.93f;
+    params.effects.inkSeparation = 0.65f;
+    const juce::String text = "oo Lord";
+    constexpr int width = 1000, height = 500;
+    const MaterialGlyphField field(text, params, WatercolorFrame::referenceWidth(width, height), {}, 512);
+    float hardest = 0.0f, hardestAt = 0.0f;
+    for (const float share : { 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.75f, 0.9f })
+    {
+        LyricRenderContext context;
+        context.timed = true;
+        context.cueIndex = 1;
+        context.elapsed = share * params.effects.inkAbsorb;
+        context.duration = 4.0;
+        const WatercolorFrame ink(text, params, context, width, height, 0.4f, 0.2f, {});
+        // Across the line of words, a field pixel at a time: outside the
+        // letters, neighbouring points differ by a little.
+        for (float v = 0.40f; v <= 0.60f; v += 0.02f)
+        {
+            float previous = -1.0f;
+            for (float u = 0.02f; u < 0.98f; u += 1.0f / (float)field.width)
+            {
+                const float distance = field.sample(u, v);
+                const auto colour = ink.sample(u, v, u, v);
+                const float brightness = (colour[0] + colour[1] + colour[2]) / 3.0f;
+                if (distance > 12.0f && distance < 150.0f && previous >= 0.0f
+                    && std::abs(brightness - previous) > hardest)
+                {
+                    hardest = std::abs(brightness - previous);
+                    hardestAt = share;
+                }
+                previous = distance > 12.0f ? brightness : -1.0f;
+            }
+        }
+    }
+    std::cout << "Watercolor soak: hardest step outside the letters " << hardest << " (at " << hardestAt << " of the absorb time)\n";
+    require(hardest < 0.05f, "the soak's water and halo spread softly round the letters, with no hard edge");
+}
+
+// Watercolor and Cut-Paper paint the visualizations into their own layers.
+// Seen through the tube's curvature, those carry on past the frame's edges
+// as the CRT's do, instead of their edge columns being drawn out sideways
+// into flat lines.
+void checkMaterialsCurveAtEdges()
+{
+    constexpr int width = 500, height = 250;
+    for (const bool paper : { false, true })
+    {
+        LookParams params;
+        params.warp = 0.45f;
+        params.glow = params.bloom = 0.0f;
+        (paper ? params.effects.cutAmount : params.effects.inkAmount) = 1.0f;
+        params.effects.scAmount = 0.8f;
+        params.effects.scSize = 1.0f;
+        params.effects.wfAmount = 0.7f;
+        params.effects.spAmount = 0.6f;
+        LyricRenderContext context;
+        context.audio = AudioVisual::demoFrame();
+        juce::Image image(juce::Image::ARGB, width, height, true);
+        {
+            juce::Graphics g(image);
+            FrameRenderer::render(g, width, height, 1.0, "", params, 0.4f, 0.3f, 0.2f, 1.0f, 2, false, context);
+        }
+        // A smear: bright pixels that repeat their neighbour, along the left
+        // and right edges.
+        int flat = 0, total = 0;
+        for (int y = height * 3 / 10; y < height * 95 / 100; ++y)
+            for (const int start : { 0, width - width / 25 - 1 })
+                for (int x = start; x < start + width / 25; ++x)
+                {
+                    const float a = image.getPixelAt(x, y).getBrightness(), b = image.getPixelAt(x + 1, y).getBrightness();
+                    ++total;
+                    if (a > 0.16f && std::abs(a - b) <= 0.008f) ++flat;
+                }
+        const float share = (float)flat / (float)total;
+        std::cout << (paper ? "Cut-Paper" : "Watercolor") << " edges under curvature: " << share << " smeared\n";
+        require(share < 0.03f, std::string(paper ? "Cut-Paper" : "Watercolor")
+                                   + "'s visualizations carry on past the curved frame's edges, not drawn out into lines");
     }
 }
 
@@ -961,7 +1416,7 @@ void checkWatercolor(const juce::String& galleryDirectory)
         const auto lowWeight = measureAddedLight(renderInk(p, start, w, h), renderInk(p, {}, w, h));
         require(std::abs(fullWeight.x - lowWeight.x) < 5.0
                     && std::abs(fullWeight.y - lowWeight.y) < 5.0,
-                "ink stays centred at reduced preview quality");
+                "ink stays centered at reduced preview quality");
         require(std::abs(fullWeight.spreadY - lowWeight.spreadY) < 3.0,
                 "ink footprint stays consistent at reduced preview quality");
     }
@@ -1124,7 +1579,7 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
                 require(std::abs(actual.getFloatRed() - expected.getFloatRed()) < 0.008f
                             && std::abs(actual.getFloatGreen() - expected.getFloatGreen()) < 0.008f
                             && std::abs(actual.getFloatBlue() - expected.getFloatBlue()) < 0.008f,
-                        "material blends leave the chosen background colour intact");
+                        "material blends leave the chosen background color intact");
             }
 
     p.effects.cutAmount = 1.0f;
@@ -1186,7 +1641,7 @@ void checkPaletteAndPaper(const juce::String& galleryDirectory)
     graded.effects.gradeSaturation = 0;
     const auto gray = renderInk(graded);
     require(gray.getPixelAt(12, 12).getRed() == gray.getPixelAt(12, 12).getGreen(),
-            "final grayscale grading also grades a coloured paper background/vignette");
+            "final grayscale grading also grades a colored paper background/vignette");
 
     auto shortCue = cue; shortCue.duration = 0.12; shortCue.elapsed = 0.11;
     require(differentPixels(renderInk(clear), renderInk(p, shortCue)) > 100,
@@ -1481,6 +1936,25 @@ void checkLetterEffects()
         require(counts[2] < counts[0] && counts[2] > 0, "petals fall one by one, not all at once");
         require(counts[4] == 0, "no petals are left near the end of the blend");
     }
+    // Swipe, tear and CRT show each look as it is: Living Letters on one side
+    // shrink away over the transition there too (they were cut off in full).
+    {
+        const auto vines = [&](const LookParams& look) { return differentPixels(frame(look, 3.0), frame(base, 3.0)); };
+        std::vector<int> sizes;
+        for (const float t : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+        {
+            auto leaving = living, entering = base;
+            PresetBlend::fadeLivingLetters(leaving, entering, t);
+            require(entering == base, "the look without Living Letters is left as it is");
+            sizes.push_back(vines(leaving));
+        }
+        require(sizes[0] == vines(living) && sizes[4] == 0, "Living Letters are whole before a transition and gone after it");
+        for (size_t k = 1; k < sizes.size(); ++k)
+            require(sizes[k] < sizes[k - 1], "Living Letters shrink through a swipe, tear or CRT transition");
+        auto first = base, second = living;
+        PresetBlend::fadeLivingLetters(first, second, 0.5f);
+        require(first == base && vines(second) > 0 && vines(second) < vines(living), "entering, they grow in with the transition");
+    }
     // The vines tremble with the bass.
     auto still = living; still.effects.livTremble = 0.0f;
     require(differentPixels(frame(still, 3.0, 0.0, 0.0f), frame(living, 3.0, 0.0, 0.0f)) == 0,
@@ -1629,6 +2103,51 @@ void checkAudioVisualization()
         require(fringe > 100, "the RGB split reaches the visualizers");
     }
     {
+        // The CRT page reaches every visualizer, also those fixed to the
+        // frame (meters, spectrum, stereometer, skyline, aurora): scanlines
+        // darken them, curvature moves them and noise covers them.
+        struct Visualizer { std::string name; float CreativeEffects::* amount; };
+        for (const auto& visualizer : { Visualizer { "scope", &CreativeEffects::scAmount },
+                                        Visualizer { "waveform", &CreativeEffects::wfAmount },
+                                        Visualizer { "loudness sun", &CreativeEffects::luAmount },
+                                        Visualizer { "level meters", &CreativeEffects::vmAmount },
+                                        Visualizer { "spectrum", &CreativeEffects::spAmount },
+                                        Visualizer { "skyline", &CreativeEffects::skAmount },
+                                        Visualizer { "aurora", &CreativeEffects::auAmount },
+                                        Visualizer { "stereometer", &CreativeEffects::stAmount } })
+        {
+            // What the visualizer adds to the frame, with the same CRT
+            // settings on both sides, so the CRT's own texture cancels out.
+            const auto added = [&](const std::function<void(LookParams&)>& crt)
+            {
+                auto off = cleanParams();
+                off.effects.luTarget = -26.0f; // The -20 LUFS test tone is loud: skyline and aurora stand tall.
+                off.effects.stSize = 0.5f;
+                crt(off);
+                auto on = off;
+                on.effects.*(visualizer.amount) = 1.0f;
+                return std::pair { juce::Image(render(off)), juce::Image(render(on)) };
+            };
+            const auto light = [](const std::pair<juce::Image, juce::Image>& images)
+            {
+                double sum = 0.0;
+                for (int y = 0; y < 180; ++y)
+                    for (int x = 0; x < 320; ++x)
+                        sum += std::abs(images.second.getPixelAt(x, y).getBrightness() - images.first.getPixelAt(x, y).getBrightness());
+                return sum;
+            };
+            const auto flat = added([](LookParams&) {});
+            const double flatLight = light(flat);
+            require(flatLight > 20.0, visualizer.name + " draws");
+            const double scanned = light(added([](LookParams& p) { p.scanlines = 1.0f; }));
+            require(scanned < flatLight * 0.85, "scanlines darken the " + visualizer.name);
+            const double noisy = light(added([](LookParams& p) { p.noise = 1.0f; }));
+            require(noisy < flatLight * 0.75, "noise covers the " + visualizer.name);
+            const auto curved = added([](LookParams& p) { p.warp = 1.0f; });
+            require(differentPixels(curved.second, flat.second) > 100, "curvature bends the " + visualizer.name);
+        }
+    }
+    {
         // A full Circle scope closes into one loop: the window's two ends
         // (here a slow wave at opposite extremes) meet at the top instead of
         // joining with a radial jump.
@@ -1683,7 +2202,7 @@ void checkAudioVisualization()
         };
         require(litWindows(orange) > 10, "orange buildings light with the mids");
         require(litWindows(yellow) == 0, "yellow buildings wait for the bass");
-        require(differentPixels(render(orange), render(plainWindows)) > 20, "diverse windows take their own colours");
+        require(differentPixels(render(orange), render(plainWindows)) > 20, "diverse windows take their own colors");
         // Bypassed visualizers never show as a ghost during a Blend: a
         // snapshot whose scope is bypassed blends like one with no scope.
         {
@@ -1727,6 +2246,695 @@ void checkAudioVisualization()
     }
 }
 
+// --- Transparent background ----------------------------------------------------
+
+juce::Image renderTransparencyCase(const LookParams& look, bool opaqueContext = false)
+{
+    juce::Image image(juce::Image::ARGB, frameWidth, frameHeight, true);
+    juce::Graphics graphics(image);
+    LyricRenderContext context;
+    context.timed = true;
+    context.elapsed = 1.0;
+    context.duration = 3.0;
+    context.timelineTime = 11.0;
+    context.wordCount = 3;
+    context.audio = AudioVisual::demoFrame();
+    context.opaque = opaqueContext;
+    FrameRenderer::render(graphics, frameWidth, frameHeight, 11.0, "hold the night", look,
+                          0.45f, 0.3f, 0.2f, 1.0f, 2, false, context);
+    return image;
+}
+
+struct AlphaStats
+{
+    int clear = 0, solid = 0, partial = 0;
+    double meanAlpha = 0.0;
+    int worstError = 0; // Keyed frame laid back over the background vs the opaque frame.
+};
+
+// The keyed frame over the background colour must give back the opaque
+// frame: nothing an effect draws may be lost or changed, only made see-through.
+AlphaStats compareKeyed(const juce::Image& opaque, const juce::Image& keyed)
+{
+    AlphaStats stats;
+    // The key: the opaque colour wherever the keyed frame is fully clear.
+    std::optional<juce::PixelARGB> key;
+    for (int y = 0; y < frameHeight && !key; ++y)
+        for (int x = 0; x < frameWidth && !key; ++x)
+            if (keyed.getPixelAt(x, y).getAlpha() == 0) key = opaque.getPixelAt(x, y).getPixelARGB();
+    for (int y = 0; y < frameHeight; ++y)
+        for (int x = 0; x < frameWidth; ++x)
+        {
+            const auto k = keyed.getPixelAt(x, y).getPixelARGB(); // Premultiplied.
+            const auto o = opaque.getPixelAt(x, y);
+            const int a = k.getAlpha();
+            stats.clear += a == 0;
+            stats.solid += a == 255;
+            stats.partial += a > 0 && a < 255;
+            stats.meanAlpha += a / 255.0;
+            const auto over = [&](int premultiplied, int keyChannel)
+            {
+                return premultiplied + juce::roundToInt(keyChannel * (255 - a) / 255.0);
+            };
+            if (key || a == 255)
+            {
+                const int kr = key ? key->getRed() : 0, kg = key ? key->getGreen() : 0, kb = key ? key->getBlue() : 0;
+                stats.worstError = juce::jmax(stats.worstError, std::abs(over(k.getRed(), kr) - o.getRed()),
+                                              std::abs(over(k.getGreen(), kg) - o.getGreen()),
+                                              std::abs(over(k.getBlue(), kb) - o.getBlue()));
+            }
+        }
+    stats.meanAlpha /= frameWidth * frameHeight;
+    return stats;
+}
+
+void checkTransparentBackground()
+{
+    const auto* control = findControl("bg_transparent");
+    require(control != nullptr && control->unit == ControlUnit::toggle && control->page == LookPage::colour
+                && control->defaultValue == 0.0f,
+            "Transparent background is a Color page checkbox, off by default");
+    require(control != nullptr && !LookAdvice::randomisable(*control), "randomize leaves Transparent background alone");
+
+    // Every effect page switched on over a plain look, then every factory look.
+    std::vector<std::pair<std::string, LookParams>> looks;
+    {
+        auto plain = cleanParams();
+        plain.textSize = 90.0f;
+        plain.textBrightness = 0.8f;
+        looks.push_back({ "plain", plain });
+        auto grey = plain;
+        grey.textSaturation = 0.0f;
+        grey.effects.foregroundValue = 0.7f;
+        looks.push_back({ "gray words", grey });
+        auto lit = plain;
+        lit.glow = 0.8f; lit.bloom = 0.6f; lit.shadowBrightness = 0.6f; lit.shadowOffsetY = 8.0f;
+        looks.push_back({ "glow, bloom, shadow", lit });
+        auto tube = plain;
+        tube.scanlines = 0.6f; tube.warp = 0.4f; tube.noise = 0.4f; tube.crtStatic = 0.3f;
+        tube.chromatic = 0.5f; tube.filmGrain = 0.4f;
+        looks.push_back({ "CRT texture", tube });
+        auto scene = plain;
+        scene.lightLeak = 0.7f; scene.colorTint = 0.6f; scene.effects.gradientAmount = 0.8f;
+        scene.effects.vignetteAmount = 0.7f; scene.effects.gradeExposure = 0.5f; scene.effects.gradeFade = 0.5f;
+        scene.effects.gradeContrast = 1.3f; scene.effects.gradeShadowAmount = 0.6f;
+        looks.push_back({ "backdrop, frame and grade", scene });
+        auto light = plain;
+        light.effects.backgroundValue = 0.95f; light.effects.foregroundValue = 0.05f;
+        light.effects.backgroundHue = 40.0f; light.effects.backgroundSaturation = 0.3f; light.glow = 0.5f;
+        looks.push_back({ "dark words on a light background", light });
+        for (const auto& info : lookPages)
+        {
+            if (info.bypassId == nullptr) continue;
+            auto look = plain;
+            for (const auto& id : LookAdvice::activeIdsOf(info))
+                if (const auto* on = findControl(id))
+                    on->ref(look) = juce::jmax(on->minimum + 0.7f * (on->maximum - on->minimum), 0.7f);
+            looks.push_back({ std::string("effect page ") + info.name, look });
+        }
+        for (const auto& preset : PresetManager::getBuiltInPresets())
+            looks.push_back({ std::string("factory look ") + preset.name.toStdString(), PresetBlend::fromPreset(preset, 0) });
+    }
+    for (auto& [name, look] : looks)
+    {
+        look.effects.bgTransparent = 0.0f;
+        const auto opaque = renderTransparencyCase(look);
+        auto transparentLook = look;
+        transparentLook.effects.bgTransparent = 1.0f;
+        const auto keyed = renderTransparencyCase(transparentLook);
+        const auto stats = compareKeyed(opaque, keyed);
+        require(stats.worstError <= 4, "keyed frame over its background reproduces the look: " + name
+                                           + " (error " + std::to_string(stats.worstError) + ")");
+        require(stats.clear > 0 || stats.partial > 0, "transparent background is see-through: " + name);
+        require(stats.meanAlpha < 0.97, "most of the background is keyed out: " + name
+                                            + " (mean alpha " + std::to_string(stats.meanAlpha) + ")");
+        // The words keep their strength (the rest of the frame is keyed).
+        if (Edition::lyrics)
+        {
+            int strongest = 0;
+            for (int y = 0; y < frameHeight; ++y)
+                for (int x = 0; x < frameWidth; ++x) strongest = juce::jmax(strongest, (int)keyed.getPixelAt(x, y).getAlpha());
+            int opaqueStrongest = 0;
+            for (int y = 0; y < frameHeight; ++y)
+                for (int x = 0; x < frameWidth; ++x)
+                {
+                    const auto c = opaque.getPixelAt(x, y);
+                    opaqueStrongest = juce::jmax(opaqueStrongest, (int)juce::jmax(c.getRed(), c.getGreen(), c.getBlue()));
+                }
+            // As strong as the look itself has them (a look can be dim by
+            // design: Ransom CRT's words are at a quarter brightness under a
+            // full vignette), and clearly visible wherever the look's are.
+            require(strongest >= juce::jmin(120, opaqueStrongest - 4),
+                    "the words stay visible: " + name + " (" + std::to_string(strongest) + ", the look's own "
+                        + std::to_string(opaqueStrongest) + ")");
+        }
+        // An export without alpha ignores the switch entirely.
+        require(differentPixels(opaque, renderTransparencyCase(transparentLook, true)) == 0,
+                "an opaque context renders the transparent look as before: " + name);
+    }
+
+    // Words at full strength are solid in their own colour: grey words stay
+    // solid grey (not see-through white), orange words solid orange.
+    for (const float saturation : { 0.0f, 0.8f })
+    {
+        auto full = cleanParams();
+        full.textSize = 260.0f;
+        full.textBrightness = 2.0f;
+        full.textSaturation = saturation;
+        full.effects.foregroundValue = 0.7f;
+        full.effects.bgTransparent = 1.0f;
+        const auto frame = renderTransparencyCase(full);
+        const auto opaque = renderTransparencyCase(full, true);
+        int solid = 0, sameColour = 0;
+        for (int y = 0; y < frameHeight; ++y)
+            for (int x = 0; x < frameWidth; ++x)
+            {
+                const auto pixel = frame.getPixelAt(x, y).getPixelARGB();
+                if (pixel.getAlpha() != 255) continue;
+                ++solid;
+                const auto o = opaque.getPixelAt(x, y);
+                sameColour += std::abs(pixel.getRed() - o.getRed()) <= 2 && std::abs(pixel.getGreen() - o.getGreen()) <= 2
+                           && std::abs(pixel.getBlue() - o.getBlue()) <= 2;
+            }
+        require(solid > 200 && sameColour == solid, std::string("full-strength words are solid in their own color: ")
+                                                        + (saturation > 0.0f ? "orange" : "gray") + " ("
+                                                        + std::to_string(solid) + " solid, " + std::to_string(sameColour) + " same)");
+    }
+
+    // Letterbox bars stay solid.
+    {
+        auto boxed = cleanParams();
+        boxed.effects.letterboxAmount = 0.15f;
+        boxed.effects.bgTransparent = 1.0f;
+        const auto frame = renderTransparencyCase(boxed);
+        require(frame.getPixelAt(frameWidth / 2, 2).getAlpha() == 255
+                    && frame.getPixelAt(frameWidth / 2, frameHeight - 3).getAlpha() == 255,
+                "letterbox bars stay solid on a transparent look");
+    }
+
+    // Snapshots: Blend fades the background, and every transition keeps alpha.
+    auto first = cleanParams();
+    first.textSize = 90.0f;
+    first.textBrightness = 0.8f; // The reference level: solid words.
+    first.effects.bgTransparent = 1.0f;
+    auto second = first;
+    second.effects.backgroundValue = 0.2f;
+    second.effects.backgroundHue = 220.0f;
+    second.effects.backgroundSaturation = 0.6f;
+    const auto withBank = [&](const LookParams& a, const LookParams& b, PresetTransition transition, float position)
+    {
+        PresetBlendBank bank;
+        bank.slots.resize(2);
+        bank.slots[0].look = a;
+        bank.slots[1].look = b;
+        bank.slots[0].transition = transition;
+        bank.activeSlot = 0;
+        auto look = a;
+        look.blendBank = std::make_shared<const PresetBlendBank>(std::move(bank));
+        look.blendPosition = position;
+        return look;
+    };
+    const auto corner = [](const juce::Image& image) { return (int)image.getPixelAt(4, frameHeight / 2).getAlpha(); };
+    {
+        auto opaqueSecond = second;
+        opaqueSecond.effects.bgTransparent = 0.0f;
+        require(PresetBlend::usesTransparency(withBank(first, opaqueSecond, PresetTransition::blend, 0.5f)),
+                "a transparent snapshot makes the project transparent");
+        auto opaqueFirst = first;
+        opaqueFirst.effects.bgTransparent = 0.0f;
+        require(!PresetBlend::usesTransparency(withBank(opaqueFirst, opaqueSecond, PresetTransition::blend, 0.5f)),
+                "opaque snapshots make an opaque project");
+        auto staleEntered = withBank(opaqueFirst, opaqueSecond, PresetTransition::blend, 0.5f);
+        auto bank = *staleEntered.blendBank;
+        bank.slots[0].look.effects.bgTransparent = 1.0f; // The entered snapshot renders from the live look.
+        staleEntered.blendBank = std::make_shared<const PresetBlendBank>(std::move(bank));
+        require(!PresetBlend::usesTransparency(staleEntered), "the entered snapshot's stored copy is not what renders");
+
+        const int halfway = corner(renderTransparencyCase(withBank(first, opaqueSecond, PresetTransition::blend, 0.5f)));
+        require(halfway > 90 && halfway < 170, "Blend fades the background in between transparent and opaque snapshots ("
+                                                   + std::to_string(halfway) + ")");
+        require(corner(renderTransparencyCase(withBank(first, opaqueSecond, PresetTransition::blend, 1.0f))) == 255,
+                "the opaque snapshot is opaque");
+    }
+    auto otherFont = second;
+    otherFont.fontChoice = 3;
+    for (const auto transition : { PresetTransition::blend, PresetTransition::swipe, PresetTransition::crt, PresetTransition::tear })
+    {
+        const auto frame = renderTransparencyCase(withBank(first, otherFont, transition, 0.5f));
+        int clear = 0, solid = 0;
+        for (int y = 0; y < frameHeight; ++y)
+            for (int x = 0; x < frameWidth; ++x)
+            {
+                const auto a = frame.getPixelAt(x, y).getAlpha();
+                clear += a < 60;
+                solid += a > 120;
+            }
+        const std::string name = PresetBlend::transitionName(transition);
+        require(clear > frameWidth * frameHeight / 4, "transition keeps the transparent background: " + name);
+        require(solid > 0, "transition keeps the words solid: " + name);
+    }
+    {
+        // The dissolve (fonts differ) must not leave the first look behind.
+        auto dissolveEnd = renderTransparencyCase(withBank(first, otherFont, PresetTransition::blend, 0.999f));
+        auto secondAlone = renderTransparencyCase(otherFont);
+        int different = 0;
+        for (int y = 0; y < frameHeight; ++y)
+            for (int x = 0; x < frameWidth; ++x)
+                different += std::abs((int)dissolveEnd.getPixelAt(x, y).getAlpha() - (int)secondAlone.getPixelAt(x, y).getAlpha()) > 8;
+        require(different < 40, "a dissolve between transparent looks ends on the second look alone");
+    }
+
+    // Applying a look keeps Transparent background on.
+    {
+        LookParams current;
+        current.effects.bgTransparent = 1.0f;
+        PresetBlend::applyPreset(current, PresetManager::getBuiltInPresets().front());
+        require(current.effects.bgTransparent == 1.0f, "applying a factory look keeps the background transparent");
+        LookParams opaqueLook;
+        VisualPreset transparentPreset;
+        transparentPreset.look.effects.bgTransparent = 1.0f;
+        PresetBlend::applyPreset(opaqueLook, transparentPreset);
+        require(opaqueLook.effects.bgTransparent == 1.0f, "a transparent look switches transparency on");
+    }
+
+    // Export settings: transparency means MOV with alpha, never MP4.
+    {
+        VideoExporter::ExportSettings settings;
+        settings.outputPath = "/tmp/video.mp4";
+        settings.hardwareEncoding = true;
+        VideoExporter::requireAlpha(settings);
+        require(settings.alpha && !settings.hardwareEncoding && settings.outputPath == "/tmp/video.mov",
+                "a transparent export is a MOV with alpha");
+        require(VideoExporter::alphaEncoderAvailable(), "this build's FFmpeg has the ProRes encoder");
+    }
+}
+
+// The bundled fonts, the Typeface control's range, and Font spam: a font per
+// video frame, the same one for the same frame, from the whole library.
+void checkFontsAndFontSpam()
+{
+    // Every bundled font is compiled in, reads, and draws its own letters.
+    const auto sansWidth = juce::GlyphArrangement::getStringWidth(
+        juce::Font(juce::FontOptions(juce::Font::getDefaultSansSerifFontName(), 40.0f, juce::Font::plain)), "Font spam");
+    std::set<int> widths;
+    for (int choice = FontLibrary::firstBundled; choice <= FontLibrary::lastChoice; ++choice)
+    {
+        const std::string name = FontLibrary::menuName(choice).toStdString();
+        const auto typeface = FontLibrary::bundledTypeface(choice);
+        require(typeface != nullptr, "bundled font loads: " + name);
+        LookParams look;
+        look.fontChoice = choice;
+        const auto font = LyricText::createFont(look, 40.0f);
+        require(font.getTypefacePtr() == typeface, "the Typeface choice draws with the bundled font: " + name);
+        const float width = juce::GlyphArrangement::getStringWidth(font, "Font spam");
+        require(width > 10.0f && std::abs(width - sansWidth) > 0.01f, "bundled font has its own glyphs: " + name);
+        widths.insert(juce::roundToInt(width * 10.0f));
+    }
+    require((int)widths.size() > FontLibrary::bundledCount * 3 / 4, "the bundled fonts are different fonts");
+    require(FontLibrary::bundledTypeface(0) == nullptr && FontLibrary::bundledTypeface(FontLibrary::customChoice) == nullptr,
+            "system and custom choices are not bundled fonts");
+    require(FontLibrary::clampChoice(FontLibrary::lastChoice + 5) == FontLibrary::lastChoice && FontLibrary::clampChoice(-2) == 0,
+            "font choices clamp to the library");
+
+    // The Typeface parameter reaches every bundled font, and a project keeps it.
+    {
+        LyricVSTAudioProcessor processor;
+        auto* parameter = processor.getAPVTS().getParameter("font_choice");
+        require(parameter != nullptr, "the Typeface parameter exists");
+        if (parameter != nullptr)
+        {
+            const int last = FontLibrary::lastChoice;
+            parameter->setValueNotifyingHost(parameter->convertTo0to1((float)last));
+            require(processor.getCurrentLook().fontChoice == last, "the Typeface parameter reaches the last bundled font");
+            juce::MemoryBlock state;
+            processor.getStateInformation(state);
+            LyricVSTAudioProcessor restored;
+            restored.setStateInformation(state.getData(), (int)state.getSize());
+            require(restored.getCurrentLook().fontChoice == last, "a project restores a bundled typeface");
+        }
+    }
+
+    // The page is in the Words stage, with its controls and bypass.
+    require(findControl("fsp_amount") != nullptr && findControl("fsp_rate") != nullptr && findControl("byp_fsp") != nullptr,
+            "Font spam's controls exist");
+    require(pageInfo(LookPage::fontSpam).page == LookPage::fontSpam && pageInfo(LookPage::fontSpam).stage == LookStage::words,
+            "Font spam is a Words page");
+
+    // The cycle: deterministic, the whole library once per run, never the same
+    // font twice in a row, and the custom slot only when there is a custom font.
+    for (const bool withCustom : { false, true })
+    {
+        const int size = FontLibrary::spamLibrarySize(withCustom);
+        const std::string which = withCustom ? " (with a custom font)" : " (no custom font)";
+        bool repeats = false, customWhenEmpty = false, deterministic = true;
+        int previous = FontLibrary::spamChoice(-1000, withCustom);
+        for (std::int64_t step = -999; step < 5000; ++step)
+        {
+            const int choice = FontLibrary::spamChoice(step, withCustom);
+            repeats = repeats || choice == previous;
+            customWhenEmpty = customWhenEmpty || (!withCustom && choice == FontLibrary::customChoice);
+            deterministic = deterministic && choice == FontLibrary::spamChoice(step, withCustom);
+            previous = choice;
+        }
+        require(!repeats, "Font spam never shows a font twice in a row" + which);
+        require(!customWhenEmpty, "Font spam skips the empty custom slot" + which);
+        require(deterministic, "Font spam's font depends only on the frame" + which);
+        for (const std::int64_t run : { 0, 1, 7, 250 })
+        {
+            std::set<int> seen;
+            for (int i = 0; i < size; ++i) seen.insert(FontLibrary::spamChoice(run * size + i, withCustom));
+            require((int)seen.size() == size, "each run of Font spam shows the whole library" + which);
+        }
+    }
+
+    // The frame's font comes from the song's time and the video's frame rate.
+    {
+        LookParams look = cleanParams();
+        look.fontChoice = 3;
+        LyricRenderContext cue;
+        cue.timed = true;
+        cue.frameRate = 24.0;
+        cue.timelineTime = 10.0;
+        require(LookRenderer::frameFontChoice(look, cue, 0.0) == 3, "without Font spam a look keeps its typeface");
+        look.effects.fspAmount = 1.0f;
+        const auto at = [&](double seconds, double rate)
+        {
+            auto c = cue;
+            c.timelineTime = seconds;
+            c.frameRate = rate;
+            return LookRenderer::frameFontChoice(look, c, 99.0);
+        };
+        // 15 fonts a second by default: at 24 fps, frame 240 is step 150.
+        require(closeEnough(findControl("fsp_rate")->defaultValue, 15.0f), "Font spam shows 15 fonts a second by default");
+        require(at(10.0, 24.0) == FontLibrary::spamChoice(150, false), "Font spam's font is its step of 15 a second (24 fps)");
+        require(at(10.0, 30.0) == at(10.0 + 1.0 / 30.0, 30.0) && at(10.0 + 2.0 / 30.0, 30.0) != at(10.0 + 1.0 / 30.0, 30.0),
+                "15 fonts a second at 30 fps: each font for two frames");
+        look.effects.fspRate = 60.0f;
+        require(at(10.0, 24.0) == FontLibrary::spamChoice(240, false) && at(10.0 + 1.0 / 24.0, 24.0) != at(10.0, 24.0),
+                "more fonts a second than frames: a new font on every frame, never two frames alike");
+        require(at(10.0 + 0.5 / 24.0, 24.0) == at(10.0, 24.0), "within one frame the font stays");
+        require(at(10.0, 60.0) == FontLibrary::spamChoice(600, false), "60 a second at 60 fps: the frame's own font");
+        look.effects.fspRate = 30.0f;
+        // An export at frame 25 of 30 fps (time 25 / 30, a little under in floating point) is frame 25.
+        require(at(25.0 / 30.0 - 1.0e-9, 30.0) == FontLibrary::spamChoice(25, false), "an export frame's time is its own frame");
+        look.effects.fspRate = 1.0f;
+        require(at(0.0, 30.0) == at(29.0 / 30.0, 30.0) && at(1.0, 30.0) != at(29.0 / 30.0, 30.0), "1 font a second holds it a second");
+        look.effects.fspRate = 15.0f;
+        auto bypassed = look;
+        bypassed.effects.bypFsp = 1.0f;
+        applyBypass(bypassed);
+        require(LookRenderer::frameFontChoice(bypassed, cue, 0.0) == 3, "a bypassed Font spam keeps the look's typeface");
+        auto untimed = cue;
+        untimed.timed = false;
+        untimed.frameRate = 0.0; // Unknown: 30 fps.
+        require(LookRenderer::frameFontChoice(look, untimed, 2.0) == FontLibrary::spamChoice(30, false),
+                "untimed text follows the render time at 30 fps");
+    }
+
+    // Rendered: consecutive frames differ, a frame rendered again is the same.
+    {
+        LookParams look = cleanParams();
+        look.effects.fspAmount = 1.0f;
+        LyricRenderContext cue;
+        cue.timed = true; cue.cueIndex = 0; cue.duration = 4.0; cue.frameRate = 30.0;
+        const auto frameAt = [&](int frame)
+        {
+            auto c = cue;
+            c.timelineTime = 5.0 + frame / 30.0;
+            c.elapsed = frame / 30.0;
+            juce::Image image(juce::Image::ARGB, frameWidth, frameHeight, true);
+            juce::Graphics g(image);
+            FrameRenderer::render(g, frameWidth, frameHeight, c.timelineTime, "FONT SPAM", look, 0.0f, 0.0f, 0.0f, 1.0f, 2, true, c);
+            return image;
+        };
+        const auto first = frameAt(0), again = frameAt(0), held = frameAt(1), next = frameAt(2);
+        require(differentPixels(first, again) == 0, "a Font spam frame renders the same every time (and through the text cache)");
+        require(differentPixels(first, held) == 0, "at 15 fonts a second, a 30 fps frame's font holds for the next frame");
+        require(differentPixels(first, next) > 200, "the next of 15 steps a second shows a different font");
+        auto off = look;
+        off.effects.fspAmount = 0.0f;
+        look = off;
+        require(differentPixels(frameAt(0), frameAt(1)) == 0, "without Font spam the frames match");
+    }
+
+    // Font spam's list: only the fonts ticked, the custom font among them when there is one.
+    {
+        require(findControl("fsp_skip_a") != nullptr && findControl("fsp_skip_c") != nullptr && findControl("fsp_skip_a")->hidden
+                    && closeEnough(findControl("fsp_skip_b")->defaultValue, 0.0f),
+                "Font spam's list is in three hidden controls, every font in by default");
+        FontLibrary::SpamMask leftOut = 0;
+        for (const int choice : { 0, 5, FontLibrary::customChoice, FontLibrary::firstBundled + 9, FontLibrary::lastChoice })
+            leftOut = FontLibrary::spamWith(leftOut, choice, false);
+        require(FontLibrary::spamMask(FontLibrary::spamMaskPart(leftOut, 0), FontLibrary::spamMaskPart(leftOut, 1),
+                                      FontLibrary::spamMaskPart(leftOut, 2)) == leftOut,
+                "the list survives its three parts");
+        const auto fonts = FontLibrary::spamFonts(leftOut, true);
+        require((int)fonts.size() == FontLibrary::choiceCount - 5, "the fonts left out are not in Font spam");
+        bool onlyIn = true, repeats = false, everyOne = true;
+        std::set<int> seen;
+        int previous = -1;
+        for (std::int64_t step = 0; step < 400; ++step)
+        {
+            const int choice = FontLibrary::spamChoice(step, fonts);
+            onlyIn = onlyIn && FontLibrary::spamIncludes(leftOut, choice);
+            repeats = repeats || choice == previous;
+            previous = choice;
+            if (step < (std::int64_t)fonts.size()) seen.insert(choice);
+        }
+        everyOne = seen.size() == fonts.size();
+        require(onlyIn && !repeats && everyOne, "Font spam cycles through only the ticked fonts, each once a run, never twice in a row");
+        require(FontLibrary::spamChoice(3, std::vector<int> { 9 }) == 9, "one font ticked: that font");
+        require(FontLibrary::spamChoice(3, std::vector<int> {}) == -1, "none ticked: none");
+        require(FontLibrary::spamFonts(0, false) == FontLibrary::spamFonts(FontLibrary::spamWith(0, FontLibrary::customChoice, true), false)
+                    && std::find(FontLibrary::spamFonts(0, true).begin(), FontLibrary::spamFonts(0, true).end(), FontLibrary::customChoice)
+                           != FontLibrary::spamFonts(0, true).end(),
+                "the custom font is in the list when the project has one");
+        for (std::int64_t step = 0; step < 200; ++step)
+            require(FontLibrary::spamChoice(step, FontLibrary::spamFonts(0, false)) == FontLibrary::spamChoice(step, false),
+                    "with every font ticked, the cycle is the one it always was (projects look as before)");
+
+        LookParams look = cleanParams();
+        look.fontChoice = 4;
+        look.effects.fspAmount = 1.0f;
+        FontLibrary::SpamMask all = 0;
+        for (int choice = 0; choice < FontLibrary::choiceCount; ++choice) all = FontLibrary::spamWith(all, choice, false);
+        look.effects.fspSkipA = FontLibrary::spamMaskPart(all, 0);
+        look.effects.fspSkipB = FontLibrary::spamMaskPart(all, 1);
+        look.effects.fspSkipC = FontLibrary::spamMaskPart(all, 2);
+        LyricRenderContext cue;
+        cue.timed = true;
+        cue.frameRate = 30.0;
+        cue.timelineTime = 3.0;
+        require(LookRenderer::frameFontChoice(look, cue, 0.0) == 4, "every font left out: the look keeps its typeface");
+        const auto two = FontLibrary::spamWith(FontLibrary::spamWith(all, 1, true), FontLibrary::firstBundled, true);
+        look.effects.fspSkipA = FontLibrary::spamMaskPart(two, 0);
+        look.effects.fspSkipB = FontLibrary::spamMaskPart(two, 1);
+        look.effects.fspSkipC = FontLibrary::spamMaskPart(two, 2);
+        bool onlyTwo = true;
+        for (int frame = 0; frame < 60; ++frame)
+        {
+            cue.timelineTime = frame / 30.0;
+            const int choice = LookRenderer::frameFontChoice(look, cue, 0.0);
+            onlyTwo = onlyTwo && (choice == 1 || choice == FontLibrary::firstBundled);
+        }
+        require(onlyTwo, "two fonts ticked: Font spam alternates between them");
+    }
+
+    // Font spam keeps the words on one row: Auto wrap is set aside.
+    {
+        LookParams look = cleanParams();
+        look.textSize = 120.0f;
+        look.effects.fspAmount = 1.0f;
+        LyricRenderContext cue;
+        cue.timed = true; cue.cueIndex = 0; cue.duration = 4.0; cue.frameRate = 30.0; cue.timelineTime = 2.0;
+        const auto frame = [&](const LookParams& params)
+        {
+            juce::Image image(juce::Image::ARGB, 640, 360, true);
+            juce::Graphics g(image);
+            FrameRenderer::render(g, 640, 360, 2.0, "A LONG LINE THAT WOULD WRAP ONTO ROWS", params, 0.0f, 0.0f, 0.0f, 1.0f, 2, false, cue);
+            return image;
+        };
+        auto wrapped = look, oneRow = look;
+        wrapped.effects.autoWrap = 1.0f;
+        oneRow.effects.autoWrap = 0.0f;
+        require(differentPixels(frame(wrapped), frame(oneRow)) == 0, "with Font spam on, Auto wrap makes no difference: one row");
+        wrapped.effects.fspAmount = oneRow.effects.fspAmount = 0.0f;
+        require(differentPixels(frame(wrapped), frame(oneRow)) > 200, "without Font spam, Auto wrap breaks the long line");
+    }
+}
+
+// The font browser's still: the current look if its words can be read,
+// otherwise Tuff.
+// Colour grade: the curves (ColourGrade.h), one implementation for every renderer.
+void checkColourCurves()
+{
+    CreativeEffects flat;
+    ColourGrade::Grade none;
+    none.prepare(flat, nullptr);
+    require(!none.active && !ColourGrade::curvesActive(flat), "curves at rest: no grade to do");
+    for (const char* id : { "curve_black", "curve_shadows", "curve_mids", "curve_highlights", "curve_white",
+                            "curve_red_shadows", "curve_red_mids", "curve_red_highlights", "curve_green_shadows", "curve_green_mids",
+                            "curve_green_highlights", "curve_blue_shadows", "curve_blue_mids", "curve_blue_highlights" })
+    {
+        const auto* control = findControl(id);
+        require(control != nullptr && control->page == LookPage::grade && closeEnough(control->defaultValue, 0.0f), (juce::String("curves: ") + id + " is a Color grade control, 0 at rest").toStdString());
+    }
+    // The straight line stays straight.
+    const auto straight = ColourGrade::masterCurve(flat);
+    bool identity = true;
+    for (int i = 0; i <= 100; ++i) identity = identity && std::abs(ColourGrade::curveAt(straight, (float)i / 100.0f) - (float)i / 100.0f) < 1.0e-4f;
+    require(identity, "curves: every point on the line is the line");
+
+    // An S-curve: shadows down, highlights up, the middle and the ends where they were; never doubling back.
+    CreativeEffects s;
+    s.curveShadows = -0.3f;
+    s.curveHighlights = 0.3f;
+    ColourGrade::Grade grade;
+    grade.prepare(s, nullptr);
+    require(grade.active, "curves: a moved point is a grade");
+    const auto through = [&](float value)
+    {
+        float r = value, g = value, b = value;
+        grade.apply(r, g, b);
+        return r;
+    };
+    require(through(0.25f) < 0.2f && through(0.75f) > 0.8f && std::abs(through(0.5f) - 0.5f) < 0.01f
+                && std::abs(through(0.0f)) < 0.005f && std::abs(through(1.0f) - 1.0f) < 0.005f,
+            "curves: an S-curve deepens the shadows and lifts the highlights around a fixed middle");
+    bool rising = true;
+    for (int i = 1; i <= 200; ++i) rising = rising && through((float)i / 200.0f) >= through((float)(i - 1) / 200.0f) - 1.0e-5f;
+    require(rising, "curves: the curve never doubles back");
+    // Extreme points: still monotone, still in range.
+    CreativeEffects wild;
+    wild.curveBlack = 1.0f; wild.curveShadows = -1.0f; wild.curveMids = 1.0f; wild.curveHighlights = -1.0f; wild.curveWhite = -1.0f;
+    const auto heights = ColourGrade::masterCurve(wild);
+    bool bounded = true;
+    for (int i = 0; i <= 200; ++i)
+    {
+        const float value = ColourGrade::curveAt(heights, (float)i / 200.0f);
+        bounded = bounded && value >= -1.0e-4f && value <= 1.0001f;
+    }
+    require(bounded, "curves: no setting takes the curve out of range");
+    // A channel's curve moves that channel only.
+    CreativeEffects red;
+    red.curveRedMids = 0.4f;
+    grade.prepare(red, nullptr);
+    float r = 0.5f, g = 0.5f, b = 0.5f;
+    grade.apply(r, g, b);
+    require(r > 0.6f && std::abs(g - 0.5f) < 0.005f && std::abs(b - 0.5f) < 0.005f, "curves: the red curve moves red alone");
+    // In a rendered frame.
+    LookParams look;
+    juce::Image plain(juce::Image::ARGB, 160, 90, true, juce::SoftwareImageType()), curved(juce::Image::ARGB, 160, 90, true, juce::SoftwareImageType());
+    {
+        juce::Graphics a(plain), c(curved);
+        FrameRenderer::render(a, 160, 90, 1.0, "CURVES", look, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
+        look.effects.curveMids = 0.6f;
+        FrameRenderer::render(c, 160, 90, 1.0, "CURVES", look, 0.3f, 0.3f, 0.3f, 1.0f, 2, false, {});
+    }
+    require(differentPixels(plain, curved) > 0, "curves: the midtones point changes the rendered frame");
+    std::cout << "Passed: color curves (monotone, bounded, per channel, in the frame)\n";
+}
+
+void checkFontBrowser()
+{
+    const auto still = [](const LookParams& look, bool withWords)
+    {
+        juce::Image image(juce::Image::RGB, 320, 180, true, juce::SoftwareImageType());
+        juce::Graphics g(image);
+        FrameRenderer::render(g, 320, 180, 2.0, withWords ? juce::String("Words in motion") : juce::String(), look,
+                              0.0f, 0.0f, 0.0f, 1.0f, 2, false, {});
+        return image;
+    };
+    auto readable = cleanParams();
+    readable.textSize = 90.0f;
+    require(FontBrowser::legible(still(readable, true), still(readable, false)), "plain words are legible");
+    auto hidden = readable;
+    hidden.opacity = 0.0f;
+    require(!FontBrowser::legible(still(hidden, true), still(hidden, false)), "words at no opacity are not legible");
+    auto dark = readable;
+    dark.textBrightness = 0.0f;
+    dark.glow = 0.0f;
+    require(!FontBrowser::legible(still(dark, true), still(dark, false)), "black words on black are not legible");
+
+    const auto browse = [&](const LookParams& look)
+    {
+        FontBrowser::Setup setup;
+        setup.current = FontLibrary::firstBundled + 5;
+        setup.look = look;
+        setup.fallback = readable;
+        setup.fallback.textHue = 200.0f; // (Tells the fallback's still apart.)
+        setup.renderStill = still;
+        return std::make_unique<FontBrowser>(setup);
+    };
+    {
+        auto browser = browse(readable);
+        require(browser->selectedChoice() == FontLibrary::firstBundled + 5, "the font browser opens on the font in use");
+        require(!browser->showsFallback(), "a legible look previews fonts in itself");
+        const auto expected = still(FontBrowser::withFont(readable, FontLibrary::firstBundled + 5), true);
+        require(differentPixels(browser->getStill(), expected) == 0, "the still is the current look in the selected font");
+        browser->selectChoice(FontLibrary::lastChoice);
+        require(differentPixels(browser->getStill(), expected) > 50, "another font, another still");
+        if (const auto dir = juce::SystemStats::getEnvironmentVariable("REVIEW_DIR", {}); dir.isNotEmpty())
+        {
+            browser->setBounds(0, 0, 1100, 720);
+            const juce::File file(dir + "/font-browser.png");
+            file.deleteFile();
+            juce::FileOutputStream out(file);
+            juce::PNGImageFormat().writeImageToStream(browser->createComponentSnapshot(browser->getLocalBounds()), out);
+        }
+    }
+    {
+        auto browser = browse(hidden);
+        require(browser->showsFallback(), "a look that hides the words previews fonts in Tuff");
+        require(FontBrowser::legible(browser->getStill(), still(readable, false)), "the fallback still shows the words");
+    }
+    {
+        auto spam = readable;
+        spam.effects.fspAmount = 1.0f;
+        require(FontBrowser::withFont(spam, 9).fontChoice == 9 && FontBrowser::withFont(spam, 9).effects.fspAmount == 0.0f,
+                "a still shows the chosen font, with Font spam off");
+    }
+    {
+        // Using a font, and the custom slot listed only when there is a custom font.
+        FontBrowser::Setup setup;
+        setup.look = readable;
+        setup.fallback = readable;
+        setup.renderStill = still;
+        int chosen = -1;
+        setup.onChoose = [&chosen](int choice) { chosen = choice; };
+        FontBrowser browser(setup);
+        browser.selectChoice(FontLibrary::customChoice);
+        require(browser.selectedChoice() != FontLibrary::customChoice, "without a custom font, the browser lists none");
+        browser.selectChoice(FontLibrary::firstBundled);
+        browser.chooseSelected();
+        require(chosen == FontLibrary::firstBundled, "Use font passes the selected font");
+        setup.customFontName = "Mine";
+        FontBrowser withCustom(setup);
+        withCustom.selectChoice(FontLibrary::customChoice);
+        require(withCustom.selectedChoice() == FontLibrary::customChoice, "with a custom font, the browser lists it");
+    }
+}
+
+// Export frame rates: whole and NTSC, as ffmpeg reads them and as the app shows them.
+void checkFrameRates()
+{
+    require(VideoExporter::exactRate(29.97) == 30000.0 / 1001.0 && VideoExporter::exactRate(29.97002997) == 30000.0 / 1001.0,
+            "29.97 is exactly 30000 / 1001");
+    require(VideoExporter::exactRate(23.976) == 24000.0 / 1001.0 && VideoExporter::exactRate(59.94) == 60000.0 / 1001.0,
+            "23.976 and 59.94 are the NTSC rates");
+    require(VideoExporter::exactRate(30.0) == 30.0 && VideoExporter::exactRate(25.0) == 25.0 && VideoExporter::exactRate(0.0) == 30.0,
+            "whole rates stay whole; none is 30");
+    require(VideoExporter::rateForFfmpeg(30.0) == "30" && VideoExporter::rateForFfmpeg(29.97) == "30000/1001"
+                && VideoExporter::rateForFfmpeg(60000.0 / 1001.0) == "60000/1001",
+            "ffmpeg reads NTSC rates as fractions");
+    require(VideoExporter::rateName(30000.0 / 1001.0) == "29.97" && VideoExporter::rateName(24000.0 / 1001.0) == "23.976"
+                && VideoExporter::rateName(60.0) == "60",
+            "the app names rates as people do");
+    for (const double rate : VideoExporter::frameRates)
+        require(VideoExporter::exactRate(rate) == rate, "every offered rate is exact");
+    require(VideoExporter::defaultFrameRate == 30.0, "exports are 30 fps by default");
+}
+
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
@@ -1737,8 +2945,14 @@ int main(int argc, char* argv[])
     checkParameterState();
     checkRenderCost();
     checkGradeAndLut();
+    checkHostileInput();
+    checkWatercolorSoakIsSoft();
+    checkMaterialsCurveAtEdges();
     checkScriptHelpers();
     checkPaletteToolsAndFormats();
+    checkAutoWrapKeepsShortLines();
+    checkPreviewFrameRate();
+    checkCurvatureOverscan(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkWatercolor(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkPaletteAndPaper(argc > 1 ? juce::String::fromUTF8(argv[1]) : juce::String());
     checkCustomFontsPerInstance();
@@ -1753,6 +2967,11 @@ int main(int argc, char* argv[])
     checkBeatChoreography();
     checkLetterEffects();
     checkAudioVisualization();
+    checkTransparentBackground();
+    checkFontsAndFontSpam();
+    checkColourCurves();
+    checkFontBrowser();
+    checkFrameRates();
     if (failures != 0)
         return 1;
     std::cout << "Creative effect defaults, visible output, deterministic rendering, automation and state checks passed\n";

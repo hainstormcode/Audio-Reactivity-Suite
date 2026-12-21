@@ -1,12 +1,14 @@
-// The lyricVST / audioLAB app: the plug-in as its own application (the
+// The Lyric Video Maker / Audio Playground app: the plug-in as its own application (the
 // Standalone target, with JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP). It plays the
 // project's song through the plug-in, saves projects, keeps an undo history
 // and exports without a DAW.
+#include "Autosave.h"
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "AppEngine.h"
 #include "AppProject.h"
 #include "AppUndo.h"
+#include "AboutNotices.h"
 #include "Edition.h"
 #include "LyricLookAndFeel.h"
 
@@ -26,6 +28,7 @@ enum CommandIds
     audioSettings,
     undoCommand,
     redoCommand,
+    quantizeCues,
     playPause,
     goToStart,
     showAbout
@@ -40,10 +43,10 @@ struct AppSession
 {
     AppSession()
     {
-        juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
-        processor = std::make_unique<LyricVSTAudioProcessor>();
+        processor = LyricVSTAudioProcessor::createForApp();
         engine = std::make_unique<AppEngine>(*processor);
         undo = std::make_unique<AppUndo>(*processor);
+        undo->onReplaying = [p = processor.get()](bool replaying) { p->setReplayingUndo(replaying); };
     }
 
     std::unique_ptr<LyricVSTAudioProcessor> processor;
@@ -52,7 +55,8 @@ struct AppSession
 };
 
 // The window's content: the plug-in's editor, filling it. Space plays and
-// pauses and Home returns to the start when no text field takes the key.
+// pauses, Home returns to the start and Left / Right step one video frame
+// (Shift: ten) when no text field takes the key.
 class MainContent final : public juce::Component
 {
 public:
@@ -78,6 +82,15 @@ public:
         {
             host.setPlayPosition(0.0);
             return true;
+        }
+        // Left and Right step the playhead one video frame (Shift: ten),
+        // when no text field, menu or slider takes the arrows.
+        if (key.isKeyCode(juce::KeyPress::leftKey) || key.isKeyCode(juce::KeyPress::rightKey))
+        {
+            const int frames = (key.isKeyCode(juce::KeyPress::leftKey) ? -1 : 1) * (key.getModifiers().isShiftDown() ? 10 : 1);
+            if (auto* lyricEditor = getEditor(); lyricEditor != nullptr && !key.getModifiers().isCommandDown()
+                                                 && !key.getModifiers().isAltDown())
+                return lyricEditor->stepFrames(frames);
         }
         return false;
     }
@@ -126,18 +139,21 @@ public:
         options.filenameSuffix = ".settings";
         options.osxLibrarySubFolder = "Application Support";
         properties.setStorageParameters(options);
+        autosave = std::make_unique<Autosave>(properties.getUserSettings()->getFile().getParentDirectory().getChildFile("Recovery"),
+                                              AppProject::fileExtension());
         recentFiles.restoreFromString(settings().getValue("recentProjects"));
         recentFiles.setMaxNumberOfItems(12);
 
         // Output only: the song comes from its file, never the microphone.
         const auto savedDevice = settings().getXmlValue("audioDevice");
         deviceManager.initialise(0, 2, savedDevice.get(), true);
+        followSystemOutput();
 
         document.addChangeListener(this);
         commandManager.registerAllCommandsForTarget(this);
         setApplicationCommandManagerToWatch(&commandManager);
 
-        window = std::make_unique<MainWindow>(Edition::productName);
+        window = std::make_unique<MainWindow>(Edition::title);
         window->addKeyListener(commandManager.getKeyMappings());
        #if JUCE_MAC
         juce::PopupMenu appleMenu;
@@ -157,12 +173,15 @@ public:
         window->setVisible(true);
 
         openFromCommandLine(commandLine);
+        offerRecovery();
         startTimerHz(4);
     }
 
     void shutdown() override
     {
         stopTimer();
+        // (A normal quit: its changes were saved, or the person chose not to.)
+        if (autosave != nullptr) autosave->clear();
         if (window != nullptr)
             settings().setValue("windowState", window->getWindowStateAsString());
         if (auto state = deviceManager.createStateXml())
@@ -196,6 +215,7 @@ public:
             return;
         }
         quitting = true;
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this](juce::FileBasedDocument::SaveResult result)
         {
             quitting = false;
@@ -224,18 +244,51 @@ public:
         return result;
     }
 
+    // A script line still being typed is part of the project: committed
+    // before saving and before asking whether to save (Quit, New, Open), and
+    // the project marked changed when that changed the script. Asked before
+    // the commit, the question said nothing was unsaved and the line was lost.
+    void commitPendingEdits()
+    {
+        auto* editor = currentEditor();
+        if (session == nullptr || editor == nullptr) return;
+        auto& lyrics = session->processor->getLyricManager();
+        const int before = lyrics.stateVersion.load();
+        editor->commitPendingEdits();
+        if (lyrics.stateVersion.load() != before && !document.hasChangedSinceSaved())
+        {
+            document.changed();
+            updateTitle();
+        }
+    }
+
     juce::Result saveProjectFile(const juce::File& file)
     {
         if (session == nullptr) return juce::Result::fail("Nothing to save.");
+        commitPendingEdits(); // (A line still being typed is part of what is saved.)
         const auto result = AppProject::save(file, *session->processor, *session->engine);
-        if (result.wasOk()) recentFiles.addFile(file);
+        if (result.wasOk())
+        {
+            recentFiles.addFile(file);
+            if (autosave != nullptr) autosave->clear();
+        }
         return result;
     }
 
+    // Where new projects are saved: "Lyric Video Maker Saves" / "Audio Playground Saves" on the
+    // Desktop, made on the first save.
+    static juce::File savesFolder()
+    {
+        return juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+            .getChildFile(juce::String(Edition::productName) + " Saves");
+    }
+
+    // Where Open starts: the folder of the last project opened or saved.
     juce::File lastProjectFolder()
     {
         const juce::File folder(settings().getValue("lastProjectFolder"));
-        return folder.isDirectory() ? folder : juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        if (folder.isDirectory()) return folder;
+        return savesFolder().isDirectory() ? savesFolder() : juce::File::getSpecialLocation(juce::File::userDesktopDirectory);
     }
 
     void rememberProjectFolder(const juce::File& file)
@@ -259,6 +312,16 @@ private:
         juce::Result loadDocument(const juce::File& file) override { return app.loadProjectFile(file); }
         juce::Result saveDocument(const juce::File& file) override { return app.saveProjectFile(file); }
         juce::File getLastDocumentOpened() override { return app.lastProjectFolder(); }
+        // A new project's first save goes to the Saves folder on the Desktop
+        // (Save As of a saved project starts beside it).
+        juce::File getSuggestedSaveAsFile(const juce::File& defaultFile) override
+        {
+            if (getFile() != juce::File()) return FileBasedDocument::getSuggestedSaveAsFile(defaultFile);
+            const auto folder = savesFolder();
+            folder.createDirectory();
+            return folder.getChildFile(defaultFile.getFileName()).withFileExtension(AppProject::fileExtension())
+                .getNonexistentSibling(true);
+        }
         void setLastDocumentOpened(const juce::File& file) override { app.rememberProjectFolder(file); }
 
     private:
@@ -277,8 +340,44 @@ private:
     std::atomic<bool> sessionChanged { false };
     bool quitting = false;
     int lastMenuState = -1;
+    int outputCheckTicks = 0; // The system's output is checked every 8 ticks (2 seconds).
+    juce::String failedOutput;    // The system's output that would not open.
+    bool followingOutput = false; // Moving to the system's output (not the user choosing one).
 
     juce::PropertiesFile& settings() { return *properties.getUserSettings(); }
+
+    // Autosave and crash recovery (Autosave.h).
+    std::unique_ptr<Autosave> autosave;
+    std::atomic<int> edits { 0 };
+    bool recovering = false; // Asking about a copy: none is written meanwhile.
+
+    // A copy a crash left: offered at launch.
+    void offerRecovery()
+    {
+        if (autosave == nullptr) return;
+        const auto found = autosave->find();
+        if (found.copy == juce::File()) return;
+        recovering = true;
+        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Recover your project?",
+            juce::String(Edition::productName) + " closed before the changes to \"" + found.name + "\" were saved. A copy from "
+                + found.saved.toString(true, true, false) + " was kept.",
+            "Open the copy", "Discard it", nullptr,
+            juce::ModalCallbackFunction::create([this, found](int result)
+            {
+                recovering = false;
+                if (result == 0)
+                {
+                    autosave->clear();
+                    return;
+                }
+                if (const auto loaded = document.loadFrom(found.copy, true); loaded.failed()) return;
+                recentFiles.removeFile(found.copy);
+                // Saving puts it where the project was (Save As where it never was saved).
+                document.setFile(found.original.existsAsFile() ? found.original : juce::File());
+                document.changed();
+                updateTitle();
+            }));
+    }
     bool isExporting() const { return session != nullptr && session->engine->isRenderingExport(); }
 
     void removeSession()
@@ -297,9 +396,19 @@ private:
         removeSession();
         session = std::move(next);
         session->undo->clear();
-        session->undo->onChange = [this] { sessionChanged.store(true); };
-        session->engine->onSessionChanged = [this] { sessionChanged.store(true); };
+        session->undo->onChange = [this] { sessionChanged.store(true); ++edits; };
+        session->engine->onSessionChanged = [this] { sessionChanged.store(true); ++edits; };
+        // The monitor volume is the user's, kept across projects and launches.
+        session->engine->setMonitorVolume((float)settings().getDoubleValue("monitorVolume", 1.0));
+        session->engine->onMonitorVolumeChanged = [this](float volume) { settings().setValue("monitorVolume", (double)volume); };
         session->engine->onOpenProject = [this](const juce::File& file) { openProjectAfterAsking(file); };
+        // Recent projects: Project > Load recent saves, and Import snapshots from a recent save.
+        session->engine->recentProjects = [this]
+        {
+            juce::Array<juce::File> files;
+            for (int i = 0; i < recentFiles.getNumFiles(); ++i) files.add(recentFiles.getFile(i));
+            return files;
+        };
         deviceManager.addAudioCallback(session->engine.get());
 
         std::unique_ptr<juce::AudioProcessorEditor> editor(session->processor->createEditorIfNeeded());
@@ -317,17 +426,73 @@ private:
         if (window == nullptr) return;
         auto title = document.getDocumentTitle();
         if (document.hasChangedSinceSaved()) title << " (edited)";
-        window->setName(title + " - " + Edition::productName);
+        window->setName(title + " - " + Edition::title);
     }
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override { updateTitle(); }
 
+    // --- The system's output ---------------------------------------------------------------
+    // Following it (on unless turned off in Audio Settings), the song plays
+    // through whatever the system plays through: headphones plugged in,
+    // AirPods connected or another output chosen in the system's sound
+    // settings, the app moves to it as it changes (checked every 2 seconds:
+    // the Mac tells apps when outputs come and go, not when the chosen one
+    // changes).
+    bool followsSystemOutput() { return settings().getBoolValue("followSystemOutput", true); }
+    void setFollowsSystemOutput(bool follow)
+    {
+        settings().setValue("followSystemOutput", follow);
+        failedOutput = {};
+        if (follow) followSystemOutput();
+    }
+    juce::String systemOutputName() const
+    {
+        auto* type = deviceManager.getCurrentDeviceTypeObject();
+        if (type == nullptr) return {};
+        const auto names = type->getDeviceNames(false);
+        const int index = type->getDefaultDeviceIndex(false);
+        return juce::isPositiveAndBelow(index, names.size()) ? names[index] : juce::String();
+    }
+    void followSystemOutput()
+    {
+        if (!followsSystemOutput()) return;
+        const auto name = systemOutputName();
+        if (name.isEmpty()) return;
+        auto setup = deviceManager.getAudioDeviceSetup();
+        if (setup.outputDeviceName == name && deviceManager.getCurrentAudioDevice() != nullptr)
+        {
+            failedOutput = {};
+            return;
+        }
+        if (name == failedOutput) return; // Not again until the system's output changes.
+        setup.outputDeviceName = name;
+        setup.useDefaultOutputChannels = true;
+        setup.inputDeviceName = {};
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        followingOutput = true;
+        const auto problem = deviceManager.setAudioDeviceSetup(setup, true);
+        followingOutput = false;
+        failedOutput = problem.isEmpty() ? juce::String() : name;
+    }
+
     void timerCallback() override
     {
+        // (Every 2 seconds: often enough to follow headphones or AirPods, and
+        // asking the system for its outputs costs a little each time.)
+        if (++outputCheckTicks >= 8)
+        {
+            outputCheckTicks = 0;
+            followSystemOutput();
+        }
         // Edits arrive from the plug-in (parameters, script, snapshots) and the
         // engine (the song, the tempo).
         if (sessionChanged.exchange(false) && !document.hasChangedSinceSaved())
             document.changed();
+        // A copy of a project with unsaved changes, every minute (Autosave.h).
+        if (autosave != nullptr && session != nullptr && !recovering)
+            autosave->tick(document.hasChangedSinceSaved(), edits.load(), isExporting(), document.getDocumentTitle(), document.getFile(),
+                           [this](const juce::File& file) { return AppProject::save(file, *session->processor, *session->engine); });
         // Menu items follow the song, playback and exports.
         const int menuState = session == nullptr ? 0
             : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0);
@@ -344,7 +509,7 @@ private:
         for (auto argument : juce::StringArray::fromTokens(commandLine, true))
         {
             argument = argument.unquoted();
-            if (juce::File::isAbsolutePath(argument) && juce::File(argument).hasFileExtension(AppProject::fileExtension().substring(1)))
+            if (juce::File::isAbsolutePath(argument) && juce::File(argument).hasFileExtension(AppProject::fileExtension() + ";" + AppProject::formerFileExtension()))
             {
                 openProjectAfterAsking(juce::File(argument));
                 return;
@@ -360,6 +525,7 @@ private:
                                                    "Open the project when the export has finished.");
             return;
         }
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this, file](juce::FileBasedDocument::SaveResult result)
         {
             if (result != juce::FileBasedDocument::savedOk) return;
@@ -373,6 +539,7 @@ private:
     void newProjectAfterAsking()
     {
         if (isExporting()) return;
+        commitPendingEdits();
         document.saveIfNeededAndUserAgreesAsync([this](juce::FileBasedDocument::SaveResult result)
         {
             if (result != juce::FileBasedDocument::savedOk) return;
@@ -404,12 +571,51 @@ private:
             }));
     }
 
+    // Audio Settings: following the system's output, or a device of the
+    // user's choosing (choosing one stops following).
+    class AudioSettings final : public juce::Component, private juce::ChangeListener
+    {
+    public:
+        explicit AudioSettings(StandaloneApp& owner)
+            : app(owner), selector(owner.deviceManager, 0, 0, 2, 2, false, false, true, false)
+        {
+            follow.setButtonText("Follow the system output (headphones, AirPods, the system's sound settings)");
+            follow.setToggleState(app.followsSystemOutput(), juce::dontSendNotification);
+            follow.onClick = [this] { app.setFollowsSystemOutput(follow.getToggleState()); };
+            addAndMakeVisible(follow);
+            addAndMakeVisible(selector);
+            app.deviceManager.addChangeListener(this);
+            setSize(520, 400);
+        }
+        ~AudioSettings() override { app.deviceManager.removeChangeListener(this); }
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced(12, 0);
+            follow.setBounds(area.removeFromTop(40).reduced(0, 8));
+            selector.setBounds(getLocalBounds().withTrimmedTop(40));
+        }
+
+    private:
+        StandaloneApp& app;
+        juce::ToggleButton follow;
+        juce::AudioDeviceSelectorComponent selector;
+        void changeListenerCallback(juce::ChangeBroadcaster*) override
+        {
+            // A device chosen here, other than the system's: the user's choice now.
+            if (app.followingOutput || !follow.getToggleState()) return;
+            const auto name = app.deviceManager.getAudioDeviceSetup().outputDeviceName;
+            if (name.isNotEmpty() && name != app.systemOutputName())
+            {
+                follow.setToggleState(false, juce::dontSendNotification);
+                app.setFollowsSystemOutput(false);
+            }
+        }
+    };
+
     void showAudioSettings()
     {
-        auto* selector = new juce::AudioDeviceSelectorComponent(deviceManager, 0, 0, 2, 2, false, false, true, false);
-        selector->setSize(520, 360);
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned(selector);
+        options.content.setOwned(new AudioSettings(*this));
         options.dialogTitle = "Audio Settings";
         options.dialogBackgroundColour = LyricTheme::panel;
         options.escapeKeyTriggersCloseButton = true;
@@ -418,14 +624,7 @@ private:
         options.launchAsync();
     }
 
-    void showAboutBox()
-    {
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,
-            juce::String(Edition::productName) + " " + JucePlugin_VersionString,
-            juce::String("By Hainstorm.\n\n")
-                + (Edition::lyrics ? "Lyric videos, rendered from your song." : "Audio visualizer videos, rendered from your song.")
-                + "\n\nAlso available as a VST3 and Audio Unit plug-in.\nBuilt with JUCE and FFmpeg.");
-    }
+    void showAboutBox() { AboutNotices::showAbout(); }
 
     LyricVSTAudioProcessorEditor* currentEditor() const
     {
@@ -467,6 +666,11 @@ private:
         {
             menu.addCommandItem(&commandManager, undoCommand);
             menu.addCommandItem(&commandManager, redoCommand);
+            if (Edition::lyrics)
+            {
+                menu.addSeparator();
+                menu.addCommandItem(&commandManager, quantizeCues);
+            }
         }
         else if (index == 2)
         {
@@ -491,6 +695,7 @@ private:
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, exportVideo,
                             audioSettings, undoCommand, redoCommand, playPause, goToStart, showAbout });
+        if (Edition::lyrics) commands.add(quantizeCues);
     }
 
     void getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info) override
@@ -556,6 +761,11 @@ private:
                #endif
                 info.setActive(session != nullptr);
                 break;
+            case quantizeCues:
+                info.setInfo("Quantize to the Beat", "Move the selected lines' cues (or every cue) onto the song's beats", "Edit", 0);
+                info.addDefaultKeypress('u', command);
+                info.setActive(session != nullptr && !isExporting());
+                break;
             case playPause:
                 info.setInfo(session != nullptr && session->engine->isPlaying() ? "Pause" : "Play",
                              "Play or pause the song (Space)", "Transport", 0);
@@ -598,6 +808,7 @@ private:
                 if (focusedText != nullptr) focusedText->redo();
                 else if (session != nullptr) session->undo->redo();
                 return true;
+            case quantizeCues: if (auto* editor = currentEditor()) editor->quantizeCues(); return true;
             case playPause:
                 if (session != nullptr) session->engine->setPlaying(!session->engine->isPlaying());
                 return true;

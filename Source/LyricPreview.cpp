@@ -1,11 +1,13 @@
 #include "LyricPreview.h"
 #include "FrameRenderer.h"
 #include "Edition.h"
+#include "PresetBlend.h"
+#include "Transparency.h"
 
 LyricPreview::LyricPreview()
 {
     setOpaque(true);
-    startTimerHz(15);
+    startTimerHz(frameRate.load());
     renderThread = std::thread([this] { renderThreadEntry(); });
 }
 
@@ -20,6 +22,7 @@ LyricPreview::~LyricPreview()
     renderCV.notify_all();
     if (renderThread.joinable())
         renderThread.join();
+    cancelPendingUpdate(); // A frame the worker announced on its way out.
 }
 
 void LyricPreview::requestRender()
@@ -59,6 +62,7 @@ void LyricPreview::renderThreadEntry()
         }
         context.beat = beatPosition.load();
         context.beatValid = beatKnown.load();
+        context.frameRate = videoFrameRate.load();
         LookParams p;
         {
             juce::CriticalSection::ScopedLockType lock(paramLock);
@@ -83,14 +87,17 @@ void LyricPreview::renderThreadEntry()
 
             // Rate-limit animation-only re-renders: if the only reason to
             // redraw is the transport animating (nothing actually changed),
-            // cap it so a slow preview frame can't keep the machine saturated.
-            // Real changes (dirty flag, text/size/params) still render at once.
+            // cap it at the frame rate so a slow preview frame can't keep the
+            // machine saturated. Real changes (dirty flag, text/size/params)
+            // still render at once.
             if (needsRender && anim && cachedFrameValid
                 && !texUpdate && cachedText == text
                 && cachedParams == p && cachedW == sw && cachedH == sh)
             {
                 auto now = juce::Time::getMillisecondCounterHiRes();
-                if (now - lastAnimRenderMs < animationRenderIntervalMs)
+                // (A little under one frame, so a timer tick that comes
+                // slightly early does not skip its frame.)
+                if (now - (double)lastAnimRenderMs < 750.0 / (double)frameRate.load())
                     needsRender = false;
             }
         }
@@ -99,13 +106,18 @@ void LyricPreview::renderThreadEntry()
             continue;
 
         auto nowMs = juce::Time::getMillisecondCounterHiRes();
-        float t = (float)(nowMs * 0.001);
+        // The transport's time, as the export renders (setTransportTime);
+        // without one, seconds since this preview was made, not since the
+        // computer started: the look's clock is a float, and after days awake
+        // the time since then moves in steps of a frame or more (static,
+        // grain and shake then stutter).
+        const double t = transportKnown.load() ? transportSeconds.load() : (nowMs - clockStart) * 0.001;
 
         int previewThreads = juce::jmin(4, (int)std::thread::hardware_concurrency());
         if (previewThreads < 1) previewThreads = 1;
 
         const double renderStart = juce::Time::getMillisecondCounterHiRes();
-        juce::Image smallImg(juce::Image::ARGB, sw, sh, true);
+        juce::Image smallImg(juce::Image::ARGB, sw, sh, true, juce::SoftwareImageType());
         RenderCost cost;
         {
             RenderCost::sink() = &cost;
@@ -117,7 +129,12 @@ void LyricPreview::renderThreadEntry()
                                 scale, previewThreads, true, context);
             RenderCost::sink() = nullptr;
         }
-        busyMs.store(busyMs.load() + juce::Time::getMillisecondCounterHiRes() - renderStart);
+        const double renderMs = juce::Time::getMillisecondCounterHiRes() - renderStart;
+        busyMs.store(busyMs.load() + renderMs);
+        // A slower frame counts at once (the rate drops straight away when the
+        // look gets heavier); faster ones bring the average down gradually.
+        const float average = averageRenderMs.load();
+        averageRenderMs.store((float)renderMs >= average ? (float)renderMs : average + ((float)renderMs - average) * 0.2f);
 
         {
             juce::CriticalSection::ScopedLockType lock(frameLock);
@@ -126,6 +143,7 @@ void LyricPreview::renderThreadEntry()
             cachedH = sh;
             cachedText = text;
             cachedParams = p;
+            cachedTransparent = PresetBlend::usesTransparency(p);
             cachedFrameValid = true;
             lastCost = cost;
             textureNeedsUpdate.store(false);
@@ -133,19 +151,51 @@ void LyricPreview::renderThreadEntry()
         }
         frameReady.store(true);
 
-        // The message-thread timer presents completed frames. Calling
-        // Component::repaint from this worker can race a closing editor.
+        // The message thread presents completed frames, at once (not at the
+        // next timer tick). Calling Component::repaint from this worker can
+        // race a closing editor; the async update is cancelled with it.
+        triggerAsyncUpdate();
     }
+}
+
+void LyricPreview::handleAsyncUpdate()
+{
+    if (frameReady.exchange(false))
+        repaint();
 }
 
 void LyricPreview::timerCallback()
 {
+    updateFrameRate();
     // Ask the worker for a frame (it skips unchanged ones) and present only
     // when a new frame has actually been produced.
     if (isShowing())
+    {
+        if (onFrame) onFrame();
         requestRender();
+    }
     if (frameReady.exchange(false))
         repaint();
+}
+
+// Headroom: when a frame takes a small part of its interval, the render thread
+// is idle most of the time, so frames can come more often. The rate steps up
+// only while the faster rate would still keep the thread under 40% busy, and
+// steps down once it is over 50% (the load meter's green range), so it does
+// not flutter between two rates. A heavy look, or a high Preview quality on a
+// large preview, stays at 15 frames a second.
+void LyricPreview::updateFrameRate()
+{
+    const float renderMs = averageRenderMs.load();
+    if (renderMs <= 0.0f) return;
+    const int last = (int)std::size(frameRates) - 1;
+    int index = 0;
+    while (index < last && frameRates[index] < frameRate.load()) ++index;
+    while (index < last && renderMs * (float)frameRates[index + 1] <= 400.0f) ++index;
+    while (index > 0 && renderMs * (float)frameRates[index] > 500.0f) --index;
+    if (frameRates[index] == frameRate.load()) return;
+    frameRate.store(frameRates[index]);
+    startTimerHz(frameRates[index]);
 }
 
 void LyricPreview::paint(juce::Graphics& g)
@@ -165,7 +215,7 @@ void LyricPreview::resized()
 
 void LyricPreview::setLyricText(const juce::String& shown)
 {
-    const juce::String text = Edition::lyrics ? shown : juce::String(); // audioLAB never draws words.
+    const juce::String text = Edition::lyrics ? shown : juce::String(); // Audio Playground never draws words.
     {
         juce::CriticalSection::ScopedLockType lock(textLock);
         if (text == currentLyricText)
@@ -224,17 +274,24 @@ void LyricPreview::paintSoftware(juce::Graphics& g)
     auto bounds = getLocalBounds();
     if (bounds.isEmpty()) return;
 
-    g.fillAll(juce::Colours::black);
-
     // Hand the render to the background thread; the UI thread only blits the
     // latest frame, so heavy software rendering can't block slider drags.
     requestRender();
 
     juce::Image frameToDraw;
+    bool transparent = false;
     {
         juce::CriticalSection::ScopedLockType lock(frameLock);
         frameToDraw = cachedFrame;
+        transparent = cachedTransparent;
     }
+
+    // Transparent background: the frame is drawn over a checkerboard, so
+    // looks are designed live for how they will sit over other footage.
+    if (transparent && frameToDraw.isValid())
+        Transparency::drawCheckerboard(g, bounds.toFloat());
+    else
+        g.fillAll(juce::Colours::black);
 
     if (frameToDraw.isValid())
     {

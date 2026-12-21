@@ -7,19 +7,32 @@
 #include "PresetBlend.h"
 #include "AudioVisual.h"
 #include "AppHost.h"
+#include "RenderKit.h"
+#include "BeatGrid.h"
 #include <array>
 #include <map>
 
 class LyricVSTAudioProcessor : public juce::AudioProcessor,
                               private juce::AudioProcessorValueTreeState::Listener,
+                              private juce::AudioProcessorParameter::Listener,
                               private juce::Timer
 {
 public:
     LyricVSTAudioProcessor();
     ~LyricVSTAudioProcessor() override;
+    // The app's processor: a plug-in of type Standalone (wrapperType). JUCE 8
+    // gives a new processor the type set by setTypeOfNextNewPlugin, not
+    // PluginHostType's global, so this sets it around the construction.
+    static std::unique_ptr<LyricVSTAudioProcessor> createForApp();
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    // As many channels out as in (the sound passes through), mono or stereo.
+    bool isBusesLayoutSupported(const BusesLayout& layouts) const override
+    {
+        const auto in = layouts.getMainInputChannelSet(), out = layouts.getMainOutputChannelSet();
+        return in == out && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+    }
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -41,6 +54,17 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     LyricManager& getLyricManager() { return lyricManager; }
+    // The export page's settings (frame rate, size, bitrate, format, colour),
+    // kept with the project: in the plug-in's state (the DAW's session, and
+    // project files). Absent: the fallback.
+    juce::var getExportSetting(const juce::String& name, const juce::var& fallback) const
+    {
+        return parameters.state.getProperty("export_" + name, fallback);
+    }
+    void setExportSetting(const juce::String& name, const juce::var& value)
+    {
+        if (parameters.state.getProperty("export_" + name) != value) parameters.state.setProperty("export_" + name, value, nullptr);
+    }
     AudioAnalyzer& getAnalyzer() { return analyzer; }
     // Live audio for visualizations in the preview.
     std::shared_ptr<const AudioVisualFrame> getAudioVisualFrame() const { return visualFeed.snapshot(); }
@@ -57,7 +81,7 @@ public:
     VideoExporter::ExportProgress getExportProgress() const { return exporter.getProgress(); }
     VideoExporter& getExporter() { return exporter; }
 
-    // Running as the lyricVST / audioLAB app: the app's audio track,
+    // Running as the Lyric Video Maker / Audio Playground app: the app's audio track,
     // transport and export (nullptr inside a DAW).
     void setAppHost(AppHost* host) { appHost = host; }
     AppHost* getAppHost() const { return appHost; }
@@ -71,6 +95,11 @@ public:
     // while stopped), for the Blend lane.
     void setPreviewTime(double seconds) { transportSeconds.store(seconds); }
     double getTransportSeconds() const { return transportSeconds.load(); }
+    // The beats the timeline draws and quantizes to: in the app, the song's
+    // (its tempo, found or typed, and bar 1); in a DAW, the project's tempo,
+    // time signature and bars as its play head last gave them (none when it
+    // gives no tempo).
+    BeatGrid getBeatGrid() const;
     // Drop markers and Blend lane, copied from the script for the audio thread.
     struct Arrangement
     {
@@ -118,6 +147,10 @@ public:
         return lut;
     }
     juce::String setLutPath(const juce::String& path);
+    // A project setting outside the parameters changed (the LUT, the frame,
+    // safe areas, Auto quality): the host, and the app, mark the project as
+    // changed, so it is saved (and asked about on Quit). Not an undo step.
+    void projectSettingChanged() { updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); }
     std::shared_ptr<const CustomFontState> getCustomFont() const
     {
         const juce::SpinLock::ScopedLockType lock(snapshotLock);
@@ -138,18 +171,25 @@ public:
     void removeSnapshot(int index);
     void removeSnapshots(std::vector<int> indices); // One undo step; the last snapshot stays.
     // Replaces every snapshot (undoable), loads the entered one into the look
-    // layer and moves Blend. Used by templates.
-    void applyTemplateBank(PresetBlendBank bank, float blend);
+    // layer and moves Blend. Used by project imports and the Newcomer Demo.
+    void applySnapshotBank(PresetBlendBank bank, float blend);
     const LookParams& getDefaultLook() const { return defaultLook; }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     // Non-numeric content is represented to the host by an append-only edit
     // revision. Its snapshots travel with the project, including redo branches.
     static constexpr int maximumContentRevision = 1000000;
+    static constexpr size_t maximumKeptRevisions = 400;
     void applyPendingContentEdit();
     void setCustomFontPath(const juce::String& path);
+    // The app's undo is replaying look values (it wraps them in gestures, as
+    // a host's undo does not): they are an undo's, not an edit from here.
+    void setReplayingUndo(bool replaying) { replayingUndo.store(replaying); }
 
 private:
+    // First, so it goes last: after the exporter's thread has stopped, the
+    // last instance stops the render workers (see RowThreadPool::User).
+    RenderKit::RowThreadPool::User renderWorkers;
     LyricManager lyricManager;
     AudioAnalyzer analyzer;
     AudioVisualFeed visualFeed;
@@ -166,6 +206,9 @@ private:
     int arrangementVersion = -1;
     void refreshArrangement();
     std::atomic<double> transportSeconds { 0.0 };
+    // The DAW's grid (processBlock writes it, the editor reads it).
+    std::atomic<double> hostBpm { 0.0 }, hostBeatOffset { 0.0 }, hostBeatUnit { 1.0 };
+    std::atomic<int> hostBeatsPerBar { 4 };
     juce::String loadedCustomFontPath;
     mutable juce::SpinLock snapshotLock;
     // Loads the custom font whenever the project's font path changes.
@@ -189,6 +232,9 @@ private:
     float blendAtEnter = 0.0f;
     void restoreBlendBank(const juce::ValueTree& state);
     juce::CriticalSection contentLock;
+    // State given off the message thread, until the message thread restores it.
+    juce::MemoryBlock deferredState;
+    std::shared_ptr<int> aliveToken = std::make_shared<int>(0);
     // Undo snapshots hold references to immutable trees: the lyric state and
     // the published snapshot bank are replaced on edit, never mutated in place,
     // so unchanged parts are shared between revisions rather than copied.
@@ -208,9 +254,33 @@ private:
     void beginContentEdit(bool scriptEdit = false);
     int readContentRevision() const;
     void endContentEdit();
-    ContentSnapshot captureContent() const;
+    ContentSnapshot captureContent(bool withLayer = true) const;
+    // The published bank's state with the look layer in the entered snapshot.
+    juce::ValueTree blendBankWithLayer() const;
+    // Its last result, and the published bank and layer look it was made from.
+    mutable juce::ValueTree flushedState, flushedFrom;
+    mutable LookParams flushedLook;
+    void keepLeftRevision();
     void restoreContentHistory(const juce::XmlElement* history);
     void parameterChanged(const juce::String&, float) override;
+
+    // Where a look control's host value came from, so that an undo or redo
+    // of it goes back to the snapshot it was made in. The host parameters
+    // hold the look of whichever snapshot was last edited; entering another
+    // snapshot leaves them, so an undo after that replayed the old value into
+    // the snapshot entered now (and the snapshot edited kept its edit). Each
+    // point: the host value, the snapshot it belonged to, and that
+    // snapshot's own value then (what an undo to this host value restores).
+    // Message thread only; forgotten when snapshots are added or removed.
+    struct LookPoint { float host; int slot; float look; };
+    std::map<juce::String, std::vector<LookPoint>> lookHistory;
+    std::map<int, juce::String> lookParameterIds; // Parameter index -> id.
+    std::map<juce::String, int> openGestures;      // Our own gestures in progress.
+    std::atomic<bool> replayingUndo { false };
+    void remember(const juce::String& id, LookPoint point);
+    void routeLookChange(const juce::String& id, float value, std::atomic<float>& layer);
+    void parameterValueChanged(int, float) override {}
+    void parameterGestureChanged(int parameterIndex, bool gestureIsStarting) override;
     void timerCallback() override
     {
         applyPendingContentEdit();

@@ -1,7 +1,8 @@
-#include "../Source/AudioAnalyzer.h"
+#include "../Core/AudioAnalyzer.h"
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace
@@ -97,7 +98,7 @@ int main()
             AudioAnalyzer analyzer;
             prepare(analyzer, sampleRate, 127);
             feedTone(analyzer, sampleRate, 127, musicalFrequencies[band], -24.0f);
-            require(std::abs(levels(analyzer)[band] - 0.6f) < 0.01f, "non-bin-centred tone calibration");
+            require(std::abs(levels(analyzer)[band] - 0.6f) < 0.01f, "non-bin-centered tone calibration");
         }
 
     // Stereo processing must measure energy, not cancel opposite phases or
@@ -128,6 +129,32 @@ int main()
         prepare(analyzer, 96000.0, 512);
         for (const auto level : levels(analyzer))
             require(level == 0.0f, "prepare clears stale meter levels");
+    }
+
+    // A faulty plug-in before this one sends samples that are not numbers:
+    // the levels stay numbers, and read the music again as soon as it is back.
+    {
+        AudioAnalyzer analyzer;
+        prepare(analyzer, 48000.0, 512);
+        const double frequency = std::round(1400.0 * 2048.0 / 48000.0) * 48000.0 / 2048.0;
+        feedTone(analyzer, 48000.0, 512, frequency, -24.0f);
+        const auto expected = levels(analyzer);
+        juce::AudioBuffer<float> broken(2, 512);
+        for (const float bad : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -1.0e30f })
+        {
+            for (int channel = 0; channel < 2; ++channel)
+                for (int sample = 0; sample < 512; ++sample)
+                    broken.setSample(channel, sample, sample % 3 == 0 ? bad : 0.1f);
+            for (int block = 0; block < 20; ++block)
+                analyzer.process(broken);
+            for (const auto level : levels(analyzer))
+                require(std::isfinite(level) && level >= 0.0f && level <= 1.0f, "meter levels stay numbers through bad samples");
+            for (const float level : { analyzer.getBassLevel(), analyzer.getMidLevel(), analyzer.getTrebleLevel(), analyzer.getRMS() })
+                require(std::isfinite(level), "reactive levels stay numbers through bad samples");
+        }
+        feedTone(analyzer, 48000.0, 512, frequency, -24.0f, 2, 1.0f, 1.0f, 3.0);
+        require(std::abs(levels(analyzer)[1] - expected[1]) < 0.006f, "the meters read the music again after bad samples");
+        require(std::isfinite(analyzer.getMidLevel()) && analyzer.getMidLevel() > 0.0f, "the reactive levels follow the music again");
     }
 
     if (failures != 0)

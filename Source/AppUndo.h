@@ -78,6 +78,9 @@ public:
     // A step was recorded, or the plug-in's other state changed: the project
     // has unsaved changes.
     std::function<void()> onChange;
+    // While a step is undone or redone (its values are set with gestures, as
+    // a host's undo does not): the plug-in then takes them as an undo's.
+    std::function<void(bool replaying)> onReplaying;
 
 private:
     struct Change { int index; float before, after; };
@@ -168,6 +171,7 @@ private:
     void apply(const Step& step, bool backwards)
     {
         applying = true;
+        if (onReplaying) onReplaying(true);
         const auto set = [this](const Change& change, float value)
         {
             auto* parameter = parameters[(size_t)change.index];
@@ -180,6 +184,7 @@ private:
             for (auto it = step.rbegin(); it != step.rend(); ++it) set(*it, it->before);
         else
             for (const auto& change : step) set(change, change.after);
+        if (onReplaying) onReplaying(false);
         applying = false;
         if (onChange) onChange();
     }

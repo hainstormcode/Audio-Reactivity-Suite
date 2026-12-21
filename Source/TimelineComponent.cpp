@@ -1,4 +1,5 @@
 #include "TimelineComponent.h"
+#include <limits>
 #include "LyricLookAndFeel.h"
 
 #include <array>
@@ -17,9 +18,9 @@ TimelineComponent::TimelineComponent(LyricManager& mgr)
 {
     horizontalScrollBar.addListener(this);
     horizontalScrollBar.setColour(juce::ScrollBar::thumbColourId,
-                                  LyricTheme::muted.withAlpha(0.72f));
+                                  LyricTheme::subtle.withAlpha(0.72f));
     horizontalScrollBar.setColour(juce::ScrollBar::trackColourId,
-                                  LyricTheme::raised.withAlpha(0.72f));
+                                  juce::Colours::transparentBlack);
     addAndMakeVisible(horizontalScrollBar);
     setTitle("Lyric timing timeline");
     setDescription("Drag lyric clips to adjust timing. Drag their edges to resize them.");
@@ -48,20 +49,30 @@ void TimelineComponent::paint(juce::Graphics& g)
     const auto trackArea = getTrackArea();
     const auto laneArea = getLaneArea();
 
-    g.fillAll(LyricTheme::canvas);
+    g.fillAll(LyricTheme::panel);
 
-    g.setColour(LyricTheme::raised.withAlpha(0.74f));
-    g.fillRect(rulerArea);
-    g.setColour(LyricTheme::border.withAlpha(0.72f));
+    g.setColour(LyricTheme::borderSoft);
     g.drawHorizontalLine(rulerArea.getBottom() - 1, 0.0f, (float)getWidth());
 
     if (trackArea.isEmpty())
         return;
 
-    g.setColour(LyricTheme::panel.withAlpha(0.72f));
-    g.fillRoundedRectangle(laneArea.toFloat(), 7.0f);
-    g.setColour(LyricTheme::border.withAlpha(0.62f));
-    g.drawRoundedRectangle(laneArea.toFloat().reduced(0.5f), 7.0f, 1.0f);
+    g.setColour(LyricTheme::canvas);
+    g.fillRoundedRectangle(laneArea.toFloat(), 6.0f);
+    g.setColour(LyricTheme::borderSoft);
+    g.drawRoundedRectangle(laneArea.toFloat().reduced(0.5f), 6.0f, 1.0f);
+
+    // With a tempo, the track's lines are its beats (bars stronger) and the
+    // seconds keep to the ruler.
+    lastGrid = currentGrid();
+    if (lastGrid.isValid())
+    {
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(trackArea);
+        lastGrid.paint(g, trackArea, viewOffset, viewOffset + getVisibleDuration(), pixelsPerSecond,
+                       [this, trackArea](double t) { return (float)trackArea.getX() + (float)((t - viewOffset) * pixelsPerSecond); },
+                       LyricTheme::text, 1.4f);
+    }
 
     const double visibleStart = viewOffset;
     const double visibleEnd = viewOffset + getVisibleDuration();
@@ -79,10 +90,10 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (x < (float)trackArea.getX() - 1.0f || x > (float)trackArea.getRight() + 1.0f)
             continue;
 
-        g.setColour(LyricTheme::border.withAlpha(isMajor ? 0.55f : 0.22f));
+        g.setColour(LyricTheme::border.withAlpha(isMajor ? 0.7f : 0.28f));
         g.drawVerticalLine(juce::roundToInt(x),
                            (float)rulerArea.getBottom() - (isMajor ? 9.0f : 5.0f),
-                           (float)trackArea.getBottom());
+                           lastGrid.isValid() ? (float)rulerArea.getBottom() : (float)trackArea.getBottom());
 
         if (isMajor)
         {
@@ -93,8 +104,8 @@ void TimelineComponent::paint(juce::Graphics& g)
             if (labelX + labelWidth > rulerArea.getRight() - 68)
                 labelX = juce::roundToInt(x) - labelWidth - 5;
 
-            g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(10.5f));
+            g.setColour(LyricTheme::subtle);
+            g.setFont(LyricTheme::Type::caption().withHeight(10.5f));
             g.drawText(label, labelX, rulerArea.getY() + 4, labelWidth,
                        rulerArea.getHeight() - 9,
                        juce::Justification::centredLeft, false);
@@ -113,44 +124,39 @@ void TimelineComponent::paint(juce::Graphics& g)
         if (eventBounds.isEmpty() || !eventBounds.intersects(trackArea))
             return;
 
-        const bool isSelected = index == selectedEventIndex;
+        const bool isSelected = isEventSelected(index);
         const bool isHovered = index == hoveredEventIndex;
         const bool isActive = index == activeEvent;
 
+        // A cue is a neutral chip; the selected one has the accent outline,
+        // and the line on screen now is the accent itself.
         auto fill = LyricTheme::raised;
         auto outline = LyricTheme::border;
         auto eventText = LyricTheme::text;
 
         if (isHovered)
         {
-            fill = fill.brighter(0.07f);
-            outline = LyricTheme::accentBlue.withAlpha(0.82f);
+            fill = LyricTheme::elevated;
+            outline = LyricTheme::borderStrong;
         }
         if (isSelected)
         {
-            fill = LyricTheme::raised.overlaidWith(
-                LyricTheme::accentBlue.withAlpha(0.28f));
-            outline = LyricTheme::accentBlue;
+            fill = LyricTheme::raised.overlaidWith(LyricTheme::accent.withAlpha(0.22f));
+            outline = LyricTheme::accent;
         }
         if (isActive)
         {
             fill = LyricTheme::accent;
-            outline = LyricTheme::accent.brighter(0.12f);
-            eventText = LyricTheme::canvas;
+            outline = isSelected ? LyricTheme::text : LyricTheme::accent;
+            eventText = LyricTheme::onAccent;
         }
 
         auto eventRect = eventBounds.toFloat();
-        if (isSelected)
-        {
-            g.setColour(LyricTheme::accentBlue.withAlpha(0.13f));
-            g.fillRoundedRectangle(eventRect.expanded(3.0f, 3.0f), 7.0f);
-        }
-
         g.setColour(fill);
         g.fillRoundedRectangle(eventRect, 5.0f);
         g.setColour(outline);
         g.drawRoundedRectangle(eventRect.reduced(0.5f), 5.0f,
-                               isSelected ? 1.6f : 1.0f);
+                               isSelected ? 1.5f : 1.0f);
 
         const bool showHandles = isSelected || isHovered;
         if (showHandles && eventBounds.getWidth() >= 18)
@@ -167,8 +173,7 @@ void TimelineComponent::paint(juce::Graphics& g)
         {
             auto textArea = eventBounds.reduced(showHandles ? 9 : 7, 0);
             g.setColour(eventText);
-            g.setFont(juce::Font(juce::FontOptions(isSelected ? 11.5f : 11.0f,
-                                                   isSelected ? juce::Font::bold : juce::Font::plain)));
+            g.setFont(juce::Font(LyricTheme::ui(11.5f, isSelected || isActive)));
             g.drawText(events[index].text, textArea,
                        juce::Justification::centredLeft, true);
         }
@@ -188,6 +193,15 @@ void TimelineComponent::paint(juce::Graphics& g)
     paintSections(g);
     paintBlendLane(g);
     paintDrops(g);
+    // A rectangle being dragged: what it selects.
+    if (marqueeActive)
+    {
+        const auto box = marqueeBounds().toFloat();
+        g.setColour(LyricTheme::accent.withAlpha(0.12f));
+        g.fillRect(box);
+        g.setColour(LyricTheme::accent.withAlpha(0.8f));
+        g.drawRect(box, 1.0f);
+    }
     paintAudioLane(g);
 
     const int playheadX = trackArea.getX()
@@ -195,9 +209,9 @@ void TimelineComponent::paint(juce::Graphics& g)
     if (playheadX >= trackArea.getX() && playheadX <= trackArea.getRight())
     {
         const int playheadBottom = juce::jmax(trackArea.getBottom(), getAudioLaneArea().getBottom());
-        g.setColour(LyricTheme::danger.withAlpha(0.16f));
+        g.setColour(LyricTheme::record.withAlpha(0.14f));
         g.fillRect(playheadX - 2, trackArea.getY(), 5, playheadBottom - trackArea.getY());
-        g.setColour(LyricTheme::danger);
+        g.setColour(LyricTheme::record);
         g.drawVerticalLine(playheadX, (float)rulerArea.getBottom(), (float)playheadBottom);
 
         juce::Path marker;
@@ -209,10 +223,10 @@ void TimelineComponent::paint(juce::Graphics& g)
 
     const auto playheadLabel = formatTime(playheadTime, true);
     auto timeBadge = rulerArea.removeFromRight(64).reduced(4, 5);
-    g.setColour(LyricTheme::canvas.withAlpha(0.88f));
+    g.setColour(LyricTheme::record.withAlpha(0.16f));
     g.fillRoundedRectangle(timeBadge.toFloat(), 5.0f);
     g.setColour(LyricTheme::text);
-    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    g.setFont(LyricTheme::ui(10.5f, true));
     g.drawText(playheadLabel, timeBadge, juce::Justification::centred, false);
 
     int timedCount = 0;
@@ -224,19 +238,19 @@ void TimelineComponent::paint(juce::Graphics& g)
     {
         if (!showsBlendLane())
         {
-            g.setColour(LyricTheme::muted);
-            g.setFont(juce::FontOptions(11.5f));
-            g.drawText("Add a second snapshot in the bar above to draw Blend here, over the song",
+            g.setColour(LyricTheme::subtle);
+            g.setFont(LyricTheme::Type::label());
+            g.drawText("Add a second snapshot above the preview to draw Blend here, over the song",
                        trackArea.reduced(16, 3), juce::Justification::centred, true);
         }
     }
     else if (timedCount == 0)
     {
         // A script with no timings otherwise looks like a broken, empty track.
-        g.setColour(LyricTheme::panel);
+        g.setColour(LyricTheme::canvas);
         g.fillRoundedRectangle(laneArea.toFloat().reduced(1.0f), 6.0f);
-        g.setColour(LyricTheme::text.withAlpha(0.88f));
-        g.setFont(juce::FontOptions(11.5f));
+        g.setColour(LyricTheme::muted);
+        g.setFont(LyricTheme::Type::label());
         g.drawText(events.empty() ? "Add lyrics in Script to begin your timeline"
                                   : AppMode::pick("Start timing  /  Play your DAW  /  Tap Down Arrow for each line",
                                                   "Start timing  /  Press Space to play  /  Tap Down Arrow for each line"),
@@ -246,8 +260,8 @@ void TimelineComponent::paint(juce::Graphics& g)
     else if (getBlendLaneArea().isEmpty() && trackArea.getHeight() >= 84)
     {
         const int helperY = trackArea.getBottom() - 20;
-        g.setColour(LyricTheme::muted.withAlpha(0.9f));
-        g.setFont(juce::FontOptions(9.5f));
+        g.setColour(LyricTheme::subtle);
+        g.setFont(LyricTheme::ui(10.0f));
         g.drawText("Drag to move / edges resize / double-click clears",
                    trackArea.getX() + 8, helperY,
                    juce::jmax(0, trackArea.getWidth() - 130), 16,
@@ -307,6 +321,8 @@ void TimelineComponent::timerCallback()
         }
     }
 
+    if (currentGrid() != lastGrid) // A tempo found or typed, or the DAW's changed.
+        needsRepaint = true;
     if (playheadMovedSinceLastTick)
         needsRepaint = true;
     playheadMovedSinceLastTick = false;
@@ -364,42 +380,90 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         if (onTransitionClick) onTransitionClick(transition);
         return;
     }
+    const bool adding = e.mods.isShiftDown() || e.mods.isCommandDown();
     if (getBlendLaneArea().contains(position))
     {
-        if (!lyricManager.isFollowingBlendLane())
-        {
-            if (onNotice) onNotice("Blend follows your DAW here. Right-click the lane > Follow this lane to draw Blend in lyricVST");
-            return;
-        }
-        int key = keyAt(position);
-        lyricManager.beginEdit();
+        const int key = keyAt(position);
         if (key < 0)
         {
-            auto keys = lyricManager.getBlendLane();
-            const BlendKey added { juce::jmax(0.0, getTimeAtX(position.x)), blendAtY(position.y, !e.mods.isAltDown()) };
-            keys.push_back(added);
-            lyricManager.setBlendLane(keys, true);
-            const auto& sorted = lyricManager.getBlendLane();
-            key = (int)(std::find(sorted.begin(), sorted.end(), added) - sorted.begin());
+            // Empty: a rectangle if dragged, else a point added there (when let go).
+            marqueePending = true;
+            marqueeAddsKey = true;
+            marqueeSnaps = !e.mods.isAltDown();
+            marqueeFrom = marqueeTo = position;
+            return;
         }
+        if (adding)
+        {
+            // Shift or Command: added to the points selected, or taken out.
+            if (isKeySelected(key)) selectedKeys.erase(std::find(selectedKeys.begin(), selectedKeys.end(), key));
+            else selectedKeys.push_back(key);
+            repaint();
+            return;
+        }
+        if (!isKeySelected(key)) selectedKeys = { key };
+        lyricManager.beginEdit();
         dragMode = DragMode::MoveKey;
         dragKeyIndex = key;
+        // The points selected move together.
+        groupKeys.clear();
+        const auto& keys = lyricManager.getBlendLane();
+        for (const int k : selectedKeys)
+            if (k >= 0 && k < (int)keys.size()) groupKeys.push_back(keys[(size_t)k]);
+        groupFrom = position;
         repaint();
         return;
     }
 
     const int eventIndex = getEventAtPosition(e.getPosition());
+    if (eventIndex >= 0 && adding && onEventClicked)
+    {
+        // Command: added to the lines selected, or taken out; Shift: a range (the script's way).
+        onEventClicked(eventIndex, e.mods);
+        repaint();
+        return;
+    }
     if (eventIndex >= 0)
     {
-        selectedEventIndex = eventIndex;
-        if (onEventSelected)
-            onEventSelected(eventIndex);
+        // One of several selected: they stay selected, and move together.
+        const bool ofSeveral = selectedEvents.size() > 1 && isEventSelected(eventIndex);
+        if (!ofSeveral)
+        {
+            selectedEventIndex = eventIndex;
+            if (onEventSelected)
+                onEventSelected(eventIndex);
+        }
+        selectedKeys.clear();
+        groupCues.clear();
+        if (ofSeveral && getDragModeAtPosition(e.getPosition(), eventIndex) == DragMode::MoveEvent)
+        {
+            // Each as it is, and how far they may go: no cue past a line
+            // (timed, not moving) before or after it in the script.
+            const auto& events = lyricManager.getEvents();
+            groupMinDelta = -std::numeric_limits<double>::max();
+            groupMaxDelta = std::numeric_limits<double>::max();
+            for (const int index : selectedEvents)
+            {
+                if (index < 0 || index >= (int)events.size() || events[(size_t)index].startTime < 0.0) continue;
+                const double start = events[(size_t)index].startTime;
+                groupCues.emplace_back(index, start);
+                groupMinDelta = juce::jmax(groupMinDelta, -start);
+                for (int j = 0; j < (int)events.size(); ++j)
+                {
+                    if (isEventSelected(j) || events[(size_t)j].startTime < 0.0) continue;
+                    if (j < index) groupMinDelta = juce::jmax(groupMinDelta, events[(size_t)j].startTime + 0.001 - start);
+                    else groupMaxDelta = juce::jmin(groupMaxDelta, events[(size_t)j].startTime - 0.001 - start);
+                }
+            }
+            if (groupMaxDelta < groupMinDelta) groupMaxDelta = groupMinDelta = 0.0;
+        }
 
         dragMode = getDragModeAtPosition(e.getPosition(), eventIndex);
         dragEventIndex = eventIndex;
         dragStartTime = getTimeAtX(e.getPosition().getX());
         dragOriginalStart = lyricManager.getEvents()[eventIndex].startTime;
         dragOriginalDuration = lyricManager.getEvents()[eventIndex].duration;
+        findDragLimits(eventIndex);
         dragChangedTiming = false;
         lyricManager.beginEdit();
         updateMouseCursor();
@@ -407,10 +471,89 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    // Empty: a rectangle if dragged, else the playhead there (when let go).
     dragMode = DragMode::None;
     dragEventIndex = -1;
-    setPlayheadPosition(getTimeAtX(e.getPosition().getX()));
+    marqueePending = true;
+    marqueeAddsKey = false;
+    marqueeFrom = marqueeTo = position;
+}
+
+bool TimelineComponent::isEventSelected(int index) const
+{
+    return index >= 0 && (index == selectedEventIndex || std::find(selectedEvents.begin(), selectedEvents.end(), index) != selectedEvents.end());
+}
+
+bool TimelineComponent::isKeySelected(int index) const
+{
+    return std::find(selectedKeys.begin(), selectedKeys.end(), index) != selectedKeys.end();
+}
+
+void TimelineComponent::setSelectedEvents(const std::vector<int>& indices)
+{
+    if (indices == selectedEvents) return;
+    selectedEvents = indices;
     repaint();
+}
+
+juce::Rectangle<int> TimelineComponent::marqueeBounds() const
+{
+    // (Both corners in it: a flat drag along a row still touches what it crosses.)
+    return juce::Rectangle<int>::leftTopRightBottom(juce::jmin(marqueeFrom.x, marqueeTo.x), juce::jmin(marqueeFrom.y, marqueeTo.y),
+                                                    juce::jmax(marqueeFrom.x, marqueeTo.x) + 1, juce::jmax(marqueeFrom.y, marqueeTo.y) + 1);
+}
+
+void TimelineComponent::updateMarquee()
+{
+    const auto box = marqueeBounds();
+    // The cues it touches.
+    auto cues = marqueeBaseEvents;
+    if (showsCues)
+        for (int i = 0; i < (int)lyricManager.getEvents().size(); ++i)
+            if (getEventBounds(i).intersects(box) && std::find(cues.begin(), cues.end(), i) == cues.end()) cues.push_back(i);
+    // The Blend points in it.
+    selectedKeys = marqueeBaseKeys;
+    if (showsBlendLane())
+    {
+        const auto& keys = lyricManager.getBlendLane();
+        for (int i = 0; i < (int)keys.size(); ++i)
+        {
+            const juce::Point<int> point { getXAtTime(keys[(size_t)i].time), yAtBlend(keys[(size_t)i].blend) };
+            if (box.expanded(4).contains(point) && !isKeySelected(i)) selectedKeys.push_back(i);
+        }
+    }
+    if (cues != selectedEvents && !cues.empty() && onEventsSelected) onEventsSelected(cues);
+    repaint();
+}
+
+void TimelineComponent::findDragLimits(int index)
+{
+    // The preview and the export show the last line (in the script) that has
+    // started, so a cue moved onto or past a later line's start never shows,
+    // and one moved onto or before an earlier line's start hides that line.
+    // A dragged cue stops a millisecond short of both. (A cue already hidden
+    // before the drag is not held back.)
+    const auto& events = lyricManager.getEvents();
+    constexpr double margin = 0.001;
+    dragMinStart = 0.0;
+    dragMaxStart = std::numeric_limits<double>::max();
+    const double start = events[(size_t)index].startTime;
+    if (start < 0.0) return;
+    double earliestLater = std::numeric_limits<double>::max();
+    for (size_t j = (size_t)index + 1; j < events.size(); ++j)
+        if (events[j].startTime >= 0.0) earliestLater = juce::jmin(earliestLater, events[j].startTime);
+    if (earliestLater <= start) return; // Hidden already.
+    // The earlier lines that show: none of the lines after them starts at or before them.
+    double latestEarlier = -1.0, earliestAfter = start;
+    for (int k = index - 1; k >= 0; --k)
+    {
+        const double other = events[(size_t)k].startTime;
+        if (other < 0.0) continue;
+        if (other < earliestAfter && other > latestEarlier) latestEarlier = other;
+        earliestAfter = juce::jmin(earliestAfter, other);
+    }
+    if (latestEarlier >= 0.0) dragMinStart = latestEarlier + margin;
+    if (earliestLater < std::numeric_limits<double>::max()) dragMaxStart = juce::jmax(dragMinStart, earliestLater - margin);
 }
 
 void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
@@ -420,15 +563,59 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
         seekTo(e.getPosition().x);
         return;
     }
+    if (marqueePending)
+    {
+        marqueeTo = e.getPosition();
+        if (!marqueeActive && marqueeFrom.getDistanceFrom(marqueeTo) < 4) return;
+        if (!marqueeActive)
+        {
+            // Shift or Command: added to what is selected; else it starts afresh.
+            marqueeActive = true;
+            const bool adding = e.mods.isShiftDown() || e.mods.isCommandDown();
+            marqueeBaseEvents = adding ? selectedEvents : std::vector<int> {};
+            marqueeBaseKeys = adding ? selectedKeys : std::vector<int> {};
+        }
+        updateMarquee();
+        return;
+    }
+    if (dragMode == DragMode::MoveKey && groupKeys.size() > 1)
+    {
+        // Several points: all by as much (in time, and in Blend).
+        const double dt = getTimeAtX(e.getPosition().x) - getTimeAtX(groupFrom.x);
+        const float dBlend = blendAtY(e.getPosition().y, false) - blendAtY(groupFrom.y, false);
+        auto keys = lyricManager.getBlendLane();
+        std::vector<BlendKey> moved;
+        for (const auto& was : groupKeys)
+        {
+            const auto it = std::find(keys.begin(), keys.end(), was);
+            if (it != keys.end()) keys.erase(it);
+        }
+        double earliest = std::numeric_limits<double>::max();
+        for (const auto& was : groupKeys) earliest = juce::jmin(earliest, was.time);
+        const double shift = juce::jmax(dt, -earliest); // (None before 0.)
+        for (const auto& was : groupKeys)
+            moved.push_back({ was.time + shift, juce::jlimit(0.0f, 1.0f, was.blend + dBlend) });
+        keys.insert(keys.end(), moved.begin(), moved.end());
+        lyricManager.setBlendLane(keys);
+        const auto& sorted = lyricManager.getBlendLane();
+        selectedKeys.clear();
+        for (const auto& key : moved)
+            if (const auto it = std::find(sorted.begin(), sorted.end(), key); it != sorted.end()) selectedKeys.push_back((int)(it - sorted.begin()));
+        groupKeys = moved;
+        groupFrom = e.getPosition();
+        repaint();
+        return;
+    }
     if (dragMode == DragMode::MoveKey && dragKeyIndex >= 0)
     {
         auto keys = lyricManager.getBlendLane();
         if (dragKeyIndex >= (int)keys.size()) return;
         const BlendKey moved { juce::jmax(0.0, getTimeAtX(e.getPosition().x)), blendAtY(e.getPosition().y, !e.mods.isAltDown()) };
         keys[(size_t)dragKeyIndex] = moved;
-        lyricManager.setBlendLane(keys, true);
+        lyricManager.setBlendLane(keys);
         const auto& sorted = lyricManager.getBlendLane();
         dragKeyIndex = (int)(std::find(sorted.begin(), sorted.end(), moved) - sorted.begin());
+        selectedKeys = { dragKeyIndex };
         setTooltip("Blend " + juce::String(juce::roundToInt(moved.blend * 100.0f)) + "% at " + formatTime(moved.time, true));
         repaint();
         return;
@@ -457,11 +644,18 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     const double currentTime = getTimeAtX(e.getPosition().getX());
     const double delta = currentTime - dragStartTime;
 
-    if (dragMode == DragMode::MoveEvent)
+    if (dragMode == DragMode::MoveEvent && !groupCues.empty())
+    {
+        // Several cues: all by as much, each keeping its length.
+        const double shift = juce::jlimit(groupMinDelta, groupMaxDelta, delta);
+        for (const auto& [index, start] : groupCues)
+            if (onEventTimingChanged) onEventTimingChanged(index, start + shift);
+    }
+    else if (dragMode == DragMode::MoveEvent)
     {
         // Later: the whole cue moves, its start and end together. Earlier:
         // its end stays on the next line's start (no gap opens between them).
-        const double newTime = juce::jmax(0.0, dragOriginalStart + delta);
+        const double newTime = juce::jlimit(dragMinStart, dragMaxStart, juce::jmax(0.0, dragOriginalStart + delta));
         if (onEventTimingChanged)
             onEventTimingChanged(dragEventIndex, newTime);
         const bool nextTimed = dragEventIndex + 1 < (int)events.size() && events[(size_t)dragEventIndex + 1].startTime >= 0.0;
@@ -479,7 +673,7 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& e)
     {
         const double originalEnd = dragOriginalStart
                                  + juce::jmax(minEventDuration, dragOriginalDuration);
-        const double newTime = juce::jlimit(0.0, originalEnd - minEventDuration,
+        const double newTime = juce::jlimit(juce::jmax(0.0, dragMinStart), juce::jmax(dragMinStart, juce::jmin(originalEnd - minEventDuration, dragMaxStart)),
                                             dragOriginalStart + delta);
         if (onEventTimingChanged)
             onEventTimingChanged(dragEventIndex, newTime);
@@ -498,6 +692,31 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
         scrubbing = false;
         return;
     }
+    if (marqueePending)
+    {
+        const bool dragged = marqueeActive;
+        marqueePending = marqueeActive = false;
+        if (!dragged)
+        {
+            selectedKeys.clear();
+            if (marqueeAddsKey)
+            {
+                // A click on the empty lane: a point there.
+                lyricManager.beginEdit();
+                auto keys = lyricManager.getBlendLane();
+                const BlendKey added { juce::jmax(0.0, getTimeAtX(marqueeFrom.x)), blendAtY(marqueeFrom.y, marqueeSnaps) };
+                keys.push_back(added);
+                lyricManager.setBlendLane(keys);
+                lyricManager.endEdit();
+                const auto& sorted = lyricManager.getBlendLane();
+                selectedKeys = { (int)(std::find(sorted.begin(), sorted.end(), added) - sorted.begin()) };
+            }
+            else
+                setPlayheadPosition(getTimeAtX(marqueeFrom.x));
+        }
+        repaint();
+        return;
+    }
     if (dragChangedTiming
         && (dragMode == DragMode::MoveEvent || dragMode == DragMode::ResizeStart || dragMode == DragMode::ResizeEnd))
     {
@@ -511,10 +730,32 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& e)
     dragEventIndex = -1;
     dragKeyIndex = -1;
     dragDropIndex = -1;
+    groupCues.clear();
+    groupKeys.clear();
     repaint();
     dragChangedTiming = false;
     updateHover(e.getPosition());
     updateMouseCursor();
+}
+
+bool TimelineComponent::keyPressed(const juce::KeyPress& key)
+{
+    // Delete (or Backspace): the Blend points selected go.
+    if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && !selectedKeys.empty())
+    {
+        auto keys = lyricManager.getBlendLane();
+        auto doomed = selectedKeys;
+        std::sort(doomed.rbegin(), doomed.rend());
+        lyricManager.beginEdit();
+        for (const int index : doomed)
+            if (index >= 0 && index < (int)keys.size()) keys.erase(keys.begin() + index);
+        lyricManager.setBlendLane(keys);
+        lyricManager.endEdit();
+        selectedKeys.clear();
+        repaint();
+        return true;
+    }
+    return juce::Component::keyPressed(key);
 }
 
 void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
@@ -523,7 +764,7 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& e)
     {
         auto keys = lyricManager.getBlendLane();
         keys.erase(keys.begin() + key);
-        lyricManager.setBlendLane(keys, true);
+        lyricManager.setBlendLane(keys);
         repaint();
         return;
     }
@@ -747,14 +988,24 @@ juce::Rectangle<int> TimelineComponent::getAudioLaneArea() const
 
 bool TimelineComponent::hasSections() const
 {
+    // Asked for every cue's bounds (paint, hover): worked out once per script
+    // version, not once per cue (a scan of every cue each time made painting
+    // and hovering a word-level script grow with the square of its length).
+    // (A drag moves a timed cue in place without a new version; it stays timed.)
+    const int version = lyricManager.stateVersion.load();
+    if (version == sectionsVersion && lyricManager.getEvents().size() == sectionsEvents) return sectionsShown;
+    sectionsVersion = version;
+    sectionsEvents = lyricManager.getEvents().size();
+    sectionsShown = false;
     for (const auto& event : lyricManager.getEvents())
-        if (event.section.isNotEmpty() && event.startTime >= 0.0) return true;
-    return false;
+        if (event.section.isNotEmpty() && event.startTime >= 0.0) { sectionsShown = true; break; }
+    return sectionsShown;
 }
 
 bool TimelineComponent::showsBlendLane() const
 {
-    return snapshotNames.size() >= 2 && getTrackArea().getHeight() >= (showsCues ? 70 : 24);
+    // Only the apps have a Blend lane; in a DAW, Blend is automated in the DAW.
+    return AppMode::isStandalone() && snapshotNames.size() >= 2 && getTrackArea().getHeight() >= (showsCues ? 70 : 24);
 }
 
 juce::Rectangle<int> TimelineComponent::getSectionBand() const
@@ -888,11 +1139,9 @@ void TimelineComponent::updateHover(juce::Point<int> position)
     }
     if (getBlendLaneArea().contains(position))
     {
-        const bool following = lyricManager.isFollowingBlendLane();
         setTooltip(keyAt(position) >= 0 ? "Drag this Blend point; double-click or right-click to delete it."
-                   : following ? "Blend lane: click to add a point (snaps to snapshots; hold Alt for any value). Right-click for options."
-                               : "Blend lane: shows your DAW's Blend automation as it plays. Right-click > Follow this lane to draw Blend here instead.");
-        setMouseCursor(following ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+                   : "Blend lane: click to add a point (snaps to snapshots; hold Alt for any value). Right-click for options.");
+        setMouseCursor(juce::MouseCursor::CrosshairCursor);
         clearCueHover();
         return;
     }
@@ -1059,7 +1308,6 @@ int TimelineComponent::yAtBlend(float blend) const
 
 int TimelineComponent::keyAt(juce::Point<int> position) const
 {
-    if (!lyricManager.isFollowingBlendLane()) return -1;
     const auto trackArea = getTrackArea();
     const auto& keys = lyricManager.getBlendLane();
     for (int i = 0; i < (int)keys.size(); ++i)
@@ -1090,8 +1338,7 @@ std::vector<TimelineComponent::TransitionMark> TimelineComponent::transitionMark
     const auto lane = getBlendLaneArea();
     const int count = snapshotNames.size();
     if (lane.isEmpty() || count < 2) return marks;
-    const bool following = lyricManager.isFollowingBlendLane() && !lyricManager.getBlendLane().empty();
-    if (!following) return marks;
+    if (lyricManager.getBlendLane().empty()) return marks;
     const auto valueAt = [&](double time) { return blendLaneValueAt(lyricManager.getBlendLane(), time); };
     const auto trackArea = getTrackArea();
     const float steps = (float)(count - 1);
@@ -1148,7 +1395,7 @@ void TimelineComponent::paintSections(juce::Graphics& g) const
             g.fillRoundedRectangle(area, 3.0f);
             g.setColour(colour);
             g.fillRect(area.withWidth(2.0f));
-            g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(9.0f, true));
             g.drawText(section.toUpperCase(), area.reduced(5.0f, 0.0f), juce::Justification::centredLeft, true);
         }
         i = end;
@@ -1161,12 +1408,11 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
     if (lane.isEmpty()) return;
     const auto trackArea = getTrackArea();
     const int count = snapshotNames.size();
-    const bool following = lyricManager.isFollowingBlendLane();
     const auto& keys = lyricManager.getBlendLane();
 
-    g.setColour(LyricTheme::panel.withAlpha(0.8f));
+    g.setColour(LyricTheme::canvas);
     g.fillRoundedRectangle(lane.toFloat(), 5.0f);
-    g.setColour((following ? LyricTheme::accent : LyricTheme::border).withAlpha(following ? 0.5f : 0.6f));
+    g.setColour(LyricTheme::borderSoft);
     g.drawRoundedRectangle(lane.toFloat().reduced(0.5f), 5.0f, 1.0f);
 
     juce::Graphics::ScopedSaveState state(g);
@@ -1180,7 +1426,7 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
         if (lane.getHeight() >= 30 || i == 0 || i == count - 1)
         {
             g.setColour(LyricTheme::snapshotColour(i).withAlpha(0.9f));
-            g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
+            g.setFont(LyricTheme::ui(8.5f, true));
             g.drawText(juce::String(i + 1), lane.getX() + 3, y - 5, 10, 10, juce::Justification::centred, false);
         }
     }
@@ -1197,35 +1443,31 @@ void TimelineComponent::paintBlendLane(juce::Graphics& g) const
         }
     };
 
-    if (following && !keys.empty())
+    if (!keys.empty())
     {
         juce::Path curve;
         curve.startNewSubPath((float)lane.getX(), (float)yAtBlend(keys.front().blend));
         for (const auto& key : keys) curve.lineTo(xAt(key.time), (float)yAtBlend(key.blend));
         curve.lineTo((float)lane.getRight(), (float)yAtBlend(keys.back().blend));
         drawHomeStrip([&](double t) { return blendLaneValueAt(keys, t); }, getTimeAtX(lane.getX()), getTimeAtX(lane.getRight()));
-        g.setColour(LyricTheme::accent);
-        g.strokePath(curve, juce::PathStrokeType(1.6f));
+        g.setColour(LyricTheme::text.withAlpha(0.78f));
+        g.strokePath(curve, juce::PathStrokeType(1.5f));
         for (int i = 0; i < (int)keys.size(); ++i)
         {
-            const auto centre = juce::Point<float>(xAt(keys[(size_t)i].time), (float)yAtBlend(keys[(size_t)i].blend));
+            // Each point in the colour of the snapshot it is nearest.
+            const float blend = keys[(size_t)i].blend;
+            const auto centre = juce::Point<float>(xAt(keys[(size_t)i].time), (float)yAtBlend(blend));
             g.setColour(LyricTheme::canvas);
-            g.fillEllipse(juce::Rectangle<float>(8.0f, 8.0f).withCentre(centre));
-            g.setColour(i == dragKeyIndex ? LyricTheme::text : LyricTheme::accent);
-            g.drawEllipse(juce::Rectangle<float>(7.0f, 7.0f).withCentre(centre), 1.6f);
+            g.fillEllipse(juce::Rectangle<float>(9.0f, 9.0f).withCentre(centre));
+            g.setColour(i == dragKeyIndex || isKeySelected(i) ? LyricTheme::accent : LyricTheme::snapshotColour(juce::roundToInt(blend * steps)));
+            g.drawEllipse(juce::Rectangle<float>(7.5f, 7.5f).withCentre(centre), 1.6f);
+            if (isKeySelected(i)) g.drawEllipse(juce::Rectangle<float>(12.5f, 12.5f).withCentre(centre), 1.2f); // (Selected.)
         }
     }
-    if (!following)
+    else
     {
         g.setColour(LyricTheme::subtle);
-        g.setFont(juce::FontOptions(9.5f));
-        g.drawText("BLEND: follows your DAW's automation. Right-click to draw it here instead",
-                   lane.reduced(18, 2), juce::Justification::centredRight, true);
-    }
-    else if (following && keys.empty())
-    {
-        g.setColour(LyricTheme::muted);
-        g.setFont(juce::FontOptions(9.5f));
+        g.setFont(LyricTheme::ui(10.0f));
         g.drawText("BLEND LANE: click to add a point (it snaps to snapshots; Alt for any value)", lane.reduced(18, 2),
                    juce::Justification::centredLeft, true);
     }
@@ -1272,14 +1514,11 @@ void TimelineComponent::showLaneMenu(juce::Point<int> position)
     juce::PopupMenu menu;
     menu.setLookAndFeel(&getLookAndFeel());
     const int key = keyAt(position);
-    const bool following = lyricManager.isFollowingBlendLane();
     if (key >= 0) menu.addItem(1, "Delete this point");
-    if (!AppMode::isStandalone()) // The app has no DAW: Blend always follows the lane.
-        menu.addItem(2, "Follow this lane instead of DAW automation", true, following);
     if (showsCues) menu.addItem(3, "Make a snapshot for each section", true);
     menu.addItem(4, "Clear the lane", !lyricManager.getBlendLane().empty());
     juce::Component::SafePointer<TimelineComponent> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, key, following](int choice)
+    menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [safe, key](int choice)
     {
         if (safe == nullptr || choice == 0) return;
         auto& manager = safe->lyricManager;
@@ -1287,17 +1526,10 @@ void TimelineComponent::showLaneMenu(juce::Point<int> position)
         if (choice == 1 && key >= 0 && key < (int)keys.size())
         {
             keys.erase(keys.begin() + key);
-            manager.setBlendLane(keys, following);
-        }
-        else if (choice == 2)
-        {
-            manager.setBlendLane(keys, !following);
-            if (safe->onNotice)
-                safe->onNotice(!following ? "Blend now follows the lane drawn here: click the lane to add points"
-                                          : "Blend follows your DAW's automation again");
+            manager.setBlendLane(keys);
         }
         else if (choice == 3 && safe->onSnapshotPerSection) safe->onSnapshotPerSection();
-        else if (choice == 4) manager.setBlendLane({}, following);
+        else if (choice == 4) manager.setBlendLane({});
         safe->repaint();
     });
 }
@@ -1382,7 +1614,7 @@ void TimelineComponent::paintAudioLane(juce::Graphics& g) const
     const auto area = getAudioLaneArea();
     if (area.isEmpty() || appHost == nullptr) return;
     const auto lane = area.toFloat();
-    g.setColour(LyricTheme::panel.withAlpha(0.8f));
+    g.setColour(LyricTheme::canvas);
     g.fillRoundedRectangle(lane, 6.0f);
 
     if (!appHost->hasAudio())
@@ -1395,8 +1627,8 @@ void TimelineComponent::paintAudioLane(juce::Graphics& g) const
         juce::PathStrokeType(1.2f).createDashedStroke(dashed, outline, dashes, 2);
         g.setColour((audioDropHighlight ? LyricTheme::accent : LyricTheme::border).withAlpha(audioDropHighlight ? 1.0f : 0.9f));
         g.fillPath(dashed);
-        g.setColour(audioDropHighlight ? LyricTheme::accent : LyricTheme::muted);
-        g.setFont(juce::FontOptions(11.5f));
+        g.setColour(audioDropHighlight ? LyricTheme::accent : LyricTheme::subtle);
+        g.setFont(LyricTheme::Type::label());
         g.drawText(audioDropHighlight ? "Drop to use this song" : "AUDIO  /  Drop a song here, or click to choose one",
                    area.reduced(12, 0), juce::Justification::centred, true);
         return;
@@ -1419,19 +1651,19 @@ void TimelineComponent::paintAudioLane(juce::Graphics& g) const
         auto& thumbnail = appHost->getThumbnail();
         g.saveState();
         g.reduceClipRegion(area.reduced(1));
-        g.setColour(LyricTheme::accentBlue.withAlpha(0.14f));
+        g.setColour(LyricTheme::audio.withAlpha(0.07f));
         g.fillRect(wave);
-        g.setColour(LyricTheme::accentBlue.withAlpha(0.85f));
+        g.setColour(LyricTheme::audio.withAlpha(0.8f));
         if (thumbnail.getNumChannels() > 0)
             thumbnail.drawChannels(g, wave, juce::jmax(0.0, visibleStart), shownEnd, 1.0f);
         g.restoreState();
     }
-    g.setColour((audioDropHighlight ? LyricTheme::accent : LyricTheme::border).withAlpha(audioDropHighlight ? 1.0f : 0.62f));
+    g.setColour(audioDropHighlight ? LyricTheme::accent : LyricTheme::borderSoft);
     g.drawRoundedRectangle(lane.reduced(0.5f), 6.0f, audioDropHighlight ? 1.6f : 1.0f);
 
     // The song's name, on a small tab at the lane's start.
     const auto name = appHost->getAudioFile().getFileName();
-    const juce::Font font(juce::FontOptions(10.5f, juce::Font::bold));
+    const juce::Font font(LyricTheme::ui(10.5f, true));
     const int width = juce::jmin(area.getWidth() - 12, juce::GlyphArrangement::getStringWidthInt(font, name) + 14);
     const auto tab = juce::Rectangle<int>(area.getX() + 6, area.getY() + 4, width, 16);
     g.setColour(LyricTheme::canvas.withAlpha(0.82f));

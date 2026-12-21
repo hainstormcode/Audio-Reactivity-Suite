@@ -1,4 +1,5 @@
 #include "../Source/PluginEditor.h"
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -273,7 +274,13 @@ void checkContentHistory()
     int lyricTrees = 0, bankTrees = 0;
     for (auto* child : pool->getChildIterator())
         (child->hasTagName(LyricManager::StateId.toString()) ? lyricTrees : bankTrees) += 1;
-    require(lyricTrees <= 6 && bankTrees <= 22, "Undo history duplicated unchanged lyric or snapshot trees");
+    // At most one snapshot tree per revision (each keeps the snapshots as
+    // they were when it was left, the edited look included), and the lyrics
+    // shared by all the snapshot edits.
+    int revisions = 0;
+    for (auto* child : pooledXml->getChildByName("ContentHistory")->getChildIterator())
+        if (child->hasTagName("Content")) ++revisions;
+    require(lyricTrees <= 6 && bankTrees <= revisions, "Undo history duplicated unchanged lyric or snapshot trees");
 
     // Projects saved before pooling carry a full copy per revision.
     auto legacyHistory = juce::AudioProcessor::getXmlFromBinary(saved.getData(), (int)saved.getSize());
@@ -405,7 +412,17 @@ void checkGuiCommitsAndParameters()
     looks->onClick();
     auto* library = find<juce::ListBox>(editor, [](auto& list) { return list.getTitle() == "Looks"; });
     require(library != nullptr, "Looks library was not found");
-    library->selectRow(1); // The first look, under the Hainstorm heading.
+    // The first factory look (under the Hainstorm heading, from row 1) whose
+    // Glow differs from the current one, so applying it changes Glow.
+    int lookRow = -1;
+    {
+        const auto factory = PresetManager::getBuiltInPresets();
+        const float current = glow->convertFrom0to1(glow->getValue());
+        for (size_t i = 0; i < factory.size() && lookRow < 0; ++i)
+            if (std::abs(factory[i].look.glow - current) > 0.01f) lookRow = (int)i + 1;
+    }
+    require(lookRow > 0, "No factory look changes Glow");
+    library->selectRow(lookRow);
     auto* apply = find<juce::TextButton>(editor, [](auto& b) { return b.getButtonText() == "Apply look"; });
     require(apply != nullptr, "Apply look was not found");
     apply->onClick();
@@ -469,6 +486,86 @@ void checkGuiCommitsAndParameters()
         }
     }
 }
+
+// Undo and redo of a snapshot-bank edit leave every snapshot's look as it was,
+// and the look being edited (the layer) is the entered snapshot's. The layer
+// used to keep the look entered before the undo, and the next save wrote it
+// over another snapshot; edits made since the revision began were lost too.
+void checkSnapshotUndoKeepsLooks()
+{
+    LyricVSTAudioProcessor processor;
+    const auto glowOf = [&](int slot) { return processor.getBlendBank()->slots[(size_t)slot].look.glow; };
+    require(processor.getBlendBank()->slots.size() == 2 && processor.getBlendBank()->activeSlot == 0, "a new project has two snapshots");
+    processor.setLayerValue("glow", 0.1f); // The first snapshot's look, edited.
+    const float second = glowOf(1);
+    const float before = currentRevision(processor);
+    auto bank = *processor.getBlendBank();
+    bank.slots.emplace_back().look = processor.getDefaultLook();
+    processor.setBlendBank(std::move(bank)); // Add a snapshot (one undo step).
+    const float added = currentRevision(processor);
+    processor.enterBlendSlot(2);
+    processor.setLayerValue("glow", 0.9f); // The new one, edited.
+
+    selectRevision(processor, before); // Undo the addition.
+    processor.applyPendingContentEdit();
+    auto restored = processor.getBlendBank();
+    require(restored->slots.size() == 2, "undo removed the added snapshot");
+    require(restored->activeSlot == 0, "undo entered the snapshot entered before the addition");
+    require(std::abs(processor.getLayerValue("glow") - 0.1f) < 1.0e-6f, "the layer holds the entered snapshot's look after undo");
+    require(std::abs(glowOf(1) - second) < 1.0e-6f, "undo left the second snapshot's look alone");
+
+    juce::MemoryBlock saved;
+    processor.getStateInformation(saved);
+    LyricVSTAudioProcessor reloaded;
+    reloaded.setStateInformation(saved.getData(), (int)saved.getSize());
+    const auto reloadedBank = reloaded.getBlendBank();
+    require(reloadedBank->slots.size() == 2, "the saved project has two snapshots");
+    require(std::abs(reloadedBank->slots[0].look.glow - 0.1f) < 1.0e-6f, "the first snapshot kept its edit through undo and save");
+    require(std::abs(reloadedBank->slots[1].look.glow - second) < 1.0e-6f,
+            "the second snapshot was not overwritten by the undone snapshot's look");
+
+    selectRevision(processor, added); // Redo.
+    processor.applyPendingContentEdit();
+    require(processor.getBlendBank()->slots.size() == 3 && processor.getBlendBank()->activeSlot == 2, "redo brought the snapshot back, entered");
+    require(std::abs(processor.getLayerValue("glow") - 0.9f) < 1.0e-6f, "redo brought back the added snapshot's edit");
+    require(std::abs(glowOf(0) - 0.1f) < 1.0e-6f && std::abs(glowOf(1) - second) < 1.0e-6f, "redo left the other snapshots alone");
+}
+
+// A look edit undone in a DAW after another snapshot was entered goes back to
+// the snapshot it was made in, not into the one entered now. (The host's undo
+// sets the parameter's old value with no gesture of the plug-in's.)
+void checkLookUndoAcrossSnapshots()
+{
+    LyricVSTAudioProcessor processor;
+    auto* glow = processor.getAPVTS().getParameter("glow");
+    require(glow != nullptr, "the look has a glow parameter");
+    const auto edit = [&](float value)
+    {
+        glow->beginChangeGesture();
+        glow->setValueNotifyingHost(glow->convertTo0to1(value));
+        glow->endChangeGesture();
+    };
+    const auto hostSets = [&](float value) { glow->setValueNotifyingHost(glow->convertTo0to1(value)); };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1.0e-4f; };
+    const float before = glow->convertFrom0to1(glow->getValue());
+    edit(0.8f); // In the first snapshot.
+    require(near(processor.getLayerValue("glow"), 0.8f), "the edit reaches the first snapshot");
+    processor.enterBlendSlot(1);
+    const float second = processor.getLayerValue("glow");
+    hostSets(before); // The host's undo.
+    require(near(processor.getBlendBank()->slots[0].look.glow, before), "undo puts the first snapshot's glow back");
+    require(near(processor.getLayerValue("glow"), second), "undo leaves the entered snapshot's glow alone");
+    hostSets(0.8f); // Redo.
+    require(near(processor.getBlendBank()->slots[0].look.glow, 0.8f) && near(processor.getLayerValue("glow"), second),
+            "redo goes back to the first snapshot too");
+    // An edit in the entered snapshot, undone: it gets its own glow back,
+    // not the first snapshot's (which the host still held).
+    edit(0.6f);
+    require(near(processor.getLayerValue("glow"), 0.6f), "an edit in the entered snapshot reaches it");
+    hostSets(0.8f); // Undo of that edit.
+    require(near(processor.getLayerValue("glow"), second) && near(processor.getBlendBank()->slots[0].look.glow, 0.8f),
+            "undoing it gives the entered snapshot its own glow back and leaves the first alone");
+}
 }
 
 int main()
@@ -479,6 +576,8 @@ int main()
         checkContentHistory();
         checkConsecutiveScriptCommits();
         checkGuiCommitsAndParameters();
+        checkSnapshotUndoKeepsLooks();
+        checkLookUndoAcrossSnapshots();
         std::cout << "Host gestures, script commit grouping, split/undo/redo, branches, persistence and parameter undo passed\n";
         return 0;
     }

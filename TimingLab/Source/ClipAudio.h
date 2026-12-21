@@ -31,6 +31,9 @@ juce::File cachedWavFor(const juce::File& video);
 juce::Result extractToCache(const juce::File& video, const juce::File& wav);
 // The checks keep their extractions in a folder of their own.
 void setCacheFolderForTesting(const juce::File& folder);
+// Only after the editor, mixer and export workers have closed on quit.
+// Returns the number of generated files removed.
+int clearCachedAudio();
 
 // A sound at another speed with its pitch kept (as Ableton warps a clip):
 // `source` (a WAV) stretched in time by 1 / `speed` into `target`, by WSOLA

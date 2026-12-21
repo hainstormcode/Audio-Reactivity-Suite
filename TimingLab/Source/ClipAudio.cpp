@@ -26,8 +26,9 @@ static juce::File& testingFolder()
 
 void setCacheFolderForTesting(const juce::File& folder) { testingFolder() = folder; }
 
-juce::File cachedWavFor(const juce::File& video)
+static juce::File cacheFolder()
 {
+    if (testingFolder() != juce::File()) return testingFolder();
 #if JUCE_MAC
     const auto base = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Caches");
 #elif JUCE_WINDOWS
@@ -35,11 +36,40 @@ juce::File cachedWavFor(const juce::File& video)
 #else
     const auto base = juce::File::getSpecialLocation(juce::File::tempDirectory);
 #endif
-    const auto folder = testingFolder() != juce::File() ? testingFolder()
-                                                        : base.getChildFile("Hainstorm").getChildFile(Edition::productName).getChildFile("Clip Audio");
+    return base.getChildFile("Hainstorm").getChildFile(Edition::productName).getChildFile("Clip Audio");
+}
+
+static constexpr auto stemCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ";
+
+int clearCachedAudio()
+{
+    const auto folder = cacheFolder();
+    if (!folder.isDirectory() || folder.isSymbolicLink()) return 0;
+    int removed = 0;
+    for (const auto& file : folder.findChildFiles(juce::File::findFiles, false, "*.wav"))
+    {
+        if (file.isSymbolicLink()) continue;
+        auto name = file.getFileNameWithoutExtension();
+        // Generated names end in a hex hash, optionally followed by -x<speed>.
+        // Leave partial writes, subfolders and other audio alone.
+        const auto suffix = name.fromLastOccurrenceOf("-", false, false);
+        if (suffix.startsWithChar('x') && suffix.length() > 1 && suffix.substring(1).containsOnly("0123456789"))
+            name = name.upToLastOccurrenceOf("-", false, false);
+        const int dash = name.lastIndexOfChar('-');
+        if (dash < 0 || dash > 40 || !name.substring(0, dash).containsOnly(stemCharacters)) continue;
+        const auto hash = name.substring(dash + 1);
+        if (hash.length() < 12 || hash.length() > 16 || !hash.containsOnly("0123456789abcdef")) continue;
+        if (file.deleteFile()) ++removed;
+    }
+    return removed;
+}
+
+juce::File cachedWavFor(const juce::File& video)
+{
+    const auto folder = cacheFolder();
     const auto key = video.getFullPathName() + "|" + juce::String(video.getSize()) + "|"
                    + juce::String(video.getLastModificationTime().toMilliseconds());
-    return folder.getChildFile(video.getFileNameWithoutExtension().retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ")
+    return folder.getChildFile(video.getFileNameWithoutExtension().retainCharacters(stemCharacters)
                                    .substring(0, 40)
                                + "-" + juce::String::toHexString(key.hashCode64()) + ".wav");
 }

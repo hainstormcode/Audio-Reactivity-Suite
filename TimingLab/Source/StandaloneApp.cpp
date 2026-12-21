@@ -3,6 +3,7 @@
 // the project's song (or a silent clock, without one) through the processor,
 // saves projects, keeps an undo history and exports.
 #include "Autosave.h"
+#include "ClipAudio.h"
 #include "SafeFiles.h"
 #include "PluginProcessor.h"
 #include "TimingEditor.h"
@@ -42,7 +43,8 @@ enum CommandIds
     playPause,
     goToStart,
     quickStartCommand,
-    showAbout
+    showAbout,
+    clearAudioCache
 };
 
 constexpr int recentFilesBaseId = 0x4000;
@@ -212,6 +214,7 @@ public:
         removeSession();
         window.reset();
         deviceManager.closeAudioDevice();
+        if (clearCacheOnQuit) ClipAudio::clearCachedAudio();
         juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
     }
 
@@ -373,6 +376,7 @@ private:
     std::unique_ptr<juce::FileChooser> audioChooser;
     std::atomic<bool> sessionChanged { false };
     bool quitting = false;
+    bool clearCacheOnQuit = false;
     int lastMenuState = -1;
     int outputCheckTicks = 0; // The system's output is checked every 8 ticks (2 seconds).
 
@@ -708,6 +712,8 @@ private:
             menu.addCommandItem(&commandManager, removeAudio);
             menu.addSeparator();
             menu.addCommandItem(&commandManager, exportVideo);
+            menu.addSeparator();
+            menu.addCommandItem(&commandManager, clearAudioCache);
            #if ! JUCE_MAC
             menu.addSeparator();
             menu.addCommandItem(&commandManager, audioSettings);
@@ -758,7 +764,7 @@ private:
         juce::JUCEApplication::getAllCommands(commands);
         commands.addArray({ newProject, openProject, saveProject, saveProjectAs, chooseAudio, removeAudio, importMedia, exportVideo,
                             audioSettings, undoCommand, redoCommand, cutClips, copyClips, pasteClips, duplicateClips, copySettingsCommand, pasteSettingsCommand, quantizeClips,
-                            splitClipsCommand, generateSubtitlesCommand, playPause, goToStart, quickStartCommand, showAbout });
+                            splitClipsCommand, generateSubtitlesCommand, playPause, goToStart, quickStartCommand, showAbout, clearAudioCache });
     }
 
     void getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info) override
@@ -888,6 +894,10 @@ private:
                 info.setInfo("Quick Start", "Eight steps from your clips to a finished video, each with a button that does it", "Help", 0);
                 info.setActive(currentEditor() != nullptr);
                 break;
+            case clearAudioCache:
+                info.setInfo("Clear Clip Audio Cache on Quit", "Remove generated clip audio after closing this session", "File", 0);
+                info.setTicked(clearCacheOnQuit);
+                break;
             case showAbout:
                 info.setInfo(juce::String("About ") + Edition::productName, "Version and credits", "Help", 0);
                 break;
@@ -947,6 +957,22 @@ private:
             case goToStart: if (session != nullptr) session->engine->setPlayPosition(0.0); return true;
             case quickStartCommand:
                 if (auto* editor = currentEditor()) editor->setQuickStartOpen(true);
+                return true;
+            case clearAudioCache:
+                if (clearCacheOnQuit)
+                {
+                    clearCacheOnQuit = false;
+                    commandManager.commandStatusChanged();
+                }
+                else
+                    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Clear clip audio on quit?",
+                        "When you quit, Timing Lab will remove cached clip audio for all projects. "
+                        "It will recreate the audio from the original media as needed. Choose this command again to cancel.",
+                        "Clear on quit", "Cancel", nullptr, juce::ModalCallbackFunction::create([this](int result)
+                        {
+                            clearCacheOnQuit = result != 0;
+                            commandManager.commandStatusChanged();
+                        }));
                 return true;
             case showAbout: showAboutBox(); return true;
             default: return juce::JUCEApplication::perform(info);

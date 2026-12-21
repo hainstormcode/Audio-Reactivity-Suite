@@ -2497,6 +2497,37 @@ void checkVisualizerCache()
     std::cout << "Passed: stopped visualizer caching, audio edits, song reload and asynchronous readiness\n";
 }
 
+void checkClipCache()
+{
+    const auto folder = scratchFolder().getChildFile("Cache cleanup");
+    ClipAudio::setCacheFolderForTesting(folder);
+    const auto source = scratchFolder().getChildFile("my-x23-clip.mov");
+    const auto wav = ClipAudio::cachedWavFor(source);
+    const auto variant = ClipAudio::cachedStretchFor(wav, 1.08);
+    const auto unrelated = folder.getChildFile("original-20260101.wav");
+    const auto nested = folder.getChildFile("private").getChildFile(wav.getFileName());
+    const auto partial = wav.getSiblingFile(wav.getFileNameWithoutExtension() + ".part.wav");
+    require(nested.getParentDirectory().createDirectory().wasOk(), "create test cache folder");
+    for (const auto& file : { source, wav, variant, unrelated, nested, partial })
+        require(file.replaceWithText("fixture"), "write cache fixture");
+   #if JUCE_MAC
+    const auto link = folder.getChildFile("link-abcdef1234567890.wav");
+    require(source.createSymbolicLink(link, false), "create test cache symlink");
+   #endif
+    require(ClipAudio::clearCachedAudio() == 2 && !wav.exists() && !variant.exists(), "only generated WAVs removed");
+    require(ClipAudio::clearCachedAudio() == 0 && source.exists() && unrelated.exists() && nested.exists() && partial.exists(),
+            "keep source, unrelated, nested and partial files on repeated cleanup");
+   #if JUCE_MAC
+    require(link.isSymbolicLink(), "cache cleanup skips symlinks");
+    const auto alias = scratchFolder().getChildFile("Cache link");
+    require(folder.createSymbolicLink(alias, false) && wav.replaceWithText("fixture"), "create cache folder link");
+    ClipAudio::setCacheFolderForTesting(alias);
+    require(ClipAudio::clearCachedAudio() == 0 && wav.exists(), "cache cleanup skips linked folders");
+   #endif
+    ClipAudio::setCacheFolderForTesting(scratchFolder().getChildFile("Clip Audio"));
+    std::cout << "Passed: clip cache cleanup preserves original, unrelated, nested, partial and linked files\n";
+}
+
 void checkSpeedDrag()
 {
     const auto source = writeTone("speed-drag.wav", 440.0, 10.0, 0.5f);
@@ -7366,6 +7397,7 @@ int main(int argc, char** argv)
         if (want("checkSubjectEntrances")) checkSubjectEntrances();
         if (want("checkTempo")) checkTempo();
         if (want("checkVisualizerCache")) checkVisualizerCache();
+        if (want("checkClipCache")) checkClipCache();
         if (want("checkSpeedDrag")) checkSpeedDrag();
         if (want("checkExportAudioReadiness")) checkExportAudioReadiness();
         if (want("checkAudioTracks")) checkAudioTracks();

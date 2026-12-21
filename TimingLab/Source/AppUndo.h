@@ -42,15 +42,18 @@ public:
 
     std::function<void()> onChange;
 
-private:
-    LyricVSTAudioProcessor& processor;
-    int lastVersion = 0;
-
-    void changeListenerCallback(juce::ChangeBroadcaster*) override
+    // A save prompt can precede the asynchronous project notification.
+    void flushForSave()
     {
         const int version = processor.getProject().getVersion();
         if (version == lastVersion) return;
         lastVersion = version;
         if (onChange) onChange();
     }
+
+private:
+    LyricVSTAudioProcessor& processor;
+    int lastVersion = 0;
+
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { flushForSave(); }
 };

@@ -370,6 +370,23 @@ int main(int argc, char** argv)
     try
     {
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
+        if (argc > 1 && juce::String(argv[1]) == "--pending-edits")
+        {
+            auto owner = LyricVSTAudioProcessor::createForApp();
+            AppUndo undo(*owner);
+            int changes = 0;
+            undo.onChange = [&] { ++changes; };
+            auto* glow = owner->getAPVTS().getParameter("glow");
+            glow->beginChangeGesture();
+            glow->setValueNotifyingHost(glow->getValue() > 0.5f ? 0.2f : 0.8f);
+            undo.flushForSave();
+            require(changes == 1 && undo.canUndo(), "save sees an in-progress parameter gesture before any tick");
+            glow->endChangeGesture();
+            undo.flushForSave();
+            require(changes == 1, "the same edit is not reported again after saving");
+            scratch.deleteRecursively();
+            return 0;
+        }
         checkOfflineSong(scratch);
         if (argc > 1 && juce::String(argv[1]) == "--offline-song")
         {

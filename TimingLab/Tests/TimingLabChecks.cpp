@@ -6806,7 +6806,13 @@ void checkExportSettingsKept()
     require(!undo.canUndo(), "export settings are not undo steps");
     require(project.getVersion() != version && marked, "but the project is marked as changed");
     require(processor->getSnapshot() == before, "and the timeline's snapshot is not made again for them");
+    marked = false;
     project.setSetting("songGain", 0.5f);
+    undo.flushForSave();
+    require(marked, "an immediate save sees the project change before dispatch");
+    marked = false;
+    dispatch(20);
+    require(!marked, "the queued notification does not mark the project dirty a second time");
     require(processor->getSnapshot() != before && undo.canUndo(), "an edit is still an undo step, and makes the snapshot again");
     const auto file = scratchFolder().getChildFile("ExportSettings" + AppProject::fileExtension());
     require(AppProject::save(file, *processor, engine).wasOk(), "a project with export settings saves");

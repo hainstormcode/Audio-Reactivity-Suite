@@ -75,6 +75,9 @@ public:
     // Record what has changed so far (tests; the timer does this).
     void flush() { collect(false); }
 
+    // A save decision cannot wait for the timer or the end of a gesture.
+    void flushForSave() { collect(true); }
+
     // A step was recorded, or the plug-in's other state changed: the project
     // has unsaved changes.
     std::function<void()> onChange;

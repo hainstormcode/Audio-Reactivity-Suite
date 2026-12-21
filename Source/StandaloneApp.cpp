@@ -244,18 +244,16 @@ public:
         return result;
     }
 
-    // A script line still being typed is part of the project: committed
-    // before saving and before asking whether to save (Quit, New, Open), and
-    // the project marked changed when that changed the script. Asked before
-    // the commit, the question said nothing was unsaved and the line was lost.
+    // Save, New, Open and Quit may all run before the next timer tick.
     void commitPendingEdits()
     {
-        auto* editor = currentEditor();
-        if (session == nullptr || editor == nullptr) return;
+        if (session == nullptr) return;
         auto& lyrics = session->processor->getLyricManager();
         const int before = lyrics.stateVersion.load();
-        editor->commitPendingEdits();
-        if (lyrics.stateVersion.load() != before && !document.hasChangedSinceSaved())
+        if (auto* editor = currentEditor()) editor->commitPendingEdits();
+        session->undo->flushForSave();
+        const bool changed = sessionChanged.exchange(false) || lyrics.stateVersion.load() != before;
+        if (changed && !document.hasChangedSinceSaved())
         {
             document.changed();
             updateTitle();
@@ -394,6 +392,7 @@ private:
     void installSession(std::unique_ptr<AppSession> next)
     {
         removeSession();
+        sessionChanged.store(false); // Drop notifications from the session just removed.
         session = std::move(next);
         session->undo->clear();
         session->undo->onChange = [this] { sessionChanged.store(true); ++edits; };

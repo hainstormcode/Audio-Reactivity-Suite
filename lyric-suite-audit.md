@@ -24,7 +24,7 @@ Numbers refer to the original findings. W and M refer to the workflow and mainte
 | 2 | 12 | Isolate project saves with unique, exclusively created staging files | Protect existing files and concurrent writers across all apps. | Fixed. All three project writers compiled. Round trip, overlapping writes, failed save and existing sibling passed. |
 | 3 | 3 | Validate serialized project lengths and bound host state copies | Reject invalid state before allocation and keep the current session. | Fixed. FileSafetyChecks passed 256 JUCE round trips, malformed lengths and host size boundaries. Both loaders and all processor variants compiled. |
 | 4 | 2 | Retain missing song references through save and recovery | Reproduced loss of the association after deferring a relink. | Fixed. All three Mac app checks passed offline save, recovery location, explicit removal and reconnection through either path. |
-| 5 | 7 | Flush pending changes before New, Open and Quit | Close the window in which an edit can bypass the save prompt. | Open |
+| 5 | 7 | Flush pending changes before New, Open and Quit | Close the window in which an edit can bypass the save prompt. | Fixed. Immediate parameter and project change tests passed in all three products. Foreground dialogs still need V2. |
 | 6 | 8a | Retry failed autosaves without another edit | A transient write failure can leave no recovery copy. | Open |
 | 7 | 8b | Preserve unreadable recovery copies | A failed recovery must survive the next timer tick and shutdown. | Open |
 | 8 | 9 | Protect existing projects from the first-run demo | Empty lyrics do not prove that the snapshot bank is disposable. | Open |

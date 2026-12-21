@@ -156,6 +156,30 @@ void LyricManager::addEvent(int afterIndex, const juce::String& text)
     syncToState();
 }
 
+void LyricManager::pasteLines(const juce::StringArray& lines, int replaceRow)
+{
+    if (lines.isEmpty()) return;
+    if (editDepth == 0 && onBeforeEdit) onBeforeEdit();
+    if (replaceRow < -1 || replaceRow >= getNumEvents()) return;
+    const int first = replaceRow < 0 ? getNumEvents() : replaceRow + 1;
+    const int skip = replaceRow < 0 ? 0 : 1;
+    if (skip != 0) events[(size_t)replaceRow].text = lines[0];
+    const int added = lines.size() - skip;
+    if (added > 0)
+    {
+        LyricEvent untimed;
+        untimed.startTime = -1.0;
+        events.insert(events.begin() + first, (size_t)added, untimed);
+        for (int i = first; i < getNumEvents(); ++i)
+        {
+            auto& event = events[(size_t)i];
+            event.index = i;
+            if (i - first < added) event.text = lines[skip + i - first];
+        }
+    }
+    syncToState();
+}
+
 void LyricManager::removeEvent(int index)
 {
     if (onBeforeEdit) onBeforeEdit();

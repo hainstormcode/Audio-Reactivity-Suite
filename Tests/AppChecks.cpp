@@ -25,6 +25,7 @@
 #include "VideoProbe.h"
 #include "OfflineSongChecks.h"
 #include "DeviceExportChecks.h"
+#include "LyricPasteChecks.h"
 
 namespace
 {
@@ -372,6 +373,20 @@ int main(int argc, char** argv)
     try
     {
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
+        if (argc > 1 && juce::String(argv[1]) == "--paste-lines")
+        {
+            checkLyricPaste();
+            auto owner = LyricVSTAudioProcessor::createForApp();
+            AppUndo undo(*owner);
+            auto& lyrics = owner->getLyricManager();
+            lyrics.pasteLines({ "one", "two", "three" });
+            undo.flush();
+            require(undo.undo(), "undo the entire paste");
+            owner->applyPendingContentEdit();
+            require(lyrics.getNumEvents() == 0 && !undo.canUndo(), "paste is one undo step");
+            scratch.deleteRecursively();
+            return 0;
+        }
         if (argc > 1 && juce::String(argv[1]) == "--device-export")
         {
             checkDeviceExport(scratch);

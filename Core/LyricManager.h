@@ -192,6 +192,9 @@ public:
     int getNumEvents() const { return (int)events.size(); }
 
     void addEvent(int afterIndex, const juce::String& text);
+    // Replace one row with the first line and insert the rest, or append
+    // all lines when no row is supplied. Existing timed events keep their metadata.
+    void pasteLines(const juce::StringArray& lines, int replaceRow = -1);
     void removeEvent(int index);
     void updateEventText(int index, const juce::String& text);
     void setSection(int index, const juce::String& section);

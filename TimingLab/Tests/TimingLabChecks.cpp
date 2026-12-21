@@ -30,6 +30,7 @@
 #include "../../Core/SongDecoder.h"
 #include "../../Tests/OfflineSongChecks.h"
 #include "../../Tests/DeviceExportChecks.h"
+#include "../../Tests/LyricPasteChecks.h"
 #include "../../Core/PresetManager.h"
 #include "../../Core/ExportPanel.h"
 #include "../../Core/Autosave.h"
@@ -7230,6 +7231,17 @@ int main(int argc, char** argv)
         if (want("checkIdentity")) checkIdentity();
         if (want("checkOfflineSong")) checkOfflineSong(scratchFolder());
         if (want("checkDeviceExport")) checkDeviceExport(scratchFolder());
+        if (want("checkLyricPaste"))
+        {
+            checkLyricPaste();
+            auto owner = LyricVSTAudioProcessor::createForApp();
+            auto& project = owner->getProject();
+            project.beginTransaction("Paste");
+            owner->getLyricManager().pasteLines({ "one", "two", "three" });
+            const auto layer = project.firstLayerOf(LayerKind::text);
+            require(layer.getNumChildren() == 3 && project.getUndoManager().undo() && layer.getNumChildren() == 0,
+                    "paste into Timing Lab creates three clips in one undo step");
+        }
         if (want("checkProjects")) checkProjects();
         if (want("checkExportChecklist")) checkExportChecklist();
         if (want("checkCopiedMedia")) checkCopiedMedia();

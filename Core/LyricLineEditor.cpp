@@ -138,6 +138,19 @@ void LyricLineEditorComponent::NavTextEditor::performPopupMenuAction(int menuIte
         LyricTextEditor::performPopupMenuAction(menuItemID);
 }
 
+void LyricLineEditorComponent::NavTextEditor::insertTextAtCaret(const juce::String& text)
+{
+    // JUCE flattens pasted line breaks in single-line text boxes. Split
+    // the complete edited row first so the prefix and suffix stay intact.
+    if (!isAddRow && !isReadOnly() && owner != nullptr && !owner->rebuilding && text.containsAnyOf("\r\n"))
+    {
+        const auto range = getHighlightedRegion();
+        owner->handlePaste(rowIndex, getText().replaceSection(range.getStart(), range.getLength(), text));
+        return;
+    }
+    LyricTextEditor::insertTextAtCaret(text);
+}
+
 bool LyricLineEditorComponent::NavTextEditor::keyPressed(const juce::KeyPress& key)
 {
     if (owner == nullptr)
@@ -708,9 +721,7 @@ void LyricLineEditorComponent::handlePaste(int currentIndex,
         return;
 
     LyricManager::ScopedEdit edit(*lyricManager);
-    lyricManager->updateEventText(currentIndex, filteredLines[0]);
-    for (int i = 1; i < filteredLines.size(); ++i)
-        lyricManager->addEvent(currentIndex + i - 1, filteredLines[i]);
+    lyricManager->pasteLines(filteredLines, currentIndex);
 
     rebuildRows();
     const int focusRow = juce::jmin(currentIndex + filteredLines.size() - 1,
@@ -795,8 +806,7 @@ void LyricLineEditorComponent::addLinesFromText(const juce::String& text, bool c
     rebuilding = true;
     addRowWidgets.textEditor->setText({}, false);
 
-    for (const auto& line : filteredLines)
-        lyricManager->addEvent(lyricManager->getNumEvents() - 1, line);
+    lyricManager->pasteLines(filteredLines);
 
     // Appending must not destroy an existing row that is receiving the same
     // outside click which triggered this commit.

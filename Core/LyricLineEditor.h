@@ -98,6 +98,7 @@ private:
     public:
         LyricLineEditorComponent* owner = nullptr;
         int rowIndex = -1;
+        void insertTextAtCaret(const juce::String& text) override;
         bool isAddRow = false;
         bool keyPressed(const juce::KeyPress& key) override;
         void focusGained(juce::Component::FocusChangeType cause) override;

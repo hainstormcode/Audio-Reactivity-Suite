@@ -1,5 +1,6 @@
 #include "../Core/StagedFile.h"
 #include "../Core/SafeFiles.h"
+#include "../Core/Autosave.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -8,6 +9,32 @@ namespace
 void require(bool ok, const char* message)
 {
     if (!ok) throw std::runtime_error(message);
+}
+
+void checkAutosaveRetry(const juce::File& scratch)
+{
+    const auto folder = scratch.getChildFile("blocked");
+    require(folder.replaceWithText("occupied"), "block the recovery directory");
+    Autosave autosave(folder, ".project");
+    autosave.intervalSeconds = 0;
+    int attempts = 0;
+    const auto tick = [&]
+    {
+        autosave.tick(true, 42, false, "Song", {}, [&](const juce::File& file)
+        {
+            if (++attempts == 1) return juce::Result::fail("disk full");
+            require(file.replaceWithText("saved"), "write retry");
+            return juce::Result::ok();
+        });
+    };
+    tick();
+    require(attempts == 0 && folder.deleteFile(), "restore directory access");
+    tick();
+    require(attempts == 1, "retry after directory failure");
+    tick();
+    tick();
+    require(attempts == 2 && autosave.find().name == "Song" && autosave.find().copy.loadFileAsString() == "saved",
+            "retry the failed revision once and skip after success");
 }
 
 void checkStateLimits()
@@ -92,6 +119,7 @@ int main()
         checkReplacement(folder);
         checkProjectSave(folder);
         checkStateLimits();
+        checkAutosaveRetry(folder);
     }
     catch (const std::exception& e)
     {

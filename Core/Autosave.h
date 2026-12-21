@@ -31,8 +31,9 @@ public:
             return;
         }
         if (busy || editCount == writtenEdits || now - lastWrite < intervalSeconds) return;
+        // Limit attempts even when the folder is unavailable. A failed
+        // attempt must not suppress the next interval's retry.
         lastWrite = now;
-        writtenEdits = editCount;
         if (!folder.createDirectory()) return;
         const auto copy = recoveryFile();
         if (save(copy).wasOk())
@@ -41,7 +42,8 @@ public:
             about.setAttribute("name", name);
             about.setAttribute("original", original.getFullPathName());
             about.setAttribute("saved", juce::Time::getCurrentTime().toISO8601(true));
-            about.writeTo(folder.getChildFile("recovery.xml"));
+            if (about.writeTo(folder.getChildFile("recovery.xml")))
+                writtenEdits = editCount;
         }
     }
 

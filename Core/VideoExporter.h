@@ -110,6 +110,7 @@ public:
         State state = State::idle;
         bool isComplete = false;
         bool hasError = false;
+        bool hasWarning = false;
         juce::String errorText;
         juce::String outputPath;
         double renderedSeconds = 0.0;
@@ -231,9 +232,9 @@ private:
     };
 
     static constexpr size_t maxQueuedChunks = 6;
-    // A bounce with no block for this long has ended (a host stops calling
-    // without saying so). Blocks that come after it are too late for the
-    // video: the status says so (endedEarly) instead of calling it complete.
+    // Some hosts stop calling without an end signal. Flag that uncertain
+    // completion even if a later block arrives after the file is closed.
+    // Standalone renders always call finishInput and never time out.
     static constexpr int endOfBounceTimeoutMs = 4000;
     std::atomic<bool> endedEarly { false };
 
@@ -247,6 +248,7 @@ private:
 
     mutable std::mutex statusMutex;
     juce::String statusMessage;
+    bool statusWarning = false;
     juce::String errorMessage;
     juce::String currentOutputPath;
 
@@ -314,7 +316,7 @@ private:
     // (guarded by queueMutex), so offline blocks do not allocate.
     std::vector<std::vector<float>> spareSampleBuffers;
 
-    void setStatus(State newState, const juce::String& message);
+    void setStatus(State newState, const juce::String& message, bool warning = false);
     void fail(const juce::String& message);
     void clearQueue();
 

@@ -7,6 +7,8 @@
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    const auto mode = argc > 1 ? juce::String(argv[1]) : juce::String();
+    const bool appPause = mode == "--app-pause", appShort = mode == "--app-short", hostTimeout = mode == "--host-timeout";
     const bool inkTest = argc > 1 && juce::String(argv[1]) == "--ink";
     const bool paperTest = argc > 1 && juce::String(argv[1]).startsWith("--paper");
     const bool darkPaper = argc > 1 && juce::String(argv[1]) == "--paper-dark";
@@ -76,14 +78,16 @@ int main(int argc, char* argv[])
     }
     LookParams expectedBlend;
 
-    // /private/tmp is writable in the sandbox used by the automated smoke run.
     // Each run's own names: CTest runs the variants side by side, and two
     // asking for the first free name at once got the same file.
-    juce::File tempDirectory("/private/tmp");
+    const auto tempDirectory = juce::File::getSpecialLocation(juce::File::tempDirectory);
     const auto runId = juce::Uuid().toString().substring(0, 12);
     auto output = tempDirectory.getNonexistentChildFile("lyricvst_export_smoke_" + runId, ".mp4", false);
 
     VideoExporter::ExportSettings settings;
+    settings.fromApp = appPause || appShort;
+    if (settings.fromApp) settings.expectedSeconds = 44.0 * blockSize / sampleRate;
+    if (appShort && !output.replaceWithText("previous video")) return 5;
     settings.width = 160;
     settings.height = 90;
     settings.fps = ntscTest ? 29.97 : 10.0;
@@ -109,8 +113,9 @@ int main(int argc, char* argv[])
 
     double phase = 0.0;
     const double phaseStep = juce::MathConstants<double>::twoPi * 110.0 / sampleRate;
-    for (int block = 0; block < 44; ++block)
+    for (int block = 0; block < (appShort ? 22 : 44); ++block)
     {
+        if (appPause && block == 22) juce::Thread::sleep(5000); // Longer than a host timeout.
         if (blendTest)
         {
             setParameter("preset_blend", (float)block / 43.0f);
@@ -128,13 +133,33 @@ int main(int argc, char* argv[])
         processor.processBlock(audio, midi);
     }
 
-    processor.setNonRealtime(false);
-    processor.processBlock(audio, midi); // Signals the offline-to-realtime transition.
+    if (settings.fromApp) processor.getExporter().finishInput();
+    else if (!hostTimeout)
+    {
+        processor.setNonRealtime(false);
+        processor.processBlock(audio, midi); // Signals the offline-to-realtime transition.
+    }
 
     for (int attempt = 0; attempt < 600 && processor.isExporting(); ++attempt)
         juce::Thread::sleep(50);
 
     const auto progress = processor.getExportProgress();
+    if (appShort)
+    {
+        const bool protectedOutput = progress.hasError && progress.errorText.contains("timeline")
+                                     && output.loadFileAsString() == "previous video";
+        output.deleteFile();
+        return protectedOutput ? 0 : 6;
+    }
+    if (appPause || hostTimeout)
+    {
+        const bool ok = progress.isComplete && progress.hasWarning == hostTimeout
+                        && (!hostTimeout || progress.statusText.contains("length"))
+                        && progress.renderedFrames == 6 && output.getSize() > 0;
+        std::cout << progress.statusText << " (" << progress.renderedFrames << " frames) " << progress.errorText << "\n";
+        output.deleteFile();
+        return ok ? 0 : 7;
+    }
     if (alphaTest)
     {
         if (!progress.outputPath.endsWithIgnoreCase(".mov"))

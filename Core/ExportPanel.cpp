@@ -936,10 +936,15 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
                        ? progress.statusText : "Attaching the bounced audio...";
             break;
         case VideoExporter::State::complete:
-            stateText = "Video ready";
-            if (progress.outputPath.isNotEmpty())
+            completedOutputPath = progress.outputPath;
+            stateText = progress.hasWarning ? "Saved with warnings" : "Video ready";
+            if (progress.hasWarning)
             {
-                completedOutputPath = progress.outputPath;
+                detail = progress.statusText;
+                stateDetailLabel.setTooltip(detail);
+            }
+            else if (progress.outputPath.isNotEmpty())
+            {
                 detail = "Saved " + juce::File(progress.outputPath).getFileName();
                 stateDetailLabel.setTooltip(progress.outputPath);
             }
@@ -962,7 +967,7 @@ void ExportPanel::updateStateDisplay(const VideoExporter::ExportProgress& progre
     }
 
     stateLabel.setText(stateText, juce::dontSendNotification);
-    stateLabel.setColour(juce::Label::textColourId, stateColourFor(progress.state));
+    stateLabel.setColour(juce::Label::textColourId, progress.hasWarning ? LyricTheme::warning : stateColourFor(progress.state));
     stateDetailLabel.setText(detail, juce::dontSendNotification);
 
     const bool canReveal = progress.state == VideoExporter::State::complete

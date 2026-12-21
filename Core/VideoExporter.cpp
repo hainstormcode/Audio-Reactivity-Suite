@@ -71,11 +71,7 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
 
     if (!isOfflineRender)
     {
-        if (state.load() == State::capturing)
-        {
-            inputEnded.store(true);
-            queueReady.notify_all();
-        }
+        if (state.load() == State::capturing && !armedSettings.fromApp) finishInput();
         return;
     }
 
@@ -136,6 +132,11 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
     if (!active.load() || cancelRequested.load())
         return;
 
+    if (inputEnded.load())
+    {
+        if (!armedSettings.fromApp) endedEarly.store(true);
+        return;
+    }
     audioQueue.push_back(std::move(chunk));
     lock.unlock();
     queueReady.notify_one();
@@ -143,15 +144,17 @@ void VideoExporter::processAudioBlock(const juce::AudioBuffer<float>& buffer,
 
 void VideoExporter::finishInput()
 {
-    inputEnded.store(true);
+    {
+        const std::lock_guard<std::mutex> lock(queueMutex);
+        inputEnded.store(true);
+    }
     queueReady.notify_all();
 }
 
 void VideoExporter::requestCancel()
 {
     cancelRequested.store(true);
-    inputEnded.store(true);
-    queueReady.notify_all();
+    finishInput();
     queueSpaceAvailable.notify_all();
 }
 
@@ -166,14 +169,15 @@ VideoExporter::ExportProgress VideoExporter::getProgress() const
 {
     ExportProgress result;
     result.progress = progressValue.load();
+    std::lock_guard<std::mutex> lock(statusMutex);
     result.state = state.load();
     result.isComplete = result.state == State::complete;
     result.hasError = result.state == State::error;
     result.renderedSeconds = renderedSeconds.load();
     result.renderedFrames = renderedFrameCount.load();
 
-    std::lock_guard<std::mutex> lock(statusMutex);
     result.statusText = statusMessage;
+    result.hasWarning = statusWarning;
     result.errorText = errorMessage;
     result.outputPath = currentOutputPath;
     result.encoder = encoderInUse.isNotEmpty() ? describeEncoder(encoderInUse) : juce::String();
@@ -210,34 +214,16 @@ void VideoExporter::exportThreadEntry()
         {
             std::unique_lock<std::mutex> lock(queueMutex);
 
-            if (!started)
+            const auto ready = [this] { return !audioQueue.empty() || inputEnded.load() || cancelRequested.load(); };
+            if (!started || armedSettings.fromApp)
+                queueReady.wait(lock, ready);
+            else if (!queueReady.wait_for(lock, std::chrono::milliseconds(endOfBounceTimeoutMs), ready))
             {
-                queueReady.wait(lock, [this]
-                {
-                    return !audioQueue.empty() || cancelRequested.load();
-                });
-            }
-            else if (audioQueue.empty() && !inputEnded.load() && !cancelRequested.load())
-            {
-                const bool receivedMore = queueReady.wait_for(
-                    lock, std::chrono::milliseconds(endOfBounceTimeoutMs), [this]
-                    {
-                        return !audioQueue.empty() || inputEnded.load() || cancelRequested.load();
-                    });
-                if (!receivedMore)
-                    inputEnded.store(true);
+                endedEarly.store(true);
+                inputEnded.store(true);
             }
 
-            if (cancelRequested.load())
-                break;
-
-            if (audioQueue.empty())
-            {
-                if (started && inputEnded.load())
-                    break;
-                continue;
-            }
-
+            if (cancelRequested.load() || audioQueue.empty()) break;
             chunk = std::move(audioQueue.front());
             audioQueue.pop_front();
         }
@@ -283,6 +269,17 @@ void VideoExporter::exportThreadEntry()
         return;
     }
 
+    // The standalone producer knows the expected length. Allow one sample
+    // for rounding at the song cut, but never replace a good file with a
+    // short render. Also handle finishInput before the very first block.
+    if (succeeded && armedSettings.fromApp
+        && (!started || (armedSettings.expectedSeconds > 0.0
+                         && capturedAudioFrames + 1 < std::llround(armedSettings.expectedSeconds * captureSampleRate))))
+    {
+        fail("The render ended before the full timeline was received. The video was not saved.");
+        succeeded = false;
+    }
+
     if (started && succeeded)
     {
         setStatus(State::finalizing, armedSettings.fromApp ? "Finishing video and attaching the audio..."
@@ -310,12 +307,12 @@ void VideoExporter::exportThreadEntry()
     tempVideo.deleteFile();
     tempWav.deleteFile();
     clearQueue();
-    active.store(false);
     if (cancelRequested.load() && !succeeded)
     {
         // Cancelled while the video was being finished.
         progressValue.store(0.0f);
         setStatus(State::idle, "Export disarmed");
+        active.store(false);
         return;
     }
 
@@ -323,10 +320,12 @@ void VideoExporter::exportThreadEntry()
     {
         progressValue.store(1.0f);
         const auto problem = source != nullptr ? source->problem() : juce::String();
-        setStatus(State::complete, endedEarly.load()
-            ? "Video saved, but it ends early: the bounce paused for several seconds and the video was finished there. Export again."
-            : problem.isNotEmpty() ? "Video saved, but " + problem : juce::String("Video export complete"));
+        juce::StringArray warnings;
+        if (endedEarly.load()) warnings.add("Check the video length. The DAW stopped sending audio and the video may end early.");
+        if (problem.isNotEmpty()) warnings.add(problem);
+        setStatus(State::complete, warnings.isEmpty() ? juce::String("Video export complete") : warnings.joinIntoString(" "), !warnings.isEmpty());
     }
+    active.store(false);
 }
 
 bool VideoExporter::beginLiveExport(const AudioChunk& firstChunk,
@@ -1009,11 +1008,12 @@ void VideoExporter::renderFrameToBuffer(uint8_t* buffer, int width, int height,
         std::memcpy(buffer + (size_t)y * rowBytes, bitmap.getLinePointer(y), rowBytes);
 }
 
-void VideoExporter::setStatus(State newState, const juce::String& message)
+void VideoExporter::setStatus(State newState, const juce::String& message, bool warning)
 {
-    state.store(newState);
     std::lock_guard<std::mutex> lock(statusMutex);
     statusMessage = message;
+    statusWarning = warning;
+    state.store(newState);
 }
 
 void VideoExporter::fail(const juce::String& message)

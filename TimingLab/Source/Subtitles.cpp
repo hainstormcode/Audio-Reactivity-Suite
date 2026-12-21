@@ -5,6 +5,7 @@
 #include <limits>
 #if TIMINGLAB_HAS_WHISPER
  #include <whisper.h>
+ #include <ggml-backend.h>
 #endif
 
 namespace Subtitles
@@ -298,7 +299,23 @@ Result transcribe(const juce::File& audio, const Options& options, const std::fu
     }
     whisper_log_set([](ggml_log_level, const char*, void*) {}, nullptr); // (Quiet.)
     auto contextParams = whisper_context_default_params();
-    contextParams.use_gpu = true;
+    // A headless Mac can advertise a Metal backend without a usable
+    // device. Whisper assumes a successful allocation while loading weights.
+    // Check the same first GPU it selects before asking it to load the model.
+    contextParams.use_gpu = false;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i)
+    {
+        auto device = ggml_backend_dev_get(i);
+        const auto type = ggml_backend_dev_type(device);
+        if (type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU) continue;
+        if (auto buffers = ggml_backend_dev_buffer_type(device))
+            if (auto probe = ggml_backend_buft_alloc_buffer(buffers, 4096))
+            {
+                ggml_backend_buffer_free(probe);
+                contextParams.use_gpu = true;
+            }
+        break;
+    }
     contextParams.flash_attn = true;
     std::unique_ptr<whisper_context, void (*)(whisper_context*)> context(
         whisper_init_from_file_with_params(modelFile().getFullPathName().toRawUTF8(), contextParams), whisper_free);

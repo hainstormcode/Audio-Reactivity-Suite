@@ -298,6 +298,9 @@ if(LYRICVST_BUILD_TESTS)
     # Checks of the app: identity, projects, and (as they come) media,
     # layers, rendering and the window.
     add_executable(TimingLabChecks Tests/TimingLabChecks.cpp)
+    if(TIMINGLAB_SUBTITLES AND EXISTS "${whisper_SOURCE_DIR}/samples/jfk.wav")
+        target_compile_definitions(TimingLabChecks PRIVATE TIMINGLAB_SPEECH_SAMPLE="${whisper_SOURCE_DIR}/samples/jfk.wav")
+    endif()
     # Tempo detection on audio files, for tuning it (not a test).
     add_executable(TimingLabTempoProbe Tests/TempoProbe.cpp)
     # Masking brush tracking on a video file, for tuning it (not a test).

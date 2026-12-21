@@ -5622,17 +5622,25 @@ void checkSubtitles()
                     + juce::String((int)Subtitles::intoTracks(spread).size()) + " tracks)");
     }
 
-    // Whisper, end to end: a sentence spoken by the Mac's voice is heard, word by word, at its time.
+    // Use whisper.cpp's recorded speech on both platforms, including headless Macs without a working voice.
     {
         juce::String why;
         require(Subtitles::available(why), "subtitles: Whisper and its model are here (" + why + ")");
         require(Subtitles::languages().contains("English (en)") && Subtitles::languages().size() > 50, "subtitles: Whisper's languages are offered");
-       #if JUCE_MAC
+       #if defined(TIMINGLAB_SPEECH_SAMPLE) || JUCE_MAC
+       #if defined(TIMINGLAB_SPEECH_SAMPLE)
+        const juce::File spoken(TIMINGLAB_SPEECH_SAMPLE);
+        const juce::StringArray expected { "fellow", "americans", "ask", "what", "your", "country", "can", "you" };
+        constexpr double earliestEnd = 8.0, latestEnd = 12.0;
+       #else
+        const juce::StringArray expected { "quick", "brown", "fox", "jumps", "lazy", "dog", "runs", "night" };
+        constexpr double earliestEnd = 3.0, latestEnd = 9.0;
         const auto spoken = scratchFolder().getChildFile("spoken.aiff");
         juce::ChildProcess say;
         if (say.start(juce::StringArray { "/usr/bin/say", "-o", spoken.getFullPathName(),
                                           "The quick brown fox jumps over the lazy dog. Then it runs away into the night." }))
             say.waitForProcessToFinish(30000);
+       #endif
         if (spoken.existsAsFile())
         {
             Subtitles::Options english;
@@ -5644,19 +5652,19 @@ void checkSubtitles()
             for (const auto& word : heard.words) texts.add(word.text.toLowerCase().retainCharacters("abcdefghijklmnopqrstuvwxyz"));
             std::cout << "  subtitles: Whisper heard \"" << texts.joinIntoString(" ") << "\" in " << juce::String(seconds, 1) << " s\n";
             int known = 0;
-            for (const auto* word : { "quick", "brown", "fox", "jumps", "lazy", "dog", "runs", "night" }) known += texts.contains(word) ? 1 : 0;
+            for (const auto& word : expected) known += texts.contains(word) ? 1 : 0;
             require(heard.error.isEmpty() && known >= 6, "subtitles: Whisper hears the spoken words (" + juce::String(known) + " of 8) " + heard.error);
             bool ordered = !heard.words.empty();
             for (size_t i = 1; i < heard.words.size(); ++i) ordered = ordered && heard.words[i].start >= heard.words[i - 1].start;
             const double last = heard.words.empty() ? 0.0 : heard.words.back().end;
-            require(ordered && heard.words.front().start < 1.0 && last > 3.0 && last < 9.0, "subtitles: each word at its time, in order");
+            require(ordered && heard.words.front().start < 1.0 && last > earliestEnd && last < latestEnd, "subtitles: each word at its time, in order");
             const auto lines = Subtitles::linesFromWords(heard.words, english);
             require(lines.size() >= 2, "subtitles: the two sentences are two lines at least");
             int stopped = 0;
             const auto none = Subtitles::transcribe(spoken, english, [&stopped] { return ++stopped < 3; });
             require(none.words.empty(), "subtitles: stopped, nothing comes back");
         }
-        else require(false, "subtitles: the Mac's voice made the test sound");
+        else require(false, "subtitles: the recorded speech sample is available");
        #endif
     }
 

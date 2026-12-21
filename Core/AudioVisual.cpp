@@ -3,6 +3,7 @@
 #include "RenderKit.h"
 #include <juce_dsp/juce_dsp.h>
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <map>
 
@@ -133,26 +134,26 @@ std::shared_ptr<const AudioVisualFrame> AudioVisualFeed::snapshot() const
     frame->left.resize(scopeSamples);
     frame->right.resize(scopeSamples);
     frame->columns.resize(maxColumns);
-    std::vector<double> energies;
-    energies.reserve(blocks.size());
+    std::vector<double> energies(blocks.size());
+    // Each ring has at most two contiguous spans. Touch the destination
+    // pages above, then copy in bulk while the audio thread shares the lock.
+    const auto copyRing = [](const auto& ring, size_t next, size_t count, auto& result)
+    {
+        const size_t start = count == ring.size() ? next : 0;
+        const size_t tail = count - start;
+        std::copy_n(ring.begin() + (std::ptrdiff_t)start, tail, result.begin());
+        std::copy_n(ring.begin(), start, result.begin() + (std::ptrdiff_t)tail);
+        result.resize(count);
+    };
     {
         const juce::SpinLock::ScopedLockType guard(lock);
         frame->sampleRate = sampleRate;
-        // Oldest first: the part after the write position, then the part before.
-        const size_t tail = (size_t)(scopeSamples - scopeWrite);
-        std::copy(scopeLeft.begin() + scopeWrite, scopeLeft.end(), frame->left.begin());
-        std::copy(scopeLeft.begin(), scopeLeft.begin() + scopeWrite, frame->left.begin() + (long)tail);
-        std::copy(scopeRight.begin() + scopeWrite, scopeRight.end(), frame->right.begin());
-        std::copy(scopeRight.begin(), scopeRight.begin() + scopeWrite, frame->right.begin() + (long)tail);
-        frame->columns.resize((size_t)columnCount);
-        for (int i = 0; i < columnCount; ++i)
-            frame->columns[(size_t)i] = columnRing[(size_t)((columnWrite - columnCount + i + maxColumns) % maxColumns)];
+        copyRing(scopeLeft, (size_t)scopeWrite, scopeSamples, frame->left);
+        copyRing(scopeRight, (size_t)scopeWrite, scopeSamples, frame->right);
+        copyRing(columnRing, (size_t)columnWrite, (size_t)columnCount, frame->columns);
         frame->historyEnd = blockCount;
         frame->historyPhase = blockLength > 0 ? (float)blockFill / (float)blockLength : 0.0f;
-        const int stored = juce::jmin(blockCount, (int)blocks.size());
-        energies.resize((size_t)stored);
-        for (int i = 0; i < stored; ++i)
-            energies[(size_t)i] = blocks[(size_t)((blockCount - stored + i) % (int)blocks.size())];
+        copyRing(blocks, (size_t)blockCount % blocks.size(), juce::jmin((size_t)blockCount, blocks.size()), energies);
     }
     const auto meanOfLast = [&](int count)
     {

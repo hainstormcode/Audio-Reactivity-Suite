@@ -1967,6 +1967,31 @@ void checkLetterEffects()
 // Audio visualization: calibrated loudness and visible scope/waveform/meter art.
 void checkAudioVisualization()
 {
+    // Compare the wrapped samples, columns and energy windows to an
+    // independent feed of the same tail that has not wrapped its history.
+    {
+        AudioVisualFeed full, tail;
+        full.prepare(8000);
+        tail.prepare(8000);
+        const auto empty = full.snapshot();
+        require(empty->history.empty() && empty->columns.empty() && empty->left.back() == 0, "empty visualizer rings");
+        std::array<float, 800> samples {};
+        for (int block = 0; block < 36007; ++block)
+        {
+            if (block >= 35300)
+                for (int i = 0; i < 800; ++i)
+                    samples[(size_t)i] = (float)(1 + block % 13) * (i % 9 < 4 ? 0.01f : -0.01f);
+            full.process(samples.data(), nullptr, 800);
+            if (block >= 35300) tail.process(samples.data(), nullptr, 800);
+        }
+        const auto a = full.snapshot(), b = tail.snapshot();
+        require(a->historyEnd == 36007 && a->history.size() == 600 && a->history == b->history
+                && a->momentary == b->momentary && a->shortTerm == b->shortTerm, "wrapped energy windows stay ordered");
+        require(a->left == b->left && a->right == b->right && a->columns.size() == AudioVisualFeed::maxColumns,
+                "wrapped scope samples stay ordered");
+        for (size_t i = 0; i < a->columns.size(); ++i)
+            require(a->columns[i].peak == b->columns[i].peak, "wrapped waveform columns stay ordered");
+    }
     AudioVisualFeed feed;
     feed.prepare(48000.0);
     std::vector<float> sine(48000 * 4);

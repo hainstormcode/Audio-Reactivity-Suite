@@ -182,7 +182,7 @@ void Mixer::setClips(std::vector<Clip> clips)
 {
     wanted = std::move(clips);
     for (const auto& clip : wanted)
-        if (sources.find(clip.media.getFullPathName()) == sources.end()) extract(clip.media);
+        if (clip.media != juce::File() && sources.find(clip.media.getFullPathName()) == sources.end()) extract(clip.media);
     requestStretches();
     publish();
 }
@@ -299,24 +299,40 @@ void Mixer::publish()
 {
     auto next = std::make_shared<Plan>();
     for (const auto& clip : wanted)
-        if (const auto found = sources.find(clip.media.getFullPathName()); found != sources.end() && found->second.reader != nullptr)
-            if (clip.end > clip.start && clip.gain > 0.0f)
+    {
+        if (clip.end <= clip.start || clip.gain <= 0.0f) continue;
+        const auto report = [&](const juce::String& reason)
+        {
+            if (next->exportProblem.isNotEmpty()) return;
+            const auto name = clip.media == juce::File() ? juce::String("Offline clip") : clip.media.getFileName();
+            next->exportProblem = name + " at " + juce::String(clip.start, 2) + " s. " + reason;
+        };
+        const auto found = sources.find(clip.media.getFullPathName());
+        if (found == sources.end() || found->second.reader == nullptr)
+        {
+            if (found == sources.end()) report("Relink the audio or mute its track.");
+            else if (found->second.extracting) report("Preparing audio. Try exporting again when ready.");
+            else report(found->second.problem + " Relink the audio or mute its track.");
+            continue;
+        }
+        const auto& source = found->second;
+        if (std::abs(clip.speed - 1.0) >= 0.0005)
+        {
+            const auto stretched = source.stretched.find(speedKey(clip.speed));
+            if (stretched != source.stretched.end() && stretched->second != nullptr)
             {
-                // At another speed: its stretched sound (pitch kept), played at its own rate from
-                // the same moments (the file's seconds over the speed), when it is ready.
-                if (std::abs(clip.speed - 1.0) >= 0.0005)
-                    if (const auto stretched = found->second.stretched.find(speedKey(clip.speed));
-                        stretched != found->second.stretched.end() && stretched->second != nullptr)
-                    {
-                        auto warped = clip;
-                        warped.in = clip.in / clip.speed;
-                        warped.out = clip.out >= 0.0 ? clip.out / clip.speed : -1.0;
-                        warped.speed = 1.0;
-                        next->clips.push_back({ warped, stretched->second });
-                        continue;
-                    }
-                next->clips.push_back({ clip, found->second.reader });
+                auto warped = clip;
+                warped.in = clip.in / clip.speed;
+                warped.out = clip.out >= 0.0 ? clip.out / clip.speed : -1.0;
+                warped.speed = 1.0;
+                next->clips.push_back({ warped, stretched->second });
+                continue;
             }
+            report(stretched == source.stretched.end() ? "Preparing pitch. Try exporting again when ready."
+                                                       : "Pitch processing failed. Reset the speed or mute this track.");
+        }
+        next->clips.push_back({ clip, source.reader });
+    }
     const juce::SpinLock::ScopedLockType lock(planLock);
     plan = std::move(next);
 }

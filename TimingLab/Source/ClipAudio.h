@@ -79,6 +79,9 @@ public:
     struct Plan
     {
         std::vector<Playing> clips;
+        // A preview can omit pending readers or resample while stretching.
+        // Export must never freeze either fallback into the soundtrack.
+        juce::String exportProblem;
     };
     std::shared_ptr<const Plan> hold() const;
     static void mix(const std::shared_ptr<const Plan>& held, juce::AudioBuffer<float>& block, int numSamples, double fromSeconds, double rate,

@@ -2306,6 +2306,49 @@ juce::File writeTone(const juce::String& name, double frequency, double seconds,
     return file;
 }
 
+void checkExportAudioReadiness()
+{
+    const auto source = writeTone("instant.wav", 440.0, 1.0, 0.5f);
+    const auto cached = ClipAudio::cachedWavFor(source);
+    require(cached.getParentDirectory().createDirectory().wasOk() && source.copyFileTo(cached), "seed extracted audio");
+    auto processor = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*processor);
+    auto& project = processor->getProject();
+    VideoInfo info;
+    info.duration = 1.0;
+    info.hasAudio = true;
+    const auto media = project.addMedia(source, info);
+    const auto clip = project.addAudioClip(project.addLayer(LayerKind::audio), media);
+    project.setClipTiming(clip, 0.0, 1.0);
+    juce::String error;
+    require(!engine.startExport({}, {}, error) && error.contains("instant.wav") && error.contains("Preparing audio")
+                && !engine.isRenderingExport(), "immediate export waits for extraction even before the editor refreshes");
+    auto& mixer = engine.getClipSound();
+    mixer.waitForExtractions();
+    const auto normal = mixer.hold();
+    require(normal->exportProblem.isEmpty() && normal->clips.size() == 1, "ordinary audio is ready");
+    project.setClipProperty(clip, TimingIds::speed, 0.5);
+    require(!engine.startExport({}, {}, error) && error.contains("Preparing pitch") && !engine.isRenderingExport(),
+            "immediate speed change cannot export the preview fallback");
+    mixer.waitForExtractions();
+    const auto ready = mixer.hold();
+    require(ready->exportProblem.isEmpty() && ready->clips.size() == 1 && ready->clips.front().clip.speed == 1.0
+                && ready->clips.front().reader->lengthInSamples > normal->clips.front().reader->lengthInSamples,
+            "export gets the pitch-preserving reader");
+    const auto broken = ClipAudio::cachedStretchFor(cached, 1.5);
+    require(broken.replaceWithText("invalid wav"), "simulate failed pitch processing");
+    mixer.setClips({ { source, 0.0, 1.0, 0.0, -1.0, 1.5 } });
+    mixer.waitForExtractions();
+    require(mixer.hold()->exportProblem.contains("Pitch processing failed"), "a failed stretch cannot export resampled audio");
+    const auto missing = scratchFolder().getChildFile("missing-clip.mov");
+    mixer.setClips({ { missing, 0.0, 1.0 } });
+    mixer.waitForExtractions();
+    require(mixer.hold()->exportProblem.contains("missing-clip.mov"), "failed extraction identifies the clip");
+    mixer.setClips({ { missing, 0.0, 1.0, 0.0, -1.0, 1.0, 0.0f } });
+    require(mixer.hold()->exportProblem.isEmpty(), "a muted clip does not block export");
+    std::cout << "Passed: export checks current audio, extraction, pitch, failures and muted clips\n";
+}
+
 void checkAudioTracks()
 {
     // Stretched with its pitch kept: twice as long, the same note.
@@ -7015,6 +7058,7 @@ int main(int argc, char** argv)
         if (want("checkExportFrameRate")) checkExportFrameRate();
         if (want("checkSubjectEntrances")) checkSubjectEntrances();
         if (want("checkTempo")) checkTempo();
+        if (want("checkExportAudioReadiness")) checkExportAudioReadiness();
         if (want("checkAudioTracks")) checkAudioTracks();
         if (want("checkQuickStart")) checkQuickStart();
         if (want("checkCutoutTracking")) checkCutoutTracking();

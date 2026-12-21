@@ -484,9 +484,8 @@ void AppEngine::setTimelineSound(const TimingSnapshot& snapshot)
         if (anySolo && !layer.solo) continue;
         for (const auto& c : layer.clips)
         {
-            if (c.media < 0 || c.media >= (int)snapshot.media.size()) continue;
             ClipAudio::Mixer::Clip clip;
-            clip.media = snapshot.media[(size_t)c.media].file;
+            if (c.media >= 0 && c.media < (int)snapshot.media.size()) clip.media = snapshot.media[(size_t)c.media].file;
             clip.start = c.start;
             clip.end = c.end;
             clip.in = c.in;
@@ -766,6 +765,19 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         return false;
     }
     if (exportThread.joinable()) exportThread.join();
+    // An edit may have arrived since the last editor timer tick. Publish
+    // the current mix and check that exact plan before touching transport.
+    const auto snapshot = processor.getSnapshot();
+    setTimelineSound(*snapshot);
+    bool anyTimed = false;
+    for (const auto& layer : snapshot->layers) anyTimed = anyTimed || !layer.clips.empty();
+    setTimelineLength(anyTimed || hasAudio() ? snapshot->duration : 0.0);
+    const auto plan = clipSound.hold();
+    if (plan->exportProblem.isNotEmpty())
+    {
+        error = plan->exportProblem;
+        return false;
+    }
     if (getTimelineLength() <= 0.0)
     {
         error = "Nothing to export yet: put clips on the timeline, or add a song.";
@@ -812,7 +824,7 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
     sound.songGain = songGain.load();
     sound.songLength = songLength();
     sound.timelineLength = timelineLength.load();
-    sound.clips = clipSound.hold();
+    sound.clips = plan;
     exportThread = std::thread([this, source = std::move(reader), sound]() mutable { runExport(std::move(source), sound); });
     return true;
 }

@@ -1,4 +1,5 @@
 #include "../Core/StagedFile.h"
+#include "../Core/SafeFiles.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -7,6 +8,30 @@ namespace
 void require(bool ok, const char* message)
 {
     if (!ok) throw std::runtime_error(message);
+}
+
+void checkStateLimits()
+{
+    juce::MemoryBlock data;
+    for (int i = 0; i < 256; ++i)
+    {
+        const auto byte = (unsigned char)i;
+        data.append(&byte, 1);
+        juce::MemoryBlock decoded;
+        require(SafeFiles::decodeProjectState(data.toBase64Encoding(), decoded) && decoded == data,
+                "JUCE encoding round trip at every alignment");
+    }
+    const auto before = data;
+    for (const auto* text : { "", ".", "0.", "-1...", "+2....", "1.a", "1....", "1.!!", "2.abc!",
+                              "202000000.", "9999999999999999999999.", "12x.abcd" })
+    {
+        require(!SafeFiles::decodeProjectState(text, data) && data == before, "reject invalid state before decoding");
+    }
+    require(!SafeFiles::validHostStateSize(nullptr, 1) && !SafeFiles::validHostStateSize(&data, -1)
+                && !SafeFiles::validHostStateSize(&data, 0)
+                && SafeFiles::validHostStateSize(&data, SafeFiles::maximumHostStateBytes)
+                && !SafeFiles::validHostStateSize(&data, SafeFiles::maximumHostStateBytes + 1),
+            "host bounds before copy");
 }
 
 void checkProjectSave(const juce::File& folder)
@@ -66,6 +91,7 @@ int main()
     {
         checkReplacement(folder);
         checkProjectSave(folder);
+        checkStateLimits();
     }
     catch (const std::exception& e)
     {

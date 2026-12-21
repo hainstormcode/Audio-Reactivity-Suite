@@ -15,6 +15,38 @@ namespace SafeFiles
 {
 inline constexpr juce::int64 maximumProjectBytes = 256 * 1024 * 1024;
 inline constexpr juce::int64 maximumLookBytes = 4 * 1024 * 1024;
+// A project stores six bits per character. Host state is already binary and
+// may legitimately be larger than the payload that fits in a project file.
+inline constexpr size_t maximumDecodedBytes = (size_t)maximumProjectBytes * 3 / 4;
+inline constexpr int maximumHostStateBytes = 256 * 1024 * 1024;
+
+inline bool validHostStateSize(const void* data, int bytes)
+{
+    return data != nullptr && bytes > 0 && bytes <= maximumHostStateBytes;
+}
+
+// MemoryBlock's format is a decimal byte count, a dot, then JUCE's own
+// unpadded alphabet. Its decoder allocates from the prefix before reading
+// the body, so validate both first, without making a second body string.
+inline bool decodeProjectState(const juce::String& text, juce::MemoryBlock& state)
+{
+    const char* p = text.toRawUTF8();
+    size_t bytes = 0;
+    while (*p >= '0' && *p <= '9')
+    {
+        bytes = bytes * 10 + (size_t)(*p++ - '0');
+        if (bytes > maximumDecodedBytes) return false;
+    }
+    if (bytes == 0 || *p++ != '.') return false;
+    const size_t chars = (bytes * 8 + 5) / 6;
+    for (size_t i = 0; i < chars; ++i)
+    {
+        const auto c = *p++;
+        if (c != '.' && c != '+' && !(c >= 'A' && c <= 'Z') &&
+            !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')) return false;
+    }
+    return *p == 0 && state.fromBase64Encoding(text);
+}
 
 inline bool hasDocumentType(const juce::String& text)
 {

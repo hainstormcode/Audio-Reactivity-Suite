@@ -161,7 +161,8 @@ void LyricVSTAudioProcessor::getStateForProjectFile(juce::MemoryBlock& destData,
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     stateProblem = "Its project data could not be read.";
-    if (SafeFiles::stateHasDocumentType(data, (size_t)juce::jmax(0, sizeInBytes))) return;
+    if (!SafeFiles::validHostStateSize(data, sizeInBytes)) return;
+    if (SafeFiles::stateHasDocumentType(data, (size_t)sizeInBytes)) return;
     const auto xml = getXmlFromBinary(data, sizeInBytes);
     if (xml == nullptr) return;
     if (xml->hasTagName("TimingLabState"))

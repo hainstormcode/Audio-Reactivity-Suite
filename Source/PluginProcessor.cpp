@@ -775,12 +775,13 @@ void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    if (!SafeFiles::validHostStateSize(data, sizeInBytes)) return;
     // The script, the snapshots and the parameters' tree belong to the message
     // thread (the editor reads and edits them with no lock). Some hosts (AU
     // hosts, autosave and session-restore threads) call this from another
     // thread: the state is then kept and restored on the message thread.
     if (const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
-        messages != nullptr && !messages->isThisTheMessageThread() && data != nullptr && sizeInBytes > 0)
+        messages != nullptr && !messages->isThisTheMessageThread())
     {
         {
             const juce::ScopedLock lock(contentLock);
@@ -806,7 +807,7 @@ void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInByt
         explicit RestoreScope(std::atomic<bool>& value) : flag(value) { flag.store(true); }
         ~RestoreScope() { flag.store(false); }
     } restoreScope(publishingContent);
-    if (SafeFiles::stateHasDocumentType(data, (size_t)juce::jmax(0, sizeInBytes))) return;
+    if (SafeFiles::stateHasDocumentType(data, (size_t)sizeInBytes)) return;
     std::unique_ptr<juce::XmlElement> wrapper(getXmlFromBinary(data, sizeInBytes));
     if (wrapper == nullptr || !wrapper->hasTagName("LyricVSTWrapper"))
     {

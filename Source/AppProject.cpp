@@ -38,7 +38,7 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
     const auto* stateXml = root->getChildByName("PluginState");
     const auto readable = [&]
     {
-        if (stateXml == nullptr || !state.fromBase64Encoding(stateXml->getAllSubText().trim())) return false;
+        if (stateXml == nullptr || !SafeFiles::decodeProjectState(stateXml->getAllSubText().trim(), state)) return false;
         if (SafeFiles::stateHasDocumentType(state.getData(), state.getSize())) return false;
         const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
         return wrapper != nullptr && (wrapper->hasTagName("LyricVSTWrapper") || wrapper->hasTagName("PARAMETERS"));

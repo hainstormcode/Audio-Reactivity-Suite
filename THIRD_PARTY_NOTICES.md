@@ -64,7 +64,7 @@ components, not bundled.
 - **What:** the `ffmpeg` program installed inside each app and plug-in. The
   products run it as a separate program to write the video file and to join the
   audio to it; no FFmpeg code is linked into the products themselves. Version
-  7.1.2 on the Mac (a minimal build made by `build-mac.sh`); on Windows the
+  7.1.6 on the Mac (a minimal build made by `build-mac.sh`); on Windows the
   version vcpkg provides (`build-windows.ps1`) **[VERIFY the Windows version at
   release]**.
 - **Copyright:** (c) the FFmpeg developers.
@@ -72,7 +72,7 @@ components, not bundled.
   built without `--enable-gpl` and `--enable-nonfree` and without x264. The
   license's full text follows these notices.
 - **Source:** the unmodified FFmpeg source for the exact version shipped is
-  available from https://ffmpeg.org/releases/ (ffmpeg-7.1.2.tar.xz), and from
+  available from https://ffmpeg.org/releases/ (ffmpeg-7.1.6.tar.xz), and from
   Hainstorm on request **[DECISION: the source-offer wording and the contact
   address]**. The configure options used are printed by `ffmpeg -buildconf`.
   You may replace the `ffmpeg` program with your own build of FFmpeg.

@@ -1,6 +1,6 @@
 # Audio Reactivity Suite
 
-Three tools for making music videos on macOS and Windows. The [commercial branch](https://github.com/hainstormcode/Audio-Reactivity-Suite/tree/commercial) contains all three.
+Three related tools for making music videos on macOS and Windows. This project contains all three.
 
 ## Timing Lab
 

@@ -42,7 +42,7 @@ juce::File cachedStretchFor(const juce::File& wav, double speed);
 // Speeds are kept to a thousandth.
 inline int speedKey(double speed) { return juce::roundToInt(speed * 1000.0); }
 
-class Mixer final : private juce::ChangeListener
+class Mixer final : private juce::ChangeListener, private juce::Timer
 {
 public:
     Mixer();
@@ -116,8 +116,11 @@ private:
         juce::String problem;
         // Its sound stretched to the speeds clips play it at (pitch kept), by speedKey.
         std::map<int, std::shared_ptr<juce::AudioFormatReader>> stretched;
-        std::set<int> stretching;
+        std::map<int, std::shared_ptr<std::atomic<bool>>> stretching; // Cancellation per source and speed.
     };
+    using StretchKey = std::pair<juce::String, int>;
+    std::set<StretchKey> pending;
+    void timerCallback() override;
     void stretch(const juce::String& path, int key);
     void stretchReady(const juce::String& path, int key, const juce::File& wav);
     std::map<juce::String, Source> sources; // By the video file's path (message thread).

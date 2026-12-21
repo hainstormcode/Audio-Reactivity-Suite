@@ -1,6 +1,7 @@
 #include "ClipAudio.h"
 #include "Edition.h"
 #include "SongDecoder.h"
+#include "StagedFile.h"
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
@@ -169,7 +170,10 @@ Mixer::Mixer()
 
 Mixer::~Mixer()
 {
+    stopTimer();
     *alive = false;
+    for (auto& [path, source] : sources)
+        for (auto& [key, cancelled] : source.stretching) cancelled->store(true);
     extractor.removeAllJobs(true, 30000);
     for (auto& [path, source] : sources)
         if (source.thumbnail != nullptr) source.thumbnail->removeChangeListener(this);
@@ -190,39 +194,65 @@ void Mixer::setClips(std::vector<Clip> clips)
 
 void Mixer::requestStretches()
 {
-    // Clips at another speed: their sound stretched, pitch kept (until then, resampled).
+    // Share speed variants across clips. A render holds only completed
+    // readers, so cancelling an obsolete job cannot change its mix.
+    std::set<StretchKey> needed;
     for (const auto& clip : wanted)
     {
-        if (std::abs(clip.speed - 1.0) < 0.0005) continue;
+        if (clip.gain <= 0.0f || clip.end <= clip.start || std::abs(clip.speed - 1.0) < 0.0005) continue;
         const auto path = clip.media.getFullPathName();
-        auto found = sources.find(path);
+        const auto found = sources.find(path);
         if (found == sources.end() || found->second.reader == nullptr) continue;
         const int key = speedKey(clip.speed);
-        if (found->second.stretched.count(key) > 0 || found->second.stretching.count(key) > 0) continue;
-        stretch(path, key);
+        if (!found->second.stretched.count(key)) needed.emplace(path, key);
     }
+    for (auto& [path, source] : sources)
+        for (auto job = source.stretching.begin(); job != source.stretching.end();)
+        {
+            if (needed.erase({ path, job->first }) != 0) ++job;
+            else
+            {
+                job->second->store(true);
+                job = source.stretching.erase(job);
+            }
+        }
+
+    if (pending == needed) return;
+    pending = std::move(needed);
+    if (pending.empty()) stopTimer();
+    else startTimer(120); // During a speed drag the preview resamples directly.
+}
+
+void Mixer::timerCallback()
+{
+    stopTimer();
+    for (const auto& [path, key] : pending) stretch(path, key);
+    pending.clear();
 }
 
 void Mixer::stretch(const juce::String& path, int key)
 {
     auto& source = sources[path];
-    source.stretching.insert(key);
+    const auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    source.stretching.emplace(key, cancelled);
     const auto wav = source.wav;
     const auto target = cachedStretchFor(wav, key / 1000.0);
     std::weak_ptr<bool> token = alive;
-    extractor.addJob([this, token, path, key, wav, target]
+    extractor.addJob([this, token, path, key, wav, target, cancelled]
     {
+        if (cancelled->load()) return;
         bool ok = target.existsAsFile() && target.getSize() > 0;
         if (!ok)
+            ok = SafeFiles::writeStaged(target, [&](const juce::File& part)
+            {
+                const auto result = stretchToWav(wav, part, key / 1000.0, [cancelled] { return !cancelled->load(); });
+                return result.wasOk() && !cancelled->load();
+            }).wasOk();
+        if (cancelled->load()) return;
+        juce::MessageManager::callAsync([this, token, path, key, target, ok, cancelled]
         {
-            const auto part = target.getSiblingFile(target.getFileNameWithoutExtension() + ".part.wav");
-            const auto result = stretchToWav(wav, part, key / 1000.0, [token] { const auto live = token.lock(); return live != nullptr && *live; });
-            ok = result.wasOk() && part.moveFileTo(target);
-            part.deleteFile();
-        }
-        juce::MessageManager::callAsync([this, token, path, key, target, ok]
-        {
-            if (const auto live = token.lock(); live != nullptr && *live) stretchReady(path, key, ok ? target : juce::File());
+            if (const auto live = token.lock(); live != nullptr && *live && !cancelled->load())
+                stretchReady(path, key, ok ? target : juce::File());
         });
     });
 }
@@ -244,6 +274,7 @@ void Mixer::stretchReady(const juce::String& path, int key, const juce::File& wa
 
 bool Mixer::isStretching() const
 {
+    if (!pending.empty()) return true;
     for (const auto& [path, source] : sources)
         if (!source.stretching.empty()) return true;
     return false;

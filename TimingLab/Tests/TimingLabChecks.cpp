@@ -2497,6 +2497,44 @@ void checkVisualizerCache()
     std::cout << "Passed: stopped visualizer caching, audio edits, song reload and asynchronous readiness\n";
 }
 
+void checkSpeedDrag()
+{
+    const auto source = writeTone("speed-drag.wav", 440.0, 10.0, 0.5f);
+    const auto wav = ClipAudio::cachedWavFor(source);
+    require(wav.getParentDirectory().createDirectory().wasOk() && source.copyFileTo(wav), "seed speed drag sound");
+    ClipAudio::Mixer mixer;
+    ClipAudio::Mixer::Clip clip { source, 0.0, 0.5, 3.0, 3.5 };
+    mixer.setClips({ clip });
+    mixer.waitForExtractions();
+    for (int i = 1; i <= 8; ++i)
+    {
+        clip.speed = 1.0 + 0.01 * i;
+        mixer.setClips({ clip });
+        require(mixer.isStretching() && mixer.hold()->exportProblem.isNotEmpty(), "pending speed cannot export");
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(15);
+    }
+    mixer.waitForExtractions();
+    const auto held = mixer.hold();
+    require(held->exportProblem.isEmpty() && held->clips.size() == 1 && held->clips.front().clip.speed == 1.0, "final speed is ready");
+    for (int i = 1; i <= 8; ++i)
+        require(ClipAudio::cachedStretchFor(wav, 1.0 + 0.01 * i).existsAsFile() == (i == 8), "only the settled variant is written");
+    auto second = clip;
+    second.speed = 0.75;
+    mixer.setClips({ clip, second });
+    mixer.waitForExtractions();
+    const auto shared = mixer.hold();
+    require(shared->exportProblem.isEmpty() && shared->clips.size() == 2 && shared->clips[0].reader == held->clips[0].reader
+                && shared->clips[1].reader != held->clips[0].reader, "different speeds of one file retain both readers");
+    clip.speed = 0.6;
+    mixer.setClips({ clip, second });
+    mixer.setClips({ second });
+    mixer.waitForExtractions();
+    require(!ClipAudio::cachedStretchFor(wav, 0.6).exists() && mixer.hold()->clips.front().reader == shared->clips[1].reader,
+            "removing one pending variant leaves the other playable");
+    std::cout << "Passed: eight speed changes wrote one file, "
+              << ClipAudio::cachedStretchFor(wav, 1.08).getSize() << " bytes. Shared variants remain usable.\n";
+}
+
 void checkExportAudioReadiness()
 {
     const auto source = writeTone("instant.wav", 440.0, 1.0, 0.5f);
@@ -7283,6 +7321,7 @@ int main(int argc, char** argv)
         if (want("checkSubjectEntrances")) checkSubjectEntrances();
         if (want("checkTempo")) checkTempo();
         if (want("checkVisualizerCache")) checkVisualizerCache();
+        if (want("checkSpeedDrag")) checkSpeedDrag();
         if (want("checkExportAudioReadiness")) checkExportAudioReadiness();
         if (want("checkAudioTracks")) checkAudioTracks();
         if (want("checkQuickStart")) checkQuickStart();

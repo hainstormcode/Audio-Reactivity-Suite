@@ -24,6 +24,7 @@ public:
     void tick(bool unsavedChanges, int editCount, bool busy, const juce::String& name, const juce::File& original,
               const std::function<juce::Result(const juce::File&)>& save)
     {
+        if (protectInPlace) return;
         const double now = juce::Time::getMillisecondCounterHiRes() / 1000.0;
         if (!unsavedChanges)
         {
@@ -47,10 +48,20 @@ public:
         }
     }
 
+    // An unreadable project may still open in another version. Move it
+    // outside the rotating slot. If that fails, never reuse or clear it.
+    juce::File preserveFailedRecovery()
+    {
+        const auto copy = recoveryFile();
+        const auto kept = folder.getNonexistentChildFile("Unopened recovery", extension, false);
+        protectInPlace = !copy.moveFileTo(kept);
+        return protectInPlace ? copy : kept;
+    }
+
     // The project was saved, or the app quits normally: no copy is needed.
     void clear()
     {
-        if (!folder.isDirectory()) return;
+        if (protectInPlace || !folder.isDirectory()) return;
         recoveryFile().deleteFile();
         folder.getChildFile("recovery.xml").deleteFile();
         writtenEdits = -1;
@@ -87,4 +98,5 @@ private:
     juce::String extension;
     double lastWrite = juce::Time::getMillisecondCounterHiRes() / 1000.0;
     int writtenEdits = -1;
+    bool protectInPlace = false;
 };

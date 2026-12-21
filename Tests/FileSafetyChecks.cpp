@@ -35,6 +35,16 @@ void checkAutosaveRetry(const juce::File& scratch)
     tick();
     require(attempts == 2 && autosave.find().name == "Song" && autosave.find().copy.loadFileAsString() == "saved",
             "retry the failed revision once and skip after success");
+    const auto previous = folder.getChildFile("Unopened recovery.project");
+    require(previous.replaceWithText("older"), "preserve an earlier archive");
+    const auto kept = autosave.preserveFailedRecovery();
+    autosave.tick(false, 42, false, {}, {}, {});
+    autosave.clear();
+    tick();
+    require(attempts == 3 && autosave.find().copy != kept, "a new edit can still autosave separately");
+    autosave.clear();
+    require(kept.loadFileAsString() == "saved" && previous.loadFileAsString() == "older",
+            "clean ticks, autosaves and shutdown leave unopened copies alone");
 }
 
 void checkStateLimits()

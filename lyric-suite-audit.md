@@ -26,7 +26,7 @@ Numbers refer to the original findings. W and M refer to the workflow and mainte
 | 4 | 2 | Retain missing song references through save and recovery | Reproduced loss of the association after deferring a relink. | Fixed. All three Mac app checks passed offline save, recovery location, explicit removal and reconnection through either path. |
 | 5 | 7 | Flush pending changes before New, Open and Quit | Close the window in which an edit can bypass the save prompt. | Fixed. Immediate parameter and project change tests passed in all three products. Foreground dialogs still need V2. |
 | 6 | 8a | Retry failed autosaves without another edit | A transient write failure can leave no recovery copy. | Fixed. Blocked folder, failed write, unchanged retry and successful deduplication passed. |
-| 7 | 8b | Preserve unreadable recovery copies | A failed recovery must survive the next timer tick and shutdown. | Open |
+| 7 | 8b | Preserve unreadable recovery copies | A failed recovery must survive the next timer tick and shutdown. | Fixed. Recovery simulation preserved old and failed copies across clean ticks, a later save and shutdown. All three Mac targets built. |
 | 8 | 9 | Protect existing projects from the first-run demo | Empty lyrics do not prove that the snapshot bank is disposable. | Open |
 | 9 | 4 | Keep network media offline until explicitly approved | Avoid unintended access during import and automated discovery. | Open |
 | 10 | 5 | Require prepared clip audio and final pitch before export | Do not silently drop audio or export the temporary speed preview. | Open |

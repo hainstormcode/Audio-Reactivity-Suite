@@ -181,7 +181,7 @@ public:
     {
         stopTimer();
         // (A normal quit: its changes were saved, or the person chose not to.)
-        if (autosave != nullptr) autosave->clear();
+        if (autosave != nullptr && !recovering) autosave->clear();
         if (window != nullptr)
             settings().setValue("windowState", window->getWindowStateAsString());
         if (auto state = deviceManager.createStateXml())
@@ -268,7 +268,7 @@ public:
         if (result.wasOk())
         {
             recentFiles.addFile(file);
-            if (autosave != nullptr) autosave->clear();
+            if (autosave != nullptr && !recovering) autosave->clear();
         }
         return result;
     }
@@ -362,13 +362,25 @@ private:
             "Open the copy", "Discard it", nullptr,
             juce::ModalCallbackFunction::create([this, found](int result)
             {
-                recovering = false;
                 if (result == 0)
                 {
+                    recovering = false;
                     autosave->clear();
                     return;
                 }
-                if (const auto loaded = document.loadFrom(found.copy, true); loaded.failed()) return;
+                const auto loaded = document.loadFrom(found.copy, false);
+                if (loaded.failed())
+                {
+                    const auto kept = autosave->preserveFailedRecovery();
+                    recovering = false;
+                    auto message = loaded.getErrorMessage() + "\n\nRecovery file: " + kept.getFullPathName();
+                    if (kept == found.copy)
+                        message += "\nAutosave is paused to protect this copy. Save your work manually until you restart.";
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                          "Could not open recovery copy", message);
+                    return;
+                }
+                recovering = false;
                 recentFiles.removeFile(found.copy);
                 // Saving puts it where the project was (Save As where it never was saved).
                 document.setFile(found.original.existsAsFile() ? found.original : juce::File());

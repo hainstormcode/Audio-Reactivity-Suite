@@ -5,6 +5,7 @@
 #include "FontLibrary.h"
 #include "PresetManager.h"
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <limits>
 #include <map>
@@ -17,6 +18,29 @@ namespace
 // Derived on every load. Only an explicit file selection brings an
 // imported network item online, and approval never travels with the file.
 const juce::Identifier networkOffline { "networkOffline" };
+const juce::Identifier mediaStamp { "mediaStamp" };
+
+// A bounded check for accidental substitutions. Sample at import/relink,
+// never on each save. This is a hint for matching copies, not proof of
+// byte equality. A moved file with a conflicting stamp needs manual relink.
+juce::String sampleMedia(const juce::File& file)
+{
+    const auto size = file.getSize();
+    if (size <= 0) return {};
+    auto stream = file.createInputStream();
+    if (stream == nullptr) return {};
+    std::array<unsigned char, 4096> bytes;
+    juce::uint64 hash = 14695981039346656037ULL;
+    const auto count = (int)juce::jmin(size, (juce::int64)bytes.size());
+    const auto last = size - count;
+    for (const auto offset : { juce::int64(0), last / 2, last })
+    {
+        if (!stream->setPosition(offset) || stream->read(bytes.data(), count) != count) return {};
+        for (int i = 0; i < count; ++i) hash = (hash ^ bytes[(size_t)i]) * 1099511628211ULL;
+        if (last == 0) break;
+    }
+    return juce::String(size) + "-" + juce::String::toHexString(hash);
+}
 
 constexpr double infinite = std::numeric_limits<double>::infinity();
 
@@ -150,6 +174,8 @@ juce::String TimingProject::addMedia(const juce::File& file, const VideoInfo& in
         getMedia().appendChild(item, &undo);
     }
     item.removeProperty(networkOffline, &undo);
+    item.removeProperty(relative, &undo);
+    item.setProperty(mediaStamp, sampleMedia(file), &undo);
     item.setProperty(duration, info.duration, &undo);
     item.setProperty(width, info.width, &undo);
     item.setProperty(height, info.height, &undo);
@@ -180,6 +206,8 @@ void TimingProject::relinkMedia(const juce::String& mediaId, const juce::File& f
     if (!item.isValid()) return;
     item.setProperty(path, file.getFullPathName(), &undo);
     item.removeProperty(networkOffline, &undo);
+    item.removeProperty(relative, &undo);
+    item.setProperty(mediaStamp, sampleMedia(file), &undo);
     item.setProperty(duration, info.duration, &undo);
     item.setProperty(width, info.width, &undo);
     item.setProperty(height, info.height, &undo);
@@ -1977,44 +2005,31 @@ int TimingProject::relinkMissingMedia(const juce::File& projectFile)
 {
     if (projectFile == juce::File()) return 0;
     const auto folder = projectFile.getParentDirectory();
+    if (SafeFiles::isNetworkPath(folder.getFullPathName())) return 0;
     int found = 0;
     for (auto item : getMedia())
     {
-        if ((bool)item[networkOffline] || SafeFiles::isNetworkPath(folder.getFullPathName())) continue;
-        const auto file = mediaFile(item);
-        if (file.existsAsFile()) continue;
-        juce::File candidate;
-        if (const auto saved = item[relative].toString(); saved.isNotEmpty() && !SafeFiles::isNetworkPath(saved))
-            candidate = folder.getChildFile(saved.replaceCharacter('\\', '/'));
-        if (!candidate.existsAsFile())
+        if ((bool)item[networkOffline]) continue;
+        const auto saved = item[relative].toString();
+        if (saved.isEmpty() || SafeFiles::isNetworkPath(saved)) continue;
+        const auto candidate = folder.getChildFile(saved.replaceCharacter('\\', '/'));
+        const auto original = mediaFile(item);
+        if (candidate == original || SafeFiles::isNetworkPath(candidate.getFullPathName()) || !candidate.existsAsFile()) continue;
+
+        // Prefer a matching relative copy even when the original still
+        // exists. For older projects compare against the original if
+        // available. Never guess from a basename in an unrelated folder.
+        auto expected = item[mediaStamp].toString();
+        if (expected.isEmpty() && original.existsAsFile())
         {
-            // By name: beside the project, or in a folder in it (as a copy of the folder has them).
-            const auto name = file.getFileName().isNotEmpty() ? file.getFileName()
-                                                              : item[path].toString().fromLastOccurrenceOf("/", false, false)
-                                                                                     .fromLastOccurrenceOf("\\", false, false);
-            if (name.isNotEmpty())
-            {
-                candidate = folder.getChildFile(name);
-                // Then a folder in it, and a folder in that (never deeper: a
-                // project saved in a big folder is not searched through).
-                for (const auto& sub : folder.findChildFiles(juce::File::findDirectories, false))
-                {
-                    if (candidate.existsAsFile()) break;
-                    candidate = sub.getChildFile(name);
-                    for (const auto& deeper : sub.findChildFiles(juce::File::findDirectories, false))
-                    {
-                        if (candidate.existsAsFile()) break;
-                        candidate = deeper.getChildFile(name);
-                    }
-                }
-            }
+            expected = sampleMedia(original);
+            if (expected.isEmpty()) continue;
         }
-        if (candidate.existsAsFile())
-        {
-            // (Not an edit: the project is as it was saved, its files found.)
-            item.setProperty(path, candidate.getFullPathName(), nullptr);
-            ++found;
-        }
+        const auto actual = sampleMedia(candidate);
+        if (actual.isEmpty() || (expected.isNotEmpty() && expected != actual)) continue;
+        item.setProperty(path, candidate.getFullPathName(), nullptr);
+        item.setProperty(mediaStamp, actual, nullptr);
+        ++found;
     }
     return found;
 }

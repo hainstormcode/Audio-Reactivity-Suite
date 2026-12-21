@@ -1371,6 +1371,37 @@ void checkSubjectStages()
     std::cout << "Passed: Watercolor on a masked subject (its silhouette soaks in)\n";
 }
 
+void checkCopiedMedia()
+{
+    const auto folder = scratchFolder().getChildFile("Copies").getChildFile(juce::Uuid().toString());
+    const auto source = folder.getChildFile("source/media/take.mp4");
+    const auto copy = folder.getChildFile("copy/media/take.mp4");
+    const auto other = folder.getChildFile("copy/other/take.mp4");
+    require(source.getParentDirectory().createDirectory().wasOk() && copy.getParentDirectory().createDirectory().wasOk()
+                && other.getParentDirectory().createDirectory().wasOk(), "set up duplicate project folders");
+    require(source.replaceWithText("first take") && source.copyFileTo(copy), "duplicate media");
+    TimingProject original;
+    const auto id = original.addMedia(source, {});
+    const auto xml = original.toXml(folder.getChildFile("source/project.timinglab"));
+    const auto resolve = [&]
+    {
+        TimingProject loaded;
+        require(loaded.fromXml(*xml).wasOk(), "load copy");
+        loaded.relinkMissingMedia(folder.getChildFile("copy/project.timinglab"));
+        require(!loaded.getUndoManager().canUndo(), "automatic relink is not an edit");
+        return TimingProject::mediaFile(loaded.findMedia(id));
+    };
+    require(resolve() == copy, "use the project's own copy even with the original online");
+    require(copy.replaceWithText("other take") && resolve() == source, "reject a different take of exactly the same size");
+    require(source.deleteFile() && resolve() == source, "keep offline when the relative file conflicts with the saved identity");
+    require(copy.deleteFile() && other.replaceWithText("other take") && folder.getChildFile("copy/take.mp4").replaceWithText("third take")
+                && resolve() == source, "never substitute a basename from another folder");
+    require(copy.replaceWithText("first take") && resolve() == copy, "reconnect the correct relative media");
+    xml->getChildByName("Media")->getFirstChildElement()->removeAttribute("mediaStamp");
+    require(resolve() == copy, "moved legacy project keeps its exact saved relative path");
+    std::cout << "Passed: relative media copies, same-size conflicts, ambiguous names and legacy projects\n";
+}
+
 // A project saved beside its videos, the folder moved: the videos are found.
 void checkMovedProject(const juce::File& video)
 {
@@ -7022,6 +7053,7 @@ int main(int argc, char** argv)
         if (want("checkIdentity")) checkIdentity();
         if (want("checkOfflineSong")) checkOfflineSong(scratchFolder());
         if (want("checkProjects")) checkProjects();
+        if (want("checkCopiedMedia")) checkCopiedMedia();
         if (want("checkProjectModel")) checkProjectModel();
         if (want("checkSplit")) checkSplit();
         if (want("checkVisualizerTracks")) checkVisualizerTracks();

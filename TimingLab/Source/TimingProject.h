@@ -385,8 +385,8 @@ public:
     // the project's folder ("relative"), so a folder moved with its videos
     // still finds them (relinkMissingMedia).
     std::unique_ptr<juce::XmlElement> toXml(const juce::File& projectFile = {}) const;
-    // Media files not where they were: found from the project's folder (as
-    // saved beside it, or by name in it), and pointed at there. How many.
+    // Prefer verified relative copies. Missing or ambiguous media outside
+    // the saved locations is left for explicit relinking. Returns the count.
     int relinkMissingMedia(const juce::File& projectFile);
     // Replaces the project with one read from XML (clears undo).
     juce::Result fromXml(const juce::XmlElement& xml);

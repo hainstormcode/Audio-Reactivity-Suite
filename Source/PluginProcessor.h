@@ -245,6 +245,12 @@ private:
     {
         juce::ValueTree lyrics, blend;
         juce::var customFontPath;
+        // An optional set of replacements against a complete lyric tree.
+        // Never a chain. Undo materialises only the requested revision.
+        juce::ValueTree changedRows;
+        void compactAgainst(const juce::ValueTree& checkpoint);
+        bool validRows() const;
+        juce::ValueTree restoredLyrics() const;
     };
     std::map<int, ContentSnapshot> contentHistory;
     juce::ValueTree blendBankState; // Serialised form of blendBank (shared, immutable).

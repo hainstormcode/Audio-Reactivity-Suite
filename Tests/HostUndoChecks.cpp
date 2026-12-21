@@ -195,6 +195,77 @@ void checkConsecutiveScriptCommits()
     scriptChannel->removeListener(&scriptOnly);
 }
 
+void checkCompactHistory()
+{
+    LyricVSTAudioProcessor processor;
+    auto& manager = processor.getLyricManager();
+    juce::StringArray lines;
+    for (int i = 0; i < 300; ++i) lines.add("Lyric row " + juce::String(i));
+    manager.pasteLines(lines, -1);
+    std::vector<std::pair<float, juce::String>> expected;
+    const auto remember = [&] { expected.emplace_back(currentRevision(processor), manager.state.createXml()->toString()); };
+    for (int i = 0; i < 250; ++i)
+    {
+        manager.updateTiming(i, 0.25 + 1.25 * i);
+        if (i % 5 == 0 || i == 249) remember();
+    }
+    manager.setSection(203, "Chorus");
+    manager.setMarks(203, "1e");
+    manager.updateEventText(203, "Changed — ñ");
+    remember();
+    manager.setDrops({ { 3.0, 1 } });
+    manager.setBlendLane({ { 5.0, 0.4f } });
+    manager.setDrops({ { 6.0, 2 } });
+    remember();
+    manager.removeEvent(12);
+    remember();
+
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    require(state.getSize() < 2000000, "250 timing edits retained full scripts");
+    auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
+    auto* pool = xml->getChildByName("ContentHistory")->getChildByName("Pool");
+    auto* first = pool->getChildByName("LyricRows");
+    require(first != nullptr, "missing compact revisions");
+    LyricVSTAudioProcessor loaded;
+    loaded.setStateInformation(state.getData(), (int)state.getSize());
+    const auto verify = [&](LyricVSTAudioProcessor& owner, const auto& item)
+    {
+        selectRevision(owner, item.first);
+        owner.applyPendingContentEdit();
+        require(owner.getLyricManager().state.createXml()->toString() == item.second, "compact history lost row data");
+    };
+    for (auto it = expected.rbegin(); it != expected.rend(); ++it) verify(loaded, *it);
+    loaded.getLyricManager().updateEventText(0, "another branch");
+    loaded.getStateInformation(state);
+    LyricVSTAudioProcessor branched;
+    branched.setStateInformation(state.getData(), (int)state.getSize());
+    for (const auto& item : expected) verify(branched, item);
+
+    // A corrupt replacement cannot become a partial edit or silently
+    // restore the unmodified checkpoint.
+    first->getFirstChildElement()->setAttribute("at", 999999);
+    juce::AudioProcessor::copyXmlToBinary(*xml, state);
+    LyricVSTAudioProcessor damaged;
+    damaged.setStateInformation(state.getData(), (int)state.getSize());
+    selectRevision(damaged, expected.front().first);
+    damaged.applyPendingContentEdit();
+    require(damaged.getLyricManager().state.createXml()->toString() == expected.back().second,
+            "invalid row reference changed the live lyrics");
+    verify(damaged, expected[1]);
+
+    // A surviving delta can refer to a tree whose original revision fell
+    // outside the 400-entry window. The tree must still travel with it.
+    for (int i = 0; i < 450; ++i)
+    {
+        processor.getLyricManager().updateTiming(5, i + 0.5);
+        if (i == 51) remember();
+    }
+    processor.getStateInformation(state);
+    loaded.setStateInformation(state.getData(), (int)state.getSize());
+    verify(loaded, expected.back());
+}
+
 void checkContentHistory()
 {
     LyricVSTAudioProcessor processor;
@@ -573,6 +644,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     try
     {
+        checkCompactHistory();
         checkContentHistory();
         checkConsecutiveScriptCommits();
         checkGuiCommitsAndParameters();

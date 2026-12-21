@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <iterator>
 
 namespace
 {
@@ -102,7 +103,62 @@ LyricVSTAudioProcessor::~LyricVSTAudioProcessor()
 LyricVSTAudioProcessor::ContentSnapshot LyricVSTAudioProcessor::captureContent(bool withLayer) const
 {
     return { lyricManager.state, withLayer ? blendBankWithLayer() : blendBankState,
-             parameters.state.getProperty("custom_font_path") };
+             parameters.state.getProperty("custom_font_path"), {} };
+}
+
+namespace
+{
+constexpr int maxChangedRows = 16;
+}
+
+void LyricVSTAudioProcessor::ContentSnapshot::compactAgainst(const juce::ValueTree& checkpoint)
+{
+    // Keep small scripts, insertions, large edits and unfamiliar root
+    // metadata intact. A new full tree becomes the next checkpoint.
+    const int size = lyrics.getNumChildren();
+    if (size < 32 || size != checkpoint.getNumChildren() || lyrics == checkpoint
+        || lyrics.getNumProperties() != 0 || checkpoint.getNumProperties() != 0) return;
+    juce::ValueTree rows("LyricRows");
+    for (int i = 0; i < size; ++i)
+    {
+        const auto row = lyrics.getChild(i);
+        if (row.isEquivalentTo(checkpoint.getChild(i))) continue;
+        if (rows.getNumChildren() >= maxChangedRows || row.getNumChildren() != 0) return;
+        juce::ValueTree replacement("Replace");
+        replacement.setProperty("at", i, nullptr);
+        replacement.appendChild(row.createCopy(), nullptr);
+        rows.appendChild(replacement, nullptr);
+    }
+    lyrics = checkpoint;
+    if (rows.getNumChildren() != 0) changedRows = rows;
+}
+
+bool LyricVSTAudioProcessor::ContentSnapshot::validRows() const
+{
+    if (!changedRows.hasType("LyricRows") || changedRows.getNumChildren() < 1
+        || changedRows.getNumChildren() > maxChangedRows) return false;
+    int previous = -1;
+    for (const auto& change : changedRows)
+    {
+        const int at = change.getProperty("at", -1);
+        if (!change.hasType("Replace") || change.getNumChildren() != 1 || change.getChild(0).getNumChildren() != 0
+            || at <= previous || at >= lyrics.getNumChildren() || change["at"].toString() != juce::String(at)) return false;
+        previous = at;
+    }
+    return true;
+}
+
+juce::ValueTree LyricVSTAudioProcessor::ContentSnapshot::restoredLyrics() const
+{
+    if (!changedRows.isValid()) return lyrics;
+    auto restored = lyrics.createCopy();
+    for (const auto& change : changedRows)
+    {
+        const int at = change["at"];
+        restored.removeChild(at, nullptr);
+        restored.addChild(change.getChild(0).createCopy(), at, nullptr);
+    }
+    return restored;
 }
 
 juce::ValueTree LyricVSTAudioProcessor::blendBankWithLayer() const
@@ -140,7 +196,11 @@ void LyricVSTAudioProcessor::keepLeftRevision()
     // and redo then come back to exactly this, not to how it was when the
     // revision began (which lost those edits).
     const juce::ScopedLock lock(contentLock);
-    contentHistory[currentContentRevision] = captureContent();
+    auto snapshot = captureContent();
+    const auto here = contentHistory.lower_bound(currentContentRevision);
+    if (here != contentHistory.begin())
+        snapshot.compactAgainst(std::prev(here)->second.lyrics);
+    contentHistory[currentContentRevision] = std::move(snapshot);
 }
 
 int LyricVSTAudioProcessor::readContentRevision() const
@@ -289,7 +349,7 @@ void LyricVSTAudioProcessor::applyPendingContentEdit()
     const auto target = entry->second;
     keepLeftRevision();
     currentContentRevision = revision;
-    lyricManager.state = target.lyrics;
+    lyricManager.state = target.restoredLyrics();
     lyricManager.syncFromState();
     parameters.state.setProperty("custom_font_path", target.customFontPath, nullptr);
     refreshCustomFont();
@@ -602,6 +662,12 @@ void LyricVSTAudioProcessor::restoreContentHistory(const juce::XmlElement* xml)
             if (entry.hasProperty("lyrics_ref"))
             {
                 snapshot.lyrics = pooled(entry, "lyrics_ref");
+                if (entry.hasProperty("checkpoint_ref"))
+                {
+                    snapshot.changedRows = snapshot.lyrics;
+                    snapshot.lyrics = pooled(entry, "checkpoint_ref");
+                    if (!snapshot.validRows()) continue;
+                }
                 snapshot.blend = pooled(entry, "blend_ref");
             }
             else
@@ -804,7 +870,14 @@ void LyricVSTAudioProcessor::writeState(juce::MemoryBlock& destData, bool sharin
         auto* entry = history->createNewChildElement("Content");
         entry->setAttribute("custom_font_path", snapshot.customFontPath.toString());
         entry->setAttribute("revision", revision);
-        entry->setAttribute("lyrics_ref", poolId(snapshot.lyrics));
+        // Older readers skip an unfamiliar row set instead of applying its
+        // checkpoint as if it were the requested edit. Live lyrics stay full.
+        if (snapshot.changedRows.isValid())
+        {
+            entry->setAttribute("checkpoint_ref", poolId(snapshot.lyrics));
+            entry->setAttribute("lyrics_ref", poolId(snapshot.changedRows));
+        }
+        else entry->setAttribute("lyrics_ref", poolId(snapshot.lyrics));
         if (snapshot.blend.isValid())
             entry->setAttribute("blend_ref", poolId(snapshot.blend));
     }

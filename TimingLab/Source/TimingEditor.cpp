@@ -301,6 +301,7 @@ TimingEditor::TimingEditor(LyricVSTAudioProcessor& p)
     exportPanel.onBack = [this]
     {
         showExport = false;
+        exportChecklist.invalidate();
         exportPanel.setVisible(false);
         resized();
         repaint();
@@ -2080,38 +2081,10 @@ void TimingEditor::updateExportChecklist()
     using Level = ExportPanel::ChecklistItem::Level;
     std::vector<ExportPanel::ChecklistItem> items;
     const auto snapshot = processor.getSnapshot();
-    const auto& project = processor.getProject();
-    int videoClips = 0, videoTimed = 0, lines = 0, linesTimed = 0, missing = 0, emptySubjects = 0, cutouts = 0;
-    for (const auto& layer : project.getLayers())
-        for (const auto& clip : layer)
-        {
-            const double start = clip[TimingIds::start];
-            const bool timed = std::isfinite(start) && start >= 0.0;
-            switch (TimingProject::kindOf(layer))
-            {
-                case LayerKind::video:
-                    ++videoClips;
-                    videoTimed += timed ? 1 : 0;
-                    if (!TimingProject::mediaFile(project.findMedia(clip[TimingIds::media].toString())).existsAsFile()) ++missing;
-                    if (TimingProject::isCutout(clip) && timed)
-                    {
-                        const auto brush = TimingProject::clipBrush(clip);
-                        if (brush.empty() && TimingProject::clipMask(clip).empty()) ++emptySubjects;
-                        if (!brush.empty()) ++cutouts;
-                    }
-                    break;
-                case LayerKind::text:
-                    ++lines;
-                    linesTimed += timed ? 1 : 0;
-                    break;
-                case LayerKind::audio:
-                    if (!TimingProject::mediaFile(project.findMedia(clip[TimingIds::media].toString())).existsAsFile()) ++missing;
-                    break;
-                case LayerKind::visualizer: // (Drawn from the song: nothing to check.)
-                case LayerKind::subject: // (None: they open as video tracks.)
-                    break;
-            }
-        }
+    const auto& [videoClips, videoTimed, lines, linesTimed, emptySubjects, cutouts]
+        = exportChecklist.refresh(processor.getProject(), juce::Time::getMillisecondCounterHiRes());
+    const int missing = exportChecklist.missingClips();
+    if (missing < 0) items.push_back({ "Checking media files...", Level::info });
     if (videoClips == 0 && lines == 0) items.push_back({ "Nothing on the timeline yet: put clips in the media script, or write lyrics", Level::warning });
     if (videoClips > 0)
         items.push_back(videoTimed == videoClips ? ExportPanel::ChecklistItem { "All " + juce::String(videoClips) + " video clips are timed", Level::ok }
@@ -2129,7 +2102,7 @@ void TimingEditor::updateExportChecklist()
     {
         // Cut-outs still tracking: the export waits for them.
         int tracking = 0;
-        for (const auto& layer : processor.getSnapshot()->layers)
+        for (const auto& layer : snapshot->layers)
             for (const auto& clip : layer.clips)
                 if (clip.roto != nullptr && tracker->progress(*clip.roto) < 0.999f) ++tracking;
         if (tracking > 0)

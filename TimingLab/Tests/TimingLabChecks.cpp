@@ -1413,6 +1413,56 @@ void checkSubjectStages()
     std::cout << "Passed: Watercolor on a masked subject (its silhouette soaks in)\n";
 }
 
+void checkExportChecklist()
+{
+    auto owner = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*owner);
+    auto& project = owner->getProject();
+    const auto file = scratchFolder().getChildFile("checklist.mov");
+    const auto replacement = scratchFolder().getChildFile("replacement.mov");
+    require(file.replaceWithText("fixture") && replacement.replaceWithText("replacement"), "set up checklist files");
+    VideoInfo info;
+    info.hasAudio = true;
+    info.duration = 1.0;
+    const auto id = project.addMedia(file, info);
+    const auto layer = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto clip = project.addVideoClip(layer, id);
+    project.setClipTiming(clip, 0.0, 1.0);
+    const auto audio = project.useClipAudio(clip, 1.0);
+    ExportChecklist checklist;
+    const auto waitForScan = [&]
+    {
+        for (int i = 0; i < 1000 && checklist.checking(); ++i) juce::Thread::sleep(2);
+        require(!checklist.checking(), "background media scan completes");
+    };
+    const auto summary = checklist.refresh(project, 0);
+    waitForScan();
+    require(summary.videoTimed == 1 && checklist.uniqueFiles() == 1 && checklist.missingClips() == 0,
+            "one media check shared by a video and audio clip");
+    require(file.deleteFile(), "remove the source externally");
+    checklist.refresh(project, 30);
+    require(!checklist.checking() && checklist.missingClips() == 0, "reuse the completed scan on a timer tick");
+    checklist.refresh(project, 2100);
+    waitForScan();
+    require(checklist.missingClips() == 2, "one missing source accounts for both clips");
+    project.relinkMedia(id, replacement, info);
+    checklist.refresh(project, 2110);
+    waitForScan();
+    require(checklist.missingClips() == 0, "relink invalidates immediately");
+    project.removeClip(audio);
+    checklist.refresh(project, 2120);
+    waitForScan();
+    require(replacement.deleteFile(), "remove the source between the last scan and export");
+    juce::String error;
+    require(!engine.startExport({}, {}, error) && error.contains("replacement.mov") && !engine.isRenderingExport(),
+            "the actual export validates the latest file even with a cached all-clear");
+    checklist.invalidate();
+    checklist.refresh(project, 2130);
+    waitForScan();
+    require(checklist.missingClips() == 1, "reopening refreshes the missing file count");
+    std::cout << "Passed: background media validation, shared paths, removal, relink and final export check\n";
+}
+
 void checkCopiedMedia()
 {
     const auto folder = scratchFolder().getChildFile("Copies").getChildFile(juce::Uuid().toString());
@@ -7163,6 +7213,7 @@ int main(int argc, char** argv)
         if (want("checkOfflineSong")) checkOfflineSong(scratchFolder());
         if (want("checkDeviceExport")) checkDeviceExport(scratchFolder());
         if (want("checkProjects")) checkProjects();
+        if (want("checkExportChecklist")) checkExportChecklist();
         if (want("checkCopiedMedia")) checkCopiedMedia();
         if (want("checkSnapshotEdits")) checkSnapshotEdits();
         if (want("checkProjectModel")) checkProjectModel();

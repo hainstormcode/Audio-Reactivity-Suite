@@ -6,6 +6,7 @@
 #include "TimingSnapshot.h"
 #include <cmath>
 #include <utility>
+#include <set>
 
 // --- Held sound ------------------------------------------------------------------
 
@@ -757,6 +758,26 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         error = plan->exportProblem;
         return false;
     }
+    // The background checklist may be a few seconds old. Verify the
+    // sources actually used by this render once before stopping playback.
+    std::set<juce::File> checked;
+    const auto available = [&](const juce::File& file)
+    {
+        if (!checked.insert(file).second || file.existsAsFile()) return true;
+        error = (file == juce::File() ? juce::String("A clip is offline.") : file.getFileName() + " is missing.")
+                + " Relink it or disable its track before exporting.";
+        return false;
+    };
+    for (const auto& playing : plan->clips)
+        if (!available(playing.clip.media)) return false;
+    const bool solo = snapshot->visualSolo();
+    for (const auto& layer : snapshot->layers)
+        if (layer.kind == LayerKind::video && layer.visible && layer.opacity > 0.0f && (!solo || layer.solo))
+            for (const auto& clip : layer.clips)
+            {
+                const auto* item = snapshot->mediaOf(clip);
+                if (!available(item != nullptr ? item->file : juce::File())) return false;
+            }
     if (getTimelineLength() <= 0.0)
     {
         error = "Nothing to export yet: put clips on the timeline, or add a song.";

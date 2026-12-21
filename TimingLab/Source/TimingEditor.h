@@ -4,6 +4,7 @@
 #include "ClipWindow.h"
 #include "ColourPicker.h"
 #include "ExportPanel.h"
+#include "ExportChecklist.h"
 #include "HoverHelp.h"
 #include "LayerTimeline.h"
 #include "LooksLibrary.h"
@@ -240,6 +241,7 @@ private:
 
     // The export page, and what lies over the window.
     ExportPanel exportPanel;
+    ExportChecklist exportChecklist;
     bool showExport = false;
     std::unique_ptr<LooksLibrary> looksOverlay;
     std::unique_ptr<FontBrowser> fontsOverlay;

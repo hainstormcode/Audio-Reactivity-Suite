@@ -28,6 +28,7 @@
 #include "TempoDetection.h"
 #include "../Source/ClipAudio.h"
 #include "../../Core/SongDecoder.h"
+#include "../../Tests/OfflineSongChecks.h"
 #include "../../Core/PresetManager.h"
 #include "../../Core/ExportPanel.h"
 #include "../../Core/Autosave.h"
@@ -6956,6 +6957,7 @@ int main(int argc, char** argv)
     try
     {
         if (want("checkIdentity")) checkIdentity();
+        if (want("checkOfflineSong")) checkOfflineSong(scratchFolder());
         if (want("checkProjects")) checkProjects();
         if (want("checkProjectModel")) checkProjectModel();
         if (want("checkSplit")) checkSplit();

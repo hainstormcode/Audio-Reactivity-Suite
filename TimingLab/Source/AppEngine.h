@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AppHost.h"
+#include "OfflineSong.h"
 #include "SongTransport.h"
 #include "ClipAudio.h"
 #include "TimelineVisuals.h"
@@ -28,6 +29,7 @@ public:
 
     // AppHost
     bool hasAudio() const override { return audioLength.load() > 0.0; }
+    bool hasOfflineSong() const { return !offlineSong.empty(); }
     juce::File getAudioFile() const override { return audioFile; }
     double getAudioLength() const override { return audioLength.load(); }
     juce::AudioThumbnail& getThumbnail() override { return thumbnail; }
@@ -151,6 +153,7 @@ private:
     // The block to the speakers, at the monitor volume.
     void toSpeakers(const juce::AudioBuffer<float>& block, float* const* outputs, int numOutputs, int numSamples);
     juce::File audioFile;
+    OfflineSong offlineSong;
     // The song decoded to a temporary WAV, for a song JUCE cannot read
     // (SongDecoder: M4A on Windows); empty when the song is read directly.
     juce::File decodedSong;

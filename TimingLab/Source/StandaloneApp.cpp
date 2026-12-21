@@ -530,7 +530,8 @@ private:
                            [this](const juce::File& file) { return AppProject::save(file, *session->processor, *session->engine); });
         // Menu items follow the song, playback and exports.
         const int menuState = session == nullptr ? 0
-            : 1 | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0)
+            : 1 | (session->engine->hasOfflineSong() ? 32 : 0)
+                | (session->engine->hasAudio() ? 2 : 0) | (session->engine->isPlaying() ? 4 : 0) | (isExporting() ? 8 : 0)
                 | (session->engine->canPlay() ? 16 : 0);
         if (menuState != lastMenuState)
         {
@@ -788,7 +789,7 @@ private:
                 break;
             case removeAudio:
                 info.setInfo("Remove Song", "Remove the project's audio file", "File", 0);
-                info.setActive(idle && hasSong);
+                info.setActive(idle && (hasSong || (session != nullptr && session->engine->hasOfflineSong())));
                 break;
             case exportVideo:
                 info.setInfo("Export Video...", "Render the video", "File", 0);

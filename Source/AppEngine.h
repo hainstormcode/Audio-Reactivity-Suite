@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AppHost.h"
+#include "OfflineSong.h"
 #include "SongTransport.h"
 #include "TempoFinder.h"
 #include <atomic>
@@ -23,6 +24,7 @@ public:
 
     // AppHost
     bool hasAudio() const override { return audioLength.load() > 0.0; }
+    bool hasOfflineSong() const { return !offlineSong.empty(); }
     juce::File getAudioFile() const override { return audioFile; }
     double getAudioLength() const override { return audioLength.load(); }
     juce::AudioThumbnail& getThumbnail() override { return thumbnail; }
@@ -132,6 +134,7 @@ private:
     // at once, where it is (nothing would ever play that block).
     void stopTransport();
     juce::File audioFile;
+    OfflineSong offlineSong;
     // The song decoded to a temporary WAV, for a song JUCE cannot read
     // (SongDecoder: M4A on Windows); empty when the song is read directly.
     juce::File decodedSong;

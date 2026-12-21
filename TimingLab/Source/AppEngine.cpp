@@ -304,6 +304,7 @@ bool AppEngine::loadAudioFile(const juce::File& file, bool findTempo)
     auto source = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
     transport.setSource(source.get(), 32768, &readAheadThread, sampleRate, 2);
     readerSource = std::move(source); // After the transport lets go of the previous one.
+    offlineSong = {};
     audioFile = file;
     setSongForReading(decoded != juce::File() ? decoded : file);
     audioLength.store(length);
@@ -339,7 +340,14 @@ void AppEngine::chooseAudioFile()
 
 void AppEngine::removeAudio()
 {
-    if (exporting.load() || !hasAudio()) return;
+    if (exporting.load()) return;
+    if (!hasAudio())
+    {
+        if (offlineSong.empty()) return;
+        offlineSong = {};
+        if (onSessionChanged) onSessionChanged();
+        return;
+    }
     stopTempoDetection();
     stopTransport();
     transport.setSource(nullptr);
@@ -890,7 +898,10 @@ juce::ValueTree AppEngine::makeSessionState(const juce::File& song, double tempo
 
 juce::ValueTree AppEngine::getSessionState(const juce::File& projectFile) const
 {
-    return makeSessionState(hasAudio() ? audioFile : juce::File(), tempo.load(), playheadSeconds.load(), projectFile, beatOffset.load());
+    auto state = makeSessionState(hasAudio() ? audioFile : juce::File(), tempo.load(), playheadSeconds.load(),
+                                  projectFile, beatOffset.load());
+    offlineSong.restorePaths(state, projectFile);
+    return state;
 }
 
 juce::File AppEngine::findSong(const juce::ValueTree& state, const juce::File& projectFile)
@@ -919,8 +930,21 @@ juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::
         return {};
     }
     const auto song = findSong(state, projectFile);
-    if (!song.existsAsFile()) return song;
-    if (!loadAudioFile(song, false)) return {};
+    const auto keepOffline = [&]
+    {
+        removeAudio();
+        offlineSong = { state.getProperty("audio").toString(), state.getProperty("audioRelative").toString(), projectFile };
+    };
+    if (!song.existsAsFile())
+    {
+        keepOffline();
+        return song;
+    }
+    if (!loadAudioFile(song, false))
+    {
+        keepOffline();
+        return {};
+    }
     setPlayPosition((double)state.getProperty("position", 0.0));
     return {};
 }

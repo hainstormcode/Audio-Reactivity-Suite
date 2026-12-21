@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "VideoProbe.h"
+#include "OfflineSongChecks.h"
 
 namespace
 {
@@ -324,7 +325,7 @@ void checkBeatGrid(const juce::File& scratch)
 
 }
 
-int main()
+int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     AppMode::setStandalone(true);
@@ -369,6 +370,12 @@ int main()
     try
     {
         juce::PluginHostType::jucePlugInClientCurrentWrapperType = juce::AudioProcessor::wrapperType_Standalone;
+        checkOfflineSong(scratch);
+        if (argc > 1 && juce::String(argv[1]) == "--offline-song")
+        {
+            scratch.deleteRecursively();
+            return 0;
+        }
         auto processor = std::make_unique<LyricVSTAudioProcessor>();
         auto engine = std::make_unique<AppEngine>(*processor);
         juce::StringArray errors;

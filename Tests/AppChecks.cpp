@@ -13,6 +13,7 @@
 #include "../Source/PresetBlendBar.h"
 #include "../Core/SongDecoder.h"
 #include "../Core/SafeFiles.h"
+#include "../Core/Autosave.h"
 #include <atomic>
 #include <cmath>
 #include <iostream>
@@ -390,6 +391,74 @@ int main(int argc, char** argv)
         if (argc > 1 && juce::String(argv[1]) == "--device-export")
         {
             checkDeviceExport(scratch);
+            scratch.deleteRecursively();
+            return 0;
+        }
+        if (argc > 1 && juce::String(argv[1]) == "--background-save")
+        {
+            auto owner = LyricVSTAudioProcessor::createForApp();
+            AppEngine engine(*owner);
+            auto& lyrics = owner->getLyricManager();
+            lyrics.pasteLines({ "first", "second" });
+            engine.setTempo(120);
+            owner->setExportSetting("fps", 30);
+            juce::WaitableEvent started, proceed;
+            Autosave recovery(scratch.getChildFile("Recovery"), AppProject::fileExtension());
+            recovery.intervalSeconds = 0;
+            int captures = 0;
+            const auto mainThread = std::this_thread::get_id();
+            const auto tick = [&](int edits)
+            {
+                recovery.tickAsync(true, edits, false, "Song", {}, [&](const juce::File& file) -> Autosave::Writer
+                {
+                    require(std::this_thread::get_id() == mainThread, "snapshot captured on message thread");
+                    ++captures;
+                    return [&, write = AppProject::prepareSave(file, *owner, engine), index = captures]
+                    {
+                        if (std::this_thread::get_id() == mainThread) return juce::Result::fail("writer on message thread");
+                        if (index == 1)
+                        {
+                            started.signal();
+                            if (!proceed.wait(5000)) return juce::Result::fail("timed out waiting for edit");
+                        }
+                        if (index == 2) return juce::Result::fail("simulated disk error");
+                        return write();
+                    };
+                });
+            };
+            tick(1);
+            require(started.wait(5000), "writer started independently");
+            lyrics.updateEventText(0, "new");
+            owner->setExportSetting("fps", 60);
+            engine.setTempo(150);
+            tick(2);
+            proceed.signal();
+            recovery.waitForPending();
+            require(captures == 1, "one writer at a time");
+            const auto check = [&](const juce::String& text, int fps, double tempo)
+            {
+                auto reader = LyricVSTAudioProcessor::createForApp();
+                AppEngine player(*reader);
+                juce::File missing;
+                require(AppProject::load(recovery.find().copy, *reader, player, missing).wasOk()
+                        && reader->getLyricManager().getNumEvents() == 2
+                        && reader->getLyricManager().getEvents()[0].text == text
+                        && (int)reader->getExportSetting("fps", 0) == fps && player.getTempo() == tempo,
+                        "recovery copy contains one consistent edit");
+            };
+            check("first", 30, 120);
+            tick(2);
+            recovery.waitForPending();
+            check("first", 30, 120);
+            tick(2);
+            recovery.waitForPending();
+            check("new", 60, 150);
+            tick(2);
+            require(captures == 3, "failed edit retried and successful edit skipped");
+            tick(3);
+            recovery.clear();
+            require(captures == 4 && !recovery.recoveryFile().exists() && recovery.find().copy == juce::File(),
+                    "a late writer cannot recreate a cleared recovery");
             scratch.deleteRecursively();
             return 0;
         }

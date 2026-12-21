@@ -2,6 +2,7 @@
 
 #include "AppEngine.h"
 #include "Edition.h"
+#include <functional>
 
 class LyricVSTAudioProcessor;
 
@@ -20,6 +21,7 @@ inline bool isProjectFile(const juce::File& file) { return file.hasFileExtension
 constexpr int formatVersion = 1;
 
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine& engine);
+std::function<juce::Result()> prepareSave(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine& engine);
 // A project without a song: the plug-in's state alone (Save as project file, in a DAW).
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor);
 // Write current content only. The sender supplies any referenced assets

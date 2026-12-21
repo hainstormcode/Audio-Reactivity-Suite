@@ -11,6 +11,7 @@
 #include "BeatGrid.h"
 #include <array>
 #include <map>
+#include <functional>
 
 class LyricVSTAudioProcessor : public juce::AudioProcessor,
                               private juce::AudioProcessorValueTreeState::Listener,
@@ -51,7 +52,11 @@ public:
     void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock& destData) override;
-    void getStateForSharing(juce::MemoryBlock& destData) { writeState(destData, true); }
+    void getStateForSharing(juce::MemoryBlock& destData) { captureState(true)(destData); }
+    // Capture on the message thread for autosave. The encoder owns all its
+    // data and can outlive the session. Hosts still get a synchronous result.
+    using StateEncoder = std::function<void(juce::MemoryBlock&)>;
+    StateEncoder captureState(bool sharing = false);
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     LyricManager& getLyricManager() { return lyricManager; }
@@ -270,7 +275,6 @@ private:
     mutable juce::ValueTree flushedState, flushedFrom;
     mutable LookParams flushedLook;
     void keepLeftRevision();
-    void writeState(juce::MemoryBlock& destData, bool sharing);
     void restoreContentHistory(const juce::XmlElement* history);
     void parameterChanged(const juce::String&, float) override;
 

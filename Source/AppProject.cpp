@@ -57,7 +57,8 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
 
 namespace
 {
-juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, const juce::ValueTree& session, bool sharing = false)
+juce::Result write(const juce::File& file, const LyricVSTAudioProcessor::StateEncoder& encode,
+                   const juce::ValueTree& session, bool sharing = false)
 {
     juce::XmlElement root(rootTag.toString());
     root.setAttribute("product", Edition::productName);
@@ -67,13 +68,9 @@ juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, co
         if (auto xml = session.createXml())
             root.addChildElement(xml.release());
     juce::MemoryBlock state;
-    if (sharing)
-    {
-        root.setAttribute("shareable", true);
-        processor.getStateForSharing(state);
-        if (state.getSize() == 0) return juce::Result::fail("A project is still loading. Try saving the copy again.");
-    }
-    else processor.getStateInformation(state);
+    encode(state);
+    if (state.getSize() == 0) return juce::Result::fail("A project is still loading. Try saving again.");
+    if (sharing) root.setAttribute("shareable", true);
     root.createNewChildElement("PluginState")->addTextElement(state.toBase64Encoding());
 
     return SafeFiles::writeStagedXml(file, root);
@@ -82,12 +79,20 @@ juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, co
 
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine& engine)
 {
-    return write(file, processor, engine.getSessionState(file));
+    return prepareSave(file, processor, engine)();
+}
+
+std::function<juce::Result()> prepareSave(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine& engine)
+{
+    return [file, encode = processor.captureState(), session = engine.getSessionState(file)]
+    {
+        return write(file, encode, session);
+    };
 }
 
 juce::Result save(const juce::File& file, LyricVSTAudioProcessor& processor)
 {
-    return write(file, processor, {});
+    return write(file, processor.captureState(), {});
 }
 
 juce::Result saveShareableCopy(const juce::File& file, LyricVSTAudioProcessor& processor, const AppEngine* engine)
@@ -102,7 +107,7 @@ juce::Result saveShareableCopy(const juce::File& file, LyricVSTAudioProcessor& p
         session.removeProperty("audioRelative", nullptr);
         if (name.isNotEmpty()) session.setProperty("audioRelative", name, nullptr);
     }
-    return write(file, processor, session, true);
+    return write(file, processor.captureState(true), session, true);
 }
 
 juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, AppEngine& engine, juce::File& missingAudio)

@@ -434,6 +434,7 @@ private:
 
     void installSession(std::unique_ptr<AppSession> next)
     {
+        if (session != nullptr && autosave != nullptr && !recovering) autosave->clear();
         removeSession();
         sessionChanged.store(false); // Drop notifications from the session just removed.
         session = std::move(next);
@@ -533,8 +534,8 @@ private:
             document.changed();
         // A copy of a project with unsaved changes, every minute (Autosave.h).
         if (autosave != nullptr && session != nullptr && !recovering)
-            autosave->tick(document.hasChangedSinceSaved(), edits.load(), isExporting(), document.getDocumentTitle(), document.getFile(),
-                           [this](const juce::File& file) { return AppProject::save(file, *session->processor, *session->engine); });
+            autosave->tickAsync(document.hasChangedSinceSaved(), edits.load(), isExporting(), document.getDocumentTitle(), document.getFile(),
+                                [this](const juce::File& file) { return AppProject::prepareSave(file, *session->processor, *session->engine); });
         // Menu items follow the song, playback and exports.
         const int menuState = session == nullptr ? 0
             : 1 | (session->engine->hasOfflineSong() ? 32 : 0)

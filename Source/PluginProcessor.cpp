@@ -786,10 +786,10 @@ juce::AudioProcessorEditor* LyricVSTAudioProcessor::createEditor()
 
 void LyricVSTAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    writeState(destData, false);
+    captureState()(destData);
 }
 
-void LyricVSTAudioProcessor::writeState(juce::MemoryBlock& destData, bool sharing)
+LyricVSTAudioProcessor::StateEncoder LyricVSTAudioProcessor::captureState(bool sharing)
 {
     // Some hosts save from a thread of their own. An undo still to be applied
     // changes the script and the snapshots the editor is showing, so it is
@@ -803,11 +803,9 @@ void LyricVSTAudioProcessor::writeState(juce::MemoryBlock& destData, bool sharin
     if (deferredState.getSize() > 0)
     {
         // A pending host restore can still contain private history.
-        if (sharing) destData.reset();
-        else destData = deferredState;
-        return;
+        if (sharing) return [](juce::MemoryBlock& destData) { destData.reset(); };
+        return [state = deferredState](juce::MemoryBlock& destData) { destData = state; };
     }
-    auto wrapper = std::make_unique<juce::XmlElement>("LyricVSTWrapper");
 
     auto apvtsTree = parameters.copyState();
     if (sharing)
@@ -829,60 +827,63 @@ void LyricVSTAudioProcessor::writeState(juce::MemoryBlock& destData, bool sharin
             if (name.isNotEmpty()) apvtsTree.setProperty(field, name, nullptr);
         }
     }
-    wrapper->addChildElement(apvtsTree.createXml().release());
+    // Save the entered snapshot's live layer into an independent bank.
+    auto bank = *getBlendBank();
+    auto& entered = bank.slots[(size_t)bank.activeSlot].look;
+    entered = getRawLook();
+    entered.customFont.reset();
+    auto bankState = PresetBlend::toState(bank);
+    bankState.setProperty("layer", true, nullptr);
 
-    auto lyricsXml = lyricManager.state.createXml();
-    wrapper->addChildElement(lyricsXml.release());
+    // Only immutable trees are shared with the encoder. In particular the
+    // live APVTS was copied above, and no processor pointer escapes.
+    return [apvtsTree, lyrics = lyricManager.state, bankState, sharing,
+            revisions = sharing ? decltype(contentHistory){} : contentHistory](juce::MemoryBlock& destData)
     {
-        // The entered snapshot's look lives in the layer; save it into the bank.
-        auto bank = *getBlendBank();
-        auto& entered = bank.slots[(size_t)bank.activeSlot].look;
-        entered = getRawLook();
-        entered.customFont.reset();
-        auto bankState = PresetBlend::toState(bank);
-        bankState.setProperty("layer", true, nullptr);
+        auto wrapper = std::make_unique<juce::XmlElement>("LyricVSTWrapper");
+        wrapper->addChildElement(apvtsTree.createXml().release());
+        wrapper->addChildElement(lyrics.createXml().release());
         wrapper->addChildElement(bankState.createXml().release());
-    }
-
-    if (sharing)
-    {
-        copyXmlToBinary(*wrapper, destData);
-        return;
-    }
-
-    // Revisions share unchanged lyric and bank trees, so each distinct tree
-    // is written once and entries refer to it by id.
-    auto* history = wrapper->createNewChildElement("ContentHistory");
-    auto* poolXml = history->createNewChildElement("Pool");
-    std::vector<juce::ValueTree> pool;
-    const auto poolId = [&](const juce::ValueTree& tree)
-    {
-        for (size_t i = 0; i < pool.size(); ++i)
-            if (pool[i] == tree) return (int)i; // Same shared tree.
-        pool.push_back(tree);
-        auto xml = tree.createXml();
-        xml->setAttribute("pool_id", (int)pool.size() - 1);
-        poolXml->addChildElement(xml.release());
-        return (int)pool.size() - 1;
-    };
-    for (const auto& [revision, snapshot] : contentHistory)
-    {
-        auto* entry = history->createNewChildElement("Content");
-        entry->setAttribute("custom_font_path", snapshot.customFontPath.toString());
-        entry->setAttribute("revision", revision);
-        // Older readers skip an unfamiliar row set instead of applying its
-        // checkpoint as if it were the requested edit. Live lyrics stay full.
-        if (snapshot.changedRows.isValid())
+        if (sharing)
         {
-            entry->setAttribute("checkpoint_ref", poolId(snapshot.lyrics));
-            entry->setAttribute("lyrics_ref", poolId(snapshot.changedRows));
+            copyXmlToBinary(*wrapper, destData);
+            return;
         }
-        else entry->setAttribute("lyrics_ref", poolId(snapshot.lyrics));
-        if (snapshot.blend.isValid())
-            entry->setAttribute("blend_ref", poolId(snapshot.blend));
-    }
 
-    copyXmlToBinary(*wrapper, destData);
+        // Revisions share unchanged lyric and bank trees, so each distinct tree
+        // is written once and entries refer to it by id.
+        auto* history = wrapper->createNewChildElement("ContentHistory");
+        auto* poolXml = history->createNewChildElement("Pool");
+        std::vector<juce::ValueTree> pool;
+        const auto poolId = [&](const juce::ValueTree& tree)
+        {
+            for (size_t i = 0; i < pool.size(); ++i)
+                if (pool[i] == tree) return (int)i; // Same shared tree.
+            pool.push_back(tree);
+            auto xml = tree.createXml();
+            xml->setAttribute("pool_id", (int)pool.size() - 1);
+            poolXml->addChildElement(xml.release());
+            return (int)pool.size() - 1;
+        };
+        for (const auto& [revision, snapshot] : revisions)
+        {
+            auto* entry = history->createNewChildElement("Content");
+            entry->setAttribute("custom_font_path", snapshot.customFontPath.toString());
+            entry->setAttribute("revision", revision);
+            // Older readers skip an unfamiliar row set instead of applying its
+            // checkpoint as if it were the requested edit. Live lyrics stay full.
+            if (snapshot.changedRows.isValid())
+            {
+                entry->setAttribute("checkpoint_ref", poolId(snapshot.lyrics));
+                entry->setAttribute("lyrics_ref", poolId(snapshot.changedRows));
+            }
+            else entry->setAttribute("lyrics_ref", poolId(snapshot.lyrics));
+            if (snapshot.blend.isValid())
+                entry->setAttribute("blend_ref", poolId(snapshot.blend));
+        }
+
+        copyXmlToBinary(*wrapper, destData);
+    };
 }
 
 void LyricVSTAudioProcessor::setStateInformation(const void* data, int sizeInBytes)

@@ -9,6 +9,30 @@ void require(bool ok, const char* message)
     if (!ok) throw std::runtime_error(message);
 }
 
+void checkProjectSave(const juce::File& folder)
+{
+    const auto project = folder.getChildFile("song.lyricvideo");
+    const auto neighbour = project.getSiblingFile(project.getFileName() + ".saving");
+    require(neighbour.replaceWithText("unrelated"), "create pre-existing sibling");
+    juce::XmlElement xml("HainstormProject");
+    xml.setAttribute("title", "Mix & vocals");
+    require(SafeFiles::writeStagedXml(project, xml).wasOk(), "save new project");
+    const auto restored = juce::XmlDocument::parse(project);
+    require(restored != nullptr && restored->isEquivalentTo(&xml, false), "project XML round trip");
+    const auto outer = SafeFiles::writeStaged(project, [&](const juce::File& stage)
+    {
+        require(stage.appendText("unfinished"), "write outer save");
+        xml.setAttribute("title", "Second save");
+        require(SafeFiles::writeStagedXml(project, xml).wasOk(), "save while another writer is pending");
+        require(stage.loadFileAsString() == "unfinished", "independent staging paths");
+        return false;
+    });
+    const auto saved = juce::XmlDocument::parse(project);
+    require(outer.failed() && saved != nullptr && saved->isEquivalentTo(&xml, false), "preserve second save");
+    require(neighbour.loadFileAsString() == "unrelated", "never touch the old staging filename");
+    require(folder.getNumberOfChildFiles(juce::File::findFiles, "stage-*") == 0, "remove failed stages");
+}
+
 void checkReplacement(const juce::File& folder)
 {
     const auto target = folder.getChildFile("my video.mov");
@@ -41,6 +65,7 @@ int main()
     try
     {
         checkReplacement(folder);
+        checkProjectSave(folder);
     }
     catch (const std::exception& e)
     {

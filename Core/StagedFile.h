@@ -41,4 +41,16 @@ juce::Result writeStaged(const juce::File& destination, Writer&& write)
         return juce::Result::fail("Could not replace " + destination.getFullPathName());
     return juce::Result::ok();
 }
+
+inline juce::Result writeStagedXml(const juce::File& destination, const juce::XmlElement& xml)
+{
+    return writeStaged(destination, [&](const juce::File& stage)
+    {
+        juce::FileOutputStream stream(stage);
+        if (!stream.openedOk()) return false;
+        xml.writeTo(stream);
+        stream.flush();
+        return stream.getStatus().wasOk();
+    });
+}
 }

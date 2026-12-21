@@ -263,8 +263,6 @@ private:
     // The ffmpeg program taking this export's frames, and what it reported.
     EncoderProcess encoder;
     juce::File encoderLog;
-    // ffmpeg has started writing the finished video (export thread only).
-    bool outputBegun = false;
 
     void exportThreadEntry();
     bool beginLiveExport(const AudioChunk& firstChunk,

@@ -20,7 +20,7 @@ Numbers refer to the original findings. W and M refer to the workflow and mainte
 
 | Rank | ID | Work | Reason | Status |
 | ---: | --- | --- | --- | --- |
-| 1 | 1 | Preserve the previous video on export failure or cancellation | Shared by all exports. Reproduced file loss. | Open |
+| 1 | 1 | Preserve the previous video on export failure or cancellation | Shared by all exports. Reproduced file loss. | Fixed. FileSafetyChecks and Mac exporter probe with simulated mux failure, empty output, cancellation and success passed. Real codecs still need V1. |
 | 2 | 12 | Isolate project saves with unique, exclusively created staging files | Protect existing files and concurrent writers across all apps. | Open |
 | 3 | 3 | Validate serialized project lengths and bound host state copies | Reject invalid state before allocation and keep the current session. | Open |
 | 4 | 2 | Retain missing song references through save and recovery | Reproduced loss of the association after deferring a relink. | Open |

@@ -262,6 +262,11 @@ if(LYRICVST_BUILD_AUDIOLAB)
 endif()
 
 if(LYRICVST_BUILD_TESTS)
+    add_executable(FileSafetyChecks Tests/FileSafetyChecks.cpp)
+    target_link_libraries(FileSafetyChecks PRIVATE juce::juce_core)
+    target_compile_definitions(FileSafetyChecks PRIVATE JUCE_USE_CURL=0)
+    add_test(NAME FileSafetyChecks COMMAND FileSafetyChecks)
+
     add_executable(LyricVSTAudioAnalyzerChecks
         Tests/AudioAnalyzerChecks.cpp Core/AudioAnalyzer.cpp)
     target_link_libraries(LyricVSTAudioAnalyzerChecks PRIVATE juce::juce_dsp)

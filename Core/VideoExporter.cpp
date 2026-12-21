@@ -1,5 +1,6 @@
 #include "VideoExporter.h"
 #include "RenderKit.h"
+#include "StagedFile.h"
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -36,7 +37,6 @@ bool VideoExporter::armExport(const ExportSettings& settings,
     armedSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
 
     clearQueue();
-    outputBegun = false;
     cancelRequested.store(false);
     inputEnded.store(false);
     progressValue.store(-1.0f);
@@ -305,9 +305,6 @@ void VideoExporter::exportThreadEntry()
     {
         wavStream.reset();
         closeEncoder();
-        // What ffmpeg had written of the video when it stopped is not a video.
-        if (outputBegun)
-            juce::File(armedSettings.outputPath).deleteFile();
     }
 
     tempVideo.deleteFile();
@@ -345,7 +342,7 @@ bool VideoExporter::beginLiveExport(const AudioChunk& firstChunk,
         return false;
     }
 
-    const auto stem = finalFile.getFileNameWithoutExtension() + "_export_tmp";
+    const auto stem = "export-" + juce::Uuid().toString();
     tempVideo = parent.getNonexistentChildFile(stem, armedSettings.alpha ? ".mov" : ".mp4", false);
     tempWav = parent.getNonexistentChildFile(stem, ".wav", false);
 
@@ -457,16 +454,23 @@ bool VideoExporter::finishLiveExport(int64_t capturedAudioFrames,
     const double duration = captureSampleRate > 0
         ? (double)capturedAudioFrames / (double)captureSampleRate : 0.0;
 
-    if (!bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
-                             armedSettings.outputPath, duration, captureSampleRate))
+    bool muxFailed = false;
+    const auto result = SafeFiles::writeStaged(juce::File(armedSettings.outputPath), [&](const juce::File& stage)
     {
-        if (!cancelRequested.load())
+        if (cancelRequested.load()) return false;
+        muxFailed = !bindAudioWithFfmpeg(tempVideo.getFullPathName(), tempWav.getFullPathName(),
+                                       stage.getFullPathName(), duration, captureSampleRate);
+        return !muxFailed && !cancelRequested.load();
+    });
+    if (result.failed() && !cancelRequested.load())
+    {
+        if (muxFailed)
             fail(armedSettings.fromApp ? "Video rendered, but FFmpeg could not attach the audio"
                                        : "Video rendered, but FFmpeg could not attach the bounced audio");
-        return false;
+        else
+            fail(result.getErrorMessage());
     }
-
-    return true;
+    return result.wasOk();
 }
 
 namespace
@@ -922,7 +926,6 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
     args.addArray({ "-shortest", "-movflags", "+faststart", "-progress", progressFile.getFullPathName(), "-nostats", outputPath });
 
     juce::ChildProcess process;
-    outputBegun = true; // From here ffmpeg writes the video file itself.
     if (!process.start(args, 0)) // (Its own output goes nowhere: nothing waits on it.)
     {
         progressFile.deleteFile();
@@ -945,6 +948,7 @@ bool VideoExporter::bindAudioWithFfmpeg(const juce::String& videoPath,
         if (cancelRequested.load())
         {
             process.kill();
+            process.waitForProcessToFinish(2000);
             progressFile.deleteFile();
             return false;
         }

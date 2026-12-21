@@ -593,23 +593,25 @@ void LyricVSTAudioProcessor::projectChanged()
 
 // --- Typeface and LUT -------------------------------------------------------------------------------------
 
-void LyricVSTAudioProcessor::refreshAssets()
+void LyricVSTAudioProcessor::refreshAssets(const juce::String& selectedFile)
 {
     const auto fontPath = project.getSetting("fontPath").toString();
-    if (fontPath != loadedFontPath)
+    const bool selectedFont = selectedFile.isNotEmpty() && selectedFile == fontPath;
+    if (selectedFont || fontPath != loadedFontPath)
     {
         loadedFontPath = fontPath;
-        const juce::File file = juce::File::isAbsolutePath(fontPath) ? juce::File(fontPath) : juce::File();
+        const juce::File file = (selectedFont || SafeFiles::localAsset(fontPath)) ? juce::File(fontPath) : juce::File();
         auto loaded = file.existsAsFile() ? LyricText::loadCustomFont(file) : nullptr;
         const juce::SpinLock::ScopedLockType lock(assetLock);
         customFont = std::move(loaded);
     }
     const auto lutPath = project.getSetting("lutPath").toString();
-    if (lutPath != loadedLutPath)
+    const bool selectedLut = selectedFile.isNotEmpty() && selectedFile == lutPath;
+    if (selectedLut || lutPath != loadedLutPath)
     {
         loadedLutPath = lutPath;
         juce::String error;
-        auto loaded = juce::File::isAbsolutePath(lutPath) ? ColourLut::load(juce::File(lutPath), error) : nullptr;
+        auto loaded = (selectedLut || SafeFiles::localAsset(lutPath)) ? ColourLut::load(juce::File(lutPath), error) : nullptr;
         const juce::SpinLock::ScopedLockType lock(assetLock);
         lut = std::move(loaded);
     }
@@ -618,7 +620,7 @@ void LyricVSTAudioProcessor::refreshAssets()
 void LyricVSTAudioProcessor::setCustomFontPath(const juce::String& path)
 {
     project.setSetting("fontPath", path);
-    refreshAssets();
+    refreshAssets(path);
 }
 
 std::shared_ptr<const CustomFontState> LyricVSTAudioProcessor::getCustomFont() const
@@ -635,7 +637,7 @@ juce::String LyricVSTAudioProcessor::setLutPath(const juce::String& path)
         if (ColourLut::load(juce::File(path), error) == nullptr) return error.isNotEmpty() ? error : juce::String("It could not be read.");
     }
     project.setSetting("lutPath", path);
-    refreshAssets();
+    refreshAssets(path);
     return {};
 }
 

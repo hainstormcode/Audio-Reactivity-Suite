@@ -129,6 +129,11 @@ int main()
         checkReplacement(folder);
         checkProjectSave(folder);
         checkStateLimits();
+        for (const auto* path : { R"(\\studio\mix)", "//studio/mix", R"(/\studio/mix)", R"(\/studio\mix)",
+                                  R"(\\?\UNC\studio\mix)", "file://studio/mix" })
+            require(SafeFiles::isNetworkPath(path) && !SafeFiles::localAsset(path), "network path classified before access");
+        require(!SafeFiles::isNetworkPath("") && !SafeFiles::isNetworkPath("/") && !SafeFiles::isNetworkPath("clips/a.wav")
+                    && SafeFiles::localAsset(folder.getFullPathName()), "keep local and relative paths");
         checkAutosaveRetry(folder);
     }
     catch (const std::exception& e)

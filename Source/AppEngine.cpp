@@ -504,14 +504,7 @@ juce::ValueTree AppEngine::getSessionState(const juce::File& projectFile) const
 
 juce::File AppEngine::findSong(const juce::ValueTree& state, const juce::File& projectFile)
 {
-    const juce::String absolute = state.getProperty("audio").toString();
-    const juce::String relative = state.getProperty("audioRelative").toString();
-    juce::File song;
-    if (relative.isNotEmpty() && projectFile != juce::File())
-        song = projectFile.getParentDirectory().getChildFile(relative);
-    if (!song.existsAsFile() && juce::File::isAbsolutePath(absolute))
-        song = juce::File(absolute);
-    return song;
+    return OfflineSong { state.getProperty("audio").toString(), state.getProperty("audioRelative").toString(), projectFile }.resolve();
 }
 
 juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::File& projectFile)
@@ -532,7 +525,7 @@ juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::
         removeAudio();
         offlineSong = { state.getProperty("audio").toString(), state.getProperty("audioRelative").toString(), projectFile };
     };
-    if (!song.existsAsFile())
+    if (SafeFiles::isNetworkPath(song.getFullPathName()) || !song.existsAsFile())
     {
         keepOffline();
         return song;

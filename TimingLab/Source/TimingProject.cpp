@@ -1,4 +1,5 @@
 #include "TimingProject.h"
+#include "SafeFiles.h"
 #include "BeatGrid.h"
 #include "SubjectModel.h"
 #include "FontLibrary.h"
@@ -13,6 +14,10 @@ using namespace TimingIds;
 
 namespace
 {
+// Derived on every load. Only an explicit file selection brings an
+// imported network item online, and approval never travels with the file.
+const juce::Identifier networkOffline { "networkOffline" };
+
 constexpr double infinite = std::numeric_limits<double>::infinity();
 
 double timeOf(const juce::ValueTree& node, const juce::Identifier& name, double fallback = -1.0)
@@ -144,6 +149,7 @@ juce::String TimingProject::addMedia(const juce::File& file, const VideoInfo& in
         item.setProperty(name, file.getFileNameWithoutExtension(), &undo);
         getMedia().appendChild(item, &undo);
     }
+    item.removeProperty(networkOffline, &undo);
     item.setProperty(duration, info.duration, &undo);
     item.setProperty(width, info.width, &undo);
     item.setProperty(height, info.height, &undo);
@@ -173,6 +179,7 @@ void TimingProject::relinkMedia(const juce::String& mediaId, const juce::File& f
     auto item = findMedia(mediaId);
     if (!item.isValid()) return;
     item.setProperty(path, file.getFullPathName(), &undo);
+    item.removeProperty(networkOffline, &undo);
     item.setProperty(duration, info.duration, &undo);
     item.setProperty(width, info.width, &undo);
     item.setProperty(height, info.height, &undo);
@@ -209,6 +216,7 @@ VideoInfo TimingProject::mediaInfo(const juce::ValueTree& item)
 
 juce::File TimingProject::mediaFile(const juce::ValueTree& item)
 {
+    if ((bool)item[networkOffline]) return {};
     const auto text = item[path].toString();
     return juce::File::isAbsolutePath(text) ? juce::File(text) : juce::File();
 }
@@ -1950,11 +1958,13 @@ std::shared_ptr<const TimingSnapshot> TimingProject::getSnapshot(double songLeng
 std::unique_ptr<juce::XmlElement> TimingProject::toXml(const juce::File& projectFile) const
 {
     auto xml = tree.createXml();
-    if (xml == nullptr || projectFile == juce::File()) return xml;
+    if (xml == nullptr) return xml;
     const auto folder = projectFile.getParentDirectory();
     if (auto* media = xml->getChildByName(Media.toString()))
         for (auto* item : media->getChildWithTagNameIterator(Item.toString()))
         {
+            item->removeAttribute(networkOffline.toString());
+            if (projectFile == juce::File() || SafeFiles::isNetworkPath(item->getStringAttribute(path.toString()))) continue;
             const auto file = juce::File::isAbsolutePath(item->getStringAttribute(path.toString()))
                                   ? juce::File(item->getStringAttribute(path.toString())) : juce::File();
             // Forward slashes: the project opens on the Mac and on Windows.
@@ -1970,10 +1980,11 @@ int TimingProject::relinkMissingMedia(const juce::File& projectFile)
     int found = 0;
     for (auto item : getMedia())
     {
+        if ((bool)item[networkOffline] || SafeFiles::isNetworkPath(folder.getFullPathName())) continue;
         const auto file = mediaFile(item);
         if (file.existsAsFile()) continue;
         juce::File candidate;
-        if (const auto saved = item[relative].toString(); saved.isNotEmpty())
+        if (const auto saved = item[relative].toString(); saved.isNotEmpty() && !SafeFiles::isNetworkPath(saved))
             candidate = folder.getChildFile(saved.replaceCharacter('\\', '/'));
         if (!candidate.existsAsFile())
         {
@@ -2096,6 +2107,11 @@ juce::Result TimingProject::fromXml(const juce::XmlElement& xml)
         for (auto child : node) mendIds(child);
     };
     mendIds(loaded);
+    for (auto item : loaded.getChildWithName(Media))
+    {
+        if (SafeFiles::isNetworkPath(item[path].toString())) item.setProperty(networkOffline, true, nullptr);
+        else item.removeProperty(networkOffline, nullptr);
+    }
     migrateSubjects(loaded);
     tree.copyPropertiesAndChildrenFrom(loaded, nullptr);
     tree.setProperty(TimingIds::version, formatVersion, nullptr);

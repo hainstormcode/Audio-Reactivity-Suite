@@ -54,32 +54,36 @@ std::unique_ptr<juce::XmlElement> readProject(const juce::File& file, juce::Memo
 
 namespace
 {
-// Every absolute path a project's XML names (its media, its song, its
-// font and LUT), into `paths`.
-void collectPaths(const juce::XmlElement& xml, juce::StringArray& paths)
-{
-    for (int i = 0; i < xml.getNumAttributes(); ++i)
-    {
-        const auto value = xml.getAttributeValue(i);
-        if (value.length() > 2 && value.length() < 4096 && (value.containsChar('/') || value.containsChar('\\'))
-            && juce::File::isAbsolutePath(value))
-            paths.addIfNotAlreadyThere(value);
-    }
-    for (const auto* child : xml.getChildIterator()) collectPaths(*child, paths);
-}
-
-// The folders a project reads from (beside it, and where its files are),
-// each read once here, on the message thread, before anything reads them
-// in the background. On the Mac, the first read of a protected folder
-// (Downloads, Desktop, Documents, a removable disk) asks for access, and
-// waits for the answer: asked here, it is asked once. Read first from many
-// threads at once (video readers, thumbnails, sound extraction), it was
-// asked once for every file.
-void touchFolders(const juce::File& projectFile, const juce::XmlElement* state)
+#if JUCE_MAC
+// Ask for Mac folder access once on the message thread, before readers
+// start. Only the asset fields used by these two state formats qualify.
+void touchFolders(const juce::File& projectFile, const juce::XmlElement& root, const juce::XmlElement* state)
 {
     juce::StringArray paths;
     paths.add(projectFile.getFullPathName());
-    if (state != nullptr) collectPaths(*state, paths);
+    const auto collect = [&](const juce::XmlElement* asset, const char* field)
+    {
+        if (asset == nullptr) return;
+        const auto value = asset->getStringAttribute(field);
+        if (value.isNotEmpty() && value.length() < 4096 && SafeFiles::localAsset(value)) paths.add(value);
+    };
+    collect(root.getChildByName("Session"), "audio");
+    if (state != nullptr && state->hasTagName("TimingLabState"))
+    {
+        if (const auto* project = state->getChildByName("TimingProject"))
+        {
+            collect(project->getChildByName("Settings"), "fontPath");
+            collect(project->getChildByName("Settings"), "lutPath");
+            if (const auto* media = project->getChildByName("Media"))
+                for (const auto* item : media->getChildWithTagNameIterator("Item"))
+                    collect(item, "path");
+        }
+    }
+    else if (state != nullptr && state->hasTagName("LyricVSTWrapper"))
+    {
+        collect(state->getChildByName("PARAMETERS"), "custom_font_path");
+        collect(state->getChildByName("PARAMETERS"), "lut_path");
+    }
     juce::StringArray folders;
     for (const auto& path : paths)
         folders.addIfNotAlreadyThere(juce::File(path).getParentDirectory().getFullPathName());
@@ -95,6 +99,7 @@ void touchFolders(const juce::File& projectFile, const juce::XmlElement* state)
         }
     }
 }
+#endif
 
 juce::Result write(const juce::File& file, LyricVSTAudioProcessor& processor, const juce::ValueTree& session)
 {
@@ -130,13 +135,9 @@ juce::Result load(const juce::File& file, LyricVSTAudioProcessor& processor, App
     juce::String error;
     const auto root = readProject(file, state, error);
     if (root == nullptr) return juce::Result::fail(error);
-    // Access to its folders asked for once, before anything reads them.
-    {
-        const auto wrapper = juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize());
-        auto all = std::make_unique<juce::XmlElement>(*root);
-        if (wrapper != nullptr) all->addChildElement(new juce::XmlElement(*wrapper));
-        touchFolders(file, all.get());
-    }
+   #if JUCE_MAC
+    touchFolders(file, *root, juce::AudioProcessor::getXmlFromBinary(state.getData(), (int)state.getSize()).get());
+   #endif
     processor.setStateInformation(state.getData(), (int)state.getSize());
     if (const auto& problem = processor.getStateProblem(); problem.isNotEmpty())
         return juce::Result::fail(file.getFileName() + " could not be opened. " + problem);

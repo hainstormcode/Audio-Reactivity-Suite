@@ -112,6 +112,13 @@ inline bool writeDataAtomically(const juce::File& file, const void* data, size_t
 // of a project on their own.
 inline bool isNetworkPath(const juce::String& path)
 {
-    return path.startsWith("\\\\") || path.startsWith("//");
+    // Windows accepts either separator, including mixed and device prefixes.
+    const auto separator = [](juce::juce_wchar c) { return c == '/' || c == '\\'; };
+    return (separator(path[0]) && separator(path[1])) || path.startsWithIgnoreCase("file:");
+}
+
+inline bool localAsset(const juce::String& path)
+{
+    return !isNetworkPath(path) && juce::File::isAbsolutePath(path);
 }
 }

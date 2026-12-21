@@ -516,11 +516,15 @@ void LyricVSTAudioProcessor::setBlendBank(PresetBlendBank bank, bool undoable)
 void LyricVSTAudioProcessor::setCustomFontPath(const juce::String& path)
 {
     applyPendingContentEdit();
-    if (parameters.state.getProperty("custom_font_path").toString() == path) return;
+    if (parameters.state.getProperty("custom_font_path").toString() == path)
+    {
+        if (SafeFiles::isNetworkPath(path)) refreshCustomFont(true);
+        return;
+    }
     beginContentEdit();
     parameters.state.setProperty("custom_font_path", path, nullptr);
     endContentEdit();
-    refreshCustomFont();
+    refreshCustomFont(true);
 }
 
 juce::String LyricVSTAudioProcessor::setLutPath(const juce::String& path)
@@ -549,17 +553,17 @@ void LyricVSTAudioProcessor::refreshLut()
     if (path == loadedLutPath) return;
     loadedLutPath = path;
     juce::String error;
-    auto loaded = path.isNotEmpty() ? ColourLut::load(juce::File(path), error) : nullptr;
+    auto loaded = SafeFiles::localAsset(path) ? ColourLut::load(juce::File(path), error) : nullptr;
     const juce::SpinLock::ScopedLockType lock(snapshotLock);
     lut = std::move(loaded);
 }
 
-void LyricVSTAudioProcessor::refreshCustomFont()
+void LyricVSTAudioProcessor::refreshCustomFont(bool userSelected)
 {
     const auto path = parameters.state.getProperty("custom_font_path").toString();
-    if (path == loadedCustomFontPath) return;
+    if (!userSelected && path == loadedCustomFontPath) return;
     loadedCustomFontPath = path;
-    const juce::File file = path.isNotEmpty() ? juce::File(path) : juce::File();
+    const auto file = (userSelected || SafeFiles::localAsset(path)) && path.isNotEmpty() ? juce::File(path) : juce::File();
     auto loaded = file.existsAsFile() ? LyricText::loadCustomFont(file) : nullptr;
     const juce::SpinLock::ScopedLockType lock(snapshotLock);
     customFont = std::move(loaded);

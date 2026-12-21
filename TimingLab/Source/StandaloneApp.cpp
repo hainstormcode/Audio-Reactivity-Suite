@@ -3,6 +3,7 @@
 // the project's song (or a silent clock, without one) through the processor,
 // saves projects, keeps an undo history and exports.
 #include "Autosave.h"
+#include "SafeFiles.h"
 #include "PluginProcessor.h"
 #include "TimingEditor.h"
 #include "AppEngine.h"
@@ -607,7 +608,8 @@ private:
             juce::ModalCallbackFunction::create([this, missing](int result)
             {
                 if (result == 0 || session == nullptr) return;
-                auto start = missing.getParentDirectory();
+                auto start = SafeFiles::isNetworkPath(missing.getFullPathName())
+                                 ? juce::File::getSpecialLocation(juce::File::userMusicDirectory) : missing.getParentDirectory();
                 while (!start.isDirectory() && start != start.getParentDirectory()) start = start.getParentDirectory();
                 audioChooser = std::make_unique<juce::FileChooser>("Find " + missing.getFileName(), start,
                                                                    session->engine->getFormats().getWildcardForAllFormats());

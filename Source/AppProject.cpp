@@ -156,12 +156,12 @@ juce::String importSnapshots(LyricVSTAudioProcessor& processor, const juce::Valu
     juce::StringArray problems;
     if (const auto font = snapshots.getProperty("custom_font_path").toString(); font.isNotEmpty())
     {
-        if (juce::File::isAbsolutePath(font) && juce::File(font).existsAsFile()) processor.setCustomFontPath(font);
+        if (SafeFiles::localAsset(font) && juce::File(font).existsAsFile()) processor.setCustomFontPath(font);
         else problems.add("its custom font was not found (" + juce::File::createFileWithoutCheckingPath(font).getFileName() + ")");
     }
     if (const auto lut = snapshots.getProperty("lut_path").toString(); lut.isNotEmpty())
     {
-        const auto problem = juce::File::isAbsolutePath(lut) ? processor.setLutPath(lut) : juce::String("not found");
+        const auto problem = SafeFiles::localAsset(lut) ? processor.setLutPath(lut) : juce::String("not found");
         if (problem.isNotEmpty()) problems.add("its LUT was not used (" + juce::File::createFileWithoutCheckingPath(lut).getFileName() + ")");
     }
     // Its settings: the frame, safe areas and preview quality.

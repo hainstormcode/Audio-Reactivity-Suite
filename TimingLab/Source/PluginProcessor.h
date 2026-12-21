@@ -211,7 +211,7 @@ private:
     std::shared_ptr<const CustomFontState> customFont;
     std::shared_ptr<const ColourLut> lut;
     juce::String loadedFontPath, loadedLutPath;
-    void refreshAssets();
+    void refreshAssets(const juce::String& selectedFile = {});
 
     // The project and the controls, the project and the lyric script.
     void loadEditingLook();

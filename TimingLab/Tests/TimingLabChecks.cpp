@@ -173,6 +173,20 @@ void checkProjectModel()
     info.width = 1920;
     info.height = 1080;
     info.frameRate = 30.0;
+    {
+        TimingProject imported;
+        const juce::String remote = "//studio.invalid/media/clip.mov";
+        const auto state = juce::XmlDocument::parse("<TimingProject><Media><Item id='m' networkOffline='0' path='"
+                                                     + remote + "'/></Media></TimingProject>");
+        require(state && imported.fromXml(*state).wasOk(), "read imported media");
+        const auto item = imported.findMedia("m");
+        require(item.isValid() && TimingProject::mediaFile(item) == juce::File(), "project cannot approve its own network paths");
+        const auto saved = imported.toXml();
+        require(saved->toString().contains(remote) && !saved->toString().contains("networkOffline"), "keep the reference without permission");
+        const juce::File chosen("/tmp/selected.mov");
+        imported.relinkMedia("m", chosen, info);
+        require(TimingProject::mediaFile(item) == chosen, "explicit relink brings the selected file online");
+    }
     const juce::File beach("/tmp/beach.mov"), city("/tmp/city.mp4");
     const auto beachId = project.addMedia(beach, info);
     require(project.addMedia(beach, info) == beachId && project.getMedia().getNumChildren() == 1, "a file is in the pool once");

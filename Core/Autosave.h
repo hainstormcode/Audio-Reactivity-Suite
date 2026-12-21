@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include "SafeFiles.h"
 #include <functional>
 
 // Autosave and crash recovery for the apps (Lyric Video Maker, Audio
@@ -85,7 +86,7 @@ public:
         if (const auto about = juce::XmlDocument::parse(folder.getChildFile("recovery.xml")); about != nullptr && about->hasTagName("Recovery"))
         {
             found.name = about->getStringAttribute("name");
-            if (const auto path = about->getStringAttribute("original"); juce::File::isAbsolutePath(path)) found.original = juce::File(path);
+            if (const auto path = about->getStringAttribute("original"); SafeFiles::localAsset(path)) found.original = juce::File(path);
         }
         if (found.name.isEmpty()) found.name = "Untitled";
         return found;

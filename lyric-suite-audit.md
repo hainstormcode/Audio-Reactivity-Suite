@@ -28,7 +28,7 @@ Numbers refer to the original findings. W and M refer to the workflow and mainte
 | 6 | 8a | Retry failed autosaves without another edit | A transient write failure can leave no recovery copy. | Fixed. Blocked folder, failed write, unchanged retry and successful deduplication passed. |
 | 7 | 8b | Preserve unreadable recovery copies | A failed recovery must survive the next timer tick and shutdown. | Fixed. Recovery simulation preserved old and failed copies across clean ticks, a later save and shutdown. All three Mac targets built. |
 | 8 | 9 | Protect existing projects from the first-run demo | Empty lyrics do not prove that the snapshot bank is disposable. | Fixed. Mac library checks passed for pristine, customized and restored lyric-free projects. Audio Playground checks also passed. |
-| 9 | 4 | Keep network media offline until explicitly approved | Avoid unintended access during import and automated discovery. | Open |
+| 9 | 4 | Keep network media offline until explicitly approved | Avoid unintended access during import and automated discovery. | Fixed for project-supplied UNC paths. Mac tests passed for path classification, offline restore, saving and relinking. Native Windows and real shares untested. |
 | 10 | 5 | Require prepared clip audio and final pitch before export | Do not silently drop audio or export the temporary speed preview. | Open |
 | 11 | 6 | Handle paused bounces, explicit completion and warnings | Prevent silent truncation and false success messages. | Open |
 | 12 | 11 | Resolve copied media by relative path and identity | Do not silently substitute footage from a different project. | Open |

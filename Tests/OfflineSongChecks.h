@@ -25,6 +25,13 @@ inline void checkOfflineSong(const juce::File& scratch)
     {
         auto processor = LyricVSTAudioProcessor::createForApp();
         AppEngine engine(*processor);
+        auto blocked = state.createCopy();
+        const juce::String remote = "//studio.invalid/music/song.wav";
+        blocked.setProperty("audio", remote, nullptr);
+        blocked.setProperty("audioRelative", remote, nullptr);
+        check(engine.setSessionState(blocked, project).getFullPathName() == remote && engine.hasOfflineSong() && !engine.hasAudio(),
+              "network song remains offline until selected");
+        check(engine.getSessionState(copy)["audioRelative"].toString() == remote, "save offline network reference without rebasing");
         check(engine.setSessionState(state, project) == original && !engine.hasAudio() && engine.hasOfflineSong(), "report offline song");
         check(AppProject::save(project, *processor, engine).wasOk(), "save offline project");
         check(AppProject::save(copy, *processor, engine).wasOk(), "save offline recovery copy");

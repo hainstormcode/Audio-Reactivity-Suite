@@ -214,7 +214,7 @@ private:
     juce::String loadedCustomFontPath;
     mutable juce::SpinLock snapshotLock;
     // Loads the custom font whenever the project's font path changes.
-    void refreshCustomFont();
+    void refreshCustomFont(bool userSelected = false);
     // Parameter value pointers resolved once, instead of a string lookup per
     // field on every getRawLook call.
     std::vector<std::pair<const struct LookControl*, std::atomic<float>*>> rawControls;

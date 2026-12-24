@@ -1414,6 +1414,48 @@ void checkSubjectStages()
     std::cout << "Passed: Watercolor on a masked subject (its silhouette soaks in)\n";
 }
 
+void checkSavedPlayhead()
+{
+    const auto file = scratchFolder().getChildFile("Playhead" + AppProject::fileExtension());
+    auto original = LyricVSTAudioProcessor::createForApp();
+    AppEngine engine(*original);
+    auto& project = original->getProject();
+    VideoInfo info;
+    info.duration = 10.0;
+    info.hasAudio = true;
+    const auto layer = project.firstLayerOf(LayerKind::video)[TimingIds::id].toString();
+    const auto source = scratchFolder().getChildFile("position.mov");
+    require(source.replaceWithText("mock media"), "create media for position round trip");
+    const auto clip = project.addVideoClip(layer, project.addMedia(source, info));
+    project.setClipTiming(clip, 0.0, 10.0);
+    engine.setTimelineLength(original->getSnapshot()->duration);
+    const auto roundTrip = [&](double position)
+    {
+        engine.setPlayPosition(position);
+        require(AppProject::save(file, *original, engine).wasOk(), "save a song-free project");
+        auto owner = LyricVSTAudioProcessor::createForApp();
+        AppEngine reopened(*owner);
+        juce::File missing;
+        require(AppProject::load(file, *owner, reopened, missing).wasOk() && !reopened.hasAudio()
+                    && missing == juce::File() && near(reopened.getPlayPosition(), position),
+                "project reopens at its saved position before creating an editor");
+        const auto state = [&](double at) { return AppEngine::makeSessionState({}, 0.0, at, file); };
+        reopened.setSessionState(state(1000.0), file);
+        require(near(reopened.getPlayPosition(), 10.0), "saved position clamps to timeline end");
+        reopened.setSessionState(state(-2.0), file);
+        require(near(reopened.getPlayPosition(), 0.0), "negative position clamps to start");
+        reopened.setSessionState(state(std::numeric_limits<double>::quiet_NaN()), file);
+        require(near(reopened.getPlayPosition(), 0.0), "bad position returns to start");
+        const auto lost = scratchFolder().getChildFile("missing-song.wav");
+        require(reopened.setSessionState(AppEngine::makeSessionState(lost, 120.0, position, file), file) == lost
+                    && reopened.hasOfflineSong() && near(reopened.getPlayPosition(), position), "reopen with missing song and retain position");
+    };
+    roundTrip(6.125);
+    require(project.useClipAudio(clip, 10.0).isNotEmpty(), "create clip audio track");
+    roundTrip(8.5);
+    std::cout << "Passed: song-free and offline playhead restoration, with and without clip audio\n";
+}
+
 void checkExportSources()
 {
     ExportChecklist checklist;
@@ -7436,6 +7478,7 @@ int main(int argc, char** argv)
                     "paste into Timing Lab creates three clips in one undo step");
         }
         if (want("checkProjects")) checkProjects();
+        if (want("checkSavedPlayhead")) checkSavedPlayhead();
         if (want("checkExportSources")) checkExportSources();
         if (want("checkExportChecklist")) checkExportChecklist();
         if (want("checkCopiedMedia")) checkCopiedMedia();

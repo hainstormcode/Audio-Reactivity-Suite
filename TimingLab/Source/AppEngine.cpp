@@ -917,27 +917,26 @@ juce::File AppEngine::setSessionState(const juce::ValueTree& state, const juce::
     // (Not a number, from a damaged project: none, as setBeatOffset would keep it.)
     const double savedOffset = state.getProperty("beatOffset", 0.0);
     beatOffset.store(std::isfinite(savedOffset) ? savedOffset : 0.0);
+    juce::File missing;
     if (state.getProperty("audio").toString().isEmpty() && state.getProperty("audioRelative").toString().isEmpty())
-    {
         removeAudio();
-        return {};
-    }
-    const auto song = findSong(state, projectFile);
-    const auto keepOffline = [&]
+    else
     {
-        removeAudio();
-        offlineSong = { state.getProperty("audio").toString(), state.getProperty("audioRelative").toString(), projectFile };
-    };
-    if (SafeFiles::isNetworkPath(song.getFullPathName()) || !song.existsAsFile())
-    {
-        keepOffline();
-        return song;
+        const auto song = findSong(state, projectFile);
+        const bool offline = SafeFiles::isNetworkPath(song.getFullPathName()) || !song.existsAsFile();
+        if (offline || !loadAudioFile(song, false))
+        {
+            removeAudio();
+            offlineSong = { state.getProperty("audio").toString(), state.getProperty("audioRelative").toString(), projectFile };
+            if (offline) missing = song;
+        }
     }
-    if (!loadAudioFile(song, false))
-    {
-        keepOffline();
-        return {};
-    }
-    setPlayPosition((double)state.getProperty("position", 0.0));
-    return {};
+
+    // Opening precedes the first editor tick. Establish the clip and song
+    // extent now, or setPlayPosition clamps a song-free timeline to zero.
+    const double duration = processor.getSnapshot()->duration;
+    setTimelineLength(duration);
+    const double savedPosition = state.getProperty("position", 0.0);
+    setPlayPosition(std::isfinite(savedPosition) ? juce::jmin(duration, savedPosition) : 0.0);
+    return missing;
 }

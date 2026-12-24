@@ -443,15 +443,13 @@ void AppEngine::setTimelineSound(const TimingSnapshot& snapshot)
 {
     std::vector<ClipAudio::Mixer::Clip> clips;
     // Soloed audio tracks (the song's lane too): only they sound.
-    bool anySolo = snapshot.songSolo;
-    for (const auto& layer : snapshot.layers) anySolo = anySolo || (layer.kind == LayerKind::audio && layer.solo);
-    const auto gain = anySolo && !snapshot.songSolo ? 0.0f : snapshot.songGain;
+    const bool anySolo = snapshot.audioSolo();
+    const auto gain = snapshot.effectiveSongGain(anySolo);
     const bool gainChanged = songGain.exchange(gain) != gain;
     if (songEnd.exchange(snapshot.songEnd) != snapshot.songEnd || gainChanged) ++soundVersion;
     for (const auto& layer : snapshot.layers)
     {
-        if (layer.kind != LayerKind::audio || !layer.visible) continue; // Hidden: muted.
-        if (anySolo && !layer.solo) continue;
+        if (layer.kind != LayerKind::audio || !layer.enabledInMix(anySolo)) continue;
         for (const auto& c : layer.clips)
         {
             ClipAudio::Mixer::Clip clip;
@@ -772,7 +770,7 @@ bool AppEngine::startExport(const VideoExporter::ExportSettings& settings, const
         if (!available(playing.clip.media)) return false;
     const bool solo = snapshot->visualSolo();
     for (const auto& layer : snapshot->layers)
-        if (layer.kind == LayerKind::video && layer.visible && layer.opacity > 0.0f && (!solo || layer.solo))
+        if (layer.kind == LayerKind::video && layer.enabledInMix(solo))
             for (const auto& clip : layer.clips)
             {
                 const auto* item = snapshot->mediaOf(clip);

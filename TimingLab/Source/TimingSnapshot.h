@@ -461,6 +461,8 @@ struct LayerView
     // for the lyric renderer's context (repeats, the line before).
     std::vector<LyricEvent> script;
 
+    bool enabledInMix(bool anySolo) const { return visible && opacity > 0.0f && (!anySolo || solo); }
+
     // The clip on show at `time` (an index into clips), or -1.
     int clipAt(double time) const
     {
@@ -524,6 +526,16 @@ struct TimingSnapshot
     float songGain = 1.0f;
     double songEnd = -1.0;
     bool songSolo = false;
+    // Shared by playback, export and the export checklist.
+    bool audioSolo() const
+    {
+        if (songSolo) return true;
+        for (const auto& layer : layers)
+            if (layer.kind == LayerKind::audio && layer.solo) return true;
+        return false;
+    }
+    float effectiveSongGain(bool anySolo) const { return anySolo && !songSolo ? 0.0f : songGain; }
+
     // A picture layer (video, text, visualizer) soloed: only those (soloed) show.
     bool visualSolo() const
     {

@@ -1414,6 +1414,50 @@ void checkSubjectStages()
     std::cout << "Passed: Watercolor on a masked subject (its silhouette soaks in)\n";
 }
 
+void checkExportSources()
+{
+    ExportChecklist checklist;
+    TimingSnapshot mix;
+    const auto view = [&] { return checklist.sources(std::make_shared<const TimingSnapshot>(mix)); };
+    require(view().visualizers == 0 && view().soundDescription({}) == "Silent video", "empty export");
+    auto& visual = mix.layers.emplace_back();
+    visual.kind = LayerKind::visualizer;
+    visual.clips.emplace_back().end = 1.0;
+    require(view().visualizers == 1, "visualizer alone counts as a picture");
+    visual.visible = false;
+    require(view().visualizers == 0, "hidden visualizer excluded");
+    visual.visible = true;
+    auto& audio = mix.layers.emplace_back();
+    audio.kind = LayerKind::audio;
+    auto& clip = audio.clips.emplace_back();
+    clip.start = 0.0;
+    clip.end = 1.0;
+    clip.gain = 1.0f;
+    require(view().soundDescription({}) == "Clip audio" && view().soundDescription("song").contains("and clip audio"),
+            "clip audio with and without song");
+    audio.solo = true;
+    require(view().soundDescription("song") == "Clip audio" && view().visualizers == 1, "solo audio track excludes song only");
+    audio.solo = false;
+    mix.songSolo = true;
+    require(!view().clipAudio && view().soundDescription("song").contains("song"), "solo song excludes clip audio");
+    mix.songSolo = false;
+    mix.songGain = 0.0f;
+    audio.visible = false;
+    require(view().soundDescription("song") == "Silent video", "muted song and hidden audio");
+    audio.visible = true;
+    audio.opacity = 0.0f;
+    require(!view().clipAudio, "muted track");
+    audio.opacity = 1.0f;
+    clip.gain = 0.0f;
+    require(!view().clipAudio, "muted clip");
+    clip.gain = 1.0f;
+    clip.end = 0.0;
+    require(!view().clipAudio, "empty clip");
+    mix.layers.emplace_back().solo = true;
+    require(view().visualizers == 0, "solo video hides visualizer");
+    std::cout << "Passed: export summary follows visualizers, song and clip levels, mute and solo\n";
+}
+
 void checkExportChecklist()
 {
     auto owner = LyricVSTAudioProcessor::createForApp();
@@ -7392,6 +7436,7 @@ int main(int argc, char** argv)
                     "paste into Timing Lab creates three clips in one undo step");
         }
         if (want("checkProjects")) checkProjects();
+        if (want("checkExportSources")) checkExportSources();
         if (want("checkExportChecklist")) checkExportChecklist();
         if (want("checkCopiedMedia")) checkCopiedMedia();
         if (want("checkSnapshotEdits")) checkSnapshotEdits();

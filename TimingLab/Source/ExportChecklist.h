@@ -13,6 +13,44 @@ public:
         int videoClips = 0, videoTimed = 0, lines = 0, linesTimed = 0, emptySubjects = 0, cutouts = 0;
     };
 
+    struct Sources
+    {
+        int visualizers = 0;
+        bool clipAudio = false;
+        bool songEnabled = false;
+
+        juce::String soundDescription(const juce::String& songName) const
+        {
+            if (songEnabled && songName.isNotEmpty())
+                return (clipAudio ? "Song and clip audio • " : "Song • ") + songName;
+            return clipAudio ? "Clip audio" : "Silent video";
+        }
+    };
+
+    const Sources& sources(const std::shared_ptr<const TimingSnapshot>& snapshot)
+    {
+        if (lastSnapshot.lock() == snapshot) return active;
+        lastSnapshot = snapshot;
+        active = {};
+        const bool audioSolo = snapshot->audioSolo(), visualSolo = snapshot->visualSolo();
+        active.songEnabled = snapshot->effectiveSongGain(audioSolo) > 0.0f;
+        // The snapshot contains only timed clips. Unavailable sources are
+        // reported by the file check and must be ready before export.
+        for (const auto& layer : snapshot->layers)
+        {
+            if (layer.kind == LayerKind::visualizer && layer.enabledInMix(visualSolo))
+                active.visualizers += (int)layer.clips.size();
+            if (layer.kind == LayerKind::audio && layer.enabledInMix(audioSolo) && !active.clipAudio)
+                for (const auto& clip : layer.clips)
+                    if (clip.end > clip.start && clip.gain * layer.opacity > 0.0f)
+                    {
+                        active.clipAudio = true;
+                        break;
+                    }
+        }
+        return active;
+    }
+
     ~ExportChecklist() { invalidate(); }
 
     void invalidate()
@@ -105,4 +143,6 @@ private:
     double nextCheck = 0.0;
     int version = -1;
     Counts counts;
+    Sources active;
+    std::weak_ptr<const TimingSnapshot> lastSnapshot;
 };

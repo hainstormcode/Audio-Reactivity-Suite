@@ -1128,8 +1128,7 @@ void TimingEditor::updateTiming()
     const bool ours = keysAreOurs();
 
     const bool canPlay = processor.getAppHost() != nullptr && processor.getAppHost()->canPlay();
-    const auto playHint = processor.getAppHost() != nullptr && processor.getAppHost()->hasAudio() ? juce::String("press Space")
-                                                                                                    : juce::String("press Space (no song: a silent clock)");
+    const juce::String playHint("press Space to play the timeline");
     // The lyric script's line.
     {
         const auto& events = processor.getLyricManager().getEvents();
@@ -2091,7 +2090,11 @@ void TimingEditor::updateExportChecklist()
         = exportChecklist.refresh(processor.getProject(), juce::Time::getMillisecondCounterHiRes());
     const int missing = exportChecklist.missingClips();
     if (missing < 0) items.push_back({ "Checking media files...", Level::info });
-    if (videoClips == 0 && lines == 0) items.push_back({ "Nothing on the timeline yet: put clips in the media script, or write lyrics", Level::warning });
+    const auto& sources = exportChecklist.sources(snapshot);
+    if (videoClips == 0 && lines == 0 && sources.visualizers == 0)
+        items.push_back({ "Add a video, lyrics or a visualizer to show on the timeline", Level::warning });
+    if (sources.visualizers > 0)
+        items.push_back({ juce::String(sources.visualizers) + (sources.visualizers == 1 ? " visualizer clip" : " visualizer clips"), Level::ok });
     if (videoClips > 0)
         items.push_back(videoTimed == videoClips ? ExportPanel::ChecklistItem { "All " + juce::String(videoClips) + " video clips are timed", Level::ok }
                                                  : ExportPanel::ChecklistItem { juce::String(videoClips - videoTimed) + " of " + juce::String(videoClips)
@@ -2121,10 +2124,11 @@ void TimingEditor::updateExportChecklist()
     if (auto* app = processor.getAppHost())
     {
         const double length = app->getTimelineLength();
-        if (app->hasAudio())
-            items.push_back({ "With the song " + app->getAudioFile().getFileName() + ": " + TimingUI::clock(length, false) + " of video", Level::ok });
-        else if (length > 0.0)
-            items.push_back({ "No song: a silent video of " + TimingUI::clock(length, false) + " (to the last clip's end)", Level::info });
+        if (length > 0.0)
+        {
+            const auto song = app->hasAudio() ? app->getAudioFile().getFileName() : juce::String();
+            items.push_back({ sources.soundDescription(song) + " • " + TimingUI::clock(length, false), Level::info });
+        }
     }
     if (snapshot->design.effects.bgTransparent >= 0.5f)
         items.push_back({ VideoExporter::alphaEncoderAvailable()

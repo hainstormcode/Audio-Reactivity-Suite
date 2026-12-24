@@ -8,6 +8,8 @@ Cut video to the beat in a standalone editor. Line up your clips, play the song,
 
 On Mac, smart masking requires macOS 13.4 or later. Earlier supported versions use basic color and motion tracking.
 
+On Windows, imported video plays without source transparency. For a still overlay, use a transparent PNG.
+
 ## Lyric Vst
 
 Turn a song and a set of lyrics into a lyric video. Paste one line per cue, click **Start timing**, and tap **↓** as each line is sung. Style the text and export an MP4 or a transparent MOV for your video editor.

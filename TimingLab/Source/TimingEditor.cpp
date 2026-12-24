@@ -1496,6 +1496,7 @@ void TimingEditor::importVideos(const juce::Array<juce::File>& files, const juce
     if (files.isEmpty()) return;
     auto& project = processor.getProject();
     juce::StringArray problems;
+    juce::String notice;
     std::vector<std::pair<juce::String, double>> imported; // Media ids and lengths.
     juce::MouseCursor::showWaitCursor();
     project.beginTransaction(files.size() == 1 ? "Import " + files[0].getFileName() : "Import media");
@@ -1508,6 +1509,7 @@ void TimingEditor::importVideos(const juce::Array<juce::File>& files, const juce
             problems.add(file.getFileName() + ": " + error);
             continue;
         }
+        if (notice.isEmpty()) notice = reader->getInfo().importNotice();
         imported.emplace_back(project.addMedia(file, reader->getInfo()), reader->getInfo().duration);
     }
     juce::MouseCursor::hideWaitCursor();
@@ -1549,6 +1551,7 @@ void TimingEditor::importVideos(const juce::Array<juce::File>& files, const juce
         said = "Imported " + juce::String((int)imported.size()) + ((int)imported.size() == 1 ? " file" : " files")
              + (layer.isValid() ? " into " + layer[name].toString() : juce::String());
     if (!problems.isEmpty()) said << (said.isEmpty() ? "" : "; ") << problems[0] << (problems.size() > 1 ? " (and " + juce::String(problems.size() - 1) + " more)" : "");
+    if (notice.isNotEmpty()) said = notice + " " + said;
     if (said.isNotEmpty()) context.notice(said);
 }
 

@@ -6885,6 +6885,19 @@ void checkQuickStart()
 // Pictures as media: JPEG and PNG (and HEIC on the Mac), upright by their
 // EXIF orientation, held for as long as their clips run, rendered and
 // thumbnailed like video.
+void checkImportNotice()
+{
+    VideoInfo video, picture;
+    picture.still = true;
+    require(picture.importNotice().isEmpty(), "picture transparency uses a separate decoder");
+   #if JUCE_WINDOWS
+    require(video.importNotice().contains("without transparency"), "warn about opaque video on Windows");
+   #else
+    require(video.importNotice().isEmpty(), "Windows video warning is platform specific");
+   #endif
+    std::cout << "Passed: video transparency import notice and picture exception\n";
+}
+
 void checkPictures()
 {
     // A 64 x 32 picture: red on its left half, blue on its right, a green
@@ -7406,6 +7419,7 @@ int main(int argc, char** argv)
         if (want("checkModelPlatform")) checkModelPlatform();
         if (want("checkRoto")) checkRoto();
         if (want("checkVideoFiles")) checkVideoFiles();
+        if (want("checkImportNotice")) checkImportNotice();
         if (want("checkPictures")) checkPictures();
         if (want("checkEditor")) checkEditor(scratchFolder().getChildFile("shots.mp4"));
         if (want("checkExport")) checkExport(scratchFolder().getChildFile("shots.mp4"));

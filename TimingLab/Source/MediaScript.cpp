@@ -360,6 +360,9 @@ private:
         else
         {
             const bool whole = range.getStart() <= 1.0e-3 && (double)clip.getProperty(TimingIds::out, -1.0) < 0.0;
+           #if JUCE_WINDOWS
+            detail << "Opaque video  /  ";
+           #endif
             if (whole) detail << "Whole file";
             else detail << TimingUI::clock(range.getStart()) << " - " << TimingUI::clock(range.getEnd());
             detail << "  /  " << TimingUI::length(range.getLength() / speed);
@@ -417,7 +420,9 @@ private:
                                  safe->context.media.forget(file);
                                  safe->context.project.beginTransaction("Find a media file");
                                  safe->context.project.relinkMedia(mediaId, file, reader->getInfo());
-                                 safe->context.notice("Found it: " + file.getFileName());
+                                 const auto notice = reader->getInfo().importNotice();
+                                 safe->context.notice(notice.isNotEmpty() ? notice + " Found " + file.getFileName()
+                                                                         : "Found it: " + file.getFileName());
                              });
     }
 

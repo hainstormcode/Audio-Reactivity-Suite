@@ -16,6 +16,16 @@ struct VideoInfo
     // A picture (JPEG, PNG, HEIC, ...: PictureDecoder.h): one frame, held for
     // its duration (VideoDecoding::stillLength unless its clip is made longer).
     bool still = false;
+
+    // Media Foundation decodes to RGB32. Its fourth byte is padding, so
+    // even a source with alpha is opaque. Pictures use a separate decoder.
+    juce::String importNotice() const
+    {
+       #if JUCE_WINDOWS
+        if (!still) return "Windows imports video without transparency.";
+       #endif
+        return {};
+    }
 };
 
 // Reads a video file's frames, upright, at most a given size (the system's
